@@ -5,12 +5,13 @@
 //! the clock is virtual, so a test steps past a timer with
 //! `Runtime::frame`.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use rune::Tx;
 
-use crate::state::Teams;
+use crate::state::{Pane, Teams};
 
 /// The poll clock, as of the last poll.
 #[derive(Clone, Copy, Debug, Default)]
@@ -118,31 +119,87 @@ pub struct Timers {
     /// By (due, in milliseconds on the clock; the order they were armed).
     due: BTreeMap<(u64, u64), Timer>,
     seq: u64,
+    /// Earliest millisecond deadline already scheduled with Rune via `wake`,
+    /// so repeated polls while waiting on the same timer don't pile up
+    /// drifting sub-millisecond wakes.
+    woke_at: Cell<Option<u64>>,
 }
 
 impl Timers {
-    /// Fire `timer` at `at` on the clock.
+    /// Fire `timer` at `at` on the clock, replacing any superseded timer of
+    /// the same singleton or debounced slot and deduplicating exact matches.
     pub fn arm(&mut self, at: f64, timer: Timer) {
+        let due = ceil_ms(at);
+        self.due.retain(|&(existing_due, _), &mut existing| {
+            !replaces(existing, timer) && !(existing_due == due && existing == timer)
+        });
         self.seq += 1;
-        self.due.insert((ms(at), self.seq), timer);
+        self.due.insert((due, self.seq), timer);
     }
 
     /// The timers due by `now`, taken out, earliest first.
     pub fn take_due(&mut self, now: f64) -> Vec<Timer> {
-        let later = self.due.split_off(&(ms(now) + 1, 0));
+        let now_ms = floor_ms(now);
+        if self.woke_at.get().is_some_and(|at| at <= now_ms) {
+            self.woke_at.set(None);
+        }
+        if self.due.keys().next().is_none_or(|&(at, _)| at > now_ms) {
+            return Vec::new();
+        }
+        let later = self.due.split_off(&(now_ms + 1, 0));
         std::mem::replace(&mut self.due, later).into_values().collect()
     }
 
     /// Ask rune to poll again when the next timer is due, `now` being the
-    /// clock (from the poll, where asking again each frame adds no polls).
+    /// clock (from the poll, where skipping an already-scheduled wake avoids
+    /// piling up sub-millisecond deadlines across frames).
     pub fn wake(&self, now: f64, tx: &mut Tx) {
-        if let Some(&(at, _)) = self.due.keys().next() {
-            tx.wake_after(Duration::from_millis(at.saturating_sub(ms(now))));
+        let now_ms = floor_ms(now);
+        if self.woke_at.get().is_some_and(|at| at <= now_ms) {
+            self.woke_at.set(None);
         }
+        if let Some(at) = self.schedule_wake(now, tx) {
+            self.woke_at.set(Some(at));
+        }
+    }
+
+    /// Only polls remember deadlines. A handler's wall clock can lead the
+    /// frame's poll clock, so its delay is not a reliable absolute deadline.
+    fn schedule_wake(&self, now: f64, tx: &mut Tx) -> Option<u64> {
+        let &(at, _) = self.due.keys().next()?;
+        if self.woke_at.get().is_some_and(|w| w <= at && w as f64 / 1000.0 - now > 0.005) {
+            return None;
+        }
+        let wait = (at as f64 / 1000.0 - now.max(0.0)).max(0.0);
+        tx.wake_after(Duration::from_secs_f64(wait));
+        (wait > 0.0).then_some(at)
     }
 
     pub fn is_empty(&self) -> bool {
         self.due.is_empty()
+    }
+}
+
+/// Whether arming `incoming` supersedes an already-armed `existing` timer
+/// whose state holds only a single latest deadline or sequence number.
+fn replaces(existing: Timer, incoming: Timer) -> bool {
+    match (existing, incoming) {
+        (Timer::FlashOver(a), Timer::FlashOver(b)) | (Timer::ToastOver(a), Timer::ToastOver(b)) => a == b,
+        (Timer::NoticeOver, Timer::NoticeOver)
+        | (Timer::CopiedOver, Timer::CopiedOver)
+        | (Timer::AnimFrame, Timer::AnimFrame)
+        | (Timer::GifSearch(_), Timer::GifSearch(_))
+        | (Timer::CalNow, Timer::CalNow)
+        | (Timer::CalFind(_), Timer::CalFind(_))
+        | (Timer::Reminders, Timer::Reminders)
+        | (Timer::AttendeeSearch(_, _), Timer::AttendeeSearch(_, _))
+        | (Timer::CallTick, Timer::CallTick)
+        | (Timer::Ring(_), Timer::Ring(_))
+        | (Timer::MeetingClock, Timer::MeetingClock)
+        | (Timer::Recordings, Timer::Recordings)
+        | (Timer::ProfileOpen, Timer::ProfileOpen)
+        | (Timer::ProfileGrace, Timer::ProfileGrace) => true,
+        _ => false,
     }
 }
 
@@ -152,7 +209,7 @@ impl Teams {
     /// ahead of the frame's handlers, so a timer a handler arms would
     /// otherwise wait for a frame that a window at rest never runs.
     pub fn wake_for_timers(&self, tx: &mut Tx) {
-        self.ui.timers.wake(self.ui.clock.now(), tx);
+        self.ui.timers.schedule_wake(self.ui.clock.now(), tx);
     }
 
     /// Fire the timers due at `now`: whether the view changed.
@@ -162,13 +219,13 @@ impl Teams {
             changed |= match timer {
                 Timer::TypingExpiry => self.expire_typists(now),
                 Timer::FlashOver(pane) => self.end_flash(pane, now),
-                Timer::LoadingShown => self.any_loading(),
+                Timer::LoadingShown => self.any_loading() && (self.updates_loading() || Pane::ALL.into_iter().any(|pane| self.conv_loading(pane))),
                 Timer::NoticeOver => self.notice_over(now),
                 Timer::CopiedOver => self.copied_over(now),
                 Timer::ToastOver(pane) => self.toast_over(pane, now),
                 Timer::AnimFrame => {
                     // The poll plays them next (`Teams::play_media`).
-                    self.m.write().media.anims.fired();
+                    self.m.write_here().media.anims.fired();
                     false
                 }
                 Timer::GifSearch(seq) => self.gif_search_due(seq),
@@ -183,22 +240,51 @@ impl Teams {
                 Timer::MuteOver => self.prune_mutes(),
                 Timer::ProfileOpen => self.profile_open_due(now),
                 Timer::ProfileGrace => self.profile_grace_due(now),
-                Timer::HoverInstantOver => true,
+                Timer::HoverInstantOver => self.hover_instant_over(now),
             };
         }
         changed
+    }
+
+    /// A "Seen by" or reaction-people hover list's instant window may have
+    /// expired: clear any that have passed so anchors wait for hover rest
+    /// again, and redraw only when at least one actually ended.
+    fn hover_instant_over(&mut self, now: f64) -> bool {
+        let mut expired = false;
+        if let Some(at) = self.ui.reacts.people.last_closed
+            && !crate::profile::in_instant_window(Some(at), now)
+        {
+            self.ui.reacts.people.last_closed = None;
+            expired = true;
+        }
+        for slot in &mut self.ui.transcript.seen_closed {
+            if let Some(at) = *slot
+                && !crate::profile::in_instant_window(Some(at), now)
+            {
+                *slot = None;
+                expired = true;
+            }
+        }
+        expired
     }
 }
 
 /// A time on the clock in whole milliseconds, rounded up so a timer never
 /// fires before its time.
-fn ms(t: f64) -> u64 {
+fn ceil_ms(t: f64) -> u64 {
     (t.max(0.0) * 1000.0).ceil() as u64
+}
+
+/// The current clock time in whole milliseconds, rounded down (with a tiny
+/// representation epsilon) so timers armed with [`ceil_ms`] never fire early.
+fn floor_ms(t: f64) -> u64 {
+    (t.max(0.0) * 1000.0 + 1e-5).floor() as u64
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::Cache;
 
     #[test]
     fn timers_fire_once_when_due_in_order() {
@@ -217,5 +303,111 @@ mod tests {
         let mut clock = Clock::frames();
         clock.polled(4.5);
         assert_eq!(clock.now(), 4.5);
+    }
+
+    #[test]
+    fn timers_never_fire_before_their_sub_millisecond_deadline() {
+        let mut timers = Timers::default();
+        timers.arm(10.0408, Timer::AnimFrame);
+        assert!(timers.take_due(10.0401).is_empty(), "must not fire 0.7 ms early");
+        assert!(timers.take_due(10.0409).is_empty(), "waits for its rounded ms");
+        assert_eq!(timers.take_due(10.041), vec![Timer::AnimFrame]);
+        assert!(timers.is_empty());
+
+        // IEEE-754 value whose `* 1000.0` sits just below an integer (10289.999999999998).
+        timers.arm(10.29, Timer::NoticeOver);
+        assert_eq!(timers.take_due(10.29), vec![Timer::NoticeOver]);
+    }
+
+    #[test]
+    fn singleton_and_debounce_timers_replace_stale_entries_while_multi_timers_stay() {
+        let mut timers = Timers::default();
+        timers.arm(1.3, Timer::GifSearch(1));
+        timers.arm(1.4, Timer::GifSearch(2));
+        timers.arm(1.5, Timer::GifSearch(3));
+        assert_eq!(timers.due.len(), 1);
+        assert!(timers.take_due(1.45).is_empty());
+        assert_eq!(timers.take_due(1.5), vec![Timer::GifSearch(3)]);
+
+        timers.arm(2.0, Timer::FlashOver(Pane::Main));
+        timers.arm(2.5, Timer::FlashOver(Pane::Thread));
+        timers.arm(3.0, Timer::FlashOver(Pane::Main));
+        assert_eq!(timers.due.len(), 2, "per-pane flash timers stay independent");
+        assert_eq!(timers.take_due(2.5), vec![Timer::FlashOver(Pane::Thread)]);
+        assert_eq!(timers.take_due(3.0), vec![Timer::FlashOver(Pane::Main)]);
+
+        timers.arm(5.0, Timer::ProfileOpen);
+        timers.arm(5.2, Timer::ProfileOpen);
+        assert_eq!(timers.due.len(), 1);
+        assert!(timers.take_due(5.0).is_empty());
+        assert_eq!(timers.take_due(5.2), vec![Timer::ProfileOpen]);
+
+        // Multi-instance timers keep distinct deadlines, deduplicating exact duplicates.
+        timers.arm(10.0, Timer::MuteOver);
+        timers.arm(10.0, Timer::MuteOver);
+        timers.arm(20.0, Timer::MuteOver);
+        assert_eq!(timers.due.len(), 2);
+        assert_eq!(timers.take_due(10.0), vec![Timer::MuteOver]);
+        assert_eq!(timers.take_due(20.0), vec![Timer::MuteOver]);
+    }
+
+    #[test]
+    fn wake_caches_the_scheduled_deadline_and_rearms_for_earlier_timers() {
+        let mut timers = Timers::default();
+        let mut tx = Tx::default();
+        timers.arm(40.0, Timer::Reminders);
+        timers.wake(10.0, &mut tx);
+        assert_eq!(timers.woke_at.get(), Some(40_000));
+
+        // Later frames keep the same cached wake.
+        timers.wake(15.0, &mut tx);
+        assert_eq!(timers.woke_at.get(), Some(40_000));
+
+        // An earlier timer supersedes the cached wake immediately.
+        timers.arm(15.55, Timer::ProfileOpen);
+        timers.wake(15.0, &mut tx);
+        assert_eq!(timers.woke_at.get(), Some(15_550));
+
+        // Once fired, the cached wake clears and re-arms for the remaining timer.
+        assert_eq!(timers.take_due(15.55), vec![Timer::ProfileOpen]);
+        assert_eq!(timers.woke_at.get(), None);
+        timers.wake(15.55, &mut tx);
+        assert_eq!(timers.woke_at.get(), Some(40_000));
+    }
+
+    #[test]
+    fn hover_instant_over_redraws_only_when_an_instant_window_actually_ends() {
+        let mut s = Teams::from_cache(Cache::Fixtures(Default::default()), None);
+        s.ui.clock.polled(1.0);
+        s.ui.reacts.people.last_closed = Some(1.0);
+        s.ui.timers.arm(1.401, Timer::HoverInstantOver);
+
+        // A second close extends the window before the first timer fires.
+        s.ui.reacts.people.last_closed = Some(1.2);
+        s.ui.timers.arm(1.601, Timer::HoverInstantOver);
+
+        // First timer fires while the extended window is still active: no redraw.
+        s.ui.clock.polled(1.401);
+        assert!(!s.fire_timers(1.401));
+        assert_eq!(s.ui.reacts.people.last_closed, Some(1.2));
+
+        // Second timer fires after the extended window passes: redraws and clears.
+        s.ui.clock.polled(1.601);
+        assert!(s.fire_timers(1.601));
+        assert_eq!(s.ui.reacts.people.last_closed, None);
+    }
+
+    #[test]
+    fn loading_shown_skips_redraw_while_only_a_fresh_load_is_within_delay() {
+        let mut s = Teams::from_cache(Cache::Fixtures(Default::default()), None);
+        s.ui.clock.polled(0.0);
+        s.begin_loading_updates();
+        // First load finished quickly, then a later load began before the old timer fires.
+        s.ui.clock.polled(0.2);
+        s.begin_loading_updates();
+        s.ui.clock.polled(0.26);
+        assert!(!s.fire_timers(0.26), "stale timer must not redraw while the fresh load is within LOADING_DELAY");
+        s.ui.clock.polled(0.46);
+        assert!(s.fire_timers(0.46), "fresh load crossed LOADING_DELAY");
     }
 }
