@@ -373,14 +373,13 @@ fn an_observers_notes_can_still_be_selected_and_copied() {
     settle_a_moment(&mut o.rt);
     let clipboard = rune::clipboard::memory();
     o.rt.use_clipboard(&clipboard);
-    // A drag from the page's first line to past the end of its last, as
-    // the GPUI app's disabled Textarea still selects, then Ctrl+C.
-    let read = element(&o.rt, "call-notes-read").path;
-    let lines: Vec<rune::ElementInfo> = o.rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{read}/")) && e.text.is_some()).collect();
-    let (first, last) = (lines.first().map(|e| e.rect), lines.last().map(|e| e.rect));
-    let (Some(first), Some(last)) = (first, last) else { panic!("the page's lines: {lines:?}") };
-    let (x0, y0) = (first[0] + 1.0, first[1] + first[3] / 2.0);
-    let (x1, y1) = (last[0] + last[2] + 30.0, last[1] + last[3] / 2.0);
+    // Drag across the editor, including the page's final line break.
+    let read = element(&o.rt, "call-notes-read");
+    assert_eq!(read.role, "textbox");
+    let input = o.rt.elements().into_iter().find(|e| e.path.starts_with(&format!("{}/", read.path)) && e.key.as_deref() == Some("input")).expect("notes editor");
+    let [x, y, w, h] = input.rect;
+    let (x0, y0) = (x + 1.0, y + 2.0);
+    let (x1, y1) = (x + w - 1.0, y + h - 1.0);
     o.rt.pointer_move(x0, y0);
     o.rt.pointer_down(x0, y0);
     o.rt.pointer_move(x1, y1);
@@ -389,7 +388,7 @@ fn an_observers_notes_can_still_be_selected_and_copied() {
     o.rt.frame(1.0 / 60.0);
     o.rt.key(rune::KeyEvent { key: Key::Command('c'), mods: Mods { cmd: true, ..Mods::default() } });
     o.rt.frame(1.0 / 60.0);
-    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(SHOWN.trim_end_matches('\n')), "the page as it reads");
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(SHOWN), "the page as it reads");
     assert!(o.stub.submitted().is_empty(), "nothing submitted");
 }
 

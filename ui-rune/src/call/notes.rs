@@ -30,8 +30,8 @@ use std::sync::mpsc;
 
 #[cfg(not(target_arch = "wasm32"))]
 use futures::StreamExt as _;
-use rune::{El, ScrollSpec, TextEdit, Tx, col, text, text_input};
-use rune_kit::{ButtonVariant, ControlSize, CopyButton};
+use rune::{El, ScrollSpec, TextEdit, Tx, col, text};
+use rune_kit::TextArea;
 #[cfg(not(target_arch = "wasm32"))]
 use teams_core::api::TeamsClient;
 use teams_core::api::client::LoopFile;
@@ -49,9 +49,6 @@ use crate::state::Teams;
 /// refused an observer's edit).
 pub const REFUSED: &str =
     "Meeting notes are read-only here. You can still see updates from others. Use the live app to edit the notes.";
-
-/// The editor's least height, in lines (the GPUI app's `auto_grow(6, …)`).
-const MIN_LINES: f32 = 6.0;
 
 /// The meeting's notes, as read for the call's thread.
 pub struct CallNotes {
@@ -535,13 +532,6 @@ impl Teams {
         self.sync_notes_editor_to(caret);
     }
 
-    /// Return in the editor: a line break, which breaks the paragraph (a
-    /// rune field's plain Return would submit).
-    pub fn call_notes_return(&mut self) {
-        self.ui.call_here.notes.edit.insert("\n");
-        self.call_notes_edited();
-    }
-
     /// Show `notes` beside the call, as read and followed (scenes, tests).
     pub fn show_call_notes(&mut self, notes: CallNotes) {
         self.m.write().call.ui.notes = Some(notes);
@@ -566,37 +556,27 @@ pub fn view(s: &Teams, t: &Look) -> El {
 }
 
 fn notes_error(key: &'static str, message: String, t: &Look) -> El {
-    let copy = CopyButton::new(&message).show_label(true).variant(ButtonVariant::GhostMuted)
-        .control_size(ControlSize::Small).help("Copy what went wrong").build(&t.kit).key("call-notes-copy-error");
-    let words = text(message).key(key).font(look::NOTE).color(t.secondary).wrap().w_full().selectable(true).selection_color(t.selection);
-    col().w_full().gap(8.0).items_start().child(words).child(copy)
+    crate::notice::error_callout(&message, key, "call-notes-copy-error", t)
 }
 
-/// The editor, as tall as the page (the panel scrolls, the caret kept in
-/// view), never less than six lines; it takes typing only while the
-/// connection may write. Otherwise the page's lines in the muted colour,
-/// selectable and copied as the GPUI app's disabled `Textarea` lets them
-/// be (a rune field that is disabled takes no focus and no selection).
-/// Over it, why it can't be edited or followed, when it can't.
+/// Keep a single scroll viewport for the whole page. A read-only editor
+/// still takes selection and Copy, but has no write or paste handlers.
 fn editor(s: &Teams, notes: &CallNotes, t: &Look) -> El {
-    let ed = &s.ui.call_here.notes;
-    let line = look::NOTE.line_px();
+    let field = TextArea::new(&s.ui.call_here.notes.edit)
+        .plain()
+        .width(None)
+        .rows(6)
+        .label("Meeting notes")
+        .placeholder("Take notes…")
+        .on_edit(|s: &mut Teams| &mut s.ui.call_here.notes.edit)
+        .on_key(Teams::call_notes_key);
     let field = if notes.writable {
-        text_input(&ed.edit, look::NOTE)
-            .key("call-notes-input")
-            .w_full()
-            .min_h(MIN_LINES * line)
-            .label("Meeting notes")
-            .color(t.text)
-            .placeholder("Take notes…", t.tertiary)
-            .caret(t.text, t.selection)
-            .on_edit(|s: &mut Teams| &mut s.ui.call_here.notes.edit)
-            .on_input_change(|s: &mut Teams, _| s.call_notes_edited())
-            .on_input_key(|s: &mut Teams, ev, tx: &mut Tx| s.call_notes_key(ev, tx))
-            .on_submit(|s: &mut Teams, _| s.call_notes_return())
+        field.return_inserts_newline(true)
+            .on_change(|s: &mut Teams, _| s.call_notes_edited())
             .on_secondary_press(|s: &mut Teams, p, tx| s.open_field_menu(crate::menus::field::Field::CallNotes, (p.x, p.y), tx))
+            .build(&t.kit).key("call-notes-input")
     } else {
-        read_only(&ed.edit.text, line, t)
+        field.read_only(true).build(&t.kit).key("call-notes-read")
     };
     let said = if notes.refused {
         Some(text(REFUSED).key("call-notes-refused").font(look::NOTE).color(t.secondary).wrap().w_full())
@@ -610,13 +590,6 @@ fn editor(s: &Teams, notes: &CallNotes, t: &Look) -> El {
         .scroll(ScrollSpec { stick_bottom: false })
         .child(col().w_full().px(10.0).py(8.0).gap(8.0).children(said).child(field));
     crate::scrollbar::watch(s, crate::scrollbar::Surface::Plain(crate::scrollbar::Plain::CallNotes), page)
-}
-
-/// The page `text` as it can't be edited: a selectable line a paragraph,
-/// in one selection group, at the field's type and least height.
-fn read_only(text: &str, line: f32, t: &Look) -> El {
-    let lines = text.lines().enumerate().map(|(i, l)| rune::text(l.to_owned()).key(format!("l{i}")).font(look::NOTE).color(t.secondary).wrap().w_full().min_h(line).selectable(true));
-    col().key("call-notes-read").w_full().min_h(MIN_LINES * line).selection_group(true).children(lines)
 }
 
 impl Teams {

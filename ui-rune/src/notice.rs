@@ -18,7 +18,7 @@
 use std::sync::Arc;
 
 use rune::{El, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, CopyButton, CopyButtonState, IconButton, IconButtonVariant};
+use rune_kit::{Button, ButtonVariant, Callout, ControlSize, CopyButton, CopyButtonState, IconButton, IconButtonVariant};
 use teams_core::api::{Change, Refused, TeamsClient};
 use teams_model::failure::Failure;
 
@@ -92,6 +92,16 @@ pub fn words(said: &str, key: &str, t: &Look) -> El {
             .child(text(head.to_owned()).key(key).font(look::NOTE).color(k.c.text_base).wrap())
             .children(rest.map(|rest| quiet(rest, "rest", t.tertiary))),
     }
+}
+
+/// Keep the full service error selectable as well as offering one-click Copy.
+pub fn error_callout(message: &str, text_key: &'static str, copy_key: &'static str, t: &Look) -> El {
+    let k = &t.kit;
+    let copy = CopyButton::new(message).show_label(true).variant(ButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small).help("Copy what went wrong").build(k).key(copy_key);
+    let words = text(message).key(text_key).font(k.ty.ui).color(k.c.text_base)
+        .wrap().wrap_anywhere().w_full().selectable(true).selection_color(t.selection);
+    Callout::danger().role("alert").child(words).action(copy).build(k)
 }
 
 /// A notice or toast can disappear between drawing and activation. The kit's

@@ -7,7 +7,7 @@
 //! opening another conversation. Only reads: nothing here changes a file.
 
 use rune::{El, ScrollSpec, Tx, col, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, CopyButton, ListRow};
+use rune_kit::{Button, ButtonVariant, ControlSize, ListRow};
 use teams_core::api::models::DriveEntry;
 use teams_core::util::short_time;
 
@@ -211,10 +211,8 @@ pub fn view(s: &Teams, t: &Look) -> El {
         // What failed, whole (the service's answer with it), wrapped and
         // selectable, with a button that copies it.
         Listing::Failed(why) => {
-            let copy = CopyButton::new(why.clone()).show_label(true).variant(ButtonVariant::GhostMuted)
-                .control_size(ControlSize::Small).help("Copy what went wrong").build(k).key("files-note-copy");
-            let words = text(why).key("files-note-text").font(k.ty.ui).color(k.c.danger.fg).wrap().w_full().selectable(true).selection_color(t.selection);
-            list = list.child(col().key("files-note").px(10.0).py(12.0).gap(8.0).items_start().child(words).child(copy));
+            let error = crate::notice::error_callout(why, "files-note-text", "files-note-copy", t);
+            list = list.child(error.key("files-note"));
         }
         Listing::Loading if panel.entries.is_empty() => {
             let spinner = crate::sidebar::loader(s, "files-loading", 13.0, t);
