@@ -7,7 +7,8 @@
 //! themes, followed by layout, interface, typography and motion.
 
 use rune::{Color, El, TextEdit, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ColorPicker, Combobox, ComboboxOption, ControlSize, Hsv, IconButton, IconButtonVariant, SegmentedControl};
+use anomaly_rune_ui::{Button as Action, ButtonSize, ButtonTone, Segmented, SettingsDisclosure};
+use rune_kit::{Button, ButtonVariant, ColorPicker, Combobox, ComboboxOption, ControlSize, Hsv, IconButton, IconButtonVariant};
 use teams_model::theme::{self as model, Rgba, Theme, ThemePreference};
 
 use super::{Dial, Toggle};
@@ -62,7 +63,7 @@ fn theme(s: &Teams, t: &Look) -> El {
         .child(text("Choose a light and dark palette independently. System follows your device.").font(k.ty.caption()).color(k.c.text_muted).wrap().w_full());
     let labels: Vec<&str> = ThemePreference::ALL.iter().map(|p| p.label()).collect();
     let current = ThemePreference::ALL.iter().position(|p| *p == prefs.theme);
-    let scheme = SegmentedControl::new(&labels, current)
+    let scheme = Segmented::new("scheme", &labels, current)
         .label("Color scheme")
         .fit()
         .on_pick(|s: &mut Teams, i: usize, tx: &mut Tx| {
@@ -72,18 +73,16 @@ fn theme(s: &Teams, t: &Look) -> El {
                 s.set_theme_preference(*pref);
             }
         })
-        .build(k)
-        .key("scheme");
+        .build(t.paint());
     let mode = setting_row(s, t, "row-appearance", "Color scheme", "Follow the system or choose light or dark.", scheme);
-    let add = Button::new("Add theme")
+    let add = Action::new("Add theme")
         .icon(&icons::PLUS)
-        .variant(ButtonVariant::GhostMuted)
-        .control_size(ControlSize::Regular)
+        .tone(ButtonTone::GhostMuted)
+        .size(ButtonSize::Small)
         .on_press(|s: &mut Teams| s.open_add_theme())
-        .build(k)
+        .build(t.paint())
         .key("add-theme");
-    let mut rows = vec![mode, accent(s, t)];
-    rows.extend(accent_picker(s, t));
+    let mut rows = vec![mode, accent(s, t), accent_disclosure(s, t)];
     rows.push(gallery);
     anomaly_rune_ui::SettingsSection::new("section-Theme", "Theme").accessory(add).rows(rows).build(t.paint()).w_full()
 }
@@ -91,39 +90,41 @@ fn theme(s: &Teams, t: &Look) -> El {
 fn accent(s: &Teams, t: &Look) -> El {
     let k = &t.kit;
     let custom = s.m.read().prefs.accent_color.as_deref().and_then(Hsv::from_hex);
-    let swatch = custom.unwrap_or_else(|| Hsv::from_color(t.accent));
-    let change = Button::new("Customize")
-        .variant(ButtonVariant::Outline)
-        .expanded(s.ui.settings.accent_edit.is_some())
-        .on_press(move |s: &mut Teams| {
-            let ui = &mut s.ui.settings;
-            ui.accent_edit = if ui.accent_edit.is_some() { None } else { Some(swatch) };
-            ui.accent_hex = TextEdit::new(swatch.hex());
-        })
-        .build(k)
-        .key("accent-customize");
-    let reset = custom.map(|_| Button::new("Reset")
-        .variant(ButtonVariant::GhostMuted)
+    let reset = custom.map(|_| Action::new("Reset")
+        .tone(ButtonTone::GhostMuted)
         .on_press(|s: &mut Teams, tx: &mut rune::Tx| {
             tx.instant();
             s.m.write().prefs.accent_color = None;
             s.ui.settings.accent_edit = None;
             s.prefs_changed();
         })
-        .build(k)
+        .build(t.paint())
         .key("accent-reset"));
     let actions = row().gap(8.0).items_center()
         .child(el().size(18.0, 18.0).radius(9.0).fill(t.accent).border(1.0, k.c.border_strong).a11y_hidden())
-        .children(reset)
-        .child(change);
+        .children(reset);
     setting_row(s, t, "row-accent", "Accent color", "Choose a highlight color. Teams adjusts it for contrast.", actions)
+}
+
+fn accent_disclosure(s: &Teams, t: &Look) -> El {
+    let custom = s.m.read().prefs.accent_color.as_deref().and_then(Hsv::from_hex);
+    let swatch = custom.unwrap_or_else(|| Hsv::from_color(t.accent));
+    SettingsDisclosure::new("accent-customize", "Customize accent", s.ui.settings.accent_edit.is_some())
+        .summary(swatch.hex())
+        .on_toggle(move |s: &mut Teams| {
+            let ui = &mut s.ui.settings;
+            ui.accent_edit = if ui.accent_edit.is_some() { None } else { Some(swatch) };
+            ui.accent_hex = TextEdit::new(swatch.hex());
+        })
+        .rows(accent_picker(s, t))
+        .build(t.paint())
 }
 
 fn accent_picker(s: &Teams, t: &Look) -> Option<El> {
     let hsv = s.ui.settings.accent_edit?;
     let k = &t.kit;
-    let apply = Button::new("Apply accent")
-        .variant(ButtonVariant::Submit)
+    let apply = Action::new("Apply accent")
+        .tone(ButtonTone::Primary)
         .disabled(Hsv::from_hex(&s.ui.settings.accent_hex.text).is_none())
         .on_press(|s: &mut Teams, tx: &mut rune::Tx| {
             if let Some(hsv) = s.ui.settings.accent_edit.take() {
@@ -132,12 +133,12 @@ fn accent_picker(s: &Teams, t: &Look) -> Option<El> {
                 s.prefs_changed();
             }
         })
-        .build(k)
+        .build(t.paint())
         .key("accent-apply");
-    let cancel = Button::new("Cancel")
-        .variant(ButtonVariant::GhostMuted)
+    let cancel = Action::new("Cancel")
+        .tone(ButtonTone::GhostMuted)
         .on_press(|s: &mut Teams| s.ui.settings.accent_edit = None)
-        .build(k)
+        .build(t.paint())
         .key("accent-cancel");
     let picker = ColorPicker::new(hsv)
         .label("Custom accent")
@@ -164,7 +165,7 @@ fn layout(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
         .build(t.paint(), floating);
     let spacing = s.m.read().prefs.message_spacing;
     let spacing_index = MessageSpacing::ALL.iter().position(|style| *style == spacing);
-    let spacing = SegmentedControl::new(&MessageSpacing::ALL.map(MessageSpacing::label), spacing_index)
+    let spacing = Segmented::new("message-spacing", &MessageSpacing::ALL.map(MessageSpacing::label), spacing_index)
         .label("Message spacing")
         .fit()
         .on_pick(|s: &mut Teams, index, tx| {
@@ -174,8 +175,7 @@ fn layout(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
                 s.prefs_changed();
             }
         })
-        .build(&t.kit)
-        .key("message-spacing");
+        .build(t.paint());
     section(t, "Layout", vec![
         setting_row(s, t, "row-interface-zoom", "Interface zoom", "Resize text, icons, and controls together.", zoom),
         setting_row(s, t, "row-message-spacing", "Message spacing", "Adjust the space between messages in chats and threads.", spacing),

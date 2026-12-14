@@ -4,7 +4,7 @@ use rune::El;
 #[cfg(feature = "calls")]
 use rune::{el, row};
 #[cfg(feature = "calls")]
-use rune_kit::{Button, ButtonVariant, ControlSize};
+use anomaly_rune_ui::{Button, ButtonSize};
 
 #[cfg(feature = "calls")]
 use super::view::setting_row;
@@ -150,11 +150,10 @@ pub(super) fn mic_test(s: &Teams, t: &Look) -> Option<El> {
         }))
     });
     let button = Button::new(if running { "Stop" } else { "Test" })
-        .variant(ButtonVariant::Neutral)
-        .control_size(ControlSize::Regular)
+        .size(ButtonSize::Small)
         .disabled(held.is_some())
         .on_press(|s: &mut Teams| s.toggle_mic_test())
-        .build(&t.kit)
+        .build(t.paint())
         .key("mic-test-button");
     let control = row().gap(12.0).items_center().children(meter).child(button);
     Some(setting_row(s, t, "row-mic-test", "Test microphone and speaker", mic_test_says(held, phase), control))
@@ -205,11 +204,10 @@ pub(super) fn model_status(s: &Teams, t: &Look) -> Option<El> {
     let bar = |share: f32| el().w(140.0).child(rune_kit::Progress::new(Some(share.clamp(0.0, 1.0))).label("Speech model download").build(&t.kit)).key("speech-model-bar");
     let again = |label: &'static str| {
         Button::new(label)
-            .variant(ButtonVariant::Neutral)
-            .control_size(ControlSize::Regular)
+            .size(ButtonSize::Small)
             .disabled(!s.svc.live())
             .on_press(|s: &mut Teams| s.record_calls_turned_on())
-            .build(&t.kit)
+            .build(t.paint())
             .key("speech-model-fetch")
     };
     let control = match &state {

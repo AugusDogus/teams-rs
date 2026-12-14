@@ -352,16 +352,16 @@ fn m10_the_calls_page_chooses_the_camera_a_call_starts_on() {
     tap(&mut rt, "camera-select-trigger");
     settle(&mut rt);
     assert!(rt.state.m.read().call.camera_select);
-    assert_eq!(rt.state.camera_choices(), ["Fixture Camera"]);
-    rt.update(|s, _| s.choose_preferred_camera("Fixture Camera"));
+    assert_eq!(rt.state.camera_choices(), ["HD Camera"]);
+    rt.update(|s, _| s.choose_preferred_camera("HD Camera"));
     settle(&mut rt);
-    assert_eq!(rt.state.m.read().prefs.camera_device.as_deref(), Some("Fixture Camera"));
+    assert_eq!(rt.state.m.read().prefs.camera_device.as_deref(), Some("HD Camera"));
     assert!(!rt.state.m.read().call.camera_select, "the list closed");
     assert!(!rt.state.settings_camera_on(), "a preview on the camera it began on stops");
     assert_eq!(rt.state.preferred_camera_here().as_deref(), Some("0"), "its id where it is plugged in");
     // One that is away stays listed, marked, and kept by its name.
     rt.update(|s, _| s.m.write().prefs.camera_device = Some("Fixture Old Camera".into()));
-    assert_eq!(rt.state.camera_choices(), ["Fixture Camera", "Fixture Old Camera (not connected)"]);
+    assert_eq!(rt.state.camera_choices(), ["HD Camera", "Fixture Old Camera (not connected)"]);
     assert_eq!(rt.state.preferred_camera_here(), None, "away: the first camera");
     rt.update(|s, _| s.choose_preferred_camera("Fixture Old Camera (not connected)"));
     assert_eq!(rt.state.m.read().prefs.camera_device.as_deref(), Some("Fixture Old Camera"));
@@ -394,7 +394,7 @@ fn m12_the_agents_page_gives_the_address_and_says_whether_it_listens() {
     rt.use_clipboard(&clipboard);
     settle(&mut rt);
     assert!(rt.find("mcp-owner-note").is_none());
-    assert_eq!(element(&rt, "mcp-address").text.as_deref(), Some("http://127.0.0.1:7325/mcp"));
+    assert!(says(&rt, "row-mcp-address").iter().any(|line| line == "http://127.0.0.1:7325/mcp"));
     assert_eq!(element(&rt, "mcp-listening").role, "status");
     assert_eq!(says(&rt, "mcp-listening"), ["Not listening"]);
     assert_eq!(says(&rt, "mcp-not-running"), ["Not running"]);

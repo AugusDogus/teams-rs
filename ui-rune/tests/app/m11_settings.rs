@@ -475,7 +475,7 @@ fn every_page_draws_from_the_sidebars_gear_and_back_returns_to_the_chat() {
     assert!(element(&rt, "sidebar-pane").inert && element(&rt, "settings").rect == element(&rt, "root").rect, "the page over the window's content, which stays laid out under it, out of reach");
     assert!(!rt.state.composer(Pane::Main).edit.focused, "the hidden box lets the keyboard go");
     assert_eq!(texts(&rt, "pane-title"), ["General"]);
-    assert_eq!(keys(&rt, "settings-tab-"), ["settings-tab-general", "settings-tab-appearance", "settings-tab-keybindings", "settings-tab-calls", "settings-tab-agents"]);
+    assert_eq!(keys(&rt, "settings-tab-"), ["settings-tab-general", "settings-tab-appearance", "settings-tab-keybindings", "settings-tab-calls", "settings-tab-agents", "settings-tab-about"]);
     for toggle in Toggle::ALL.into_iter().filter(|t| t.page() == SettingsPage::General) {
         assert!(rt.find(toggle.key()).is_some(), "{toggle:?}'s switch");
     }
@@ -940,4 +940,18 @@ fn settings_search_walks_results_without_changing_the_setting() {
     assert_eq!(rt.state.ui.settings.page, Some(SettingsPage::General));
     assert_eq!(rt.state.m.read().prefs.notifications, original);
     assert!(element(&rt, Toggle::Notifications.key()).focused);
+}
+
+#[test]
+fn about_copies_the_running_version_and_never_offers_an_offline_update() {
+    let mut rt = review(fixtures());
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    rt.update(|s, _| s.open_settings_at(SettingsPage::About));
+    settle(&mut rt);
+    let version = env!("CARGO_PKG_VERSION");
+    assert_eq!(element(&rt, "version").text, Some(format!("Version {version}")));
+    assert!(rt.find("status-disabled").is_some());
+    tap(&mut rt, "copy-version");
+    assert_eq!(clipboard.text().as_deref(), Some(&format!("Teams {version}")));
 }

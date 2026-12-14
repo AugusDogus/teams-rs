@@ -92,12 +92,12 @@ pub(super) fn view(s: &Teams, t: &Look) -> El {
                 let remove = (keys.len() > 1).then(|| action("Remove").on_press(move |s: &mut Teams| {
                     s.m.write().prefs.keybindings.remove(command, i);
                     s.prefs_changed();
-                }).build(&t.kit).key(format!("{id}-remove")));
-                let add = (i == 0).then(|| action("Add").on_press(move |s: &mut Teams, tx: &mut Tx| s.start_shortcut(command, None, tx)).build(&t.kit).key(format!("{id}-add")));
+                }).build(t.paint()).key(format!("{id}-remove")));
+                let add = (i == 0).then(|| action("Add").on_press(move |s: &mut Teams, tx: &mut Tx| s.start_shortcut(command, None, tx)).build(t.paint()).key(format!("{id}-add")));
                 let reset = (i == 0 && keymap.is_custom(command)).then(|| action("Reset").on_press(move |s: &mut Teams| {
                     s.m.write().prefs.keybindings.reset(command);
                     s.prefs_changed();
-                }).build(&t.kit).key(format!("{id}-reset")));
+                }).build(t.paint()).key(format!("{id}-reset")));
                 // Another command on the same keys is said beside them, as
                 // the GPUI app's row warns of it (its tip the same words).
                 let conflicts = keymap.conflicts(command, key);
@@ -121,8 +121,8 @@ pub(super) fn view(s: &Teams, t: &Look) -> El {
     page
 }
 
-fn action(label: &str) -> Button {
-    Button::new(label).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Regular)
+fn action(label: &str) -> anomaly_rune_ui::Button {
+    anomaly_rune_ui::Button::new(label).tone(anomaly_rune_ui::ButtonTone::GhostMuted).size(anomaly_rune_ui::ButtonSize::Small)
 }
 
 impl Edit {
@@ -153,9 +153,9 @@ impl Edit {
         let capture = capture.variant(ButtonVariant::Outline).control_size(ControlSize::Regular)
             .on_press(|_: &mut Teams, tx: &mut Tx| tx.focus("shortcut-capture", true))
             .build(k).key("shortcut-capture");
-        let cancel = action("Cancel").on_press(Teams::close_shortcut_editor).build(k).key("cancel-shortcut");
-        let save = Button::new("Save").variant(ButtonVariant::Submit).control_size(ControlSize::Regular)
-            .disabled(self.shortcut.is_none()).on_press(Teams::save_shortcut).build(k).key("save-shortcut");
+        let cancel = action("Cancel").on_press(Teams::close_shortcut_editor).build(t.paint()).focus_on_press().key("cancel-shortcut");
+        let save = anomaly_rune_ui::Button::new("Save").tone(anomaly_rune_ui::ButtonTone::Primary).size(anomaly_rune_ui::ButtonSize::Small)
+            .disabled(self.shortcut.is_none()).on_press(Teams::save_shortcut).build(t.paint()).focus_on_press().key("save-shortcut");
         let (command, slot) = (self.command, self.slot);
         row().key("shortcut-editor").gap(4.0).items_center().flex_wrap()
             .child(capture).child(cancel).child(save)

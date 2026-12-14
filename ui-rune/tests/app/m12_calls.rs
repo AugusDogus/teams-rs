@@ -90,7 +90,7 @@ fn the_prejoin_screen_chooses_devices_and_joins_with_them() {
     tap(&mut rt, "prejoin-dev-Microphone-trigger");
     settle(&mut rt);
     assert!(rt.find("prejoin-dev-Microphone-content").is_some());
-    testing::tap_label(&mut rt, "option", "Fixture Headset");
+    testing::tap_label(&mut rt, "option", "Studio Headset");
     settle(&mut rt);
     assert!(rt.find("prejoin-dev-Microphone-content").is_none());
     assert_eq!(rt.state.m.read().call.prejoin.as_ref().and_then(|p| p.mic_device.as_deref()), Some("fx-headset-mic"));
@@ -222,7 +222,7 @@ fn the_controls_change_the_call_and_say_so_on_the_bar() {
     tap(&mut rt, "call-mic-more");
     settle(&mut rt);
     assert_eq!(rt.state.call_popover(), Some("devices"));
-    testing::tap_label(&mut rt, "menuitemradio", "Fixture USB Microphone");
+    testing::tap_label(&mut rt, "menuitemradio", "USB Microphone");
     settle(&mut rt);
     assert_eq!(rt.state.call_popover(), None);
     assert_eq!(call.asked().last(), Some(&Asked::Devices(Some("fx-usb-mic".into()), None)));
@@ -771,7 +771,7 @@ fn duplicate_microphones_in_a_call_keep_their_own_ids_out_of_element_keys() {
     });
     settle(&mut rt);
     assert!(rt.elements().iter().all(|e| !e.path.contains("fx-headset-mic")));
-    testing::tap_label(&mut rt, "menuitemradio", "Fixture Headset (2)");
+    testing::tap_label(&mut rt, "menuitemradio", "Studio Headset (2)");
     settle(&mut rt);
     assert_eq!(call.asked().last(), Some(&Asked::Devices(Some("fx-headset-mic".into()), None)));
 }
@@ -787,12 +787,12 @@ fn same_named_microphones_keep_distinct_ids_in_settings() {
         inputs[0].name = inputs[1].name.clone();
     });
     settle(&mut rt);
-    testing::tap_label(&mut rt, "option", "Fixture Headset (2)");
+    testing::tap_label(&mut rt, "option", "Studio Headset (2)");
     settle(&mut rt);
     let m = rt.state.m.read();
     let selected = m.prefs.mic_device.as_ref().expect("the second microphone");
     assert_eq!(selected.id, "fx-headset-mic");
-    assert_eq!(selected.name, "Fixture Headset", "the display suffix stays out of preferences");
+    assert_eq!(selected.name, "Studio Headset", "the display suffix stays out of preferences");
 }
 
 #[test]
@@ -815,8 +815,8 @@ fn the_calls_page_chooses_devices_only_where_calls_are_joined() {
     settle(&mut rt);
     assert_eq!(rt.state.m.read().call.device_select, Some(true));
     let names: Vec<String> = rt.state.device_choices(true).into_iter().map(|d| d.name).collect();
-    assert_eq!(names, ["Fixture USB Microphone", "Fixture Headset"]);
-    testing::tap_label(&mut rt, "option", "Fixture Headset");
+    assert_eq!(names, ["USB Microphone", "Studio Headset"]);
+    testing::tap_label(&mut rt, "option", "Studio Headset");
     settle(&mut rt);
     assert_eq!(rt.state.m.read().prefs.mic_device.as_ref().map(|d| d.id.as_str()), Some("fx-headset-mic"));
     assert_eq!(rt.state.m.read().call.device_select, None, "the list closed");

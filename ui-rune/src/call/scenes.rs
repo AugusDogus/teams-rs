@@ -35,9 +35,9 @@ const PEOPLE: [(&str, &str); 8] = [
 pub fn fixture_devices() -> Devices {
     let d = |id: &str, name: &str| Device { id: id.to_owned(), name: name.to_owned() };
     Devices {
-        inputs: vec![d("fx-usb-mic", "Fixture USB Microphone"), d("fx-headset-mic", "Fixture Headset")],
-        outputs: vec![d("fx-speakers", "Fixture Speakers"), d("fx-headset", "Fixture Headset")],
-        cameras: vec![d("0", "Fixture Camera")],
+        inputs: vec![d("fx-usb-mic", "USB Microphone"), d("fx-headset-mic", "Studio Headset")],
+        outputs: vec![d("fx-speakers", "Desktop Speakers"), d("fx-headset", "Studio Headset")],
+        cameras: vec![d("0", "HD Camera")],
     }
 }
 

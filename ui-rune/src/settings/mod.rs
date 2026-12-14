@@ -14,6 +14,7 @@
 //! Like the GPUI app's page, it takes none of the window's shortcuts while
 //! it shows: Back leaves it.
 
+mod about;
 mod add_theme;
 pub(crate) mod agents;
 mod audio;
@@ -49,17 +50,19 @@ pub enum SettingsPage {
     Keybindings,
     Calls,
     Agents,
+    About,
 }
 
 impl SettingsPage {
     /// The pages in the sidebar's order, with the words the search field
     /// matches (the GPUI app's).
-    const ALL: [(SettingsPage, &'static str, &'static str); 5] = [
+    const ALL: [(SettingsPage, &'static str, &'static str); 6] = [
         (SettingsPage::General, "General", "general meetings window notifications receipts streamer"),
         (SettingsPage::Appearance, "Appearance", "appearance theme dark light system accent color palette layout zoom message text size message spacing bubbles sidebar font typography contrast glass opacity motion animation emoji gif"),
         (SettingsPage::Keybindings, "Keybindings", "keybindings keyboard shortcuts"),
         (SettingsPage::Calls, "Calls", "calls meetings microphone speaker devices"),
         (SettingsPage::Agents, "Agents", "agents mcp server claude codex opencode"),
+        (SettingsPage::About, "About", "about version updates release"),
     ];
 
     pub fn label(self) -> &'static str {
@@ -73,6 +76,7 @@ impl SettingsPage {
             SettingsPage::Keybindings => &crate::icons::KEYBOARD,
             SettingsPage::Calls => &crate::icons::PHONE,
             SettingsPage::Agents => &crate::icons::USERS,
+            SettingsPage::About => &crate::icons::INFO,
         }
     }
 }
@@ -92,6 +96,12 @@ pub struct SettingsUi {
     /// The sidebar's search field.
     pub search: anomaly_rune_ui::SettingsSearchState,
     remove: std::collections::HashMap<Agent, anomaly_rune_ui::ConfirmState>,
+    pub(crate) toasts: anomaly_rune_ui::ToastHost,
+    prefs_error: Option<u64>,
+    version_copy: anomaly_rune_ui::CopyButtonState,
+    #[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
+    pub(crate) updater: Option<crate::updates::Status>,
+    address_copy: anomaly_rune_ui::CopyButtonState,
     shortcut_filter: TextEdit,
     /// The typography pickers.
     pub ui_font: ComboboxState,
@@ -122,6 +132,8 @@ pub struct SettingsUi {
 impl SettingsUi {
     pub(crate) fn tick(&mut self, now: f64) -> bool {
         let mut changed = self.search.tick(now);
+        changed |= self.address_copy.poll(now);
+        changed |= self.version_copy.poll(now);
         self.remove.retain(|_, state| {
             changed |= state.tick(now);
             state.is_armed()
@@ -239,6 +251,8 @@ impl Teams {
     pub fn leave_settings(&mut self) {
         let ui = &mut self.ui.settings;
         ui.page = None;
+        ui.toasts = Default::default();
+        ui.prefs_error = None;
         ui.remove.clear();
         ui.shortcut_filter = TextEdit::default();
         ui.key_edit = None;
@@ -313,7 +327,7 @@ impl Teams {
             };
             writer.submit(move || {
                 let written = crate::prefs::write(&mut cache, &file, &prefs);
-                app.update(move |s, _| s.prefs_saved(written));
+                app.update(move |s, tx| s.prefs_saved(written, Some(tx)));
             });
             return;
         }
@@ -321,14 +335,28 @@ impl Teams {
             let m = self.m.read();
             crate::prefs::write(&mut self.svc.cache, &m.prefs_file, &m.prefs)
         };
-        self.prefs_saved(written);
+        self.prefs_saved(written, None);
     }
 
-    fn prefs_saved(&mut self, written: Result<(), crate::prefs::WriteError>) {
+    fn prefs_saved(&mut self, written: Result<(), crate::prefs::WriteError>, tx: Option<&mut Tx>) {
         match written {
-            Ok(()) => self.m.write().prefs_file = PrefsFile::Read,
+            Ok(()) => {
+                self.m.write().prefs_file = PrefsFile::Read;
+                let ui = &mut self.ui.settings;
+                if let (Some(tx), Some(id)) = (tx, ui.prefs_error.take()) {
+                    ui.toasts.dismiss(Some(id), tx);
+                }
+            }
             Err(e) => {
                 log::warn!("prefs: not saved: {e}");
+                if let Some(tx) = tx && self.settings_open() {
+                    let toast = anomaly_rune_ui::Toast::danger("Setting wasn't saved")
+                        .description("The change applies until you close Teams. Check disk space and permissions, then try again.")
+                        .key("prefs-write").persistent();
+                    let ui = &mut self.ui.settings;
+                    ui.prefs_error = Some(ui.toasts.push(toast, tx));
+                    return;
+                }
                 self.notify(format!("The setting applies in this window but wasn't saved: {e}."));
             }
         }

@@ -209,6 +209,10 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     } else {
         Vec::new()
     };
+    if s.settings_open() && !s.ui.settings.toasts.is_empty() {
+        anomaly_rune_ui::ToastOverlay::new(&s.ui.settings.toasts, |s: &mut Teams| &mut s.ui.settings.toasts)
+            .mount(t.paint(), cx, &mut floating);
+    }
     let interaction = whole
         .children(call)
         .children(crate::palette::view(s))

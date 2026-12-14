@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use rune::{El, col, text};
-use rune_kit::{Button, ButtonVariant, ControlSize};
+use anomaly_rune_ui::Button;
 
 use super::SettingsPage;
 use super::view::{section, setting_row};
@@ -129,16 +129,13 @@ impl Teams {
 
 /// The Camera section's background gallery and local preview.
 pub(super) fn view(s: &Teams, t: &Look) -> El {
-    let k = &t.kit;
     let background = s.camera_background();
     let held = s.settings_camera_held();
     let on = s.settings_camera_on();
     let switch = Button::new(if on { "Stop preview" } else { "Preview camera" })
-        .variant(ButtonVariant::Neutral)
-        .control_size(ControlSize::Large)
         .disabled(held.is_some())
         .on_press(|s: &mut Teams| s.toggle_settings_camera())
-        .build(k)
+        .build(t.paint())
         .key("settings-camera-preview");
     let note = match held {
         None => "Preview your camera and background. Only you see it.",

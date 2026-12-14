@@ -7,7 +7,8 @@
 //! first of each appearance is taken for it, so System can use both.
 
 use rune::{El, FileDialogFilesResult, FileDialogOptions, ScrollSpec, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, ListRow, TextInput};
+use anomaly_rune_ui::{Button, ButtonSize};
+use rune_kit::{ListRow, TextInput};
 use teams_core::openvsx::Extension;
 use teams_model::theme::ImportedTheme;
 use teams_model::theme::vscode::{themes_from_file, themes_from_vsix};
@@ -229,7 +230,7 @@ impl Teams {
 /// A kit button with its glyph, dimmed and pressing nothing while
 /// `busy`.
 fn button(glyph: &'static rune::Icon, label: &str, busy: bool) -> Button {
-    Button::new(label).icon(glyph).variant(ButtonVariant::Neutral).control_size(ControlSize::Large).disabled(busy)
+    Button::new(label).icon(glyph).disabled(busy)
 }
 
 /// Anomaly form for local theme files and Open VSX community themes.
@@ -243,7 +244,7 @@ pub fn view(s: &Teams, d: &AddThemeDialog) -> El {
     };
     let import = button(&icons::UPLOAD, if d.importing { "Importing…" } else { "Import VS Code theme" }, d.importing)
         .on_press(|s: &mut Teams, tx: &mut Tx| s.import_theme_file(tx))
-        .build(k)
+        .build(t.paint())
         .key("import-theme");
     let files = row()
         .key("theme-files")
@@ -290,7 +291,7 @@ pub fn view(s: &Teams, d: &AddThemeDialog) -> El {
         .key("vsx-field")
         .grow(1.0)
         .min_w(0.0);
-    let search = button(&icons::SEARCH, "Search", false).on_press(|s: &mut Teams| s.search_themes()).build(k).key("vsx-search");
+    let search = button(&icons::SEARCH, "Search", false).on_press(|s: &mut Teams| s.search_themes()).build(t.paint()).key("vsx-search");
     let community = col()
         .w_full()
         .gap(8.0)
@@ -318,11 +319,10 @@ fn extension_row(t: &Look, d: &AddThemeDialog, ext: &Extension) -> El {
     let pick = ext.clone();
     let add = Button::new(if busy { "Adding…" } else { "Add" })
         .icon(&icons::PLUS)
-        .variant(ButtonVariant::Neutral)
-        .control_size(ControlSize::Regular)
+        .size(ButtonSize::Small)
         .disabled(busy)
         .on_press(move |s: &mut Teams| s.install_extension(pick.clone()))
-        .build(k)
+        .build(t.paint())
         .key(format!("vsx-add-{key}"));
     ListRow::new(title).key(format!("vsx-{key}")).description(details).trailing(add).build(k)
 }

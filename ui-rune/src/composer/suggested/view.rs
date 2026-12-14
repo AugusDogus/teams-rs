@@ -470,7 +470,7 @@ pub fn settings(s: &Teams, t: &Look) -> FeedSettings {
         address: config_field(&ui.draft_feed_url, "Feed address", "https://example.com/drafts", false, t, |ui| &mut ui.draft_feed_url),
         token: config_field(&ui.draft_feed_token, "Token", "Token", true, t, |ui| &mut ui.draft_feed_token),
         status,
-        save: Button::new("Save").variant(ButtonVariant::Outline).control_size(ControlSize::Regular).on_press(|s: &mut Teams| s.configure_draft_feed()).build(&t.kit).key("draft-feed-save").label("Save the draft feed"),
+        save: anomaly_rune_ui::Button::new("Save").size(anomaly_rune_ui::ButtonSize::Small).on_press(|s: &mut Teams| s.configure_draft_feed()).build(t.paint()).key("draft-feed-save").label("Save the draft feed"),
     }
 }
 

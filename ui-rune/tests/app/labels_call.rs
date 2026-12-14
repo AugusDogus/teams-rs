@@ -81,9 +81,9 @@ fn offline_prejoin_uses_the_saved_camera_by_name_after_the_device_order_changes(
     settle(&mut rt);
     tap(&mut rt, "camera-select-trigger");
     settle(&mut rt);
-    tap_label(&mut rt, "option", "Fixture Camera");
+    tap_label(&mut rt, "option", "HD Camera");
     settle(&mut rt);
-    assert_eq!(rt.state.m.read().prefs.camera_device.as_deref(), Some("Fixture Camera"));
+    assert_eq!(rt.state.m.read().prefs.camera_device.as_deref(), Some("HD Camera"));
 
     // After a restart a different camera has the old index.
     let mut devices = calls::fixture_devices();

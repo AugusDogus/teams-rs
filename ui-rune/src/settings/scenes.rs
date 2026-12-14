@@ -15,8 +15,8 @@ use super::{SettingsPage, ThemeSearch};
 
 /// teams-client's MCP store as the fixtures have it: two agents let in.
 const MCP_AUTH: &str = r#"{"clients":[],"agents":[
-    {"client_id":"fx-agent-1","client_name":"Fixture Code Agent","token_hash":"fx-hash-1","linked_at":"2026-10-02T09:15:00Z"},
-    {"client_id":"fx-agent-2","client_name":"Fixture Notebook","token_hash":"fx-hash-2","linked_at":"2026-10-20T16:40:00Z"}]}"#;
+    {"client_id":"fx-agent-1","client_name":"Larkspur Assistant","token_hash":"fx-hash-1","linked_at":"2026-10-02T09:15:00Z"},
+    {"client_id":"fx-agent-2","client_name":"Design Notebook","token_hash":"fx-hash-2","linked_at":"2026-10-20T16:40:00Z"}]}"#;
 
 /// The fixtures signed in, with what the settings show set as a user's
 /// might be: an imported dark theme, a microphone chosen, the store of
@@ -35,7 +35,7 @@ pub fn base() -> Teams {
             dark: true,
             colors: [("background", "#1e1e2e"), ("foreground", "#cdd6f4"), ("primary", "#89b4fa"), ("sidebar", "#181825")].into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect(),
         });
-        p.mic_device = Some(crate::prefs::PreferredDevice { id: "fx-usb-mic".into(), name: "Fixture USB Microphone".into() });
+        p.mic_device = Some(crate::prefs::PreferredDevice { id: "fx-usb-mic".into(), name: "USB Microphone".into() });
         p.contrast = 115;
     }
     s

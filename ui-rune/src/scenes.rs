@@ -592,7 +592,7 @@ pub const SCENES: &[crate::testing::Scene] = &[
     ("mcp-approval", |s| {
         *s = signed_in();
         s.open(Pane::Main, DESIGN_REVIEW, None);
-        crate::mcp::waiting(s, &["Fixture Agent", "Second Fixture Agent"]);
+        crate::mcp::waiting(s, &["Larkspur Assistant", "Design Notebook"]);
     }),
     ("palette", |s| *s = palette()),
     // The sidebar filtered by "re", the keyboard on the second match.
@@ -853,6 +853,7 @@ pub const SCENES: &[crate::testing::Scene] = &[
     ("settings-keybindings", |s| crate::settings::scenes::page(s, crate::settings::SettingsPage::Keybindings)),
     ("settings-calls-preview", crate::settings::scenes::calls_preview),
     ("settings-backgrounds", crate::settings::scenes::background_gallery),
+    ("settings-about", |s| crate::settings::scenes::page(s, crate::settings::SettingsPage::About)),
     ("settings-agents", |s| crate::settings::scenes::page(s, crate::settings::SettingsPage::Agents)),
     ("add-theme", crate::settings::scenes::add_theme),
     // A shared text file's and workbook's cards, and each open (`viewers`).

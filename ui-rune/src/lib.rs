@@ -321,6 +321,7 @@ fn poll(s: &mut Teams, t: f64, tx: &mut rune::Tx) -> bool {
             changed |= menu.confirm.tick(tx.clock());
         }
         changed |= s.ui.settings.tick(tx.clock());
+        changed |= s.ui.settings.toasts.tick(tx.clock(), tx);
         changed |= s.calendar_poll(tx);
         // The launcher badge follows the unread counts (the live copy's).
         s.update_badge();
@@ -410,7 +411,7 @@ pub fn run(mode: Mode) -> Result<(), String> {
             #[cfg(any(windows, target_os = "macos"))]
             let app = if canary.is_none() { desktop::native_app(app) } else { app };
             #[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
-            let updater = if canary.is_none() { updates::Updates::start() } else { None };
+            let updater = if canary.is_none() { updates::Updates::start(app.handle()) } else { None };
             let policy = canary.map_or(teams_core::api::Mode::Live, teams_core::api::Mode::Canary);
             let client = TeamsClient::with_mode(Arc::new(TokenManager::new(session)), policy);
             log::info!("live: write policy {:?}, rotated tokens saved", client.mode());

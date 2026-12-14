@@ -50,6 +50,7 @@ pub(super) fn hits(s: &Teams, query: &str) -> Vec<Hit> {
         add(Appearance, format!("row-{}", dial.key()), dial.title(), "");
     }
     for (page, key, label, aliases) in [
+        (About, "version-line", "About Teams", "version updates release"),
         (Appearance, "row-appearance", "Color scheme", "light dark system theme"),
         (Appearance, "row-accent", "Accent color", "colour"),
         (Appearance, "palettes", "Theme palettes", "colors colours"),

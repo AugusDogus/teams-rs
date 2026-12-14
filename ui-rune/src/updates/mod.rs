@@ -71,7 +71,40 @@ pub fn early() -> bool {
 
 enum Event {
     Wake,
+    Check,
     Quit { install: bool },
+}
+
+/// The window requests checks on the existing worker. Installation stays on quit.
+pub(crate) struct Status {
+    view: View,
+    sender: mpsc::Sender<Event>,
+}
+
+impl Status {
+    pub(crate) fn show(&self, pane: anomaly_rune_ui::AboutPane) -> anomaly_rune_ui::AboutPane {
+        use anomaly_rune_ui::UpdateStatus;
+        let sender = self.sender.clone();
+        let check = move |s: &mut crate::Teams, tx: &mut rune::Tx| {
+            if sender.send(Event::Check).is_err() {
+                s.ui.settings.updater = None;
+                s.ui.settings.toasts.push(anomaly_rune_ui::Toast::warning("The updater stopped").description("Restart Teams to check again."), tx);
+            }
+        };
+        let status = match &self.view {
+            View::Starting | View::Checking => UpdateStatus::Checking,
+            View::Idle => return pane.update(UpdateStatus::UpToDate).update_detail("Automatic checks enabled").on_update(check),
+            View::Disabled => UpdateStatus::Disabled { reason: "Unavailable for this installation".into() },
+            View::UpToDate | View::Installed(_) => UpdateStatus::UpToDate,
+            View::Downloading(_) | View::Installing(_) => UpdateStatus::Downloading,
+            View::Ready(version) => return pane.update(UpdateStatus::Disabled { reason: format!("Version {version} is ready") })
+                .update_action_label("Installs on quit"),
+            View::DownloadRequired(version) => return pane.update(UpdateStatus::Disabled { reason: format!("Version {version} requires a manual download") })
+                .update_action_label("Manual update"),
+            View::Error(_) => UpdateStatus::Failed { reason: "Could not check for updates".into() },
+        };
+        pane.update(status).on_update(check)
+    }
 }
 
 pub(crate) struct Updates {
@@ -80,7 +113,7 @@ pub(crate) struct Updates {
 }
 
 impl Updates {
-    pub(crate) fn start() -> Option<Self> {
+    pub(crate) fn start(app: rune::AppHandle<crate::Teams>) -> Option<Self> {
         if std::env::var_os("TEAMS_NO_UPDATE").is_some_and(|v| v == "1") || std::env::var_os("RUNE_DIRS_ROOT").is_some() {
             return None;
         }
@@ -88,6 +121,7 @@ impl Updates {
         let exe = std::env::current_exe().ok()?;
         let (sender, receiver) = mpsc::channel();
         let wake = sender.clone();
+        let requests = sender.clone();
         let thread = thread::Builder::new().name("teams-updates".into()).spawn(move || {
             let cfg = config(dir.clone());
             let store = Arc::new(FileUpdateStore::new(dir.join("state.json")));
@@ -101,8 +135,18 @@ impl Updates {
                 None,
                 Some(Arc::new(move || { let _already_stopped = wake.send(Event::Wake); })),
             );
+            let initial = Status { view: service.snapshot().state.clone(), sender: requests.clone() };
+            app.update(move |s, _| s.ui.settings.updater = Some(initial));
             while let Ok(event) = receiver.recv() {
-                if service.poll() {
+                let check = matches!(event, Event::Check);
+                if check {
+                    // The About pane follows the snapshot, no per-request reply needed.
+                    let ticket = service.check();
+                    service.forget(ticket);
+                }
+                if service.poll() || check {
+                    let status = Status { view: service.snapshot().state.clone(), sender: requests.clone() };
+                    app.update(move |s, _| s.ui.settings.updater = Some(status));
                     match &service.snapshot().state {
                         View::Error(e) => log::warn!("update failed: {e}"),
                         View::Ready(version) => log::info!("update {version} ready for quit"),
@@ -129,5 +173,32 @@ impl Updates {
         if self.thread.join().is_err() {
             log::warn!("updater stopped unexpectedly");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{element, fixtures, runtime, settle, tap};
+
+    #[test]
+    fn about_requests_a_check_but_never_installs_a_staged_update() {
+        let (sender, requests) = mpsc::channel();
+        let mut state = fixtures();
+        state.ui.settings.updater = Some(Status { view: View::Idle, sender });
+        state.open_settings_at(crate::SettingsPage::About);
+        let mut rt = runtime(state);
+        settle(&mut rt);
+        tap(&mut rt, "update-action");
+        assert!(matches!(requests.try_recv(), Ok(Event::Check)));
+        rt.update(|s, _| {
+            if let Some(status) = &mut s.ui.settings.updater {
+                status.view = View::Ready("1.2.3".into());
+            }
+        });
+        settle(&mut rt);
+        assert_eq!(element(&rt, "status-disabled").text.as_deref(), Some("Version 1.2.3 is ready"));
+        tap(&mut rt, "update-action");
+        assert!(matches!(requests.try_recv(), Err(mpsc::TryRecvError::Empty)));
     }
 }

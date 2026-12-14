@@ -1,7 +1,7 @@
 //! Anomaly settings controls in the shared, resizable Teams window.
-use anomaly_rune_ui::{NavItem, SettingsCard, SettingsRow, SettingsSection, SettingsShell, ShellLayout, ShellStyle, StatusPill, Tone};
+use anomaly_rune_ui::{Button, ButtonTone, CopyButton, FactRow, NavItem, SettingsCard, SettingsRow, SettingsSection, SettingsShell, ShellLayout, ShellStyle, StatusPill, Tone};
 use rune::{El, Tx, col, el, row, text};
-use rune_kit::{Badge, Button, ButtonVariant, ControlSize, CopyButton, IconButton, IconButtonVariant, ListRow, SidebarRow, Slider, Switch, TextInput};
+use rune_kit::{Badge, ControlSize, IconButton, IconButtonVariant, SidebarRow, Slider, Switch, TextInput};
 
 use super::{Agents, Dial, Keep, SettingsPage, Toggle, agents, visible_pages};
 use crate::icons;
@@ -24,6 +24,7 @@ pub fn page(s: &Teams, page: SettingsPage, [width, _]: [f32; 2], t: &Look) -> (E
         SettingsPage::Keybindings => super::keybindings::view(s, t),
         SettingsPage::Calls => calls(s, t, &mut floating),
         SettingsPage::Agents => agents_page(s, t),
+        SettingsPage::About => super::about::view(s, t),
     };
     let note = match s.prefs_keep() {
         Keep::Saved => None,
@@ -90,13 +91,12 @@ pub fn page(s: &Teams, page: SettingsPage, [width, _]: [f32; 2], t: &Look) -> (E
     }
     let back = Button::new("Back")
         .icon(&icons::ARROW_LEFT)
-        .variant(ButtonVariant::GhostMuted)
-        .control_size(ControlSize::Large)
+        .tone(ButtonTone::GhostMuted)
         .on_press(|s: &mut Teams, tx: &mut Tx| {
             tx.instant();
             s.close_settings();
         })
-        .build(k)
+        .build(t.paint())
         .key("settings-back")
         .self_start();
     let shell = if p.layout.compact_nav {
@@ -352,20 +352,12 @@ fn agents_page(s: &Teams, t: &Look) -> El {
         // The address an agent is given, with a button to copy it, and
         // whether it is in fact taking connections there.
         let address = mcp_address();
-        let copy = CopyButton::new(address.clone())
-            .show_label(true)
-            .help("Copy the address")
-            .build(k)
-            .key("mcp-address-copy");
+        let copy = CopyButton::new("mcp-address-copy", &address, &s.ui.settings.address_copy, |s: &mut Teams| &mut s.ui.settings.address_copy)
+            .label("Copy address").show_label(true).build(t.paint());
         let listening = if running { StatusPill::new("Listening").tone(Tone::Success) } else { StatusPill::new("Not listening").tone(Tone::Danger) };
         let listening = listening.dot(true).key("mcp-listening").build(t.paint()).role("status");
-        let value = text(address.clone()).key("mcp-address").font(crate::look::MONO).color(k.c.text_muted)
-            .selectable(true).selection_color(t.selection).wrap().w_full();
-        let item = ListRow::new("Address").title_with(move |font, ink| {
-            col().gap(2.0).child(text("Address").font(font).color(ink)).child(value)
-        });
-        let actions = row().gap(12.0).items_center().child(listening).child(copy);
-        server_rows.push(item.key("row-mcp-address").trailing(actions).build(k).flex_wrap().description(address));
+        server_rows.push(FactRow::new("row-mcp-address", "Address", address)
+            .monospace(true).selectable(true).wrap(true).trailing(listening).trailing(copy).build(t.paint()));
     } else if !here {
         server_rows.push(note_row(t, "mcp-owner-note", "This copy can only read the live app's list of agents (mcp-auth.json)."));
     }
