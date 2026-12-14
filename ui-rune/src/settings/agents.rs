@@ -22,7 +22,7 @@ pub enum Agents {
 }
 
 /// An agent let in.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Deserialize)]
 pub struct Agent {
     pub client_name: String,
     /// RFC 3339.

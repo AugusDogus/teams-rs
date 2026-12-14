@@ -151,7 +151,7 @@ pub(super) fn view(s: &Teams, t: &Look) -> El {
             .child(text("Background").font(look::LABEL_STRONG).color(t.text))
             .child(text("Blur what is behind you on camera, or put a picture there. Pictures you add stay here to pick again. The pre-join screen and the call's camera menu share this choice.").font(look::SMALL).color(t.secondary).wrap())
             .child(crate::call::backgrounds::gallery(s, "settings-bg", 96.0, t)),
-        setting_row(t, "row-camera-preview", "Preview", note, switch),
+        setting_row(s, t, "row-camera-preview", "Preview", note, switch),
     ];
     #[cfg(feature = "calls")]
     if held.is_none() {

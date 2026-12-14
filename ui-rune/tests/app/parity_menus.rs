@@ -219,16 +219,16 @@ fn m22_slash_goes_to_the_settings_search_which_says_so() {
     let mut rt = scene("chat");
     open_settings(&mut rt, SettingsPage::General);
     assert!(rt.find("settings-search-key").is_some(), "the key's hint while the field is idle");
-    assert!(!rt.state.ui.settings.search.focused);
+    assert!(!rt.state.ui.settings.search.query().focused);
     press(&mut rt, Key::Text("/".into()), Mods::default());
     settle(&mut rt);
-    assert!(rt.state.ui.settings.search.focused, "/ focuses the search");
-    assert!(rt.state.ui.settings.search.text.is_empty(), "and types nothing");
+    assert!(rt.state.ui.settings.search.query().focused, "/ focuses the search");
+    assert!(rt.state.ui.settings.search.query().text.is_empty(), "and types nothing");
     assert!(rt.find("settings-search-key").is_none(), "no hint while it has the keyboard");
     // In the field, / is a letter.
     press(&mut rt, Key::Text("a/b".into()), Mods::default());
     settle(&mut rt);
-    assert_eq!(rt.state.ui.settings.search.text, "a/b");
+    assert_eq!(rt.state.ui.settings.search.query().text, "a/b");
 }
 
 #[test]
@@ -504,6 +504,12 @@ fn k1_an_events_delete_asks_again_and_a_meeting_with_people_is_canceled_by_name(
     assert_eq!(element(&rt, "ev-menu-consequence").text.as_deref(), Some("It is taken off your calendar. It can't be undone here."));
     assert!(rt.state.m.read().calendar.events.iter().any(|e| e.id == "fx-ev-pairing"));
     assert!(rt.state.notice_text().is_none(), "nothing asked of the service yet");
+    teams_rune::testing::at_rest(&mut rt, 4.1);
+    assert_eq!(texts_in(&rt, "ev-menu-delete"), ["Delete event"]);
+    assert!(rt.find("ev-menu-consequence").is_none());
+    tap(&mut rt, "ev-menu-delete");
+    settle(&mut rt);
+    assert!(rt.find("ev-menu-consequence").is_some());
     // Escape puts it away unarmed.
     press(&mut rt, Key::Escape, Mods::default());
     settle(&mut rt);

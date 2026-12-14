@@ -54,17 +54,17 @@ fn wide_controls_wrap_below_settings_text_and_return_beside_it() {
     for width in [1100.0, 480.0, 432.0, 1100.0] {
         rt.set_viewport((width, 760.0), 1.0);
         settle(&mut rt);
-        for key in ["row-contrast", "row-message-spacing", "row-ui-font"] {
+        for (key, control) in [("row-contrast", "contrast"), ("row-message-spacing", "message-spacing"), ("row-ui-font", "ui-font-value-trigger")] {
             let item = element(&rt, key);
             let child = |key: &str| {
                 rt.elements().into_iter().find(|e| e.path == format!("{}/{key}", item.path))
                     .unwrap_or_else(|| panic!("missing {key} in {}", item.path)).rect
             };
-            let [_, y, w, h] = child("content");
-            let [left, top, control_w, _] = child("trailing");
+            let [_, y, w, h] = child("copy");
+            let [left, top, control_w, _] = element(&rt, control).rect;
             assert!(w >= 100.0, "{key} at {width} has only {w} pt for its description");
             assert!(left + control_w <= item.rect[0] + item.rect[2] + 0.5, "{key} control overflow at {width}");
-            if width == 480.0 {
+            if width <= 480.0 {
                 assert!(top >= y + h, "{key} should stack at {width}");
             } else if width == 1100.0 {
                 assert!(top < y + h, "{key} should fit beside the text at {width}");
@@ -273,7 +273,7 @@ fn leaving_the_shortcut_row_stops_recording() {
     settle(&mut rt);
     assert!(rt.find("shortcut-capture").is_none());
     press(&mut rt, Key::Text("calls".into()), Mods::default());
-    assert_eq!(rt.state.ui.settings.search.text, "calls");
+    assert_eq!(rt.state.ui.settings.search.query().text, "calls");
     assert!(!rt.state.m.read().prefs.keybindings.is_custom(Command::SidebarSearch));
 }
 
@@ -474,7 +474,7 @@ fn every_page_draws_from_the_sidebars_gear_and_back_returns_to_the_chat() {
     assert_eq!(rt.state.ui.settings.page, Some(SettingsPage::General));
     assert!(element(&rt, "sidebar-pane").inert && element(&rt, "settings").rect == element(&rt, "root").rect, "the page over the window's content, which stays laid out under it, out of reach");
     assert!(!rt.state.composer(Pane::Main).edit.focused, "the hidden box lets the keyboard go");
-    assert_eq!(texts(&rt, "settings-title"), ["General"]);
+    assert_eq!(texts(&rt, "pane-title"), ["General"]);
     assert_eq!(keys(&rt, "settings-tab-"), ["settings-tab-general", "settings-tab-appearance", "settings-tab-keybindings", "settings-tab-calls", "settings-tab-agents"]);
     for toggle in Toggle::ALL.into_iter().filter(|t| t.page() == SettingsPage::General) {
         assert!(rt.find(toggle.key()).is_some(), "{toggle:?}'s switch");
@@ -483,7 +483,7 @@ fn every_page_draws_from_the_sidebars_gear_and_back_returns_to_the_chat() {
     assert_eq!(element(&rt, "settings-session-note").role, "alert");
 
     tap(&mut rt, "settings-tab-appearance");
-    assert_eq!(texts(&rt, "settings-title"), ["Appearance"]);
+    assert_eq!(texts(&rt, "pane-title"), ["Appearance"]);
     for key in ["scheme", "palette-opencode", "orb-opencode-light", "orb-opencode-dark", "add-theme", "glass-toggle", "contrast", "glass-opacity", "ui-font-value-trigger", "mono-font-value-trigger"] {
         assert!(rt.find(key).is_some(), "Appearance has {key}");
     }
@@ -523,6 +523,13 @@ fn every_page_draws_from_the_sidebars_gear_and_back_returns_to_the_chat() {
     assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Fixture Agent")), "the agent teams-client let in");
     assert!(rt.find("agent-remove-0").is_some());
     tap(&mut rt, "agent-remove-0");
+    assert_eq!(element(&rt, "agent-remove-0").label.as_deref(), Some("Confirm remove?"));
+    assert!(rt.state.notice_text().is_none());
+    testing::at_rest(&mut rt, 4.1);
+    assert_eq!(element(&rt, "agent-remove-0").label.as_deref(), Some("Remove"));
+    tap(&mut rt, "agent-remove-0");
+    settle(&mut rt);
+    tap(&mut rt, "agent-remove-0");
     assert!(rt.state.notice_text().is_some_and(|n| n.starts_with("Removing an agent wasn't sent")), "{:?}", rt.state.notice_text());
 
     tap(&mut rt, "settings-back");
@@ -539,17 +546,20 @@ fn settings_navigation_stacks_without_losing_the_search_or_saved_width() {
     let width = element(&rt, "settings-sidebar").rect[2];
     rt.set_viewport((432.0, 600.0), 1.0);
     settle(&mut rt);
-    let nav = element(&rt, "settings-sidebar").rect;
-    let detail = element(&rt, "settings-content").rect;
+    let nav = element(&rt, "topbar").rect;
+    let detail = element(&rt, "panel").rect;
     assert_eq!(nav[2], 432.0);
+    let search = element(&rt, "settings-search").rect;
+    assert!(search[2] >= 132.0 && search[0] + search[2] <= 328.0, "room for the hint and window buttons at 432 pt: {search:?}");
+    assert!(element(&rt, "settings-hit-0").rect[3] <= element(&rt, "nav").rect[3]);
     assert!(nav[3] > 0.0 && nav[3] <= 212.0 && detail[1] >= nav[1] + nav[3] && detail[3] > 300.0, "{nav:?} {detail:?}");
     assert!(rt.find("sidebar-resize").is_none());
-    assert!(rt.state.ui.settings.search.focused);
+    assert!(rt.state.ui.settings.search.query().focused);
     rt.set_viewport((1100.0, 760.0), 1.0);
     settle(&mut rt);
     assert_eq!(element(&rt, "settings-sidebar").rect[2], width);
-    assert_eq!(rt.state.ui.settings.search.text, "mcp");
-    assert!(rt.state.ui.settings.search.focused);
+    assert_eq!(rt.state.ui.settings.search.query().text, "mcp");
+    assert!(rt.state.ui.settings.search.query().focused);
 }
 
 #[test]
@@ -559,7 +569,7 @@ fn the_search_field_leaves_the_pages_whose_words_it_names() {
     tap(&mut rt, "settings-search");
     press(&mut rt, Key::Text("mcp".into()), Mods::default());
     assert_eq!(keys(&rt, "settings-tab-"), ["settings-tab-agents"]);
-    assert_eq!(texts(&rt, "settings-title"), ["General"], "the page showing stays");
+    assert_eq!(texts(&rt, "pane-title"), ["General"], "the page showing stays");
 }
 
 #[test]
@@ -888,7 +898,7 @@ fn search_reveals_settings_and_filters_live_shortcuts() {
     let [_, y, _, h] = element(&rt, "row-mono-font").rect;
     let [_, top, _, height] = element(&rt, "settings-scroll").rect;
     assert!(y >= top && y + h <= top + height + 1.0, "{y} {h} in {top} {height}");
-    assert!(rt.state.ui.settings.search.text.is_empty());
+    assert!(rt.state.ui.settings.search.query().text.is_empty());
     tap(&mut rt, "settings-search");
     let keys = rt.state.m.read().prefs.keybindings.bindings(Command::SearchOpen)[0].label();
     press(&mut rt, Key::Text(keys), Mods::default());
@@ -917,16 +927,17 @@ fn settings_search_walks_results_without_changing_the_setting() {
     let mut rt = review(fixtures());
     rt.update(|s, _| s.open_settings_at(SettingsPage::Appearance));
     settle(&mut rt);
-    let original = rt.state.m.read().prefs.notification_sound;
+    let original = rt.state.m.read().prefs.notifications;
     tap(&mut rt, "settings-search");
     press(&mut rt, Key::Text("notification".into()), Mods::default());
     settle(&mut rt);
-    assert_eq!(element(&rt, "settings-hit-1").label.as_deref(), Some("Notification sound, General"));
+    assert_eq!(element(&rt, "settings-hit-0").label.as_deref(), Some("Notification sound, General"));
+    assert_eq!(element(&rt, "settings-hit-1").label.as_deref(), Some("Desktop notifications, General"));
     press(&mut rt, Key::Down, Mods::default());
     settle(&mut rt);
     press(&mut rt, Key::Enter, Mods::default());
     settle(&mut rt);
     assert_eq!(rt.state.ui.settings.page, Some(SettingsPage::General));
-    assert_eq!(rt.state.m.read().prefs.notification_sound, original);
-    assert!(element(&rt, Toggle::NotificationSound.key()).focused);
+    assert_eq!(rt.state.m.read().prefs.notifications, original);
+    assert!(element(&rt, Toggle::Notifications.key()).focused);
 }

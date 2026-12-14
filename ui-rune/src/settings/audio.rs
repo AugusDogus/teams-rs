@@ -157,7 +157,7 @@ pub(super) fn mic_test(s: &Teams, t: &Look) -> Option<El> {
         .build(&t.kit)
         .key("mic-test-button");
     let control = row().gap(12.0).items_center().children(meter).child(button);
-    Some(setting_row(t, "row-mic-test", "Test microphone and speaker", mic_test_says(held, phase), control))
+    Some(setting_row(s, t, "row-mic-test", "Test microphone and speaker", mic_test_says(held, phase), control))
 }
 
 #[cfg(not(feature = "calls"))]
@@ -219,7 +219,7 @@ pub(super) fn model_status(s: &Teams, t: &Look) -> Option<El> {
         ModelState::Failed(_) => again("Try again"),
         ModelState::Missing => again("Download"),
     };
-    Some(setting_row(t, "speech-model", title, description, control))
+    Some(setting_row(s, t, "speech-model", title, description, control))
 }
 
 #[cfg(not(feature = "calls"))]

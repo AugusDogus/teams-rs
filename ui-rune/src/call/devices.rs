@@ -231,19 +231,20 @@ pub fn camera_select(s: &Teams, key: &str, t: &Look, floating: &mut Vec<El>) -> 
         return Select::new(key, &[current]).label("Camera").current(Some(current)).appearance(SelectAppearance::Field).width(260.0).disabled(true).build(&t.kit, floating);
     }
     let choices = s.camera_choices();
-    let names: Vec<&str> = std::iter::once(DEVICE_DEFAULT).chain(choices.iter().map(String::as_str)).collect();
-    // The preferred one as its list names it (away, with the mark).
-    let shown = preferred.as_deref().and_then(|p| choices.iter().find(|c| c.trim_end_matches(AWAY) == p)).map_or(current, String::as_str);
-    Select::new(key, &names)
-        .label("Camera")
-        .current(Some(shown))
-        .appearance(SelectAppearance::Field)
-        .width(260.0)
-        .open(s.m.read().call.camera_select)
-        .on_toggle(|s: &mut Teams| s.toggle_camera_select())
-        .on_close(|s: &mut Teams| s.m.write().call.camera_select = false)
-        .on_choose(|s: &mut Teams, name: &str, _| s.choose_preferred_camera(name))
-        .build(&t.kit, floating)
+    let selected = choices.iter().position(|c| Some(c.trim_end_matches(AWAY)) == preferred.as_deref()).map_or(0, |i| i + 1);
+    let names = std::iter::once(DEVICE_DEFAULT).chain(choices.iter().map(String::as_str)).collect::<Vec<_>>();
+    anomaly_rune_ui::SettingsSelect::new(key, "Camera", &names, selected)
+        .open(s.m.read().call.camera_select, |s: &mut Teams, open| {
+            if open { s.toggle_camera_select() } else { s.m.write().call.camera_select = false }
+        })
+        .on_select(move |s, i| {
+            if i == 0 {
+                s.choose_preferred_camera(DEVICE_DEFAULT);
+            } else if let Some(name) = choices.get(i - 1) {
+                s.choose_preferred_camera(name);
+            }
+        })
+        .build(t.paint(), floating)
 }
 
 /// The microphone's (`mic`) or the speaker's picker, keyed `key`.
@@ -255,11 +256,20 @@ pub fn select(s: &Teams, key: &str, mic: bool, t: &Look, floating: &mut Vec<El>)
         return Select::new(key, &[current]).label(if mic { "Microphone" } else { "Speaker" }).current(Some(current)).appearance(SelectAppearance::Field).width(260.0).disabled(true).build(&t.kit, floating);
     }
     let choices = s.device_choices(mic);
-    device_picker(key, DEVICE_DEFAULT, &choices, preferred.map(|d| d.id.as_str()), move |s, id, _| s.choose_preferred_device(mic, id))
-        .label(if mic { "Microphone" } else { "Speaker" })
-        .width(260.0)
-        .open(s.m.read().call.device_select == Some(mic))
-        .on_toggle(move |s: &mut Teams| s.toggle_device_select(mic))
-        .on_close(|s: &mut Teams| s.m.write().call.device_select = None)
-        .build(&t.kit, floating)
+    // Anomaly returns an index in this exact list. Keep backend IDs out of element keys.
+    let selected = choices.iter().position(|d| preferred.is_some_and(|p| d.id == p.id)).map_or(0, |i| i + 1);
+    let options = device_options(DEVICE_DEFAULT, &choices);
+    let names = options.iter().map(SelectOption::label).collect::<Vec<_>>();
+    anomaly_rune_ui::SettingsSelect::new(key, if mic { "Microphone" } else { "Speaker" }, &names, selected)
+        .open(m.call.device_select == Some(mic), move |s: &mut Teams, open| {
+            if open { s.toggle_device_select(mic) } else { s.m.write().call.device_select = None }
+        })
+        .on_select(move |s, i| {
+            if i == 0 {
+                s.choose_preferred_device(mic, None);
+            } else if let Some(device) = choices.get(i - 1) {
+                s.choose_preferred_device(mic, Some(&device.id));
+            }
+        })
+        .build(t.paint(), floating)
 }

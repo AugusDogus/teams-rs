@@ -7,11 +7,11 @@
 //! themes, followed by layout, interface, typography and motion.
 
 use rune::{Color, El, TextEdit, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ColorPicker, Combobox, ComboboxOption, ControlSize, Hsv, IconButton, IconButtonVariant, SegmentedControl, Select};
+use rune_kit::{Button, ButtonVariant, ColorPicker, Combobox, ComboboxOption, ControlSize, Hsv, IconButton, IconButtonVariant, SegmentedControl};
 use teams_model::theme::{self as model, Rgba, Theme, ThemePreference};
 
 use super::{Dial, Toggle};
-use super::view::{card, heading, section, setting_row, slider, slider_held, toggle, toggle_row};
+use super::view::{section, setting_row, slider, slider_held, toggle, toggle_row};
 use crate::icons;
 use crate::look::{self, Look};
 use crate::prefs::{INTERFACE_ZOOMS, MessageSpacing};
@@ -74,7 +74,7 @@ fn theme(s: &Teams, t: &Look) -> El {
         })
         .build(k)
         .key("scheme");
-    let mode = setting_row(t, "row-appearance", "Color scheme", "Follow the system or choose light or dark.", scheme);
+    let mode = setting_row(s, t, "row-appearance", "Color scheme", "Follow the system or choose light or dark.", scheme);
     let add = Button::new("Add theme")
         .icon(&icons::PLUS)
         .variant(ButtonVariant::GhostMuted)
@@ -82,11 +82,10 @@ fn theme(s: &Teams, t: &Look) -> El {
         .on_press(|s: &mut Teams| s.open_add_theme())
         .build(k)
         .key("add-theme");
-    let head = row().w_full().items_center().justify_between().child(heading(t, "Theme")).child(add);
     let mut rows = vec![mode, accent(s, t)];
     rows.extend(accent_picker(s, t));
     rows.push(gallery);
-    col().w_full().gap(8.0).child(head).child(card(t, rows))
+    anomaly_rune_ui::SettingsSection::new("section-Theme", "Theme").accessory(add).rows(rows).build(t.paint()).w_full()
 }
 
 fn accent(s: &Teams, t: &Look) -> El {
@@ -117,7 +116,7 @@ fn accent(s: &Teams, t: &Look) -> El {
         .child(el().size(18.0, 18.0).radius(9.0).fill(t.accent).border(1.0, k.c.border_strong).a11y_hidden())
         .children(reset)
         .child(change);
-    setting_row(t, "row-accent", "Accent color", "Choose a highlight color. Teams adjusts it for contrast.", actions)
+    setting_row(s, t, "row-accent", "Accent color", "Choose a highlight color. Teams adjusts it for contrast.", actions)
 }
 
 fn accent_picker(s: &Teams, t: &Look) -> Option<El> {
@@ -151,24 +150,18 @@ fn accent_picker(s: &Teams, t: &Look) -> Option<El> {
 }
 
 fn layout(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
-    let current = format!("{}%", s.m.read().prefs.interface_zoom());
+    let current = s.m.read().prefs.interface_zoom();
     let labels = INTERFACE_ZOOMS.map(|zoom| format!("{zoom}%"));
-    let zoom = Select::new("interface-zoom", &labels)
-        .label("Interface zoom")
-        .width(110.0)
-        .current(Some(&current))
-        .open(s.ui.settings.zoom_open)
-        .on_toggle(|s: &mut Teams| s.ui.settings.zoom_open = !s.ui.settings.zoom_open)
-        .on_close(|s: &mut Teams| s.ui.settings.zoom_open = false)
-        .on_choose(move |s: &mut Teams, label, tx| {
-            s.ui.settings.zoom_open = false;
-            if let Some(index) = labels.iter().position(|option| option == label) {
-                tx.instant();
-                s.m.write().prefs.interface_zoom = INTERFACE_ZOOMS[index];
-                s.prefs_changed();
-            }
+    let selected = INTERFACE_ZOOMS.iter().position(|&zoom| zoom == current).unwrap_or_default();
+    let zoom = anomaly_rune_ui::SettingsSelect::new("interface-zoom", "Interface zoom", &labels, selected)
+        .open(s.ui.settings.zoom_open, |s: &mut Teams, open| s.ui.settings.zoom_open = open)
+        .min_width(110.0)
+        .on_select_tx(|s, index, tx| {
+            tx.instant();
+            s.m.write().prefs.interface_zoom = INTERFACE_ZOOMS[index];
+            s.prefs_changed();
         })
-        .build(&t.kit, floating);
+        .build(t.paint(), floating);
     let spacing = s.m.read().prefs.message_spacing;
     let spacing_index = MessageSpacing::ALL.iter().position(|style| *style == spacing);
     let spacing = SegmentedControl::new(&MessageSpacing::ALL.map(MessageSpacing::label), spacing_index)
@@ -184,8 +177,8 @@ fn layout(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
         .build(&t.kit)
         .key("message-spacing");
     section(t, "Layout", vec![
-        setting_row(t, "row-interface-zoom", "Interface zoom", "Resize text, icons, and controls together.", zoom),
-        setting_row(t, "row-message-spacing", "Message spacing", "Adjust the space between messages in chats and threads.", spacing),
+        setting_row(s, t, "row-interface-zoom", "Interface zoom", "Resize text, icons, and controls together.", zoom),
+        setting_row(s, t, "row-message-spacing", "Message spacing", "Adjust the space between messages in chats and threads.", spacing),
         toggle(s, Toggle::MessageBubbles, t, "Draw messages in bubbles, with your messages on the right."),
         toggle(s, Toggle::TeamsInSidebar, t, "List teams and channels below your chats instead of in the team rail."),
     ])
@@ -194,7 +187,7 @@ fn layout(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
 fn motion(s: &Teams, t: &Look) -> El {
     section(t, "Motion", vec![
         toggle(s, Toggle::ReduceMotion, t, "Replace sliding and scaling with quieter transitions. Also follows your system preference."),
-        setting_row(t, "row-panel-animation", "Panel animation", "Set how quickly side panels move. Off skips the slide.", slider(s, Dial::PanelAnimation, t)),
+        setting_row(s, t, "row-panel-animation", "Panel animation", "Set how quickly side panels move. Off skips the slide.", slider(s, Dial::PanelAnimation, t)),
         toggle(s, Toggle::AnimateMedia, t, "Play animated images while Teams is active."),
     ])
 }
@@ -228,8 +221,7 @@ fn interface(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
         .on_choose(|s: &mut Teams, id: &str, _| s.set_mono_font((!id.is_empty()).then(|| id.to_owned())))
         .build(&t.kit, floating);
     let glass = toggle_row(
-        t,
-        "row-glass",
+        s, t,
         "glass-toggle",
         "Glass",
         "Menus, dialogs, notices and the composer float on frosted glass.",
@@ -247,7 +239,7 @@ fn interface(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
                 // Held while glass is off, as the GPUI app holds it where
                 // its glass is solid: the setting is kept and does nothing.
                 setting_row(
-                    t,
+                    s, t,
                     "row-glass-opacity",
                     "Glass opacity",
                     if t.glass {
@@ -257,16 +249,16 @@ fn interface(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
                     },
                     slider_held(s, Dial::GlassOpacity, t, !t.glass),
                 ),
-                setting_row(t, "row-contrast", "Contrast", "Adjust the contrast of colors and borders across the interface.", slider(s, Dial::Contrast, t)),
+                setting_row(s, t, "row-contrast", "Contrast", "Adjust the contrast of colors and borders across the interface.", slider(s, Dial::Contrast, t)),
             ],
         ))
         .child(section(
             t,
             "Typography",
             vec![
-                setting_row(t, "row-message-text-size", "Message text size", "Resize message text and the composer independently of interface zoom.", slider(s, Dial::MessageTextSize, t)),
-                setting_row(t, "row-ui-font", "Interface font", "Everything outside code blocks, in front of Inter.", ui_font),
-                setting_row(t, "row-mono-font", "Monospace font", "Code blocks, diffs and file previews, in front of IBM Plex Mono.", mono_font),
+                setting_row(s, t, "row-message-text-size", "Message text size", "Resize message text and the composer independently of interface zoom.", slider(s, Dial::MessageTextSize, t)),
+                setting_row(s, t, "row-ui-font", "Interface font", "Everything outside code blocks, in front of Inter.", ui_font),
+                setting_row(s, t, "row-mono-font", "Monospace font", "Code blocks, diffs and file previews, in front of IBM Plex Mono.", mono_font),
             ],
         ))
 }

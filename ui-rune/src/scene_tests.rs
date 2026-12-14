@@ -72,10 +72,45 @@ fn searching_settings_reveals_the_whole_font_control() {
     assert_eq!(unique(&rt, "settings-hit-0").label.as_deref(), Some("Monospace font, Appearance"));
     press(&mut rt, Key::Enter, Mods::default());
     rt.frame(0.5);
-    assert_eq!(unique(&rt, "settings-title").text.as_deref(), Some("Appearance"));
+    assert!(rt.state.ui.settings.search.is_highlighted("row-mono-font"));
+    rt.frame(0.8);
+    assert!(!rt.state.ui.settings.search.is_highlighted("row-mono-font"));
+    assert_eq!(unique(&rt, "pane-title").text.as_deref(), Some("Appearance"));
     let [_, y, _, h] = unique(&rt, "row-mono-font").rect;
     let [_, top, _, height] = unique(&rt, "settings-scroll").rect;
     assert!(y >= top && y + h <= top + height + 1.0);
+}
+
+#[test]
+fn settings_search_reaches_beyond_seven_results_and_matches_abbreviations() {
+    let mut rt = scene("settings-general");
+    rt.click("settings-search");
+    press(&mut rt, Key::Text("a".into()), Mods::default());
+    unique(&rt, "settings-hit-7");
+    for _ in 0..7 {
+        press(&mut rt, Key::Down, Mods::default());
+    }
+    assert_eq!(rt.state.ui.settings.search.selected(8), Some(7));
+    press(&mut rt, Key::Escape, Mods::default());
+    press(&mut rt, Key::Text("mnspc".into()), Mods::default());
+    assert_eq!(unique(&rt, "settings-hit-0").label.as_deref(), Some("Monospace font, Appearance"));
+    press(&mut rt, Key::Enter, Mods::default());
+    assert!(rt.state.ui.settings.search.is_highlighted("row-mono-font"));
+}
+
+#[test]
+fn an_armed_agent_removal_cannot_move_to_another_grant() {
+    let mut rt = scene("settings-agents");
+    rt.click("agent-remove-0");
+    assert_eq!(unique(&rt, "agent-remove-0").label.as_deref(), Some("Confirm remove?"));
+    rt.update(|s, _| {
+        let crate::Agents::Listed(grants) = &mut s.ui.settings.agents else { panic!("missing fixture grants") };
+        grants.swap(0, 1);
+    });
+    rt.frame(0.5);
+    assert_eq!(unique(&rt, "agent-remove-0").label.as_deref(), Some("Remove"));
+    rt.click("agent-remove-0");
+    assert!(rt.state.notice_text().is_none());
 }
 
 #[test]

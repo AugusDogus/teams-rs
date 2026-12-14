@@ -72,7 +72,7 @@ fn every_settings_switch_says_what_it_turns_on() {
     }
     // The pages, the search and Back.
     for page in ["General", "Appearance", "Calls", "Agents"] {
-        assert!(has(&rt, "listitem", page), "the {page} page");
+        assert!(has(&rt, "button", page), "the {page} page");
     }
     assert!(has(&rt, "textbox", "Search settings") && has(&rt, "button", "Back"));
     assert!(["System", "Light", "Dark"].iter().all(|a| !has(&rt, "radio", a)), "the appearance only on Appearance");

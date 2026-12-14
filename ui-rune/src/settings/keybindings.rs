@@ -1,5 +1,5 @@
 use rune::{El, Key, KeyEvent, Tx, col, icon, row, text};
-use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Keybind, TextInput};
+use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, TextInput};
 use teams_model::keymap::{Command, Group, Keymap, Shortcut};
 
 use super::view::{section, setting_row_marked};
@@ -80,10 +80,10 @@ pub(super) fn view(s: &Teams, t: &Look) -> El {
                 let custom = keymap.is_custom(command).then(|| Badge::new("Custom").variant(BadgeVariant::Subtle).build(&t.kit).key(format!("{id}-custom")));
                 if let Some(edit) = s.ui.settings.key_edit.as_ref().filter(|edit| edit.command == command && edit.slot.unwrap_or(0) == i) {
                     let description = edit.description(keymap, key);
-                    rows.push(setting_row_marked(t, &id, command.title(), custom, description, edit.controls(t)));
+                    rows.push(setting_row_marked(s, t, &id, command.title(), custom, description, edit.controls(t)));
                     continue;
                 }
-                let caps = Keybind::new(&key.caps()).build(&t.kit);
+                let caps = anomaly_rune_ui::keycaps(t.paint(), format!("{id}-caps"), anomaly_rune_ui::KeySize::Small, &key.caps());
                 let change = Button::new(format!("Change shortcut for {}, {}", command.title(), key.label()))
                     .variant(ButtonVariant::Ghost).control_size(ControlSize::Regular)
                     .label_with(move |_, _| caps)
@@ -107,7 +107,7 @@ pub(super) fn view(s: &Teams, t: &Look) -> El {
                     row().key(format!("{id}-conflict")).role("image").label(tip.clone()).help(tip).size(24.0, 24.0).center().child(icon(&crate::icons::TRIANGLE_ALERT, 14.0).color(t.warning))
                 });
                 let controls = row().gap(4.0).items_center().flex_wrap().children(conflict).child(change).children(add).children(remove).children(reset);
-                rows.push(setting_row_marked(t, &id, command.title(), custom, command.description(), controls));
+                rows.push(setting_row_marked(s, t, &id, command.title(), custom, command.description(), controls));
             }
         }
         if !rows.is_empty() {
@@ -145,7 +145,7 @@ impl Edit {
         let k = &t.kit;
         let capture = match &self.shortcut {
             Some(key) => {
-                let caps = Keybind::new(&key.caps()).build(k).key("captured-shortcut");
+                let caps = anomaly_rune_ui::keycaps(t.paint(), "captured-shortcut", anomaly_rune_ui::KeySize::Small, &key.caps()).label(key.caps().join(" "));
                 Button::new(format!("Shortcut for {}, {}", self.command.title(), key.label())).label_with(move |_, _| caps)
             }
             None => Button::new("Press shortcut"),

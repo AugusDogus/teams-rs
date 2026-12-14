@@ -49,7 +49,7 @@ pub struct EventMenu {
     pub event: EventVm,
     pub at: (f32, f32),
     /// Delete was pressed once: the next press does it.
-    pub armed: bool,
+    pub confirm: anomaly_rune_ui::ConfirmState,
 }
 
 /// The Calendars menu, while open: the window point the press on its
@@ -101,7 +101,7 @@ impl Teams {
     pub fn open_event_menu(&mut self, e: EventVm, at: (f32, f32)) {
         // (Who is invited, for what removing it would do.)
         self.ensure_event_detail(&e.id);
-        self.ui.layers.event_menu = Some(EventMenu { event: e, at, armed: false });
+        self.ui.layers.event_menu = Some(EventMenu { event: e, at, confirm: Default::default() });
     }
 
     pub fn open_calendars_menu(&mut self) {
@@ -733,16 +733,15 @@ pub fn menu_view(s: &Teams, m: &EventMenu) -> El {
     } else {
         ("Delete event", "Delete it? Click again", "It is taken off your calendar. It can't be undone here.")
     };
-    let words = if m.armed { armed } else { label };
+    let words = if m.confirm.is_armed() { armed } else { label };
     let open = MenuItem::new("Open").key("ev-menu-open").icon(&icons::CALENDAR).on_select(move |s: &mut Teams| {
         s.close_layer(Layer::EventMenu);
         s.open_event(open.clone());
     });
     let remove = MenuItem::new(words).key("ev-menu-delete").icon(&icons::X).danger(true).wrap(true)
-        .on_select(move |s: &mut Teams| {
+        .on_select_tx(move |s: &mut Teams, tx| {
             let Some(menu) = s.ui.layers.event_menu.as_mut() else { return };
-            if !menu.armed {
-                menu.armed = true;
+            if menu.event.id != delete || !menu.confirm.press(tx.clock(), tx) {
                 return;
             }
             s.close_layer(Layer::EventMenu);
@@ -750,7 +749,7 @@ pub fn menu_view(s: &Teams, m: &EventMenu) -> El {
         });
     menus::kit_menu("event", Place::At(m.at.0, m.at.1), Teams::dismiss_top_layer, |menu| {
         let menu = menu.min_width(250.0).max_width(250.0).item(open).separator().item(remove);
-        if !m.armed {
+        if !m.confirm.is_armed() {
             return menu;
         }
         menu.custom(col().px(12.0).pt(2.0).pb(6.0)
@@ -797,7 +796,7 @@ pub fn calendars_view(s: &Teams) -> El {
                 .role("menuitemradio").label(view.label()).checked(s.ui.cal.view == view)
                 .child(text(view.label()).font(k.ty.ui_compact).color(t.text))
                 .child(el().grow(1.0))
-                .child(rune_kit::Keybind::new(&[key]).build(k))
+                .child(t.hint("view-key", &[key]))
                 .on_press(move |s: &mut Teams| {
                     s.set_cal_view(view);
                     s.close_layer(Layer::CalendarsMenu);

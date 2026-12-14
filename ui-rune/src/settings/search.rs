@@ -1,6 +1,6 @@
 //! Jump to a setting without activating it. Index labels and shortcuts only,
 //! never the contents of fields such as the draft feed token.
-use rune::{Key, KeyEvent, TextEdit, Tx};
+use rune::{Key, KeyEvent, Tx};
 use teams_model::keymap::{Command, Shortcut};
 
 use super::{Dial, SettingsPage, Toggle, visible_pages};
@@ -23,11 +23,17 @@ pub(super) fn matches_shortcut(query: &str, command: Command, key: &Shortcut) ->
 pub(super) fn hits(s: &Teams, query: &str) -> Vec<Hit> {
     use SettingsPage::*;
     let mut hits = Vec::new();
-    if query.is_empty() { return hits; }
+    if query.is_empty() { return Vec::new(); }
+    let mut fuzzy = Vec::new();
     let mut add = |page, key, label: &'static str, aliases: &str| {
         let words = format!("{} {aliases}", label.to_lowercase());
+        let hit = Hit { page, label, key, shortcut: None };
+        let aliases = aliases.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+        let score = anomaly_rune_ui::palette::rank(query, label, &aliases).map(|m| m.score);
         if query.split_whitespace().all(|word| words.contains(word)) {
-            hits.push(Hit { page, label, key, shortcut: None });
+            hits.push((score.unwrap_or_default(), hit));
+        } else if let Some(score) = score {
+            fuzzy.push((score, hit));
         }
     };
     for toggle in Toggle::ALL {
@@ -50,7 +56,7 @@ pub(super) fn hits(s: &Teams, query: &str) -> Vec<Hit> {
         (Appearance, "add-theme", "Add theme", "import palette open vsx"),
         (Appearance, "row-interface-zoom", "Interface zoom", "scale"),
         (Appearance, "row-message-spacing", "Message spacing", "compact roomy"),
-        (Appearance, "row-glass", "Glass", "transparency"),
+        (Appearance, "row-glass-toggle", "Glass", "transparency"),
         (Appearance, "row-ui-font", "Interface font", "typography"),
         (Appearance, "row-mono-font", "Monospace font", "typography code"),
         (Calls, "row-microphone", "Microphone", "audio input"),
@@ -71,18 +77,23 @@ pub(super) fn hits(s: &Teams, query: &str) -> Vec<Hit> {
     for command in Command::ALL {
         for (i, key) in model.prefs.keybindings.bindings(command).into_iter().enumerate() {
             if matches_shortcut(query, command, &key) {
-                hits.push(Hit { page: Keybindings, label: command.title(), key: format!("keybind-{}-{i}", command as usize), shortcut: Some(key) });
+                let score = anomaly_rune_ui::palette::rank(query, command.title(), &[key.label()]).map_or(0, |m| m.score);
+                hits.push((score, Hit { page: Keybindings, label: command.title(), key: format!("keybind-{}-{i}", command as usize), shortcut: Some(key) }));
             }
         }
     }
-    hits.sort_by_key(|hit| !hit.label.eq_ignore_ascii_case(query));
-    hits
+    // Keep literal hits, including custom bindings and page aliases, ahead of fuzzy guesses.
+    if hits.is_empty() && visible_pages(query).next().is_none() {
+        hits = fuzzy;
+    }
+    hits.sort_by_key(|(score, hit)| (!hit.label.eq_ignore_ascii_case(query), std::cmp::Reverse(*score)));
+    hits.into_iter().map(|(_, hit)| hit).collect()
 }
 
 impl Teams {
     pub(super) fn jump_to_setting(&mut self, page: SettingsPage, key: &str, tx: &mut Tx) {
-        self.ui.settings.search = TextEdit::default();
-        self.ui.settings.search_index = 0;
+        self.ui.settings.search.clear();
+        self.ui.settings.search.flash_row(key, tx);
         self.show_settings_page(page);
         self.ui.scrollbars.stop(Surface::Settings);
         tx.instant();
@@ -97,30 +108,28 @@ impl Teams {
     }
 
     pub(super) fn settings_search_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        let query = self.ui.settings.search.text.trim().to_lowercase();
+        let query = self.ui.settings.search.query().text.trim().to_lowercase();
         if query.is_empty() { return false; }
         match ev.key {
             Key::Escape => {
-                self.ui.settings.search = TextEdit::default();
-                self.ui.settings.search.focused = true;
-                self.ui.settings.search_index = 0;
+                self.ui.settings.search.clear();
+                self.ui.settings.search.query_mut().focused = true;
                 return true;
             }
             Key::Enter | Key::Down | Key::Up => {}
             _ => return false,
         }
         let results = hits(self, &query);
-        let index = &mut self.ui.settings.search_index;
-        let last = results.len().saturating_sub(1);
-        *index = (*index).min(last);
+        let selected = self.ui.settings.search.selected(results.len());
         if ev.key == Key::Enter {
-            if let Some(hit) = results.get(*index) {
+            if let Some(hit) = selected.map(|index| &results[index]) {
                 self.jump_to_setting(hit.page, &hit.key, tx);
             } else if let Some((page, _)) = visible_pages(&query).next() {
-                self.jump_to_setting(page, "settings-title", tx);
+                self.jump_to_setting(page, "pane-title", tx);
             }
-        } else if !results.is_empty() {
-            *index = if ev.key == Key::Down { (*index + 1).min(last) } else { index.saturating_sub(1) };
+        } else if let Some(index) = selected {
+            let index = if ev.key == Key::Down { (index + 1).min(results.len() - 1) } else { index.saturating_sub(1) };
+            self.ui.settings.search.select(index);
             tx.scroll_into_view(format!("settings-hit-{index}"));
         }
         true

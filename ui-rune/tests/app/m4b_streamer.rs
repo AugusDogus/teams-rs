@@ -149,6 +149,25 @@ fn the_typing_line_draws_first_names_as_names() {
 }
 
 #[test]
+fn removing_an_agent_masks_the_grant_in_the_row_and_tooltip() {
+    let mut s = testing::fixtures();
+    s.open_settings_at(teams_rune::SettingsPage::Agents);
+    s.ui.settings.agents = teams_rune::Agents::Listed(vec![teams_rune::Agent {
+        client_name: "Clara Whitmore".into(),
+        linked_at: "2026-10-02T09:15:00Z".into(),
+    }]);
+    s.m.write().prefs.streamer_mode = true;
+    let mut rt = runtime(s);
+    frames(&mut rt);
+    rt.click("agent-remove-0");
+    frames(&mut rt);
+    let remove = element(&rt, "agent-remove-0");
+    assert_eq!(remove.label.as_deref(), Some("Confirm remove?"));
+    assert_eq!(remove.help, Some(format!("Remove {}", scramble("Clara Whitmore"))));
+    assert!(named(&rt).is_empty());
+}
+
+#[test]
 fn turning_it_on_redraws_what_was_drawn() {
     let mut rt = runtime(showcase());
     frames(&mut rt);

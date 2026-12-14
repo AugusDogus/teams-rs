@@ -315,6 +315,10 @@ fn poll(s: &mut Teams, t: f64, tx: &mut rune::Tx) -> bool {
     changed |= s.call_notes_poll();
     let main = s.m.win() == host::Win::Main;
     if main {
+        if let Some(menu) = &mut s.ui.layers.event_menu {
+            changed |= menu.confirm.tick(tx.clock());
+        }
+        changed |= s.ui.settings.tick(tx.clock());
         changed |= s.calendar_poll(tx);
         // The launcher badge follows the unread counts (the live copy's).
         s.update_badge();

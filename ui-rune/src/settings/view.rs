@@ -1,40 +1,22 @@
-//! The settings page in hokum's look (its `nav`, `section`, `setting` and
-//! `toggle`, on rune-kit's tokens), with the GPUI app's pages and words:
-//! the sidebar (a drag strip, the search field, the pages as kit sidebar
-//! rows, Back at its foot, its edge dragged as the chat sidebar's) beside
-//! a column under the page's title, at most 560 points wide, of bordered
-//! sections on the Kit's base. A section's row is a title and a
-//! description with its control beside them: a kit switch (the whole row
-//! flips it, as hokum's), a slider with its value and its reset arrow
-//! (a kit Slider), a kit select or
-//! combobox, a kit button.
-
-use rune::{El, ScrollSpec, TextStyle, Tx, col, el, row, text};
-use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, Callout, ControlSize, CopyButton, IconButton, IconButtonVariant, Keybind, ListRow, MasterDetail, Sidebar, SidebarRow, Slider, Switch, TextInput};
+//! Anomaly settings controls in the shared, resizable Teams window.
+use anomaly_rune_ui::{NavItem, SettingsCard, SettingsRow, SettingsSection, SettingsShell, ShellLayout, ShellStyle, StatusPill, Tone};
+use rune::{El, Tx, col, el, row, text};
+use rune_kit::{Badge, Button, ButtonVariant, ControlSize, CopyButton, IconButton, IconButtonVariant, ListRow, SidebarRow, Slider, Switch, TextInput};
 
 use super::{Agents, Dial, Keep, SettingsPage, Toggle, agents, visible_pages};
 use crate::icons;
 use crate::look::Look;
 use crate::state::Teams;
 
-/// The content column's widest (hokum's).
-const CONTENT_MAX_W: f32 = 560.0;
-/// The content's padding at each side.
-const CONTENT_PAD: f32 = 24.0;
-
-/// A page's title (hokum's: the Kit has no title style).
-fn title_font(t: &Look) -> TextStyle {
-    TextStyle { size: 20.0, ..t.kit.ty.ui_medium }.lh(24.0)
-}
-
-/// The page beside its sidebar, and what floats over it (a select's open
-/// list), to be drawn over the window (`view::root`), whose status bar
-/// and layers stay over and under it as ever.
-pub fn page(s: &Teams, page: SettingsPage, [width, height]: [f32; 2], t: &Look) -> (El, Vec<El>) {
-    let preferred_sidebar_w = s.ui.shell.sidebar_w();
+/// Keep the width shared with chat, including the 480 pt maximum and double-click reset.
+pub fn page(s: &Teams, page: SettingsPage, [width, _]: [f32; 2], t: &Look) -> (El, Vec<El>) {
+    let mut p = t.paint();
+    p.layout.compact_nav = width < ShellLayout::COMPACT_NAV_WIDTH;
     const DETAIL_MIN: f32 = 344.0;
-    const NAV_MIN: f32 = 136.0;
-    let sidebar_w = preferred_sidebar_w.min((width - DETAIL_MIN).max(NAV_MIN));
+    const _: () = assert!(DETAIL_MIN < ShellLayout::COMPACT_NAV_WIDTH);
+    if !p.layout.compact_nav {
+        p.m.sidebar_w = s.ui.shell.sidebar_w().min(width - DETAIL_MIN);
+    }
     let mut floating = Vec::new();
     let body = match page {
         SettingsPage::General => general(s, t),
@@ -43,80 +25,68 @@ pub fn page(s: &Teams, page: SettingsPage, [width, height]: [f32; 2], t: &Look) 
         SettingsPage::Calls => calls(s, t, &mut floating),
         SettingsPage::Agents => agents_page(s, t),
     };
-    // Keep the search field clear of the caption buttons when the navigation
-    // spans the window. MasterDetail keeps both slots mounted across resizes.
-    let nav = sidebar(s, page, sidebar_w, t);
-    let detail = content(s, page, t, body);
-    // Stacked slots measure their content. Bound both scrolling columns.
-    let (nav, detail) = if width < NAV_MIN + DETAIL_MIN {
-        let nav_h = (height * 0.4).clamp(172.0, 212.0);
-        (nav.h(nav_h).pt(32.0), detail.h((height - nav_h).max(0.0)))
-    } else {
-        (nav, detail)
+    let note = match s.prefs_keep() {
+        Keep::Saved => None,
+        Keep::ThisWindow(why) => Some(anomaly_rune_ui::Callout::new("settings-session-note", Tone::Neutral, why.note())
+            .icon(&icons::INFO).role("alert").build(p)),
     };
-    let page_row = MasterDetail::new(nav, detail)
-        .key("settings")
-        .master_width(sidebar_w)
-        .detail_min_width(DETAIL_MIN)
-        .stacked_master_max_height(212.0)
-        .gap(0.0)
-        .build(&t.kit)
-        .fill(t.canvas)
-        .children((sidebar_w == preferred_sidebar_w).then(|| crate::view::resize_handle(sidebar_w)));
-    (page_row, floating)
-}
-
-/// The sidebar, as hokum's nav: a strip to drag the window by, the search
-/// field, the pages its text leaves as kit sidebar rows (a list that Up
-/// and Down walk, the page following), and Back where the chat sidebar's
-/// gear sits, so a stray click on Settings is undone without moving the
-/// pointer.
-fn sidebar(s: &Teams, page: SettingsPage, width: f32, t: &Look) -> El {
+    let content = col().key("settings-page").w_full().gap(p.m.section_gap).children(note).child(body);
+    let shell = SettingsShell::new(page.label(), content).style(ShellStyle::FlushHairline).sidebar_top(12.0);
     let k = &t.kit;
     let ui = &s.ui.settings;
-    let query = ui.search.text.trim().to_lowercase();
-    let mut search = TextInput::new(&ui.search)
+    let query = ui.search.query().text.trim().to_lowercase();
+    let mut search = TextInput::new(ui.search.query())
         .leading_icon(k.glyph.search)
         .label("Search settings")
-        .placeholder(if width < 160.0 { "Search" } else { "Search settings" })
+        .placeholder(if p.layout.compact_nav { "Search" } else { "Search settings" })
         .width(None)
-        .on_edit(|s: &mut Teams| &mut s.ui.settings.search)
+        .on_edit(|s: &mut Teams| s.ui.settings.search.query_mut())
         .on_change(|s: &mut Teams, tx| {
-            s.ui.settings.search_index = 0;
+            s.ui.settings.search.query_changed();
             tx.scroll_into_view("settings-hit-0");
         });
     // `/` goes to the field (`Teams::settings_key`), and says so while it
     // hasn't the keyboard, as the GPUI app's and T3 Code's settings do.
-    if !ui.search.focused && ui.search.text.is_empty() {
-        search = search.trailing(Keybind::new(&["/"]).build(k).key("settings-search-key"));
+    if !ui.search.query().focused && ui.search.query().text.is_empty() {
+        search = search.trailing(t.hint("settings-search-key", &["/"]));
     }
     let search = search.build(k).key("settings-search").on_key_preview(Teams::settings_search_key);
-    let mut pages = Sidebar::new().label("Settings").header(search).header_padding(8.0, 12.0);
+    let mut pages = Vec::new();
     let results = super::search::hits(s, &query);
+    let selected = ui.search.selected(results.len());
     let has_results = !results.is_empty();
     if !has_results && visible_pages(&query).next().is_none() {
-        pages = pages.child(text("No matching settings").font(k.ty.small).color(t.secondary).padding(8.0));
+        pages.push(text("No matching settings").font(k.ty.small).color(t.secondary).padding(8.0));
     }
     for (index, hit) in results.into_iter().enumerate() {
-        let mut result = SidebarRow::new(hit.label).subtitle(hit.page.label()).select_only()
-            .selected(index == ui.search_index)
-            .on_select(move |s: &mut Teams, tx| s.jump_to_setting(hit.page, &hit.key, tx));
-        if let Some(key) = hit.shortcut {
-            result = result.trailing(Keybind::new(&key.caps()).build(k));
-        }
-        pages = pages.child(result.build(k).key(format!("settings-hit-{index}")).help(hit.label));
+        let id = format!("settings-hit-{index}");
+        let jump = move |s: &mut Teams, tx: &mut Tx| s.jump_to_setting(hit.page, &hit.key, tx);
+        let caps = hit.shortcut.map(|key| t.hint("shortcut", &key.caps()));
+        let result = if p.layout.compact_nav {
+            // The horizontal strip fits one line. Keep the page in the accessible name.
+            let mut item = NavItem::new(id, hit.page.icon(), hit.label)
+                .shell(ShellStyle::FlushHairline).selected(Some(index) == selected).on_press_tx(jump);
+            if let Some(caps) = caps { item = item.trailing(caps); }
+            item.build(p).label(format!("{}, {}", hit.label, hit.page.label())).press_brightness(0.9)
+        } else {
+            let mut item = SidebarRow::new(hit.label).subtitle(hit.page.label()).select_only()
+                .selected(Some(index) == selected).on_select(jump);
+            if let Some(caps) = caps { item = item.trailing(caps); }
+            item.build(k).key(id)
+        };
+        pages.push(result.help(hit.label));
     }
-    for (p, label) in visible_pages(&query) {
-        let row = SidebarRow::new(label)
-            .icon(p.icon())
-            .selected(!has_results && p == page)
-            .on_select(move |s: &mut Teams, tx: &mut Tx| {
+    for (target, label) in visible_pages(&query) {
+        let row = NavItem::new(format!("settings-tab-{}", label.to_lowercase()), target.icon(), label)
+            .shell(ShellStyle::FlushHairline)
+            .selected(!has_results && target == page)
+            .on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
                 tx.instant();
-                s.show_settings_page(p);
+                s.show_settings_page(target);
             })
-            .build(k)
-            .key(format!("settings-tab-{}", label.to_lowercase()));
-        pages = pages.child(row);
+            .build(p)
+            .press_brightness(0.9);
+        pages.push(row);
     }
     let back = Button::new("Back")
         .icon(&icons::ARROW_LEFT)
@@ -129,120 +99,47 @@ fn sidebar(s: &Teams, page: SettingsPage, width: f32, t: &Look) -> El {
         .build(k)
         .key("settings-back")
         .self_start();
-    col()
-        .key("settings-sidebar")
-        .h_full()
-        .fill(t.sidebar)
-        .clip_rounded(0.0)
-        .child(el().w_full().h(12.0).window_drag())
-        .child(col().key("settings-pages").w_full().grow(1.0).min_h(0.0).child(pages.build(k)))
-        .child(row().w_full().h(44.0).px(8.0).items_center().child(back))
-}
-
-/// The content column: a strip to drag the window by, then the page
-/// under its title, scrolling, and the notice over its foot.
-fn content(s: &Teams, page: SettingsPage, t: &Look, body: El) -> El {
-    let note = match s.prefs_keep() {
-        Keep::Saved => None,
-        Keep::ThisWindow(why) => Some(banner(t, "settings-session-note", why.note())),
-    };
-    let inner = col()
-        .key("settings-page")
-        .grow(1.0)
-        .min_w(0.0)
-        .max_w(CONTENT_MAX_W)
-        .gap(20.0)
-        .child(text(page.label()).key("settings-title").font(title_font(t)).color(t.text).pt(2.0))
-        .children(note)
-        .child(body);
-    let scroll = col()
-        .key("settings-scroll")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .scroll(ScrollSpec { stick_bottom: false })
-        .child(row().w_full().px(CONTENT_PAD).pb(48.0).justify_center().child(inner));
-    let surface = crate::scrollbar::Surface::Settings;
-    let scroll = crate::scrollbar::framed(s, surface, col().w_full().grow(1.0).min_h(0.0), crate::autoscroll::on_middle(s, surface, scroll));
-    let column = col()
-        .key("settings-content")
-        .grow(1.0)
-        .min_w(0.0)
-        .h_full()
-        .fill(t.kit.c.page)
-        // Edged once the page is scrolled, as the GPUI app's title strip.
-        .child(el().w_full().h(48.0).window_drag().children(crate::scrollbar::scrolled_edge(s, surface, t.border)))
-        .child(scroll)
-        .children(crate::notice::view(s, 12.0));
-    row().min_w(0.0).h_full().child(rune_kit::Divider::vertical().build(&t.kit)).child(column)
-}
-
-/// Explain when settings apply only to this window.
-fn banner(t: &Look, key: &str, words: &str) -> El {
-    Callout::neutral().icon(&icons::INFO).description(words).role("alert").build(&t.kit).key(key)
-}
-
-/// A section: its `rows` in a bordered card on the Kit's base, 12 round,
-/// hairlines between them, under its heading if it has one (hokum's
-/// `section`).
-pub(super) fn card(t: &Look, rows: Vec<El>) -> El {
-    let c = &t.kit.c;
-    let n = rows.len();
-    let mut card = col().w_full().padding(4.0).radius(12.0).fill(c.bg_base).border(1.0, c.border_muted);
-    for (i, r) in rows.into_iter().enumerate() {
-        card = card.child(r);
-        if i + 1 < n {
-            card = card.child(col().px(12.0).child(rune_kit::Divider::horizontal().build(&t.kit)));
-        }
-    }
-    card
-}
-
-/// A heading and the card under it.
-pub(super) fn section(t: &Look, label: &str, rows: Vec<El>) -> El {
-    col().w_full().gap(8.0).child(heading(t, label)).child(card(t, rows))
-}
-
-/// A heading over a card (hokum's).
-pub(super) fn heading(t: &Look, label: &str) -> El {
-    text(label).font(t.kit.ty.ui_medium.lh(16.0)).color(t.kit.c.text_muted).ml(12.0)
-}
-
-/// A card's row: its title and description, and `control` beside them
-/// (hokum's `setting`).
-pub(super) fn setting_row(t: &Look, key: &str, title: impl Into<String>, description: impl Into<String>, control: El) -> El {
-    setting_row_marked(t, key, title, None, description, control)
-}
-
-/// [`setting_row`] with `mark` after its title (a keybinding's "Custom").
-pub(super) fn setting_row_marked(t: &Look, key: &str, title: impl Into<String>, mark: Option<El>, description: impl Into<String>, control: El) -> El {
-    let title = title.into();
-    // Kit hides title_with from screen readers, including the shortcut badge.
-    let label = if mark.is_some() { format!("{title}, Custom") } else { title.clone() };
-    let item = ListRow::new(label)
-        .title_with(move |font, color| {
-            let name = text(title).font(font).color(color).wrap();
-            match mark {
-                Some(mark) => row().w_full().gap(8.0).center_y().child(name.shrink().min_w(0.0)).child(mark),
-                None => name.w_full(),
-            }
-        })
-        .description(description);
-    with_control(t, key, item, control)
-}
-
-/// ListRow gives its text a zero flex basis, so flex-wrap alone can leave
-/// just a few pixels beside a slider. Stack the slots when the control,
-/// 100 pt of text and the regular row's padding and gap don't fit.
-fn with_control(t: &Look, key: &str, item: ListRow, control: El) -> El {
-    let row = item.key(key).trailing(control).build(&t.kit).min_h(56.0);
-    let width = rune::memo::layout_with(key, |rect| rect[2]);
-    let trailing = rune::memo::layout_in_with(key, "trailing", |rect| rect[2]);
-    if width.zip(trailing).is_some_and(|(w, control)| w < control + 130.0) {
-        row.equal_columns(1).justify_items(rune::JustifyItems::Start)
+    let shell = if p.layout.compact_nav {
+        // Leave the platform caption buttons clear on narrow windows.
+        shell.compact_head(back).compact_head(search.w(260.0).shrink().min_w(0.0)).compact_foot(el().w(104.0))
     } else {
-        row
+        shell.head(search.w_full().mb(12.0)).foot(back)
+    };
+    let surface = crate::scrollbar::Surface::Settings;
+    let view = shell.nav(pages).build_with_viewport(p, "settings-sidebar", |viewport| {
+        let viewport = crate::autoscroll::on_middle(s, surface, viewport.key("settings-scroll").w_full());
+        crate::scrollbar::framed(s, surface, col().w_full().grow(1.0).min_h(0.0), viewport)
+    }).key("settings").w_full().h_full()
+      .children((!p.layout.compact_nav && p.m.sidebar_w == s.ui.shell.sidebar_w()).then(|| crate::view::resize_handle(p.m.sidebar_w)))
+      .children(crate::notice::view(s, 12.0));
+    (view, floating)
+}
+
+pub(super) fn card(t: &Look, rows: Vec<El>) -> El {
+    SettingsCard::new("card").rows(rows).build(t.paint()).w_full()
+}
+
+pub(super) fn section(t: &Look, label: &str, rows: Vec<El>) -> El {
+    SettingsSection::new(format!("section-{label}"), label).rows(rows).build(t.paint()).w_full()
+}
+
+pub(super) fn heading(t: &Look, label: &str) -> El {
+    anomaly_rune_ui::settings::section_header(t.paint(), label, None)
+}
+
+pub(super) fn setting_row(s: &Teams, t: &Look, key: &str, title: impl Into<String>, description: impl Into<String>, control: El) -> El {
+    setting_row_marked(s, t, key, title, None, description, control)
+}
+
+pub(super) fn setting_row_marked(s: &Teams, t: &Look, key: &str, title: impl Into<String>, mark: Option<El>, description: impl Into<String>, control: El) -> El {
+    let mut p = t.paint();
+    p.layout.stacked_rows = rune::memo::layout_with("settings-page", |r| r[2] < anomaly_rune_ui::ShellLayout::STACKED_ROW_WIDTH)
+        .unwrap_or(false) && !key.ends_with("-toggle");
+    let mut item = SettingsRow::new(key, title).highlighted(s.ui.settings.search.is_highlighted(key)).description(description).control(control);
+    if let Some(mark) = mark {
+        item = item.tag(mark);
     }
+    item.build(p)
 }
 
 /// A card's row that only says something.
@@ -259,9 +156,9 @@ pub(super) fn kit_switch(t: &Look, key: &str, label: &str, on: bool, flip: impl 
 /// A row flipped by a press anywhere on it, its kit switch keyed `key`
 /// at its end (hokum's `toggle`): lit under the pointer, 8 round, with
 /// no pointer cursor (deadbolt's rule for rows and buttons).
-pub(super) fn toggle_row(t: &Look, row_key: &str, key: &str, title: &str, description: &str, on: bool, flip: impl Fn(&mut Teams, &mut Tx) + Clone + 'static) -> El {
+pub(super) fn toggle_row(s: &Teams, t: &Look, key: &str, title: &str, description: &str, on: bool, flip: impl Fn(&mut Teams, &mut Tx) + Clone + 'static) -> El {
     let f = flip.clone();
-    setting_row(t, row_key, title, description, kit_switch(t, key, title, on, flip))
+    setting_row(s, t, &format!("row-{key}"), title, description, kit_switch(t, key, title, on, flip).description(description.to_owned()))
         .radius(8.0)
         .hover(t.kit.c.hover)
         .on_press(move |s: &mut Teams, tx: &mut Tx| f(s, tx))
@@ -270,7 +167,7 @@ pub(super) fn toggle_row(t: &Look, row_key: &str, key: &str, title: &str, descri
 /// `toggle`'s row.
 pub(super) fn toggle(s: &Teams, toggle: Toggle, t: &Look, description: &str) -> El {
     let on = toggle.get(&s.m.read().prefs);
-    toggle_row(t, &format!("row-{}", toggle.key()), toggle.key(), toggle.title(), description, on, move |s: &mut Teams, tx: &mut Tx| s.flip(toggle, tx))
+    toggle_row(s, t, toggle.key(), toggle.title(), description, on, move |s: &mut Teams, tx: &mut Tx| s.flip(toggle, tx))
 }
 
 /// `dial`'s slider with its value beside it and, once it has left its
@@ -391,11 +288,11 @@ fn calls(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
     let speaker = crate::call::devices::select(s, "speaker-select", false, t, floating);
     let camera_choice = crate::call::devices::camera_select(s, "camera-select", t, floating);
     let mut rows = vec![
-        setting_row(t, "row-microphone", "Microphone", "Default microphone for calls.", mic),
-        setting_row(t, "row-speaker", "Speaker", "Default speaker for calls.", speaker),
+        setting_row(s, t, "row-microphone", "Microphone", "Default microphone for calls.", mic),
+        setting_row(s, t, "row-speaker", "Speaker", "Default speaker for calls.", speaker),
     ];
     rows.extend(super::audio::mic_test(s, t));
-    rows.push(setting_row(t, "row-camera", "Camera", "Default camera for calls.", camera_choice));
+    rows.push(setting_row(s, t, "row-camera", "Camera", "Default camera for calls.", camera_choice));
     let note = match s.call_held() {
         None => None,
         Some(crate::notice::Held::NotYet) => {
@@ -447,9 +344,9 @@ fn agents_page(s: &Teams, t: &Look) -> El {
     // The switch says it is on; beside it, only that it is not in fact
     // running when it should be.
     let flip = |s: &mut Teams, tx: &mut Tx| s.flip(Toggle::McpServer, tx);
-    let not_running = (here && serving && !running).then(|| Badge::new("Not running").variant(BadgeVariant::Danger).build(k).key("mcp-not-running"));
+    let not_running = (here && serving && !running).then(|| StatusPill::new("Not running").tone(Tone::Danger).key("mcp-not-running").build(t.paint()).role("status"));
     let switch = row().gap(12.0).items_center().children(not_running).child(kit_switch(t, Toggle::McpServer.key(), "MCP server", serving, flip));
-    let server = setting_row(t, &format!("row-{}", Toggle::McpServer.key()), Toggle::McpServer.title(), status, switch).radius(8.0).hover(k.c.hover).on_press(flip);
+    let server = setting_row(s, t, &format!("row-{}", Toggle::McpServer.key()), Toggle::McpServer.title(), status, switch).radius(8.0).hover(k.c.hover).on_press(flip);
     let mut server_rows = vec![server];
     if here && serving {
         // The address an agent is given, with a button to copy it, and
@@ -460,15 +357,15 @@ fn agents_page(s: &Teams, t: &Look) -> El {
             .help("Copy the address")
             .build(k)
             .key("mcp-address-copy");
-        let listening = if running { Badge::new("Listening").variant(BadgeVariant::Success) } else { Badge::new("Not listening").variant(BadgeVariant::Danger) };
-        let listening = listening.build(k).key("mcp-listening");
+        let listening = if running { StatusPill::new("Listening").tone(Tone::Success) } else { StatusPill::new("Not listening").tone(Tone::Danger) };
+        let listening = listening.dot(true).key("mcp-listening").build(t.paint()).role("status");
         let value = text(address.clone()).key("mcp-address").font(crate::look::MONO).color(k.c.text_muted)
             .selectable(true).selection_color(t.selection).wrap().w_full();
         let item = ListRow::new("Address").title_with(move |font, ink| {
             col().gap(2.0).child(text("Address").font(font).color(ink)).child(value)
         });
         let actions = row().gap(12.0).items_center().child(listening).child(copy);
-        server_rows.push(with_control(t, "row-mcp-address", item, actions).description(address));
+        server_rows.push(item.key("row-mcp-address").trailing(actions).build(k).flex_wrap().description(address));
     } else if !here {
         server_rows.push(note_row(t, "mcp-owner-note", "This copy can only read the live app's list of agents (mcp-auth.json)."));
     }
@@ -504,15 +401,21 @@ fn agents_page(s: &Teams, t: &Look) -> El {
                 .iter()
                 .enumerate()
                 .map(|(i, a)| {
-                    let remove = Button::new("Remove")
-                        .variant(ButtonVariant::Danger)
-                        .control_size(ControlSize::Regular)
-                        .help(format!("Remove {}", a.client_name))
-                        .on_press(move |s: &mut Teams| s.revoke_agent(i))
-                        .build(k)
-                        .key(format!("agent-remove-{i}"));
+                    // Bind both presses to this grant even if the list refreshes or reorders.
+                    let grant = a.clone();
+                    let target = grant.clone();
+                    let name = t.shown(&a.client_name).into_owned();
+                    let state = s.ui.settings.remove.get(a).copied().unwrap_or_default();
+                    let remove = anomaly_rune_ui::ConfirmButton::new(
+                        format!("agent-remove-{i}"), "Remove", state,
+                        move |s: &mut Teams| s.ui.settings.remove.entry(grant.clone()).or_default(),
+                    )
+                    .danger_at_rest(true)
+                    .on_confirm(move |s, _| s.revoke_agent(&target))
+                    .build(t.paint())
+                    .help(format!("Remove {name}"));
                     let linked = agents::linked(a);
-                    setting_row(t, &format!("agent-{i}"), a.client_name.clone(), format!("Linked {linked}. Reads your Teams, calendar and mail through this app."), remove)
+                    setting_row(s, t, &format!("agent-{i}"), name, format!("Linked {linked}. Reads your Teams, calendar and mail through this app."), remove)
                 })
                 .collect(),
         )
@@ -525,24 +428,20 @@ fn agents_page(s: &Teams, t: &Look) -> El {
         .child(section(t, "Draft feed", {
             let feed = crate::composer::suggested::settings(s, t);
             vec![
-                setting_row(t, "draft-feed-address", "Feed address", "A service that lists messages suggested for your chats. Each one shows over the chat it is for, to use or dismiss; nothing is sent for you. Leave empty for none.", feed.address),
-                setting_row(t, "draft-feed-token", "Token", "Sent to that address alone, and kept in your config folder, readable only by you.", feed.token),
-                setting_row(t, "draft-feed-status", "Status", feed.status, feed.save),
+                setting_row(s, t, "draft-feed-address", "Feed address", "A service that lists messages suggested for your chats. Each one shows over the chat it is for, to use or dismiss; nothing is sent for you. Leave empty for none.", feed.address),
+                setting_row(s, t, "draft-feed-token", "Token", "Sent to that address alone, and kept in your config folder, readable only by you.", feed.token),
+                setting_row(s, t, "draft-feed-status", "Status", feed.status, feed.save),
             ]
         }))
 }
 
 impl Teams {
-    /// The `i`th agent's Remove: while this copy serves, its token stops
+    /// The selected grant's Remove: while this copy serves, its token stops
     /// working at once and the list is read again; otherwise teams-client's
     /// store is its own, so the notice says nothing changed (an observer's
     /// reason, or that this copy doesn't remove agents).
-    pub fn revoke_agent(&mut self, i: usize) {
-        let agent = match &self.ui.settings.agents {
-            Agents::Listed(list) => list.get(i).cloned(),
-            _ => None,
-        };
-        if let Some(agent) = agent
+    fn revoke_agent(&mut self, agent: &super::Agent) {
+        if matches!(&self.ui.settings.agents, Agents::Listed(list) if list.contains(agent))
             && self.revoke_served_agent(&agent.client_name, &agent.linked_at)
         {
             self.ui.settings.agents = super::agents::read(&self.svc.cache);
