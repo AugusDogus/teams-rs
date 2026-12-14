@@ -8,7 +8,7 @@
 //! along its foot as `Keybind`s.
 
 use rune::{El, ScrollSpec, Span, col, el, icon, rich, row, text};
-use rune_kit::{Badge, BadgeVariant, Keybind, TextInput};
+use rune_kit::{Badge, BadgeVariant, ControlSize, Keybind, ListRow, TextInput};
 
 use super::{Item, Leading, SearchMode};
 use crate::chrome;
@@ -35,7 +35,7 @@ pub fn view(s: &Teams) -> Option<El> {
         SearchMode::AddToCall => Some("Add to call"),
     };
 
-    let mut rows = col().key("palette-rows").w_full().padding(6.0).gap(1.0);
+    let mut rows = col().key("palette-rows").role("listbox").label("Search results").w_full().padding(6.0).gap(1.0);
     let mut flat = 0usize;
     for (g, group) in groups.into_iter().enumerate() {
         if group.items.is_empty() {
@@ -158,40 +158,51 @@ pub fn view(s: &Teams) -> Option<El> {
 /// shortcut or time.
 fn item_view(s: &Teams, item: Item, selected: bool, query: &str, t: &Look) -> El {
     let k = &t.kit;
-    let font = rune::TextStyle { size: 13.5, ..k.ty.ui };
-    let named = if item.named { t.name(&item.title) } else { text(item.title) };
-    let mut title = row().gap(4.0).min_w(0.0).child(named.font(font).color(k.c.text_base).truncate().shrink());
-    if let Some(rest) = item.title_rest {
-        title = match rest.split_once(' ') {
-            // "in" and the chat's title, a name.
-            Some((word, chat)) if t.streamer => title.child(text(word.to_owned()).font(font).color(k.c.text_muted)).child(t.name(chat).font(font).color(k.c.text_muted).truncate().shrink()),
-            _ => title.child(text(rest).font(font).color(k.c.text_muted).truncate().shrink()),
-        };
-    }
-    // The names a found message's text holds, scrambled in streamer mode.
-    let subtitle = item.subtitle.map(|sub| if t.streamer { crate::streamer::scramble_names(&sub, &s.known_names(crate::state::Pane::Main)) } else { sub });
-    let subtitle = subtitle.map(|sub| {
-        let spans = teams_core::util::term_spans(&sub, query).into_iter().map(|r| Span::new(r.start, r.end).weight(600.0).color(t.text)).collect();
-        rich(sub, spans).font(k.ty.text_xsmall).color(k.c.text_faint).truncate().shrink()
+    // ListRow hides its custom title and accessories from assistive technology.
+    // Build the accessible label from the same masked strings we draw.
+    let mut label = if item.named { t.shown(&item.title).into_owned() } else { item.title };
+    let name = text(label.clone()).blur(if item.named { t.name_blur() } else { 0.0 });
+    let rest = item.title_rest.map(|rest| {
+        label.push(' ');
+        match rest.split_once(' ') {
+            Some((word, chat)) if t.streamer => {
+                label.push_str(&format!("{word} {}", t.shown(chat)));
+                row().gap(4.0).shrink().min_w(0.0)
+                    .child(text(word.to_owned()).font(k.ty.ui).color(k.c.text_muted))
+                    .child(t.name(chat).font(k.ty.ui).color(k.c.text_muted).truncate().shrink())
+            }
+            _ => {
+                label.push_str(&rest);
+                text(rest).font(k.ty.ui).color(k.c.text_muted).truncate().shrink()
+            }
+        }
     });
+    let subtitle = item.subtitle.map(|sub| {
+        let sub = if t.streamer { crate::streamer::scramble_names(&sub, &s.known_names(crate::state::Pane::Main)) } else { sub };
+        label.push_str(&format!(", {sub}"));
+        let spans = teams_core::util::term_spans(&sub, query).into_iter().map(|r| Span::new(r.start, r.end).weight(600.0).color(t.text)).collect();
+        rich(sub, spans).font(k.ty.text_xsmall).color(k.c.text_faint).truncate().w_full()
+    });
+    if let Some(hint) = &item.trailing {
+        label.push_str(&format!(", {hint}"));
+    }
     let trailing = item.action.shortcut().map(|command| Keybind::new(&s.shortcut_caps(command)).build(k))
         .or_else(|| item.trailing.map(|hint| text(hint).font(k.ty.small).color(k.c.text_faint)));
     let action = item.action;
-    let r = row()
+    let mut result = ListRow::new(label)
         .key(item.key)
-        .role("option")
-        .h(40.0)
-        .px(8.0)
-        .gap(10.0)
-        .radius(k.radius.md)
-        .items_center()
-        .child(leading(s, &item.leading, t))
-        .child(col().grow(1.0).min_w(0.0).child(title).children(subtitle))
-        .children(trailing)
+        .control_size(ControlSize::Small)
+        .selected(selected)
+        .leading(leading(s, &item.leading, t))
+        .title_with(move |font, ink| {
+            let title = row().w_full().gap(4.0).child(name.font(font).color(ink).truncate().shrink()).children(rest);
+            col().w_full().child(title).children(subtitle)
+        })
         .on_press(move |s: &mut Teams, tx: &mut rune::Tx| s.run_palette_action(action.clone(), tx));
-    // The lit row as deadbolt's palette lights it; the others under the
-    // pointer.
-    if selected { r.fill(t.sidebar_item) } else { k.interactive(r) }
+    if let Some(hint) = trailing {
+        result = result.trailing_accessory(hint);
+    }
+    chrome::keeps_focus(result.build(k).role("option"))
 }
 
 /// A row's 26 pt lead.

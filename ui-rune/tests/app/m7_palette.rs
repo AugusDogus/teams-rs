@@ -282,6 +282,10 @@ fn people_and_messages_found_join_the_list_and_a_late_answer_is_dropped() {
     assert_eq!(found[0].title, "Camille Durand");
     assert_eq!(found[0].title_rest.as_deref(), Some("in Release train"));
     assert_eq!(found[0].subtitle.as_deref(), Some("The release notes"));
+    let option = testing::element(&rt, &found[0].key);
+    assert_eq!(option.role, "option");
+    assert!(!option.focusable);
+    assert_eq!(option.label.as_deref(), Some("Camille Durand in Release train, The release notes"));
     assert!(rt.find("sr-p-fx-ruth").is_some() && rt.find("sr-m-19:fx-release-train@thread.v2-1793184000001").is_some());
     // The found message opens its chat.
     testing::tap(&mut rt, "sr-m-19:fx-release-train@thread.v2-1793184000001");
