@@ -277,6 +277,7 @@ fn a_forwards_header_opens_an_unlisted_original_titled_by_the_forwarder_and_ligh
     let words = rt.elements().into_iter().find(|e| e.path.starts_with(&format!("{}/", header.path)) && e.key.as_deref() == Some("forwarded-name")).unwrap_or_else(|| panic!("its words"));
     let look = teams_rune::look::Look::current();
     assert_eq!(words.text_color, Some(look.secondary));
+    assert!(header.rect[3] >= words.rect[3], "the hit target contains the full sender line");
     assert_eq!(header.hover, 0.0);
     let (x, y) = centre(header.rect);
     rt.pointer_move(x, y);

@@ -96,7 +96,7 @@ pub fn forwarded(fwd: &ForwardContext, names: &HashMap<String, String>, media: &
     match (fwd.thread_id.clone(), fwd.message_id.clone()) {
         (Some(conv), target) => Button::new(format!("Open original message from {}", look.shown(name)))
             .variant(ButtonVariant::Ghost)
-            .control_size(ControlSize::Mini)
+            .control_size(ControlSize::Small)
             .press_on_return(true)
             .label_with(move |_, _| line)
             .on_press(move |s: &mut Teams, tx: &mut rune::Tx| s.open_message(&conv, target.as_deref(), Some(title.clone()), tx))
