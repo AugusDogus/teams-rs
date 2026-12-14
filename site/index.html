@@ -335,10 +335,10 @@ Explain what the connection can access, then wait for me to approve it in teams.
     <button aria-pressed="false" aria-controls="windows">Windows</button>
   </div>
   <div id="linux">
-    <p>Install rustup, Clang and the <a href="https://github.com/AugusDogus/teams-rs/blob/main/scripts/remote-build.Dockerfile">Linux build dependencies</a>. Rustup fetches the pinned nightly toolchain.</p>
+    <p>Install rustup, Python 3.11 or newer, patch, Clang, libva headers and the other <a href="https://github.com/AugusDogus/teams-rs/blob/main/scripts/remote-build.Dockerfile">Linux build dependencies</a>. Rustup fetches the pinned nightly toolchain.</p>
 <pre tabindex="0">git clone https://github.com/AugusDogus/teams-rs
 cd teams-rs
-cargo build --release --locked --manifest-path ui-rune/Cargo.toml
+python3 scripts/rune-linux.py build --release --locked --manifest-path ui-rune/Cargo.toml
 TEAMS_RUNE_LIVE=1 ui-rune/target/release/teams</pre>
   </div>
   <div id="mac" hidden>

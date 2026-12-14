@@ -10,6 +10,7 @@
     "teams_rs_retest": {
       "date_utc": "2026-12-14",
       "commit": "e5b27ce081867033fda03d52a31ae1cb2cf69044",
+      "source": "The tested build used the seven performance commits on top of 0bbd65022d9f8f8f902148f98c6d1fb9e1f6f80e. The same patches landed on main as f388af20 through 406bce44, after additional UI changes.",
       "scope": "Only the teams.rs switch_ms, wheel_ms and video_call samples were repeated. All browser and Teams for Linux measurements and the other teams.rs tests are from the original run.",
       "binary_sha256": "54cb00fd81f9c0f5016fe4960df87c713cb41cd40a8896b079270a1b93dac95a",
       "build": "Linux x64 release with calls and desktop-launch through scripts/rune-linux.py, as in CI. The observer measured chat latency. A separate dedicated live test profile joined the meeting.",
