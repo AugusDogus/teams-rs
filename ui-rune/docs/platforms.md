@@ -22,6 +22,11 @@ tenant as the active session.
 
 ## macOS
 
+The Intel build uses Rune's wgpu Metal backend for both windows and
+snapshots. Rune's native Metal path aborted in MTLLoader on the Intel
+runner when the GPU reported no architecture. Apple Silicon keeps Rune's
+native Metal backend.
+
 Build on macOS 14 or newer with Xcode selected, Swift, Python 3, CMake,
 pkg-config, Meson, Ninja, and dav1d. For the build host's architecture, run
 
