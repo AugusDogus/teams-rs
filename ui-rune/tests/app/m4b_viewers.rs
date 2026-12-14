@@ -45,6 +45,9 @@ fn a_text_files_card_shows_its_first_lines_and_opens_the_whole_file() {
     let code = texts_under(&rt, &card_key(0)).join("\n");
     assert!(code.contains("# Rollout plan") && code.contains("5. Move the fixture ring 5") && code.ends_with('…'), "{code}");
     assert!(!code.contains("6. Move"), "eight lines, no more: {code}");
+    let open = find_label(&rt, "button", "Open rollout-plan.md").expect("preview button");
+    assert!(!open.focusable, "the header already opens the file from the keyboard");
+    assert!(!element(&rt, "f0").path.starts_with(&open.path), "selectable code stays outside the button");
     tap(&mut rt, &card_key(0));
     settle(&mut rt);
     assert!(rt.state.ui.layers.text_viewer.is_some(), "the viewer opens");

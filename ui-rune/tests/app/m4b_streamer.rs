@@ -229,6 +229,25 @@ fn org_offices_are_masked_on_the_profile_and_coworker_tiles() {
 }
 
 #[test]
+fn streamer_mode_masks_the_preview_actions_as_well_as_the_file_headers() {
+    for (scene, action, name) in [
+        ("file-cards", "Open", "rollout-plan.md"),
+        ("video-card", "Play", "fixture-clip.mp4"),
+    ] {
+        let mut s = testing::fixtures();
+        let (_, make) = testing::scenes().iter().find(|(n, _)| *n == scene).unwrap();
+        make(&mut s);
+        let mut rt = runtime(s);
+        frames(&mut rt);
+        assert!(testing::find_label(&rt, "button", &format!("{action} {name}")).is_some());
+        rt.update(|s, _| s.m.write().prefs.streamer_mode = true);
+        frames(&mut rt);
+        assert!(testing::find_label(&rt, "button", &format!("{action} {}", scramble(name))).is_some());
+        assert!(!words(&rt).iter().any(|(_, w)| w.contains(name)), "{scene}");
+    }
+}
+
+#[test]
 fn streamer_mode_masks_filenames_in_open_viewers_and_download_notices() {
     let name = "Clara Whitmore - Notes";
     for scene in ["text-viewer", "sheet-viewer", "video-over"] {

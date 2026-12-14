@@ -27,15 +27,6 @@ registration APIs to the scanner when adopting them. Test both keyboard
 and pointer use, focus retention, accessible names in streamer mode and
 the smallest supported layout before replacing a target.
 
-## Candidates for a trial
-
-- **File and video previews.** Try a separate ghost button for the body
-  beneath each Kit header. Keep Download independent. Check loading,
-  errors, selection, poster dimensions and playback focus.
-
-These are untested combinations of existing Kit components. The current
-implementation and reason for each retained interaction follow.
-
 ## Activity and reminders
 
 | Source | Registrations | Decision |
@@ -219,14 +210,15 @@ implementation and reason for each retained interaction follow.
 | `transcript/row::emoji_run` | selectable | Keep a selectable glyph behind the artwork so copied text includes the emoji. |
 | `transcript/row::lone_emoji` | selectable | Keep a selectable glyph behind the artwork so copied text includes the emoji. |
 | `transcript/row::forced_color_note` | Button help on_press | Kit action to remove forced colors. |
-| `video/view::card` | interactive on_press×2 | Kit header and download. Trial a separate ghost button for the poster while retaining loading and failed states. |
+| `video/view::card` | on_press | Kit header, download and shared preview button. The poster plays or retries a failed video. Fetching and playing leave the controls to the player. |
 | `video/view::inline` | cursor on_press×2 | Keep play or pause on the native video surface and shield presses inside the player. Kit controls are separate. |
 | `video/view::picture` | CopyButton help scroll | Kit copy action over scrolling playback error details. |
 | `video/view::controls` | IconButton Slider×2 help on_cancel on_change×2 on_press×3 | Kit scrubber, volume, play, mute and expand controls. |
 | `video/view::layer_view` | Button Dialog cursor on_press×3 | Keep play or pause on the native picture in the shared dialog. Kit browser and download buttons. |
 | `viewers/card::header` | ListRow | Kit file row with independent trailing control. |
 | `viewers/card::download` | IconButton help on_press | Kit download button. |
-| `viewers/card::card` | interactive on_press×2 | Kit header and download. Trial a separate ghost button for the preview body, checking image, text and error layouts. |
+| `viewers/card::preview_button` | Button label_with on_press | Kit ghost button behind the preview. The header handles keyboard activation. Leave selectable text, Copy and scroll controls outside the button label. |
+| `viewers/card::card` | on_background_press on_press | Kit header, download and shared preview button. Forward clicks on selectable code because Rune only searches ancestors for the press handler. |
 | `viewers/sheet::view` | Dialog SegmentedControl on_pick on_press×2 on_wheel scroll virtual_rows | Keep virtual sheet wheel routing, frozen index and both axes. Kit Table hides viewport offsets. Kit tab and file actions. |
 | `viewers/text::view` | Dialog on_copy on_press×2 scroll virtual_rows | Kit open, download and copy controls inside the shared dialog. |
 | `viewers/text::line` | selectable | Rune selectable virtual text lines. |

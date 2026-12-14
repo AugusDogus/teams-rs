@@ -8,7 +8,7 @@
 //! ([`Teams::open_file_card`]).
 
 use rune::{El, SurfaceFit, TextStyle, col, el, icon, text};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant, ListRow, Skeleton};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, ListRow, Skeleton};
 use teams_core::util::FileCard;
 
 use super::{FilePreview, Previews};
@@ -51,6 +51,21 @@ pub(crate) fn download(file: &FileCard, msg: &str, n: usize, t: &Look) -> El {
         .key(format!("file-dl-{msg}-{n}"))
 }
 
+pub(crate) const CARD_PAD: f32 = 10.0;
+
+/// The header already handles the keyboard. Keep the preview beside the
+/// button so its text, selection, scroll arrows and Copy stay independent.
+pub(crate) fn preview_button<M>(label: String, open: impl rune::IntoPressHandler<M>, t: &Look) -> El {
+    let button = Button::new(label).variant(ButtonVariant::Ghost)
+        .label_with(|_, _| el()).on_press(open).build(&t.kit).key("preview-open")
+        .pin(Some(0.0), Some(0.0), None, None).w_full().h_full();
+    crate::chrome::keeps_focus(button)
+}
+
+pub(crate) fn preview_body() -> El {
+    col().w_full().px(CARD_PAD).pb(8.0)
+}
+
 /// `file`'s card, the `n`th of message `msg`'s files, in `pane`'s
 /// transcript, no wider than `room` (a narrow pane's: the GPUI app's
 /// `card_room`).
@@ -70,9 +85,11 @@ pub fn card(s: &Teams, pane: Pane, file: &FileCard, n: usize, msg: &str, room: f
         .on_press(open.clone()).trailing(download(file, msg, n, t)).build(k);
     let picture = super::is_picture(file);
     // What the card's padding and edge leave a picture's box.
-    let inner = (400.0f32.min(room) - 22.0).max(60.0);
+    let inner = (400.0f32.min(room) - 2.0 * CARD_PAD - 2.0).max(60.0);
     let shown = preview.map(|preview| match preview {
-        FilePreview::Text { lines, .. } => text_lines(pane, file, &lines, n, t),
+        // Rune resolves a click on selectable text up its ancestors only.
+        // A drag still selects and Copy takes its own press.
+        FilePreview::Text { lines, .. } => text_lines(pane, file, &lines, n, t).on_background_press(open.clone()),
         FilePreview::Sheet(book) => super::sheet::card_grid(&book, t),
         FilePreview::Picture(p) => picture_box(inner, t).key(format!("file-picture-{msg}-{n}")).role("image").child(el().w_full().h_full().pixels_fit(p.pixels(), SurfaceFit::Fit)),
         FilePreview::Unavailable(why) => preview_box(picture, inner, t)
@@ -90,7 +107,10 @@ pub fn card(s: &Teams, pane: Pane, file: &FileCard, n: usize, msg: &str, room: f
         .fill(k.c.layer_01)
         .border(1.0, k.c.border_muted)
         .child(header)
-        .children(shown.map(|content| k.interactive(col().w_full().px(10.0).pb(8.0)).child(content).on_press(open)))
+        .children(shown.map(|content| {
+            let action = preview_button(format!("Open {}", t.shown(&file.name)), open, t);
+            preview_body().child(action).child(content)
+        }))
 }
 
 /// A picture's box, no wider than `room`, in proportion.

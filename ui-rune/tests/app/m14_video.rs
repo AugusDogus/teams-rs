@@ -44,10 +44,17 @@ fn playing(state: (Teams, FakeClock)) -> (Runtime<Teams>, FakeClock) {
 
 #[test]
 fn a_video_file_shows_as_its_tile_and_a_press_plays_it_there() {
-    let mut rt = shown(notes_with_media());
+    let mut s = notes_with_media();
+    s.focus_composer(Pane::Main);
+    let mut rt = shown(s);
+    assert!(element(&rt, "composer-input").focused);
     assert!(rt.find(CARD).is_some() && rt.find("video-tile").is_some(), "the card and its tile");
     assert!(rt.state.m.read().media.picture(&teams_rune::Pic::VideoPoster(VIDEO_URL.to_owned())).is_some(), "its poster drawn");
     assert_eq!(rt.state.video_card_state(&video_file()), CardState::Tile);
+    let poster = element(&rt, "preview-open");
+    assert_eq!((poster.role, poster.label.as_deref(), poster.focusable), ("button", Some("Play fixture-clip.mp4"), false));
+    let [_, _, w, h] = element(&rt, "video-tile").rect;
+    assert!((h - w * 212.0 / 376.0).abs() < 1.0, "{w} by {h}");
     tap(&mut rt, CARD);
     settle(&mut rt);
     // Offline, nothing is fetched: the tile says so over the poster.
@@ -63,6 +70,9 @@ fn a_video_file_shows_as_its_tile_and_a_press_plays_it_there() {
     ticks(&mut rt, 2);
     assert!(rt.find("inline-video").is_some() && rt.find("video-controls").is_some() && rt.find("video-expand").is_some());
     assert!(matches!(rt.state.video_card_state(&video_file()), CardState::Playing(s) if s.playing));
+    assert!(rt.find("preview-open").is_none(), "the running player has its own controls");
+    press(&mut rt, Key::Text(" ".into()), Mods::default());
+    assert!(!clock.state().playing, "Space reaches the player after starting from the composer");
 }
 
 #[test]
@@ -216,6 +226,10 @@ fn a_player_that_fails_says_why() {
     let failed = rt.state.ui.layers.video_player.as_ref().map(|v| matches!(&v.phase, Phase::Failed(why) if why.contains("recognises")));
     assert_eq!(failed, Some(true));
     assert!(rt.find("video-status").is_some());
+    tap(&mut rt, "inline-video-picture");
+    settle(&mut rt);
+    assert!(matches!(rt.state.video_card_state(&video_file()), CardState::Failed(why) if why.contains("offline")),
+        "a press on the failed picture retries the file");
 }
 
 #[test]

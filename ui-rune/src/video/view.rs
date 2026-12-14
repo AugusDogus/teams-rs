@@ -12,12 +12,12 @@ use crate::icons;
 use crate::look::{self, Look};
 use crate::media::{Media, Pic};
 use crate::state::{Pane, Teams};
+use crate::viewers::card::{CARD_PAD, preview_body, preview_button};
 
 /// The tile's size in a card, the GPUI app's.
 const TILE: (f32, f32) = (376.0, 212.0);
-/// A video's card: its width where the pane has room, and its padding.
+/// A video's card width where the pane has room.
 const CARD_W: f32 = 400.0;
-const CARD_PAD: f32 = 10.0;
 /// The picture's height over the window.
 const OVER_H: f32 = 540.0;
 const INLINE_CONTROLS_H: f32 = 34.0;
@@ -49,21 +49,26 @@ pub fn card(s: &Teams, pane: Pane, msg: &str, n: usize, file: &FileCard, room: f
     };
     let header = crate::viewers::card::header(file, kind, t).key("file-header").trailing(download);
     // Once playing, leave Space to the player and skip a redundant Tab stop.
-    let header = match state {
-        CardState::Tile | CardState::Failed(_) => header.on_press(play.clone()),
-        _ => header,
+    let mut body = preview_body();
+    let header = if matches!(state, CardState::Tile | CardState::Failed(_)) {
+        body = body.child(preview_button(format!("Play {}", t.shown(&file.name)), play.clone(), t));
+        header.on_press(play)
+    } else {
+        header
     };
-    let poster = s.m.read().media.picture(&Pic::VideoPoster(file.url.clone()));
     let preview = match &state {
         CardState::Fetching | CardState::Failed(_) | CardState::Playing(_) => {
             s.ui.layers.video_player.as_ref().map(|v| inline(v, &s.m.read().media, s.m.read().prefs.video_volume, size, t))
         }
         CardState::Tile | CardState::Over => None,
     };
-    let preview = preview.unwrap_or_else(|| tile(poster.as_ref().map(|p| p.pixels()), size));
+    let preview = preview.unwrap_or_else(|| {
+        let poster = s.m.read().media.picture(&Pic::VideoPoster(file.url.clone()));
+        tile(poster.as_ref().map(|p| p.pixels()), size)
+    });
     col().key(format!("file-{msg}-{n}")).mt(6.0).w(card_w).radius(k.radius.lg).fill(t.raised).border(1.0, k.c.border_muted)
         .child(header.build(k))
-        .child(k.interactive(col().px(CARD_PAD).pb(8.0)).child(preview).on_press(play))
+        .child(body.child(preview))
 }
 
 /// The tile of a video not playing: its poster when there is one, under a
@@ -91,7 +96,11 @@ fn tile(poster: Option<&rune::Pixels>, size: (f32, f32)) -> El {
 /// at nothing of nothing while the file is on its way, as the GPUI app's
 /// are: the strip coming with the first picture moved what lay over it.
 fn inline(v: &VideoPlayer, media: &Media, volume: f32, size: (f32, f32), t: &Look) -> El {
-    let picture = picture(v, media, t).key("inline-video-picture").on_press(|s: &mut Teams| s.toggle_video());
+    let mut picture = picture(v, media, t).key("inline-video-picture");
+    // On failure leave retry to the preview button below the error and Copy.
+    if !matches!(v.phase, Phase::Failed(_)) {
+        picture = picture.on_press(|s: &mut Teams| s.toggle_video());
+    }
     let bar = col()
         .pin(Some(0.0), None, Some(0.0), Some(0.0))
         // Keep the dark kit’s track and time legible over bright frames.

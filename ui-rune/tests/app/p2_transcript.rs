@@ -167,6 +167,8 @@ fn a_code_blocks_copy_says_the_code_was_copied() {
     rt.frame(1.0 / 60.0);
     assert_eq!(rt.state.notice_text(), Some("Code copied."));
     assert!(rt.state.ui.layers.text_viewer.is_none(), "the Copy, not the card");
+    assert!(drag_select(&mut rt, "f0").is_some_and(|s| !s.is_empty()), "the preview text selects");
+    assert!(rt.state.ui.layers.text_viewer.is_none(), "dragging doesn't open the file");
 }
 
 #[test]
