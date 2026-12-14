@@ -332,6 +332,50 @@ fn tab_indents_at_the_caret_and_keeps_the_keyboard_unless_the_picker_is_up() {
 }
 
 #[test]
+fn preview_staged_images_locally_without_changing_the_draft() {
+    let mut rt = composing();
+    typed(&mut rt, "Before and after ");
+    for (w, h) in [(420, 280), (600, 320)] {
+        let image = rune::ClipboardImage::from_png(art::landscape("fx-preview", w, h)).expect("PNG fixture");
+        rt.paste_content(rune::ClipboardContent::new("").with_image(image));
+    }
+    rt.state.m.read().media.wait_decoding();
+    settle(&mut rt);
+    let draft = text(&rt);
+    let fetches = rt.state.m.read().media.fetches();
+    tap(&mut rt, "staged-img-1");
+    settle(&mut rt);
+    assert_eq!(element(&rt, "lightbox-img").rect[2..], [600.0, 320.0]);
+    tap(&mut rt, "lightbox-img");
+    settle(&mut rt);
+    assert!(element(&rt, "lightbox-img").rect[2] > 600.0);
+    press(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.find("lightbox").is_none());
+    assert_eq!(text(&rt), draft);
+    assert!(element(&rt, "composer-input").focused);
+    assert_eq!(rt.state.m.read().media.fetches(), fetches);
+    tap(&mut rt, "anon-img-1");
+    tap(&mut rt, "rm-img-0");
+    settle(&mut rt);
+    assert!(rt.find("lightbox").is_none());
+    assert_eq!(rt.state.composer(Pane::Main).staged.images.len(), 1);
+    tap(&mut rt, "staged-img-0");
+    settle(&mut rt);
+    assert_eq!(element(&rt, "lightbox-img").rect[2..], [600.0, 320.0]);
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    let (x, y) = rt.find("lightbox-img").expect("preview");
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    settle(&mut rt);
+    testing::tap_label(&mut rt, "menuitem", "Copy image");
+    rt.state.m.read().media.wait_decoding();
+    settle(&mut rt);
+    assert_eq!(clipboard.content().and_then(|c| c.image().map(|i| i.size())), Some((600, 320)));
+    assert_eq!(rt.state.m.read().media.fetches(), fetches);
+}
+
+#[test]
 fn a_staged_attachments_mask_says_which_name_it_goes_under() {
     let mut rt = scene("composer");
     let mask = || "anon-img-0";

@@ -15,7 +15,7 @@ use teams_model::zoom::ZoomPan;
 use super::{Pic, Region};
 use crate::layers::Layer;
 use crate::look::Look;
-use crate::state::Teams;
+use crate::state::{Pane, Teams};
 
 /// How far the lightbox zooms past the fit (the GPUI app's 20x).
 pub const MAX_ZOOM: f32 = 20.0;
@@ -30,6 +30,10 @@ pub enum Viewed {
     /// A picture shared as a file, by its link (the GPUI app's
     /// `file:<url>`).
     File(String),
+    /// Local composer bytes. The thumbnail key is not an AMS object id.
+    Staged { pane: Pane, id: String },
+    /// A linked picture already decoded for an edit.
+    Remote(String),
 }
 
 impl Viewed {
@@ -38,6 +42,8 @@ impl Viewed {
         match self {
             Viewed::Message(oid) => vec![Pic::FullMessage(oid.clone()), Pic::Message(oid.clone())],
             Viewed::File(url) => vec![Pic::SharedFile(url.clone())],
+            Viewed::Staged { id, .. } => vec![Pic::Message(id.clone())],
+            Viewed::Remote(url) => vec![Pic::Remote(url.clone())],
         }
     }
 
@@ -63,7 +69,7 @@ impl Lightbox {
     pub fn oid(&self) -> Option<&str> {
         match &self.of {
             Viewed::Message(oid) => Some(oid),
-            Viewed::File(_) => None,
+            Viewed::File(_) | Viewed::Staged { .. } | Viewed::Remote(_) => None,
         }
     }
 }
@@ -96,8 +102,10 @@ impl Teams {
     /// Open `viewed` in the lightbox, fitted, asking for what it draws.
     pub fn open_lightbox_on(&mut self, viewed: Viewed) {
         let pics = viewed.pics();
-        for pic in &pics {
-            self.want_picture(pic);
+        if matches!(viewed, Viewed::Message(_) | Viewed::File(_)) {
+            for pic in &pics {
+                self.want_picture(pic);
+            }
         }
         self.m.write().media.show(Region::Lightbox, pics);
         self.ui.layers.lightbox = Some(Lightbox { of: viewed, view: ZoomPan::new(MAX_ZOOM), pressed_at: (0.0, 0.0) });
@@ -179,6 +187,16 @@ impl Teams {
         let url = match viewed {
             Viewed::Message(oid) => return self.copy_image(oid),
             Viewed::File(url) => url.clone(),
+            Viewed::Staged { pane, id } => {
+                let images = &self.composer(*pane).staged.images;
+                if let Some(image) = images.iter().find(|image| image.id == *id) {
+                    self.copy_picture_bytes(id, true, image.bytes.to_vec());
+                } else {
+                    self.notify("The attachment is no longer in the draft.");
+                }
+                return;
+            }
+            Viewed::Remote(_) => return,
         };
         let key = url.clone();
         let asked = self.svc.spawn(
@@ -319,8 +337,12 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
             .on_press(move |s: &mut Teams, tx: &mut rune::Tx| {
                 s.lightbox_click(size);
                 tx.instant();
-            })
-            .on_secondary_press(move |s: &mut Teams, p: PointerPress, _| s.open_image_menu_on(viewed.clone(), (p.x, p.y)));
+            });
+        let image = if matches!(viewed, Viewed::Remote(_)) {
+            image
+        } else {
+            image.on_secondary_press(move |s: &mut Teams, p: PointerPress, _| s.open_image_menu_on(viewed.clone(), (p.x, p.y)))
+        };
         backdrop = backdrop.child(image);
     }
     Some(backdrop.children(menu_view(s, size)).children(crate::notice::view(s, 12.0)))

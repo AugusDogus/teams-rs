@@ -22,7 +22,7 @@ use crate::chrome;
 use crate::icons;
 use crate::layers::PickerFor;
 use crate::look::{self, Look, color};
-use crate::media::Pic;
+use crate::media::{Pic, lightbox::Viewed};
 use crate::state::{Pane, Teams};
 use crate::suggestions::{self, Hang};
 use crate::transcript::TypingLine;
@@ -518,15 +518,29 @@ fn staged(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
             .child(t.name(name).font(k.ty.small).color(if anonymised { t.tertiary } else { t.secondary }).truncate().px(2.0))
     };
     let frame = || col().h(80.0).w_full().radius(k.radius.lg).border(1.0, k.c.border_base).fill(k.c.bg_deep);
+    // Keep the thumbnail and both overlay buttons separate hit targets.
+    let thumbnail = |pic: &Pic, viewed: Viewed, n: usize| {
+        s.m.read().media.picture(pic).map(|picture| {
+            chrome::keeps_focus(el().w_full().h_full().pixels_fit(picture.pixels(), SurfaceFit::Fill))
+                .key(format!("preview-img-{n}"))
+                .role("button")
+                .label(format!("Preview image {n}"))
+                .help("Open image")
+                .cursor(rune::Cursor::Pointer)
+                .on_press(move |s: &mut Teams| s.open_lightbox_on(viewed.clone()))
+        })
+    };
     // The pictures the message being edited already has, first, as their
     // tokens count: each drawn (the GPUI app draws it in its token's
     // place; here the box showed "image 1" and no picture), with a cross
     // that takes it out of the message.
     for (n, pic) in c.kept_shown() {
-        let mut frame = frame().clip_rounded(k.radius.lg);
-        if let Some(picture) = pic.and_then(|pic| s.m.read().media.picture(pic)) {
-            frame = frame.child(el().w_full().h_full().pixels_fit(picture.pixels(), SurfaceFit::Fill));
-        }
+        let preview = pic.and_then(|pic| match pic {
+            Pic::Message(id) => thumbnail(pic, Viewed::Message(id.clone()), n),
+            Pic::Remote(url) => thumbnail(pic, Viewed::Remote(url.clone()), n),
+            _ => None,
+        });
+        let frame = frame().clip_rounded(k.radius.lg).children(preview);
         let remove = remove(format!("rm-kept-{n}"))
             .help("Take this picture out of the message")
             .on_press(move |s: &mut Teams| s.remove_kept_image(pane, n));
@@ -534,10 +548,9 @@ fn staged(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         strip = strip.child(card(format!("kept-img-{n}"), frame.child(buttons), &format!("image {n}"), false));
     }
     for (ix, im) in c.staged.images.iter().enumerate() {
-        let mut frame = frame().clip_rounded(k.radius.lg);
-        if let Some(picture) = s.m.read().media.picture(&Pic::Message(im.id.clone())) {
-            frame = frame.child(el().w_full().h_full().pixels_fit(picture.pixels(), SurfaceFit::Fill));
-        }
+        let viewed = Viewed::Staged { pane, id: im.id.clone() };
+        let preview = thumbnail(&Pic::Message(im.id.clone()), viewed, c.kept_images() + ix + 1);
+        let frame = frame().clip_rounded(k.radius.lg).children(preview);
         let buttons = row()
             .pin(None, Some(3.0), Some(3.0), None)
             .gap(3.0)

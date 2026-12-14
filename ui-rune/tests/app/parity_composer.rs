@@ -627,6 +627,10 @@ fn editing_a_message_with_a_picture_shows_it_and_its_cross_takes_it_out() {
     assert!(rt.elements().iter().any(|e| e.path.starts_with(&format!("{}/", card.path)) && e.text.as_deref() == Some("image 1")), "named as its token");
     // Under the "Editing message" bar's banner, which is square to meet it.
     assert_eq!(element(&rt, "compose-context").radius, 0.0);
+    tap(&mut rt, "kept-img-1");
+    settle(&mut rt);
+    assert_eq!(element(&rt, "lightbox-img").rect[2..], [600.0, 300.0]);
+    teams_rune::testing::press(&mut rt, rune::Key::Escape, rune::Mods::default());
     // The cross takes it out of the message: its token with it.
     tap(&mut rt, "rm-kept-1");
     settle(&mut rt);
