@@ -115,18 +115,20 @@ pub fn page(s: &Teams, page: SettingsPage, [width, height]: [f32; 2], t: &Look) 
         let viewport = crate::autoscroll::on_middle(s, surface, viewport);
         crate::scrollbar::framed(s, surface, col().w_full().grow(1.0).min_h(0.0), viewport)
     }).key("settings").role("dialog").label("Settings")
-      .w_full().max_w(1280.0).h_full().max_h(960.0)
+      .w_full().h_full()
       .radius(radius).clip_rounded(radius)
       .on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default)
       .children((!p.layout.compact_nav).then(|| crate::view::resize_handle(p.m.sidebar_w)))
       .children(crate::notice::view(s, 12.0));
-    let panel = if inset > 0.0 {
-        k.elevate(panel, &k.elevation.overlay).border(1.0, k.c.border_strong)
-    } else { panel };
+    // Clip the sidebar and scrolling content without clipping the outline and shadow.
+    let frame = el().key("settings-frame").w_full().max_w(1280.0).h_full().max_h(960.0).child(panel);
+    let frame = if inset > 0.0 {
+        k.elevate(frame.radius(radius), &k.elevation.overlay).outline(1.0, 0.0, k.c.border_strong)
+    } else { frame };
     let scrim = el().key("settings-scrim").absolute(0.0, 0.0).w_full().h_full().fill(t.scrim)
         .on_press(Teams::close_settings).cursor(rune::Cursor::Default);
     let scrim = if t.glass && inset > 0.0 { scrim.backdrop_blur(teams_model::theme::BACKDROP_BLUR) } else { scrim };
-    let view = el().key("settings-layer").padding(inset).center().child(scrim).child(panel);
+    let view = el().key("settings-layer").padding(inset).center().child(scrim).child(frame);
     (view, floating)
 }
 
