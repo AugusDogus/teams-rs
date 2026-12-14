@@ -910,3 +910,33 @@ fn nested_list_items_wrap_inside_the_narrowest_transcript() {
         assert!(nested[0] + nested[2] <= view[0] + view[2], "list item {nested:?} inside {view:?}");
     }
 }
+
+#[test]
+fn streamer_mode_scrubs_names_from_compact_and_expanded_link_previews() {
+    let mut rt = scene_with("parity-messages", |s| {
+        let mut m = s.m.write();
+        let conv = m.panes[0].conv.as_mut().expect("design review");
+        let teams_rune::History::Known(messages) = &mut conv.history else { panic!("fixture messages") };
+        let links = &mut messages.iter_mut().find(|m| m.id == LINKS).expect("links").links;
+        links[1].title = "Handbook by Clara Whitmore".into();
+        links.push(teams_core::util::LinkPreview {
+            url: "https://larkspur.example/review".into(),
+            title: "Review with Clara Whitmore".into(),
+            description: "Ask Clara Whitmore for details".into(),
+            ..Default::default()
+        });
+    });
+    reveal(&mut rt, LINKS);
+    let count = |rt: &Runtime<Teams>| row_elements(rt, LINKS).iter()
+        .filter(|e| e.text.as_deref().is_some_and(|text| matches!(text, "Handbook by Clara Whitmore" | "Review with Clara Whitmore" | "Ask Clara Whitmore for details"))).count();
+    assert_eq!(count(&rt), 3);
+    rt.update(|s, _| s.m.write().prefs.streamer_mode = true);
+    settle(&mut rt);
+    reveal(&mut rt, LINKS);
+    for e in row_elements(&rt, LINKS) {
+        for word in [e.text, e.label, e.help, e.accessible_name, e.description].into_iter().flatten() {
+            assert!(!word.contains("Clara Whitmore"), "{word}");
+        }
+    }
+    assert!(row_elements(&rt, LINKS).iter().any(|e| e.text.as_deref().is_some_and(|w| w.starts_with("Ask "))));
+}

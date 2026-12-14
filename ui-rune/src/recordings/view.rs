@@ -118,8 +118,8 @@ fn list_row(s: &Teams, entry: &Entry, (date, time): (String, String), t: &Look) 
     };
     let share = Pic::Local(entry.dir.join("share.png").to_string_lossy().into_owned());
     let thumb = row().size(64.0, 36.0).center().gap(3.0).radius(5.0).clip_rounded(5.0).fill(t.inset).border(1.0, t.border);
-    let thumb = match model.media.picture(&share) {
-        Some(picture) => thumb.child(el().size(64.0, 36.0).pixels_fit(picture.pixels(), SurfaceFit::Fill)),
+    let thumb = match model.media.picture(&share).filter(|_| !t.streamer) {
+        Some(picture) => thumb.child(el().key("rec-share-preview").role("image").size(64.0, 36.0).pixels_fit(picture.pixels(), SurfaceFit::Fill)),
         None if people.is_empty() => thumb.child(icon(&icons::MIC, 15.0).color(t.ghost)),
         None => thumb.children(people.iter().take(2).map(|name| face(name, 20.0))),
     };
@@ -189,8 +189,8 @@ fn card(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
     let share = Pic::Local(e.dir.join("share.png").to_string_lossy().into_owned());
     let mut picture = row().key("rec-picture").w_full().h((width * 9.0 / 16.0).round()).center().gap(10.0).fill(t.kit.c.bg_deep);
     let model = s.m.read();
-    picture = match model.media.picture(&share) {
-        Some(p) => picture.child(el().role("image").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).pixels_fit(p.pixels(), SurfaceFit::Fill)),
+    picture = match model.media.picture(&share).filter(|_| !t.streamer) {
+        Some(p) => picture.child(el().key("rec-share-preview").role("image").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).pixels_fit(p.pixels(), SurfaceFit::Fill)),
         None => {
             let others: Vec<&String> = e.participants.iter().filter(|name| **name != e.me).collect();
             if others.is_empty() {

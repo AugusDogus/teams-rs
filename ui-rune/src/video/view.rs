@@ -102,7 +102,7 @@ fn inline(v: &VideoPlayer, media: &Media, volume: f32, size: (f32, f32), t: &Loo
 /// else the poster faded; what is on its way or failed over it.
 fn picture(v: &VideoPlayer, media: &Media, t: &Look) -> El {
     let mut p = col().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).center();
-    match v.poster.as_ref().and_then(|pic| media.picture(pic)) {
+    match v.poster.as_ref().filter(|pic| !t.streamer || !matches!(pic, Pic::RecordingThumb(_))).and_then(|pic| media.picture(pic)) {
         Some(poster) if !v.shown.pictured => p = p.child(el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).opacity(0.6).pixels_fit(poster.pixels(), SurfaceFit::Fit)),
         _ => {}
     }

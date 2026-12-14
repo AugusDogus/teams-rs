@@ -32,20 +32,34 @@ pub(super) fn device_picker(
     choose: impl Fn(&mut Teams, Option<&str>, &mut rune::Tx) + Clone + 'static,
 ) -> Select {
     let mut options = vec![SelectOption::new("default", default)];
-    for d in list {
+    // Kit includes option IDs in element keys. Backend IDs can be full
+    // picture paths, so keep them in the callback for this exact list.
+    let mut ids = Vec::with_capacity(list.len());
+    let mut current = if selected.is_none() { "default" } else { "unknown" }.to_owned();
+    for (index, d) in list.iter().enumerate() {
         let mut label = d.name.clone();
         let mut n = 2;
         while options.iter().any(|opt| opt.label() == label) {
             label = format!("{} ({n})", d.name);
             n += 1;
         }
-        options.push(SelectOption::new(format!("device:{}", d.id), label));
+        let key = index.to_string();
+        if selected == Some(d.id.as_str()) {
+            current = key.clone();
+        }
+        ids.push(d.id.clone());
+        options.push(SelectOption::new(key, label));
     }
-    let current = selected.map(|id| format!("device:{id}"));
     Select::options(key, options)
-        .current(Some(current.as_deref().unwrap_or("default")))
+        .current(Some(&current))
         .placeholder("Unknown device")
-        .on_choose(move |s: &mut Teams, id, tx| choose(s, id.strip_prefix("device:"), tx))
+        .on_choose(move |s: &mut Teams, key, tx| {
+            if key == "default" {
+                choose(s, None, tx);
+            } else if let Some(id) = key.parse::<usize>().ok().and_then(|i| ids.get(i)) {
+                choose(s, Some(id), tx);
+            }
+        })
         .appearance(SelectAppearance::Field)
 }
 

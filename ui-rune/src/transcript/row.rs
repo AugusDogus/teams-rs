@@ -805,7 +805,7 @@ fn bubble(s: &Teams, pane: Pane, m: &MessageVm, wide: bool, flash: Option<bool>,
         }
     };
     b = b.children(files);
-    b = b.children(super::link_cards::cards(pane, m, media, room.card, t));
+    b = b.children(super::link_cards::cards(pane, m, media, room.card, known, t));
     // Last, so it washes over what the bubble holds.
     if let Some(lit) = flash {
         b = b.child(super::jump::flash_overlay(lit, t));

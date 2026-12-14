@@ -100,3 +100,20 @@ fn recap_keeps_video_actions_beside_the_transcript_in_a_small_window() {
         assert!(h > 0.0 && x + w <= transcript && y + h <= top + height, "{key}: {x},{y} {w}x{h}");
     }
 }
+
+#[test]
+fn streamer_mode_hides_cached_thumbnails_in_the_message_and_open_recap() {
+    let mut rt = shown(recap());
+    let tile = format!("rec-tile-{RECORDING_MSG}");
+    let has_image = |rt: &Runtime<Teams>, key: &str| {
+        let path = element(rt, key).path;
+        rt.elements().iter().any(|e| e.path.starts_with(&path) && e.role == "image")
+    };
+    for visible in [true, false, true] {
+        rt.update(|s, _| s.m.write().prefs.streamer_mode = !visible);
+        settle(&mut rt);
+        for key in [tile.as_str(), "recap-player"] {
+            assert_eq!(has_image(&rt, key), visible, "{key}");
+        }
+    }
+}

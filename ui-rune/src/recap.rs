@@ -195,7 +195,7 @@ pub fn card(m: &MessageVm, card: &RecordingCard, media: &Media, known: &[String]
     let (c, w) = (card.clone(), m.time.clone());
     let chip = Button::new("Transcript").icon(&icons::REPLY).variant(ButtonVariant::Outline).control_size(ControlSize::Large).on_press(move |s: &mut Teams| s.open_recap(&c, &w)).build(k).key(format!("rec-chip-{}", m.id));
     let mut thumb = col().size(108.0, 60.0).radius(k.radius.md).clip_rounded(k.radius.md).fill(k.c.bg_deep).center();
-    match card.thumbnail_id.as_ref().and_then(|id| media.picture(&Pic::RecordingThumb(id.clone()))) {
+    match card.thumbnail_id.as_ref().filter(|_| !t.streamer).and_then(|id| media.picture(&Pic::RecordingThumb(id.clone()))) {
         Some(p) => thumb = thumb.child(el().role("image").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).pixels_fit(p.pixels(), SurfaceFit::Fill)),
         None => thumb = thumb.child(icon(&icons::VIDEO, 18.0).color(t.ghost)),
     }
@@ -252,7 +252,7 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
     };
     // The thumbnail under a play badge: a press plays it in the browser.
     let mut player = col().key("recap-player").role("button").label("Watch in browser").w_full().grow(1.0).min_h(0.0).max_h(420.0).radius(k.radius.lg).clip_rounded(k.radius.lg).fill(k.c.black).center();
-    match card.thumbnail_id.as_ref().and_then(|id| s.m.read().media.picture(&Pic::RecordingThumb(id.clone()))) {
+    match card.thumbnail_id.as_ref().filter(|_| !t.streamer).and_then(|id| s.m.read().media.picture(&Pic::RecordingThumb(id.clone()))) {
         Some(p) => player = player.child(el().role("image").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).pixels_fit(p.pixels(), SurfaceFit::Fit)),
         None => player = player.child(icon(&icons::VIDEO, 40.0).color(t.ghost)),
     }

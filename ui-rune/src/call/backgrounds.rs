@@ -28,7 +28,7 @@ use crate::look::{self, Look};
 use crate::state::Teams;
 
 mod gallery;
-pub(crate) use gallery::{gallery, keep_picture, pictures_dir};
+pub(crate) use gallery::{gallery, keep_picture, picture_label, pictures_dir};
 
 /// One pack the background still needs: what it is, its terms, its size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

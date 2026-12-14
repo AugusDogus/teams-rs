@@ -49,7 +49,7 @@ fn words(rt: &Runtime<Teams>) -> Vec<(String, String)> {
         .into_iter()
         .flat_map(|e| {
             let text = (e.role != "textbox").then(|| e.text.clone()).flatten();
-            [text, e.label.clone(), e.help.clone(), e.key.clone()].into_iter().flatten().map(move |w| (e.path.clone(), w))
+            [text, e.label.clone(), e.help.clone(), e.key.clone(), e.accessible_name.clone(), e.description.clone()].into_iter().flatten().map(move |w| (e.path.clone(), w))
         })
         .collect()
 }

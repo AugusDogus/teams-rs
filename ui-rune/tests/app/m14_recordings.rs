@@ -322,3 +322,18 @@ fn long_playback_errors_keep_copy_and_the_transcript_in_reach() {
     let expected = format!("Cannot play this recording: {why}");
     assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(expected.as_str()));
 }
+
+#[test]
+fn streamer_mode_hides_cached_screen_shares_in_both_recording_layouts() {
+    let mut rt = shown(recordings());
+    for layout in ["List", "Grid"] {
+        tap_label(&mut rt, "radio", layout);
+        for visible in [true, false, true] {
+            rt.update(|s, _| s.m.write().prefs.streamer_mode = !visible);
+            settle(&mut rt);
+            let path = element(&rt, &card_key(DESIGN)).path;
+            let share = rt.elements().iter().any(|e| e.path.starts_with(&path) && e.key.as_deref() == Some("rec-share-preview"));
+            assert_eq!(share, visible, "{layout}");
+        }
+    }
+}

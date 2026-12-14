@@ -315,3 +315,37 @@ fn settings_keeps_the_picture_when_blur_is_selected_and_removes_it_on_request() 
     assert!(rt.find("settings-bg-picture-0").is_none());
     assert_eq!(rt.state.m.read().prefs.camera_background, Background::Blur, "removing the active picture keeps the room hidden");
 }
+
+#[test]
+fn streamer_mode_keeps_background_file_names_out_of_the_gallery_and_prejoin_options() {
+    let path = std::path::PathBuf::from("/fixtures/backgrounds/Clara Whitmore.png");
+    let private = |rt: &Runtime<Teams>| {
+        for e in rt.elements() {
+            for word in [e.text, e.key, e.label, e.help, e.accessible_name, e.description].into_iter().flatten() {
+                assert!(!word.contains("Clara Whitmore") && !word.contains("/fixtures/backgrounds"), "{word}");
+            }
+        }
+    };
+    let (mut s, _) = calls::calling(2);
+    s.m.write().prefs.camera_background = Background::Image(path.clone());
+    s.open_settings_at(SettingsPage::Calls);
+    let mut rt = shown(s);
+    assert_eq!(label(&rt, "settings-bg-picture-0"), "Clara Whitmore.png");
+    rt.update(|s, _| s.m.write().prefs.streamer_mode = true);
+    settle(&mut rt);
+    assert_eq!(label(&rt, "settings-bg-picture-0"), "Picture 1");
+    assert_eq!(element(&rt, "settings-bg-remove-0").help.as_deref(), Some("Remove Picture 1"));
+    private(&rt);
+
+    let (mut s, _) = calls::prejoin();
+    s.m.write().prefs.camera_pictures = vec![path.clone()];
+    s.m.write().prefs.streamer_mode = true;
+    let mut rt = shown(s);
+    tap(&mut rt, "prejoin-dev-Background-trigger");
+    settle(&mut rt);
+    private(&rt);
+    testing::tap_label(&mut rt, "option", "Picture 1");
+    settle(&mut rt);
+    private(&rt);
+    assert_eq!(rt.state.m.read().prefs.camera_background, Background::Image(path));
+}

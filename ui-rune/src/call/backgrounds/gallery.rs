@@ -1,7 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
-use rune::{Color, El, SurfaceFit, Tx, col, el, icon, row, text};
+use rune::{El, SurfaceFit, Tx, col, el, icon, row, text};
+use rune_kit::{Button, ButtonVariant, IconButton};
 use teams_model::call::Background;
 
 use crate::icons;
@@ -81,43 +82,49 @@ impl Teams {
     }
 }
 
+pub(crate) fn picture_label(background: &Background, index: usize, t: &Look) -> String {
+    if t.streamer { format!("Picture {}", index + 1) } else { background.label() }
+}
+
 pub(crate) fn gallery(s: &Teams, prefix: &'static str, width: f32, t: &Look) -> El {
     let current = s.camera_background();
     let height = (width * 9.0 / 16.0).round();
     let role = if prefix == "call-video-bg" { "menuitem" } else { "button" };
-    let tile = |key, label: String, selected, face: El| {
-        t.kit.interactive(col().key(key).role(role).label(label).focusable(true).size(width, height).radius(8.0)
-            .fill(t.overlay).border(2.0, if selected { t.accent } else { Color::TRANSPARENT }).clip_rounded(8.0))
-            .child(face)
+    let tile = |key: String, label: String, selected: Option<bool>, face: El| {
+        let button = Button::new(label).variant(ButtonVariant::Outline).press_on_return(true)
+            .label_with(move |_, _| face);
+        let button = if let Some(on) = selected { button.pressed(on) } else { button };
+        let tile = button.build(&t.kit).key(key).role(role).size(width, height).px(0.0).radius(8.0).clip_rounded(8.0);
+        if selected == Some(true) { tile.border(2.0, t.accent) } else { tile }
     };
     let symbol = |glyph, word| {
         col().center().h_full().w_full().gap(2.0)
             .child(icon(glyph, 14.0).color(t.secondary)).child(text(word).font(look::META).color(t.text))
     };
     let mut gallery = row().key(format!("{prefix}-gallery")).w_full().flex_wrap().gap(6.0)
-        .child(tile(format!("{prefix}-"), "None".into(), current == Background::Off, symbol(&icons::BAN, "None"))
+        .child(tile(format!("{prefix}-"), "None".into(), Some(current == Background::Off), symbol(&icons::BAN, "None"))
             .on_press(|s: &mut Teams| s.set_camera_background(Background::Off)))
-        .child(tile(format!("{prefix}-blur"), "Blur".into(), current == Background::Blur, symbol(&icons::DROPLET, "Blur"))
+        .child(tile(format!("{prefix}-blur"), "Blur".into(), Some(current == Background::Blur), symbol(&icons::DROPLET, "Blur"))
             .on_press(|s: &mut Teams| s.set_camera_background(Background::Blur)));
     for (index, path) in s.background_pictures().into_iter().enumerate() {
         let background = Background::Image(path.clone());
-        let label = background.label();
+        let label = picture_label(&background, index, t);
         let pic = Pic::Local(path.to_string_lossy().into_owned());
         let face = match s.m.read().media.picture(&pic) {
-            Some(picture) => el().size(width, height).pixels_fit(picture.pixels(), SurfaceFit::Fill).inert(),
+            Some(picture) => el().w_full().h_full().pixels_fit(picture.pixels(), SurfaceFit::Fill).blur(t.picture_blur()).inert(),
             None => col().center().w_full().h_full().child(text(&label).font(look::META).color(t.text).truncate()),
         };
         let on = current == background;
-        let pick = tile(format!("{prefix}-picture-{index}"), label.clone(), on, face)
+        let pick = tile(format!("{prefix}-picture-{index}"), label.clone(), Some(on), face)
             .on_press(move |s: &mut Teams| s.set_camera_background(background.clone()));
         let remove = format!("Remove {label}");
-        let remove = rune_kit::IconButton::new(t.kit.glyph.close).label(&remove).help(&remove)
+        let remove = IconButton::new(t.kit.glyph.close).label(&remove).help(&remove)
             .on_press(move |s: &mut Teams| s.remove_background_picture(&path)).build(&t.kit)
             .key(format!("{prefix}-remove-{index}")).pin(None, Some(2.0), Some(2.0), None).size(18.0, 18.0);
         gallery = gallery.child(el().key(format!("{prefix}-asset-{index}")).size(width, height).child(pick).child(remove).on_mount(move |s: &mut Teams, _| {
             s.want_picture(&pic);
         }));
     }
-    gallery.child(tile(format!("{prefix}-pick"), "Add picture".into(), false, symbol(&icons::PLUS, "Add"))
+    gallery.child(tile(format!("{prefix}-pick"), "Add picture".into(), None, symbol(&icons::PLUS, "Add"))
         .on_press(|s: &mut Teams, tx: &mut Tx| s.choose_background_entry(Some("pick".into()), tx)))
 }

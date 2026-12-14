@@ -25,11 +25,12 @@ const SITE: TextStyle = crate::look::CAPTION;
 /// little its address doesn't: it is one quiet row, as wide as what it
 /// says, and nothing at all where the message's own words already give
 /// that address.
-pub fn cards(pane: Pane, m: &MessageVm, media: &Media, room: f32, t: &Look) -> Vec<El> {
-    m.links.iter().enumerate().filter_map(|(n, link)| card(pane, m, n, link, media, room, t)).collect()
+pub fn cards(pane: Pane, m: &MessageVm, media: &Media, room: f32, known: &[String], t: &Look) -> Vec<El> {
+    m.links.iter().enumerate().filter_map(|(n, link)| card(pane, m, n, link, media, room, known, t)).collect()
 }
 
-fn card(pane: Pane, m: &MessageVm, n: usize, link: &LinkPreview, media: &Media, room: f32, t: &Look) -> Option<El> {
+fn card(pane: Pane, m: &MessageVm, n: usize, link: &LinkPreview, media: &Media, room: f32, known: &[String], t: &Look) -> Option<El> {
+    let title = t.scrubbed(known, &link.title);
     let picture = link.picture_url().and_then(|p| media.picture(&Pic::LinkThumb(p)));
     let slim = picture.is_none() && link.description.is_empty();
     if slim && (m.html.contains(&link.url) || m.html.contains(&link.url.replace('&', "&amp;"))) {
@@ -51,7 +52,7 @@ fn card(pane: Pane, m: &MessageVm, n: usize, link: &LinkPreview, media: &Media, 
             }
         });
     c = if slim { c.max_w(SLIM_W.min(room)).shrink() } else { c.mt(6.0).w(CARD_W.min(room)) };
-    if let Some(picture) = picture {
+    if let Some(picture) = picture.filter(|_| !t.streamer) {
         c = c.child(col().w_full().h(160.0).fill(t.sidebar_item).role("image").pixels_fit(picture.pixels(), SurfaceFit::Fill));
     }
     c = c.child(if slim {
@@ -64,14 +65,14 @@ fn card(pane: Pane, m: &MessageVm, n: usize, link: &LinkPreview, media: &Media, 
             .items_center()
             .min_w(0.0)
             .child(icon(&crate::icons::GLOBE, 13.0).color(t.tertiary))
-            .child(rune::text(&link.title).key("link-title").font(SLIM_TITLE).color(t.text).truncate().min_w(0.0).shrink())
-            .child(rune::text(link.site()).key("link-site").font(SITE).color(t.tertiary).shrink_by(0.0))
+            .child(rune::text(title.as_ref()).key("link-title").font(SLIM_TITLE).color(t.text).truncate().min_w(0.0).shrink())
+            .child(t.name(&link.site()).key("link-site").font(SITE).color(t.tertiary).shrink_by(0.0))
     } else {
-        let mut words = col().px(10.0).py(8.0).gap(2.0).min_w(0.0).child(rune::text(&link.title).font(TITLE).color(t.text).max_lines(2));
+        let mut words = col().px(10.0).py(8.0).gap(2.0).min_w(0.0).child(rune::text(title.as_ref()).font(TITLE).color(t.text).max_lines(2));
         if !link.description.is_empty() {
-            words = words.child(rune::text(&link.description).font(DESCRIPTION).color(t.secondary).max_lines(2));
+            words = words.child(rune::text(t.scrubbed(known, &link.description).as_ref()).font(DESCRIPTION).color(t.secondary).max_lines(2));
         }
-        words.child(rune::text(link.site()).font(SITE).color(t.ghost))
+        words.child(t.name(&link.site()).font(SITE).color(t.ghost))
     });
     if m.from_me && !m.pending {
         let (msg, url) = (m.id.clone(), link.url.clone());

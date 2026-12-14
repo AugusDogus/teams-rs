@@ -291,7 +291,7 @@ pub fn view(s: &Teams, pre: &PreJoin, height: f32, t: &Look, floating: &mut Vec<
         .w_full()
         .child(switch("prejoin-mic", if pre.mic_on { "Microphone on" } else { "Microphone off" }, pre.mic_on, (&icons::MIC, &icons::MIC_OFF), true, |s: &mut Teams| s.prejoin_toggle_mic()))
         .child(switch("prejoin-camera", if pre.camera_on { "Camera on" } else { "Camera off" }, pre.camera_on, (&icons::VIDEO, &icons::VIDEO_OFF), has_camera, |s: &mut Teams| s.prejoin_toggle_camera()));
-    let bg_entries = s.background_entries();
+    let bg_entries = s.background_entries(t);
     let selects = [DevicePicker::Mic, DevicePicker::Speaker, DevicePicker::Camera, DevicePicker::Background].map(|which| device_row(pre, which, &bg_entries, t, floating));
     let rows = col().px(16.0).pt(12.0).pb(4.0).gap(4.0).child(switches).child(rune_kit::Divider::horizontal().build(k).my(6.0)).children(selects);
     // Its buttons are kept from the keyboard, so Tab walks only the
@@ -433,12 +433,12 @@ impl Teams {
         }
     }
     /// The pre-join select's choices include each picture kept in the gallery.
-    fn background_entries(&self) -> Vec<Device> {
+    fn background_entries(&self, t: &Look) -> Vec<Device> {
         let mut entries = vec![Device { id: "blur".into(), name: "Blur".into() }];
-        for path in self.background_pictures() {
+        for (index, path) in self.background_pictures().into_iter().enumerate() {
             let picture = Background::Image(path);
             if let Some(id) = picture.entry_id() {
-                entries.push(Device { id, name: picture.label() });
+                entries.push(Device { id, name: super::backgrounds::picture_label(&picture, index, t) });
             }
         }
         entries.push(Device { id: "pick".into(), name: "Choose a picture…".into() });
