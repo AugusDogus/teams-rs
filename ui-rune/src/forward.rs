@@ -12,7 +12,7 @@
 //! message typed still in its box, so Forward tries them again.
 
 use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, CopyButton, TextInput};
+use rune_kit::{Button, ButtonVariant, ControlSize, CopyButton, PopupItem, PopupList, PopupRowMetrics, TextInput};
 use teams_core::api::Change;
 use teams_model::{ChatVm, MessageVm};
 
@@ -35,9 +35,8 @@ pub struct Forward {
 
 /// How many chats the To field lists.
 const MATCHES: usize = 6;
-/// A listed chat's row, and the air between two.
-const ROW_H: f32 = 40.0;
-const ROW_GAP: f32 = 1.0;
+/// Room for the chat name and its description.
+const ROW_H: f32 = 41.0;
 
 impl Forward {
     pub fn message_id(&self) -> &str {
@@ -134,21 +133,17 @@ impl Teams {
 
     /// The To field's own keys: Up and Down walk its matches, Backspace
     /// in the empty field takes the last pick back. Whether it took one.
-    fn forward_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    fn forward_key(&mut self, ev: &KeyEvent, _: &mut Tx) -> bool {
         let mods = ev.mods;
         if mods.cmd || mods.ctrl || mods.shift || mods.alt || mods.logo {
             return false;
         }
-        let Some(matches) = self.ui.forward.as_ref().map(|forward| self.forward_matches(forward)) else { return false };
+        let Some(count) = self.ui.forward.as_ref().map(|forward| self.forward_matches(forward).len()) else { return false };
         let Some(forward) = self.ui.forward.as_mut().filter(|forward| !forward.sending) else { return false };
         match ev.key {
             Key::Up | Key::Down => {
-                let count = matches.len();
                 let at = forward.highlighted(count);
                 forward.ix = if ev.key == Key::Down { (at + 1).min(count.saturating_sub(1)) } else { at.saturating_sub(1) };
-                if let Some(chat) = matches.get(forward.ix) {
-                    tx.scroll_into_view_in("forward-destinations", format!("forward-to-{}", chat.id));
-                }
                 true
             }
             Key::Backspace if self.ui.forward_query.text.is_empty() => forward.targets.pop().is_some(),
@@ -282,11 +277,10 @@ pub fn view(s: &Teams, t: &Look, height: f32) -> Option<El> {
         .placeholder(if ready { "Add another chat or channel" } else { "Search chats and channels" })
         .on_edit(|s: &mut Teams| &mut s.ui.forward_query)
         .on_key(Teams::forward_key)
-        .on_change(|s: &mut Teams, tx| {
+        .on_change(|s: &mut Teams, _| {
             if let Some(forward) = &mut s.ui.forward {
                 forward.ix = 0;
             }
-            tx.scroll_to_instant("forward-destinations", 0.0, 0.0);
         })
         .on_submit(|s: &mut Teams, _| s.forward_enter())
         .build(k)
@@ -295,44 +289,37 @@ pub fn view(s: &Teams, t: &Look, height: f32) -> Option<El> {
 
     // (As tall as it gets while it is shown, so that the dialog holds
     // still as the matches come and go.)
-    let matches = s.forward_matches(state);
-    let highlighted = state.highlighted(matches.len());
-    let listing = state.targets.is_empty() || !query.is_empty();
-    let mut list = col().key("forward-destinations").role("listbox").label("Chats and channels").mx(14.0).pt(4.0).gap(ROW_GAP);
-    if listing {
-        list = list.h(MATCHES as f32 * (ROW_H + ROW_GAP) + 4.0)
-            .shrink().min_h(ROW_H + 4.0).scroll(ScrollSpec { stick_bottom: false });
-    }
-    let count = matches.len();
-    for (ix, chat) in matches.iter().enumerate() {
-        let lit = ix == highlighted;
-        let (id, title) = (chat.id.clone(), chat.title.clone());
-        let words = col()
-            .grow(1.0)
-            .min_w(0.0)
-            .child(t.name(&chat.title).font(k.ty.ui).color(t.text).truncate())
-            .children(s.chat_description(chat).map(|what| text(what).font(k.ty.small).color(t.tertiary).truncate()));
-        let line = row()
-            .key(format!("forward-to-{}", chat.id))
-            .role("option")
-            .label(t.shown(&chat.title).into_owned())
-            .position_in_set(ix + 1, count)
-            .focus_selected(lit)
-            .h(ROW_H)
-            .px(8.0)
-            .gap(10.0)
-            .items_center()
-            .radius(k.radius.md)
-            // The keyboard's row lit, any other under the pointer.
-            .fill(if lit { t.sidebar_item } else { rune::Color::TRANSPARENT })
-            .hover(if lit { rune::Color::TRANSPARENT } else { k.c.hover })
-            .child(Face::of(chat, &s.m.read().media).el(26.0))
-            .child(words)
-            .on_press(move |s: &mut Teams| s.forward_pick(&id, &title));
-        list = list.child(chrome::keeps_focus(line));
-    }
-    if matches.is_empty() && !query.is_empty() {
-        list = list.child(text("No chat or channel by that name").key("forward-none").font(k.ty.ui).color(t.tertiary).px(8.0).py(10.0));
+    let mut list = col().key("forward-destinations").mx(14.0).pt(4.0);
+    if state.targets.is_empty() || !query.is_empty() {
+        list = list.h(MATCHES as f32 * ROW_H + 4.0).shrink().min_h(ROW_H + 4.0);
+        let matches = s.forward_matches(state);
+        if matches.is_empty() && !query.is_empty() {
+            list = list.child(text("No chat or channel by that name").key("forward-none").font(k.ty.ui).color(t.tertiary).px(8.0).py(10.0));
+        } else if !matches.is_empty() {
+            let items = matches.iter().map(|chat| {
+                let words = col().min_w(0.0)
+                    .child(t.name(&chat.title).font(k.ty.ui).color(t.text).truncate())
+                    .children(s.chat_description(chat).map(|what| text(what).font(k.ty.small).color(t.tertiary).truncate()));
+                PopupItem::new(&chat.id, t.shown(&chat.title))
+                    .leading(Face::of(chat, &s.m.read().media).el(26.0))
+                    .label_with(words)
+            });
+            let mut kit = k.clone();
+            kit.metrics.popup_row = Some(PopupRowMetrics { height: ROW_H, ..k.metrics.popup_row.unwrap_or_else(|| PopupRowMetrics::kit(k)) });
+            let options = PopupList::<Teams>::new("forward", "forward-targets")
+                .label("Chats and channels")
+                .items(items)
+                .active(Some(state.highlighted(matches.len())))
+                .max_height(MATCHES as f32 * ROW_H)
+                .on_choose(|s, id, _| {
+                    let Some(forward) = &s.ui.forward else { return };
+                    if let Some(chat) = s.forward_matches(forward).into_iter().find(|chat| chat.id == id) {
+                        s.forward_pick(id, &chat.title);
+                    }
+                })
+                .build_list(&kit);
+            list = list.child(options);
+        }
     }
 
     // The message typed, and under it what is forwarded, as it will stand

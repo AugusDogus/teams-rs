@@ -296,7 +296,7 @@ fn forward_opens_the_destination_picker_and_original_message() {
     assert_eq!(rt.state.ui.forward.as_ref().map(|forward| forward.message_id()), Some(FIRST));
     assert!(rt.find("forward-message-dialog").is_some());
     assert!(rt.find("forward-destinations").is_some() && rt.find("forward-original").is_some());
-    let destination = format!("forward-to-{DESIGN_REVIEW}");
+    let destination = format!("forward-option-{DESIGN_REVIEW}");
     assert!(rt.find(&destination).is_some());
     testing::press(&mut rt, Key::Text("no matching destination".to_owned()), Mods::default());
     settle(&mut rt);

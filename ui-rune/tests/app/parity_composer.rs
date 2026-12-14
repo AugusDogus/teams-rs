@@ -681,22 +681,36 @@ fn the_forward_dialog_lists_chats_as_rows_with_faces_and_says_what_to_do() {
     let mut rt = forwarding();
     assert_eq!(text_of(&rt, "forward-hint"), "Pick who to forward to");
     // A row a chat: its face, its name and what it is.
-    let row = element(&rt, &format!("forward-to-{MIRA}"));
+    let row = element(&rt, &format!("forward-option-{MIRA}"));
     assert_eq!((row.role, row.label.as_deref()), ("option", Some("Sloane Avery")));
     assert!(row.rect[3] >= 40.0, "a row of two lines: {:?}", row.rect);
     let inside: Vec<_> = rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{}/", row.path))).collect();
     assert!(inside.iter().any(|e| e.rect[2] == 26.0 && e.rect[3] == 26.0), "its face");
     assert!(inside.iter().filter(|e| e.text.is_some()).count() >= 2, "its name and what it is");
     // Six at most, and the list as tall as six whatever it holds.
-    let listed = teams_rune::testing::keys(&rt, "forward-to-").len();
+    let listed = teams_rune::testing::keys(&rt, "forward-option-").len();
     assert!(listed <= 6 && listed > 1, "{listed}");
     let tall = element(&rt, "forward-destinations").rect[3];
     type_words(&mut rt, "sloane");
-    assert_eq!(teams_rune::testing::keys(&rt, "forward-to-"), [format!("forward-to-{MIRA}")]);
+    assert_eq!(teams_rune::testing::keys(&rt, "forward-option-"), [format!("forward-option-{MIRA}")]);
     assert_eq!(element(&rt, "forward-destinations").rect[3], tall, "the dialog holds still");
     // Nothing by that name: said.
     type_words(&mut rt, "zzz");
     assert_eq!(text_of(&rt, "forward-none"), "No chat or channel by that name");
+}
+
+#[test]
+fn a_masked_forward_option_picks_the_chat_and_focuses_the_message() {
+    let mut rt = forwarding();
+    streamer(&mut rt);
+    let option = format!("forward-option-{MIRA}");
+    let label = teams_model::streamer::scramble("Sloane Avery");
+    assert_eq!(element(&rt, &option).label.as_deref(), Some(label.as_str()));
+    tap(&mut rt, &option);
+    settle(&mut rt);
+    assert!(rt.find(&format!("forward-pick-{MIRA}")).is_some());
+    assert!(rt.state.composer(Pane::Forward).edit.focused);
+    assert!(!drawn(&rt).contains("Sloane Avery"));
 }
 
 #[test]
@@ -711,7 +725,7 @@ fn forwarding_in_a_short_window_keeps_the_actions_and_selected_chat_visible() {
         }
     };
     check(&rt);
-    let recipients = teams_rune::testing::keys(&rt, "forward-to-");
+    let recipients = teams_rune::testing::keys(&rt, "forward-option-");
     assert_eq!(recipients.len(), 6);
     for id in recipients.iter().skip(1) {
         key(&mut rt, rune::Key::Down);
@@ -735,8 +749,8 @@ fn forwarding_in_a_short_window_keeps_the_actions_and_selected_chat_visible() {
 #[test]
 fn the_to_fields_keys_walk_pick_and_take_back() {
     let mut rt = forwarding();
-    let first = teams_rune::testing::keys(&rt, "forward-to-");
-    let lit = |rt: &Runtime<Teams>| rt.elements().into_iter().find(|e| e.item_selected && e.key.as_deref().is_some_and(|k| k.starts_with("forward-to-"))).and_then(|e| e.key);
+    let first = teams_rune::testing::keys(&rt, "forward-option-");
+    let lit = |rt: &Runtime<Teams>| rt.elements().into_iter().find(|e| e.item_selected && e.key.as_deref().is_some_and(|k| k.starts_with("forward-option-"))).and_then(|e| e.key);
     assert_eq!(lit(&rt), first.first().cloned(), "the first is lit");
     key(&mut rt, rune::Key::Down);
     assert_eq!(lit(&rt), first.get(1).cloned(), "Down moves it");
@@ -747,7 +761,7 @@ fn the_to_fields_keys_walk_pick_and_take_back() {
     type_words(&mut rt, "sloane");
     key(&mut rt, rune::Key::Enter);
     assert!(rt.find(&format!("forward-pick-{MIRA}")).is_some(), "a chip");
-    assert!(teams_rune::testing::keys(&rt, "forward-to-").is_empty(), "no list with someone picked and nothing typed");
+    assert!(teams_rune::testing::keys(&rt, "forward-option-").is_empty(), "no list with someone picked and nothing typed");
     assert!(rt.state.ui.forward_query.text.is_empty());
     assert!(rt.state.composer(Pane::Forward).edit.focused, "on to the message");
     assert_eq!(text_of(&rt, "forward-hint"), "Enter forwards, Shift+Enter breaks a line");
@@ -758,7 +772,7 @@ fn the_to_fields_keys_walk_pick_and_take_back() {
     });
     settle(&mut rt);
     type_words(&mut rt, "sloane");
-    assert!(rt.find(&format!("forward-to-{MIRA}")).is_none(), "not offered twice");
+    assert!(rt.find(&format!("forward-option-{MIRA}")).is_none(), "not offered twice");
     // Backspace in the empty field takes the last pick back.
     for _ in 0..6 {
         key(&mut rt, rune::Key::Backspace);
