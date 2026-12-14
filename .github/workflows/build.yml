@@ -213,6 +213,7 @@ jobs:
       - name: Compile and bundle the offline WebAssembly demo
         if: matrix.target == 'web'
         run: |
+          bun scripts/bench-site.mjs --check
           rustup target add wasm32-unknown-unknown
           rustup component add clippy
           cargo clippy --manifest-path ui-rune/web/Cargo.toml --target wasm32-unknown-unknown --locked -- -D warnings

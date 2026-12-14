@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from math import isfinite
 from pathlib import Path
 from statistics import median
 import subprocess
@@ -43,10 +44,25 @@ OPTIONAL_COUNTERS = (
 )
 
 
+def check_tree(pid: int, name: str, children: dict[int, list[int]]) -> None:
+    pending = [pid]
+    while pending:
+        current = pending.pop()
+        try:
+            command = Path(f"/proc/{current}/comm").read_text().strip()
+        except (FileNotFoundError, ProcessLookupError):
+            if current == pid:
+                sys.exit(f"Process {pid} exited during measurement.")
+            continue
+        if current == pid and command != name:
+            sys.exit(f"PID {pid} is not {name}. Pass the application's main process ID.")
+        if command in {"weston", "Xwayland", "Xvfb", "Xorg"}:
+            sys.exit(f"{name} owns {command}. Start the display separately before measuring the client.")
+        pending.extend(children.get(current, []))
+
+
 def record(strobe: str, pid: int, name: str) -> dict[str, int | float]:
-    comm = Path(f"/proc/{pid}/comm")
-    if not comm.is_file() or comm.read_text().strip() != name:
-        sys.exit(f"PID {pid} is not {name}. Pass the application's main process ID.")
+    check_tree(pid, name, process_tree())
     result = json.loads(subprocess.check_output([
         strobe, "record", f"pid:{pid}", "--for", f"{SECONDS}s", "--probes", "timing",
         "--pin", "none", "--power", "keep", "--json",
@@ -63,6 +79,9 @@ def record(strobe: str, pid: int, name: str) -> dict[str, int | float]:
             or (name != "teams" and len(processes) < 2)):
         sys.exit(f"Incomplete process tree for {name}. Check the main process ID.")
     metrics = result["values"]
+    required = [metrics.get("cpu.app.total"), *(p.get("private_working_set") for p in processes)]
+    if any(value is None or not isfinite(value) or value < 0 for value in required):
+        sys.exit(f"Invalid CPU or memory reading for {name}.")
     sample = {
         "processes": len(processes),
         "private_bytes": sum(p["private_working_set"] for p in processes),
@@ -70,7 +89,7 @@ def record(strobe: str, pid: int, name: str) -> dict[str, int | float]:
     }
     # Some drivers expose no per-process counters. Missing is distinct from idle.
     for key, field, _ in OPTIONAL_COUNTERS:
-        if metrics.get(key) is not None:
+        if metrics.get(key) is not None and isfinite(metrics[key]) and metrics[key] >= 0:
             sample[field] = metrics[key]
         else:
             print(f"Strobe could not read {key} for {name}. Omitting this metric.", file=sys.stderr)
@@ -103,8 +122,7 @@ def growth(pids: dict[str, int]) -> None:
         values = {}
         children = process_tree()
         for name, pid in pids.items():
-            if Path(f"/proc/{pid}/comm").read_text().strip() != name:
-                sys.exit(f"Expected {name} at PID {pid}. Restart the test with the current process IDs.")
+            check_tree(pid, name, children)
             # A short-lived browser helper may exit during the walk.
             try:
                 values[name] = private_bytes(pid, children)
