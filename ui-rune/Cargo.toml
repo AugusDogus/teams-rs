@@ -69,6 +69,9 @@ windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "W
 # Detect the XWAYLAND extension before creating the main window.
 x11rb = "0.13"
 
+[build-dependencies]
+cc = "1"
+
 [[bin]]
 name = "teams"
 path = "src/main.rs"

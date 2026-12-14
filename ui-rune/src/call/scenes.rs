@@ -409,6 +409,18 @@ fn meeting_notes(s: &mut Teams) {
     *s = meeting;
 }
 
+/// Two windows and one incoming camera, for profiling the renderer
+/// separately from the network, decoder and audio devices.
+pub fn incoming_video(s: &mut Teams) {
+    let (mut main, mut meeting, call) = call_apart(2);
+    call.with(|c| c.roster[1].video_slot = Some(1));
+    meeting.tick_call();
+    // A real camera's first frame arrives after the window takes the call.
+    call.with(|c| c.source = Some(Arc::new(TestPattern::incoming(1))));
+    main.open(crate::state::Pane::Main, crate::scenes::DESIGN_REVIEW, None);
+    *s = main;
+}
+
 /// The main window while its call is in the meeting window: the design
 /// review open in its chat view, six people's synthetic video and the
 /// call's chat panel open over there. A windowed run of this scene opens

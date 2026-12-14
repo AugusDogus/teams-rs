@@ -336,7 +336,13 @@ pub fn view(s: &Teams, pre: &PreJoin, height: f32, t: &Look, floating: &mut Vec<
         .modal_scope("interaction-scope");
     // Over the main window, the Kit's scrim; in the meeting's own window,
     // the app's canvas (the GPUI app's). A press on it closes the screen.
-    let ground = if s.m.win() == crate::host::Win::Meeting { t.canvas } else { t.scrim };
+    // Blurring a solid canvas has no effect. During the fade it would
+    // otherwise promote the whole meeting window to a GPU surface.
+    let (ground, card) = if s.m.win() == crate::host::Win::Meeting {
+        (t.canvas, card.backdrop_blur(0.0))
+    } else {
+        (t.scrim, card)
+    };
     col()
         .key("prejoin-backdrop")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))

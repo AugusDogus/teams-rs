@@ -312,7 +312,20 @@ window keep Rune's default vsync. When measuring scrolling, check both
 input latency and CPU during a burst. Rune can redraw between glide steps.
 
 In a call, each incoming H.264 picture stays in I420 until the pump
-interleaves chroma for the NV12 upload. A slot change wakes the pump.
+interleaves chroma for NV12. A slot change wakes the pump.
+On Linux, one incoming camera can use VA-API to crop, resize and convert
+the frame into the visible tile's pixels. The pump uses the physical
+size of the last drawn tile and stops converting hidden tiles. Rune
+keeps drawing the surrounding controls. A driver without shared buffers,
+multiple feeds, screen sharing or a GPU-backed stage uses Rune's native
+surfaces. The separate meeting window keeps its solid pre-join background.
+The pre-join overlay over chat keeps its blur.
+
+Use the windowed `incoming-video` fixture for a 960 × 540 camera at 20 fps
+without network or audio. On a machine with VA-API user-pointer support,
+run the ignored `hardware_tile_matches_rune_at_sd_and_hd` test to check the
+result against Rune's color conversion.
+
 The call window shares nearby video frames with its 50 ms state check
 and schedules a fallback up to one 60 Hz frame later if video stalls.
 Use the dedicated accounts in `scripts/callharness/README.md` and
@@ -336,6 +349,15 @@ Set `TEAMS_NO_UPDATE=1` to opt out. Observers, fixtures, isolated Rune roots and
 ## Rune bumps
 
 ### fd70f13, 2026-12-13
+
+The Linux build uses `scripts/rune-linux.py` to apply two patches under
+`ui-rune/target/linux` without changing Cargo's shared checkout or the
+cross-platform lockfile. Recheck both on each pin change. `alpha.patch`
+lets the transparent desktop windows start on Rune's CPU painter and
+hand over to the GPU when an effect or native surface needs it.
+`x11-state.patch` caches the X11 window manager's minimize and maximize
+flags until a property change. Check minimize, restore, maximize and
+the first blurred overlay on a private display after a bump.
 
 Desktop and web use upstream dev `fd70f1322e4f8339bdfa470099b7d065d6d78830`, 164 commits after `314b793`. The updater advanced 36 commits from `72e6f3b`. The desktop graph now has one copy each of rune-core and rune-motion. This revision includes Linux playback fixes for idle players and initial frames at timestamp zero, and changes how Vulkan allocates large textures.
 

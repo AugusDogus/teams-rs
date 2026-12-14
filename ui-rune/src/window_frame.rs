@@ -8,6 +8,12 @@ use crate::{icons::component, look::Look, sidebar::icon_button, state::Teams};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn configure(app: rune::App<Teams>) -> rune::App<Teams> {
+    #[cfg(all(target_os = "linux", feature = "calls"))]
+    let app = if !rune::tooling::Args::parse().headless() {
+        app.cpu_first(rune::CpuFirst::Only).on_frame_drawn(crate::call::video::processor::drawn)
+    } else {
+        app
+    };
     if cfg!(target_os = "linux") {
         app.window_options(rune::WindowOptions::default().borderless(true).transparent(true))
     } else {

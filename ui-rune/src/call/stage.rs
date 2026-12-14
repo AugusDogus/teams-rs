@@ -128,7 +128,7 @@ pub fn tile_el(s: &Teams, tile: Tile, layout: &TileLayout, t: &Look) -> El {
     // Over a picture the name is white on its dark wash, whatever the theme.
     let sending = is_me && s.m.read().call.call.as_ref().is_some_and(|c| c.camera);
     let screen = || el().key(format!("call-tile-video-{id}")).pin(Some(2.0), Some(2.0), Some(2.0), Some(2.0)).radius(k.radius.xl - 2.0);
-    let picture = video.map(|v| screen().native_surface(&v.surface, SurfaceFit::Fill));
+    let picture = video.map(|v| v.picture(screen()));
     #[cfg(target_arch = "wasm32")]
     let picture = if sending { s.camera_frame().map(|frame| screen().child(frame)) } else { picture };
     let (ink, quiet) = if picture.is_some() { (k.c.white, k.c.white.alpha(0.75)) } else { (t.text, t.secondary) };

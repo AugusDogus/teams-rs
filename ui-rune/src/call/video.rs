@@ -1,5 +1,6 @@
-//! A call's video on screen: one `NativeSurface` per source (our camera,
-//! each remote camera's slot, a shared screen), fed NV12, which rune turns
+//! A call's video on screen. For one incoming camera on Linux, the video
+//! processor can present tile-sized pixels (see `processor`). Otherwise
+//! each source has a `NativeSurface` fed NV12, which Rune turns
 //! to colour on the GPU (spike S1: 6 tiles at 30 fps, 1.5 bytes a pixel
 //! uploaded instead of 4). A decoder's I420 is repacked to NV12 (the
 //! chroma interleaved). Camera previews and AV1 still arrive in BGRA
@@ -25,6 +26,9 @@ use std::time::{Duration, Instant};
 
 use rune::NativeSurface;
 use rune::native_surface::{ByteFrame, ColorInfo, Format, Matrix, Transfer};
+
+#[cfg(all(target_os = "linux", feature = "calls"))]
+pub(crate) mod processor;
 
 /// Our camera's slot.
 pub const LOCAL_PREVIEW: usize = 0;
@@ -274,14 +278,42 @@ pub fn to_byte_frame(frame: &Frame) -> Option<ByteFrame> {
 #[derive(Clone, Debug)]
 pub struct SlotVideo {
     pub surface: NativeSurface,
+    #[cfg(all(target_os = "linux", feature = "calls"))]
+    tile: Option<Arc<processor::Tile>>,
     pub size: (u32, u32),
+}
+
+impl SlotVideo {
+    pub(super) fn picture(&self, screen: rune::El) -> rune::El {
+        #[cfg(all(target_os = "linux", feature = "calls"))]
+        if let Some(tile) = &self.tile {
+            return screen.pixels_fit(&tile.pixels, rune::SurfaceFit::Fill);
+        }
+        screen.native_surface(&self.surface, rune::SurfaceFit::Fill)
+    }
+
+    fn draws(&self) -> u64 {
+        #[cfg(all(target_os = "linux", feature = "calls"))]
+        if let Some(tile) = &self.tile {
+            return tile.draws.load(Ordering::Relaxed);
+        }
+        self.surface.counts().0
+    }
+
+    fn native(&self) -> bool {
+        #[cfg(all(target_os = "linux", feature = "calls"))]
+        if self.tile.is_some() {
+            return false;
+        }
+        true
+    }
 }
 
 /// The sources a pump has frames for, as the window last copied them.
 #[derive(Clone, Debug, Default)]
 pub struct Board {
     pub slots: BTreeMap<usize, SlotVideo>,
-    /// Bumped when a slot comes or goes, or its size changes.
+    /// Bumped when a slot comes or goes, resizes or changes renderer.
     pub rev: u64,
 }
 
@@ -302,8 +334,7 @@ fn poll_interval(last_active: Instant, now: Instant) -> Duration {
 
 /// Whether `slot`'s surface has gone undrawn for [`UNSEEN`] while frames
 /// went to it; its draws noted as they move.
-fn is_unseen(drawn: &mut BTreeMap<usize, (u64, Instant)>, slot: usize, surface: &NativeSurface, now: Instant) -> bool {
-    let draws = surface.counts().0;
+fn is_unseen(drawn: &mut BTreeMap<usize, (u64, Instant)>, slot: usize, draws: u64, now: Instant) -> bool {
     match drawn.get(&slot) {
         Some(&(at, since)) if at == draws => now.saturating_duration_since(since) > UNSEEN,
         _ => {
@@ -357,10 +388,14 @@ impl Pump {
     /// board is locked only when slots come, go or resize: unchanged polls
     /// and steady-state frames convert and push without taking the lock.
     pub fn step(&mut self, frames: Vec<(usize, Frame)>) -> bool {
-        self.step_inner(frames).0
+        self.step_inner(frames, #[cfg(all(target_os = "linux", feature = "calls"))] &mut processor::Camera::Native).0
     }
 
-    fn step_inner(&mut self, frames: Vec<(usize, Frame)>) -> (bool, bool) {
+    fn step_inner(
+        &mut self,
+        frames: Vec<(usize, Frame)>,
+        #[cfg(all(target_os = "linux", feature = "calls"))] camera: &mut processor::Camera,
+    ) -> (bool, bool) {
         let any_gone = self.slots.keys().any(|slot| !frames.iter().any(|(s, _)| s == slot));
         let any_fresh = frames.iter().any(|(slot, frame)| self.seen.get(slot) != Some(&frame.seq));
         if !any_gone && !any_fresh {
@@ -387,6 +422,12 @@ impl Pump {
         let before = self.pushed;
         let mut came: Vec<(usize, SlotVideo)> = Vec::new();
         let mut checked_at: Option<Instant> = None;
+        #[cfg(all(target_os = "linux", feature = "calls"))]
+        match frames.len() {
+            0 if matches!(camera, processor::Camera::Active(_)) => *camera = processor::Camera::New,
+            2.. => *camera = processor::Camera::Native,
+            _ => {}
+        }
         for (slot, frame) in frames {
             if self.seen.get(&slot) == Some(&frame.seq) {
                 continue;
@@ -395,62 +436,53 @@ impl Pump {
             // seen, so the latest goes once it is drawn again).
             if let Some(shown) = self.slots.get(&slot) {
                 let now = *checked_at.get_or_insert_with(Instant::now);
-                if is_unseen(&mut self.drawn, slot, &shown.surface, now) {
+                if is_unseen(&mut self.drawn, slot, shown.draws(), now) {
                     continue;
                 }
             }
             self.seen.insert(slot, frame.seq);
             let started = Instant::now();
+            let existing = self.slots.get(&slot);
+            #[cfg(all(target_os = "linux", feature = "calls"))]
+            if !matches!(slot, LOCAL_PREVIEW | REMOTE_SHARE | LOCAL_SHARE)
+                && !matches!(camera, processor::Camera::Native)
+                && matches!(frame.pixels, Pixels::I420 { .. })
+            {
+                let tile = existing.and_then(|v| v.tile.clone()).unwrap_or_default();
+                if camera.push(&frame, &tile) {
+                    let size = (frame.width, frame.height);
+                    if existing.is_none_or(|v| v.size != size || v.native()) {
+                        came.push((slot, SlotVideo { surface: NativeSurface::new(), size, tile: Some(tile) }));
+                    }
+                    self.note_frame(started);
+                    continue;
+                }
+            }
             let Some(bytes) = to_byte_frame(&frame) else {
                 log::debug!("video slot {slot}: a {}x{} frame doesn't match its bytes; skipped", frame.width, frame.height);
                 continue;
             };
             let size = (bytes.width, bytes.height);
-            let existing = self.slots.get(&slot);
-            let new_surface = existing.is_none().then(NativeSurface::new);
-            let surface = match (new_surface.as_ref(), existing) {
-                (Some(surface), _) => surface,
-                (None, Some(shown)) => &shown.surface,
-                (None, None) => continue,
-            };
-            // A new slot's surface has its first frame before the board
-            // has it, so no tile is drawn empty.
+            let surface = existing.map(|v| v.surface.clone()).unwrap_or_else(NativeSurface::new);
             if let Err(e) = surface.push_bytes(bytes, frame.seq) {
                 log::warn!("video slot {slot}: the surface refused a {}x{} frame: {e}", size.0, size.1);
                 continue;
             }
-            self.spent += started.elapsed();
-            self.pushed += 1;
-            if self.pushed % 300 == 0 {
-                log::info!("video: {} frames converted and pushed, {:.2} ms each on average", self.pushed, self.spent.as_secs_f64() * 1000. / self.pushed as f64);
+            if existing.is_none_or(|v| v.size != size || !v.native()) {
+                came.push((slot, SlotVideo {
+                    surface, size,
+                    #[cfg(all(target_os = "linux", feature = "calls"))]
+                    tile: None,
+                }));
             }
-            if existing.is_none_or(|shown| shown.size != size) {
-                let surface = match new_surface {
-                    Some(surface) => surface,
-                    None => match existing {
-                        Some(shown) => shown.surface.clone(),
-                        None => continue,
-                    },
-                };
-                came.push((slot, SlotVideo { surface, size }));
-            }
+            self.note_frame(started);
         }
         if !came.is_empty()
             && let Ok(mut board) = self.board.lock()
         {
             for (slot, video) in came {
-                match self.slots.get_mut(&slot) {
-                    Some(entry) => entry.size = video.size,
-                    None => {
-                        self.slots.insert(slot, video.clone());
-                    }
-                }
-                match board.slots.get_mut(&slot) {
-                    Some(entry) => entry.size = video.size,
-                    None => {
-                        board.slots.insert(slot, video);
-                    }
-                }
+                self.slots.insert(slot, video.clone());
+                board.slots.insert(slot, video);
             }
             board.rev += 1;
             self.rev.store(board.rev, Ordering::Release);
@@ -467,6 +499,14 @@ impl Pump {
         (changed, active)
     }
 
+    fn note_frame(&mut self, started: Instant) {
+        self.spent += started.elapsed();
+        self.pushed += 1;
+        if self.pushed % 300 == 0 {
+            log::info!("video: {} frames converted and pushed, {:.2} ms each on average", self.pushed, self.spent.as_secs_f64() * 1000. / self.pushed as f64);
+        }
+    }
+
     /// Run until the feed goes or `stop` is set. Even with notifications,
     /// check at the idle interval for a new media session or a hidden
     /// surface becoming visible again.
@@ -474,13 +514,15 @@ impl Pump {
         let spawned = std::thread::Builder::new().name("teams-rune-video".into()).spawn(move || {
             let mut last_active = Instant::now();
             let pump = Arc::new(std::thread::current());
+            #[cfg(all(target_os = "linux", feature = "calls"))]
+            let mut camera = processor::Camera::New;
             while !stop.load(Ordering::Acquire) {
                 let Some(feed) = feed.upgrade() else { break };
                 let watched = feed.watch_frames(&pump);
                 let polling = watched.is_none();
                 let frames = watched.unwrap_or_else(|| feed.frames());
                 drop(feed);
-                let (_, active) = self.step_inner(frames);
+                let (_, active) = self.step_inner(frames, #[cfg(all(target_os = "linux", feature = "calls"))] &mut camera);
                 let now = Instant::now();
                 if active {
                     last_active = now;
@@ -603,19 +645,25 @@ impl Drop for Feed {
     }
 }
 
-/// A moving test pattern per slot, made on demand at 30 frames a second
+/// A moving test pattern per slot, made on demand at 30 frames a second by default
 /// from when it was made: a synthetic source for the video scene and the
 /// windowed measurement (no camera, no call). Each slot is tinted its own
 /// way; bars scroll and a block bounces, so a stalled tile shows.
 pub struct TestPattern {
     pub slots: Vec<(usize, u32, u32)>,
+    fps: u32,
     started: Instant,
     cache: Mutex<BTreeMap<usize, Frame>>,
 }
 
 impl TestPattern {
     pub fn new(slots: Vec<(usize, u32, u32)>) -> TestPattern {
-        TestPattern { slots, started: Instant::now(), cache: Mutex::new(BTreeMap::new()) }
+        TestPattern { slots, fps: 30, started: Instant::now(), cache: Mutex::new(BTreeMap::new()) }
+    }
+
+    /// One incoming camera matching the call harness's synthetic sender.
+    pub(super) fn incoming(slot: usize) -> Self {
+        Self { fps: 20, ..Self::new(vec![(slot, 960, 540)]) }
     }
 
     /// Frame `n` of `slot` (`i` its place), `w` by `h`, as a decoder
@@ -645,7 +693,7 @@ impl TestPattern {
 
 impl FrameFeed for TestPattern {
     fn frames(&self) -> Vec<(usize, Frame)> {
-        let n = (self.started.elapsed().as_secs_f64() * 30.) as u64 + 1;
+        let n = (self.started.elapsed().as_secs_f64() * f64::from(self.fps)) as u64 + 1;
         let Ok(mut cache) = self.cache.lock() else { return Vec::new() };
         self.slots
             .iter()

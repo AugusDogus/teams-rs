@@ -34,6 +34,12 @@ const GROUP: [&str; 11] =
 const GEOMETRY: [&str; 15] = ["d", "x", "y", "width", "height", "rx", "ry", "cx", "cy", "r", "x1", "y1", "x2", "y2", "points"];
 
 fn main() {
+    #[cfg(all(target_os = "linux", feature = "calls"))]
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+        let path = "src/call/video/processor.c";
+        println!("cargo:rerun-if-changed={path}");
+        cc::Build::new().file(path).compile("video_processor");
+    }
     let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_default());
     let manifest = if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32") { manifest.join("..") } else { manifest };
     // With calls, teams-call's camera matting links ONNX Runtime, whose
