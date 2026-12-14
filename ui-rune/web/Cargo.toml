@@ -15,7 +15,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 anomaly-rune-ui = { path = "../target/anomaly-rune-ui/crates/anomaly-rune-ui" }
-rune = { git = "https://github.com/anomalyco/rune", rev = "9dedebacefad9af1f7e57e785f51ef8d9f80c915", default-features = false, features = ["media", "webgl"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "9dedebacefad9af1f7e57e785f51ef8d9f80c915", default-features = false, features = ["media", "webgl", "web-browser", "png", "jpeg", "gif", "webp"] }
 rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "9dedebacefad9af1f7e57e785f51ef8d9f80c915" }
 teams-core = { path = "../../crates/core" }
 teams-model = { path = "../../crates/model" }
