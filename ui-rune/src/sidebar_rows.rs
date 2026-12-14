@@ -14,18 +14,22 @@
 //! fill, no pointer cursor.
 
 use std::borrow::Cow;
+use std::cell::{Cell, OnceCell};
+use std::collections::HashMap;
+use std::rc::Rc;
 
 use rune::{Drag, El, GrowthSpec, PointerPress, ScrollSpec, TextStyle, Tx, col, el, icon, memo, row, text};
 use rune_kit::{Button, ButtonVariant};
 use teams_core::util::PreviewIcon;
-use teams_model::{ChatVm, DraftRowVm, SideRow, ThreadRowVm};
+use teams_model::{ChatVm, DraftRowVm, SideRow, TeamVm, ThreadRowVm};
 
-use crate::avatar::{self, Face};
+use crate::avatar::{self, Disc, Face};
 use crate::icons;
 use crate::look::{self, Look};
+use crate::media::{Media, Pic, Picture};
 use crate::menus::MenuTarget;
 use crate::sidebar_drag::{Dragged, DropMark, DropRow, marked, user_section};
-use crate::state::{Pane, RECENT_PAGE, Teams};
+use crate::state::{Model, Pane, RECENT_PAGE, Teams};
 
 /// The list's estimate for a row not yet built (a chat's height).
 const ROW_H: f32 = 52.0;
@@ -42,16 +46,45 @@ const PINNED_HEADING_H: f32 = 28.0;
 /// on (the GPUI app's).
 pub fn list(s: &Teams) -> El {
     let t = Look::current();
+    let (row_count, rev, unread_only, listed) = {
+        let model = s.m.read();
+        (
+            model.sidebar.rows.len(),
+            model.sidebar.rev,
+            model.sidebar.unread_only,
+            model.sidebar.shown_team(&model.prefs).is_none(),
+        )
+    };
+    let drag_mark = s.ui.side_drag.as_ref().filter(|d| d.dragging).and_then(|d| {
+        let over = d.over.as_deref()?;
+        let (_, mark) = s.side_drop_on(d, over)?;
+        Some((over.to_owned(), mark))
+    });
+    let ctx = RowCtx {
+        t: Rc::clone(&t),
+        in_chat_view: s.ui.shell.view == teams_model::AppView::Chat,
+        filter_highlight: s.filter_highlight(),
+        listed,
+        // (The GPUI app's estimate, from the sidebar's width.)
+        room: ((s.ui.shell.sidebar_w() - 109.0) / 6.4).max(0.0) as usize,
+        now: chrono::Utc::now(),
+        drag_mark,
+        known: OnceCell::new(),
+        team_labels: OnceCell::new(),
+        team_hint: Cell::new(0),
+        waiting_by_channel: OnceCell::new(),
+        last_section: Cell::new(None),
+    };
     // Rows inset from the sidebar's edges by the pane's padding, as the
     // GPUI app's are.
     let rows = col()
         .key("sidebar-rows")
         .role("list")
-        .label(if s.m.read().sidebar.unread_only { "Unread chats and channels" } else { "Chats and channels" })
+        .label(if unread_only { "Unread chats and channels" } else { "Chats and channels" })
         .w_full()
         .growth(GrowthSpec::default())
-        .virtual_rows(s.m.read().sidebar.rows.len(), ROW_H, |s: &Teams, i| Cow::Owned(row_key(s, i)), build_row)
-        .virtual_rows_version(s.m.read().sidebar.rev)
+        .virtual_rows(row_count, ROW_H, |s: &Teams, i| row_key_cow(s, i), move |s: &Teams, i| build_row(s, i, &ctx))
+        .virtual_rows_version(rev)
         .on_visible_rows(|s: &mut Teams, rows| {
             let pinned = s.note_pinned_section(rows.start);
             s.on_sidebar_rows(rows) || pinned
@@ -95,50 +128,188 @@ pub fn list(s: &Teams) -> El {
     col().w_full().grow(1.0).min_h(0.0).pr(RESIZE_GUTTER).child(list)
 }
 
+/// Per-frame state shared across all visible sidebar rows so repeated scans
+/// (team tile disambiguation, waiting counts, filter highlight, section
+/// headers, wall clock, streamer known names) run at most once per frame.
+struct RowCtx {
+    t: Rc<Look>,
+    in_chat_view: bool,
+    filter_highlight: Option<String>,
+    listed: bool,
+    room: usize,
+    now: chrono::DateTime<chrono::Utc>,
+    drag_mark: Option<(String, DropMark)>,
+    known: OnceCell<Rc<Vec<String>>>,
+    team_labels: OnceCell<Vec<String>>,
+    team_hint: Cell<usize>,
+    waiting_by_channel: OnceCell<HashMap<String, usize>>,
+    last_section: Cell<Option<(usize, usize, SectionKind)>>,
+}
+
+impl RowCtx {
+    fn drop_mark(&self, key: &str) -> Option<DropMark> {
+        self.drag_mark.as_ref().and_then(|(over, mark)| (over == key).then_some(*mark))
+    }
+
+    fn known_names(&self, s: &Teams) -> &[String] {
+        self.known.get_or_init(|| s.known_names(Pane::Main)).as_slice()
+    }
+
+    fn team_label(&self, teams: &[TeamVm], id: &str) -> &str {
+        let labels = self.team_labels.get_or_init(|| crate::spaces::team_tile_labels(teams.iter().map(|team| self.t.shown(&team.name))));
+        let hint = self.team_hint.get().min(teams.len());
+        let pos = teams[hint..]
+            .iter()
+            .position(|team| team.id == id)
+            .map(|off| hint + off)
+            .or_else(|| teams[..hint].iter().position(|team| team.id == id));
+        match pos {
+            Some(at) => {
+                self.team_hint.set(at + 1);
+                labels.get(at).map(String::as_str).unwrap_or("")
+            }
+            None => "",
+        }
+    }
+
+    fn waiting_in(&self, model: &Model, id: &str) -> usize {
+        let counts = self.waiting_by_channel.get_or_init(|| {
+            let mut map = HashMap::new();
+            for a in model.waiting_on_you() {
+                if teams_model::is_channel(&a.thread_id) {
+                    *map.entry(a.thread_id.clone()).or_insert(0) += 1;
+                }
+            }
+            map
+        });
+        counts.get(id).copied().unwrap_or(0)
+    }
+
+    fn section_kind_at(&self, rows: &[SideRow], i: usize) -> SectionKind {
+        section_kind_at(rows, i, &self.last_section)
+    }
+}
+
+/// What section kind a chat row sits under, for drag and drop eligibility.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum SectionKind {
+    Other,
+    Recent,
+    User,
+}
+
+impl SectionKind {
+    fn of_key(key: &str) -> SectionKind {
+        if user_section(key) {
+            SectionKind::User
+        } else if key == "__recent" {
+            SectionKind::Recent
+        } else {
+            SectionKind::Other
+        }
+    }
+}
+
+fn last_section_in(slice: &[SideRow]) -> Option<(usize, SectionKind)> {
+    slice.iter().enumerate().rev().find_map(|(ix, r)| match r {
+        SideRow::Section { key, .. } => Some((ix, SectionKind::of_key(key))),
+        _ => None,
+    })
+}
+
+/// Resolve the section kind preceding row `i`, maintaining a `[lo..=hi]`
+/// section-free cursor so sequential, reverse, and intra-section lookups are O(1).
+fn section_kind_at(rows: &[SideRow], i: usize, cursor: &Cell<Option<(usize, usize, SectionKind)>>) -> SectionKind {
+    let clamped = i.min(rows.len());
+    if let Some((lo, hi, kind)) = cursor.get() {
+        if lo <= clamped && clamped <= hi {
+            return kind;
+        }
+        if clamped > hi {
+            if let Some((off, sec_kind)) = last_section_in(&rows[hi..clamped]) {
+                cursor.set(Some((hi + off + 1, clamped, sec_kind)));
+                return sec_kind;
+            }
+            cursor.set(Some((lo, clamped, kind)));
+            return kind;
+        }
+    }
+    match last_section_in(&rows[..clamped]) {
+        Some((sec_ix, kind)) => {
+            cursor.set(Some((sec_ix + 1, clamped, kind)));
+            kind
+        }
+        None => {
+            cursor.set(Some((0, clamped, SectionKind::Other)));
+            SectionKind::Other
+        }
+    }
+}
+
 impl Teams {
     /// The list shows its rows from `top` down: the section `top` is in,
     /// once that section's own heading is above the view, is the one
     /// pinned. Whether it changed.
     fn note_pinned_section(&mut self, top: usize) -> bool {
-        let pinned = {
-            let m = self.m.read();
-            let rows = &m.sidebar.rows;
-            match rows.get(top) {
-                // Its own heading heads the view.
-                Some(SideRow::Section { .. }) | None => None,
-                Some(_) => rows[..top].iter().rev().find_map(|r| match r {
-                    SideRow::Section { label, .. } => Some(label.clone()),
-                    _ => None,
-                }),
-            }
+        let m = self.m.read();
+        let rows = &m.sidebar.rows;
+        let pinned = match rows.get(top) {
+            // Its own heading heads the view.
+            Some(SideRow::Section { .. }) | None => None,
+            Some(_) => rows[..top].iter().rev().find_map(|r| match r {
+                SideRow::Section { label, .. } => Some(label.as_str()),
+                _ => None,
+            }),
         };
-        let changed = pinned != self.ui.shell.pinned_section;
-        self.ui.shell.pinned_section = pinned;
-        changed
+        if pinned == self.ui.shell.pinned_section.as_deref() {
+            return false;
+        }
+        self.ui.shell.pinned_section = pinned.map(str::to_owned);
+        true
     }
 }
 
-/// Row `i`'s key.
-fn row_key(s: &Teams, i: usize) -> String {
+/// Row `i`'s key for the virtual list.
+fn row_key_cow(s: &Teams, i: usize) -> Cow<'static, str> {
     match s.m.read().sidebar.rows.get(i) {
-        Some(r) => side_row_key(r),
+        Some(SideRow::ShowMore { .. }) => Cow::Borrowed("more"),
+        Some(r) => Cow::Owned(side_row_key(r)),
         // Past the end: the count and the rows come from the same state, so
         // only a bug gets here.
-        None => format!("gone-{i}"),
+        None => Cow::Owned(format!("gone-{i}")),
     }
+}
+
+fn prefixed(prefix: &str, id: &str) -> String {
+    let mut s = String::with_capacity(prefix.len() + id.len());
+    s.push_str(prefix);
+    s.push_str(id);
+    s
 }
 
 /// A row's key: `h-`, `c-`, `t-` or `ch-` and its id, or `more`.
 pub(crate) fn side_row_key(r: &SideRow) -> String {
     match r {
-        SideRow::Section { key, .. } => format!("h-{key}"),
-        SideRow::Conv(c) => format!("c-{}", c.id),
-        SideRow::Team { id, .. } => format!("t-{id}"),
-        SideRow::Channel(c) => format!("ch-{}", c.id),
+        SideRow::Section { key, .. } => prefixed("h-", key),
+        SideRow::Conv(c) => prefixed("c-", &c.id),
+        SideRow::Team { id, .. } => prefixed("t-", id),
+        SideRow::Channel(c) => prefixed("ch-", &c.id),
         SideRow::ShowMore { .. } => "more".to_owned(),
-        SideRow::Draft(draft) => format!("draft-{}", draft.conversation),
-        SideRow::Thread(thread) => format!("thread-{}-{}", thread.channel_id, thread.root_id),
+        SideRow::Draft(draft) => prefixed("draft-", &draft.conversation),
+        SideRow::Thread(thread) => {
+            let mut s = String::with_capacity(8 + thread.channel_id.len() + thread.root_id.len());
+            s.push_str("thread-");
+            s.push_str(&thread.channel_id);
+            s.push('-');
+            s.push_str(&thread.root_id);
+            s
+        }
     }
+}
+
+/// Whether `open` equals `threads::thread_conv(channel, root)` without allocating.
+fn is_thread_conv(open: &str, channel: &str, root: &str) -> bool {
+    open.strip_prefix(channel).and_then(|rest| rest.strip_prefix(";messageid=")) == Some(root)
 }
 
 /// Whether `id` is listed as a channel (keyed `ch-`) rather than a chat.
@@ -152,44 +323,46 @@ fn slot(h: f32, inner: El) -> El {
     col().w_full().h(h).pl(crate::view::PANE_PAD).pr(crate::view::PANE_PAD - RESIZE_GUTTER).child(inner)
 }
 
-fn build_row(s: &Teams, i: usize) -> El {
+fn build_row(s: &Teams, i: usize, ctx: &RowCtx) -> El {
     let model = s.m.read();
-    let key = row_key(s, i);
     let Some(side_row) = model.sidebar.rows.get(i) else {
-        return col().key(key);
+        return col().key(format!("gone-{i}"));
     };
-    let t = Look::current();
+    let key = side_row_key(side_row);
     match side_row {
         SideRow::Section { key: section, label, expanded } => {
-            let (section, expanded) = (section.clone(), *expanded);
-            let mark = s.drop_mark(&key);
-            memo(key.clone(), (label, expanded, t.rev, mark), || {
+            let expanded = *expanded;
+            let mark = ctx.drop_mark(&key);
+            memo(key, (label.as_str(), expanded, ctx.t.rev, mark), || {
+                let t: &Look = &ctx.t;
                 let name = text(label.to_uppercase()).font(TextStyle::new(11.0, 600.0).tracking(0.7))
                     .color(t.sidebar_muted).truncate().shrink();
                 let header = row().w_full().h(32.0).pt(8.0).px(8.0).gap(5.0).items_center().child(name)
                     .child(icon(if expanded { &icons::component::CHEVRON_DOWN } else { &icons::component::CHEVRON_RIGHT }, 11.0).color(t.ghost));
-                let (user, recent) = (user_section(&section), section == "__recent");
-                let (dragged, row_key, label) = (Dragged::Section { key: section.clone() }, key.clone(), label.clone());
+                let (user, recent) = (user_section(section), section == "__recent");
+                let toggle_key = section.clone();
                 // Sections are open unless closed.
-                let mut slot = slot(34.0, marked(header, mark, &t)).role("button").label(label.clone()).expanded(expanded)
+                let mut slot = slot(34.0, marked(header, mark, t)).role("button").label(label.clone()).expanded(expanded)
                     .on_press(move |s: &mut Teams, tx: &mut Tx| {
-                    s.toggle(&section, true);
-                    tx.instant();
-                });
+                        s.toggle(&toggle_key, true);
+                        tx.instant();
+                    });
                 // One of the user's own drags above or below another; it
                 // and Recent take a chat.
                 if user {
-                    let row_key = row_key.clone();
-                    slot = slot.on_drag(move |s: &mut Teams, d: &mut Drag, tx: &mut Tx| s.drag_side_row(&dragged, &row_key, &label, d, tx));
+                    let dragged = Dragged::Section { key: section.clone() };
+                    let row_key = prefixed("h-", section);
+                    let drag_label = label.clone();
+                    slot = slot.on_drag(move |s: &mut Teams, d: &mut Drag, tx: &mut Tx| s.drag_side_row(&dragged, &row_key, &drag_label, d, tx));
                 }
                 if user || recent {
-                    slot = slot.data(DropRow(row_key));
+                    slot = slot.data(DropRow(prefixed("h-", section)));
                 }
                 slot
             })
         }
         SideRow::Team { id, name, expanded, unread, muted } => {
-            let (id, expanded, unread, muted) = (id.clone(), *expanded, *unread, *muted);
+            let (expanded, unread, muted) = (*expanded, *unread, *muted);
             // The team the open channel is in: one of the channels listed
             // under it is the one open (the GPUI app's `current`).
             let open = model.open_id(Pane::Main);
@@ -199,24 +372,24 @@ fn build_row(s: &Teams, i: usize) -> El {
             });
             // Its tile's letters, which no other team's tile shows (the
             // rail's: `spaces::team_tile_labels`).
-            let labels = crate::spaces::team_tile_labels(&model.sidebar.teams.iter().map(|team| t.shown(&team.name).into_owned()).collect::<Vec<_>>());
-            let letters = model.sidebar.teams.iter().position(|team| team.id == id).and_then(|at| labels.get(at).cloned()).unwrap_or_default();
-            memo(key, (name, expanded, unread, muted, current, &letters, t.rev), || {
+            let letters = ctx.team_label(&model.sidebar.teams, id);
+            memo(key, (name.as_str(), expanded, unread, muted, current, letters, ctx.t.rev), || {
+                let t: &Look = &ctx.t;
                 // The team you are in, and one with something new, are firm.
-                let label = whole_when_cut(&t, t.name(name).font(if current || unread { look::LABEL_STRONG } else { look::LABEL }).color(t.text).truncate().shrink().grow(1.0), name)
+                let label = whole_when_cut(t, t.name(name).font(if current || unread { look::LABEL_STRONG } else { look::LABEL }).color(t.text).truncate().shrink().grow(1.0), name)
                     .key(if current { "row-title-current" } else { "row-title" });
-                let menu_id = id.clone();
+                let (press_id, menu_id) = (id.clone(), id.clone());
                 let team = t
                     .kit
                     .interactive(row().w_full().h(32.0).px(6.0).gap(6.0).items_center().radius(t.kit.radius.md))
-                    .child(chevron(&t, expanded))
-                    .child(avatar::team_square(&letters, &id))
+                    .child(chevron(t, expanded))
+                    .child(avatar::team_square(letters, id))
                     .child(label)
                     .children(muted.then(|| icon(&icons::BELL_OFF, 12.0).color(t.ghost)))
-                    .children(unread.then(|| dot(&t)))
+                    .children(unread.then(|| dot(t)))
                     // Teams are closed unless opened.
                     .on_press(move |s: &mut Teams, tx: &mut Tx| {
-                        s.toggle(&id, false);
+                        s.toggle(&press_id, false);
                         tx.instant();
                     });
                 slot(34.0, team).on_secondary_press(move |s: &mut Teams, p, tx| row_menu(s, &menu_id, MenuTarget::Team, unread, p, tx))
@@ -225,64 +398,118 @@ fn build_row(s: &Teams, i: usize) -> El {
         SideRow::Conv(chat) => {
             if s.ui.layers.rename_dialog.as_ref().is_some_and(|d| d.inline && d.conv == chat.id) {
                 return col().key(key).w_full().pl(crate::view::PANE_PAD).pr(crate::view::PANE_PAD - RESIZE_GUTTER)
-                    .child(crate::menus::dialogs::inline_rename(s, chat.id.clone(), &t));
+                    .child(crate::menus::dialogs::inline_rename(s, chat.id.clone(), &ctx.t));
             }
-            let mut line = ConvLine::of(s, chat, t.rev);
-            line.section = s.section_at(i);
-            line.mark = s.drop_mark(&key);
-            let (id, menu_id, unread) = (chat.id.clone(), chat.id.clone(), chat.unread);
-            memo(key.clone(), &line, || {
-                let mut slot = slot(52.0, marked(conv_row(&t, &line), line.mark, &t))
+            let open = ctx.in_chat_view && model.open_id(Pane::Main) == Some(chat.id.as_str());
+            let live = model.call.chat_is_live(&chat.id);
+            let v = ConvVersion {
+                title: &chat.title,
+                preview: &chat.preview,
+                media: chat.preview_icon.map(PreviewMedia::of),
+                face: FaceState::of(chat, &model.media),
+                person: chat.user_id.as_deref(),
+                presence: chat.user_id.as_deref().and_then(|id| model.people.of(id)),
+                when: (!live).then(|| chat.last_time.as_deref().and_then(|iso| RelAge::parse(iso, ctx.now))).flatten(),
+                unread: chat.unread,
+                chosen: open || ctx.filter_highlight.as_deref() == Some(chat.id.as_str()),
+                titled: chat.titled,
+                room: if !chat.titled && chat.title.contains(", ") { ctx.room } else { 0 },
+                live,
+                look: ctx.t.rev,
+                known_key: model.prefs.streamer_mode.then_some((
+                    model.sidebar.rev,
+                    model.panes[Pane::Main.ix()].rev,
+                    model.sidebar.names.len(),
+                    model.me.name.as_str(),
+                )),
+                section: ctx.section_kind_at(&model.sidebar.rows, i),
+                mark: ctx.drop_mark(&key),
+            };
+            memo(key, &v, || {
+                let t: &Look = &ctx.t;
+                // In streamer mode the names the window knows of are scrambled in
+                // the last message's line.
+                let preview: Cow<'_, str> = if model.prefs.streamer_mode {
+                    Cow::Owned(crate::streamer::scramble_names(v.preview, ctx.known_names(s)))
+                } else {
+                    Cow::Borrowed(v.preview)
+                };
+                let (id, menu_id, unread) = (chat.id.clone(), chat.id.clone(), chat.unread);
+                let mut slot = slot(52.0, marked(conv_row(t, chat, &v, &preview), v.mark, t))
                     .on_press(move |s: &mut Teams, tx: &mut Tx| s.open_from_sidebar(&id, tx))
                     .on_secondary_press(move |s: &mut Teams, p, tx| row_menu(s, &menu_id, MenuTarget::Chat, unread, p, tx));
-                let section = line.section.as_deref();
                 // A chat in one of the user's sections drags; it drops onto
                 // another such chat, or onto Recent's.
-                if section.is_some_and(user_section) {
-                    let (dragged, row_key, label) = (Dragged::Chat { id: chat.id.clone() }, key.clone(), line.title.clone());
+                if v.section == SectionKind::User {
+                    let (dragged, row_key, label) = (Dragged::Chat { id: chat.id.clone() }, prefixed("c-", &chat.id), chat.title.clone());
                     slot = slot.on_drag(move |s: &mut Teams, d: &mut Drag, tx: &mut Tx| s.drag_side_row(&dragged, &row_key, &label, d, tx));
                 }
-                if section.is_some_and(|k| user_section(k) || k == "__recent") {
-                    let row_key = key.clone();
-                    slot = slot.data(DropRow(row_key));
+                if matches!(v.section, SectionKind::User | SectionKind::Recent) {
+                    slot = slot.data(DropRow(prefixed("c-", &chat.id)));
                 }
                 slot
             })
         }
         SideRow::Channel(chat) => {
-            let line = ConvLine::of(s, chat, t.rev);
-            let (id, menu_id, unread) = (chat.id.clone(), chat.id.clone(), chat.unread);
-            memo(key, &line, || {
-                let channel = channel_row(&t, &line).on_press(move |s: &mut Teams, tx: &mut Tx| s.open_from_sidebar(&id, tx));
-                slot(34.0, channel).on_secondary_press(move |s: &mut Teams, p, tx| row_menu(s, &menu_id, MenuTarget::Channel, unread, p, tx))
+            let open = ctx.in_chat_view && model.open_id(Pane::Main) == Some(chat.id.as_str());
+            let chosen = open || ctx.filter_highlight.as_deref() == Some(chat.id.as_str());
+            let waiting = if teams_model::is_channel(&chat.id) { ctx.waiting_in(&model, &chat.id) } else { 0 };
+            let version = (
+                chat.title.as_str(),
+                chat.unread,
+                chat.muted,
+                chat.private_channel,
+                chosen,
+                ctx.listed,
+                waiting,
+                ctx.t.rev,
+            );
+            memo(key, version, || {
+                let t: &Look = &ctx.t;
+                let (id, menu_id, unread) = (chat.id.clone(), chat.id.clone(), chat.unread);
+                let channel = channel_row(t, chat, chosen, ctx.listed, waiting)
+                    .on_press(move |s: &mut Teams, tx: &mut Tx| s.open_from_sidebar(&id, tx));
+                slot(34.0, channel)
+                    .on_secondary_press(move |s: &mut Teams, p, tx| row_menu(s, &menu_id, MenuTarget::Channel, unread, p, tx))
             })
         }
         SideRow::Draft(draft) => {
-            let id = draft.conversation.clone();
             let title = draft.chat.as_ref().map_or("A chat not in the sidebar", |chat| chat.title.as_str());
-            let face = draft.chat.as_ref().filter(|chat| !teams_model::is_channel(&chat.id)).map(|chat| Face::of(chat, &model.media));
-            let said = format!("{} for {}", if draft.reply { "Reply drafted" } else { "Draft" }, t.shown(title));
-            slot(ROW_H, draft_row(&t, draft, title, face)).key(key).role("button").label(said)
-                .on_press(move |s: &mut Teams, tx: &mut Tx| s.open_draft_chat(&id, tx))
+            let face = draft
+                .chat
+                .as_ref()
+                .filter(|chat| !teams_model::is_channel(&chat.id))
+                .map(|chat| FaceState::of(chat, &model.media));
+            let version = (draft.reply, draft.line.as_str(), draft.count, draft.chat.is_some(), title, &face, ctx.t.rev);
+            memo(key, version, || {
+                let t: &Look = &ctx.t;
+                let id = draft.conversation.clone();
+                let face = face.as_ref().zip(draft.chat.as_ref()).map(|(state, chat)| state.to_face(chat));
+                let said = format!("{} for {}", if draft.reply { "Reply drafted" } else { "Draft" }, t.shown(title));
+                slot(ROW_H, draft_row(t, draft, title, face)).role("button").label(said)
+                    .on_press(move |s: &mut Teams, tx: &mut Tx| s.open_draft_chat(&id, tx))
+            })
         }
         SideRow::Thread(thread) => {
-            let listed = model.sidebar.shown_team(&model.prefs).is_none();
             // The thread open beside the chat now (the rows are made
             // again only when the list changes, not when a thread opens).
-            let conv = crate::threads::thread_conv(&thread.channel_id, &thread.root_id);
-            let open = s.ui.shell.view == teams_model::AppView::Chat && model.open_id(Pane::Thread) == Some(conv.as_str());
-            thread_row(&t, thread, listed, open).key(key)
+            let open = ctx.in_chat_view
+                && model
+                    .open_id(Pane::Thread)
+                    .is_some_and(|open| is_thread_conv(open, &thread.channel_id, &thread.root_id));
+            let version = (thread.title.as_str(), thread.unread, thread.last, ctx.listed, open, ctx.t.rev);
+            memo(key, version, || thread_row(&ctx.t, thread, ctx.listed, open))
         }
         SideRow::ShowMore { remaining } => {
             let next = (*remaining).min(RECENT_PAGE);
-            memo(key, (next, t.rev), || {
+            memo(key, (next, ctx.t.rev), || {
                 let more = Button::new(format!("Show {next} more"))
                     .variant(ButtonVariant::Ghost)
                     .on_press(|s: &mut Teams, tx: &mut Tx| {
                         s.show_more_recent();
                         tx.instant();
                     })
-                    .build(&t.kit).w_full();
+                    .build(&ctx.t.kit).w_full();
                 slot(34.0, more)
             })
         }
@@ -367,7 +594,7 @@ fn whole_when_cut(t: &Look, name: El, whole: &str) -> El {
 /// is the group's own, or two members share a first name (the GPUI app's
 /// `short_group_title`).
 pub(crate) fn short_group_title(title: &str, titled: bool, room: usize) -> Option<String> {
-    if titled || title.chars().count() <= room || !title.contains(", ") {
+    if titled || title.len() <= room || !title.contains(", ") || title.chars().count() <= room {
         return None;
     }
     let (names, more) = match title.rsplit_once(" +") {
@@ -375,10 +602,22 @@ pub(crate) fn short_group_title(title: &str, titled: bool, room: usize) -> Optio
         _ => (title, None),
     };
     let firsts: Vec<&str> = names.split(", ").filter_map(|name| name.split_whitespace().next()).collect();
-    let distinct = firsts.iter().collect::<std::collections::HashSet<_>>().len() == firsts.len();
-    distinct.then(|| match more {
-        Some(more) => format!("{} +{more}", firsts.join(", ")),
-        None => firsts.join(", "),
+    let distinct = !(0..firsts.len()).any(|i| firsts[i + 1..].contains(&firsts[i]));
+    distinct.then(|| {
+        let extra = more.map_or(0, |m| 2 + m.len());
+        let len = firsts.iter().map(|s| s.len()).sum::<usize>() + firsts.len().saturating_sub(1) * 2 + extra;
+        let mut out = String::with_capacity(len);
+        for (i, first) in firsts.iter().enumerate() {
+            if i > 0 {
+                out.push_str(", ");
+            }
+            out.push_str(first);
+        }
+        if let Some(more) = more {
+            out.push_str(" +");
+            out.push_str(more);
+        }
+        out
     })
 }
 
@@ -389,103 +628,158 @@ fn row_menu(s: &mut Teams, id: &str, target: MenuTarget, unread: bool, p: Pointe
     s.open_sidebar_menu(id, target, unread, (p.x, p.y));
 }
 
-/// What a chat or channel row draws, all of it: the row's memo version.
-#[derive(Hash)]
-struct ConvLine {
-    title: String,
-    preview: String,
-    /// Drawn before the preview's text when the last message was media.
-    media: Option<Media>,
-    face: Face,
-    /// The person a 1:1's avatar is, whose card resting the pointer on it
-    /// opens.
-    person: Option<String>,
-    /// A person's presence, once the service has said: the dot on their
-    /// avatar.
-    presence: Option<String>,
-    /// How long ago its last message came ("5m"), when known.
-    when: Option<String>,
-    unread: bool,
-    muted: bool,
-    private: bool,
-    /// Open in the chat view, or the filter's keyboard is on it.
-    chosen: bool,
-    /// The chat's title is its own, not its members' names.
-    titled: bool,
-    /// The letters a title has room for at the list's width.
-    room: usize,
-    /// A channel listed under its team with your chats, not in a team's
-    /// own list.
-    listed: bool,
-    /// A call is known to be running in it.
-    live: bool,
-    /// What is waiting on you in it (a mention, a reply): the count its
-    /// team's tile carries, on the channel it is in.
-    waiting: usize,
-    look: u64,
-    /// The section it is listed under (its drags and drops), and what a
-    /// drag over it draws.
-    section: Option<String>,
-    mark: Option<DropMark>,
+/// Relative age bucket matching `teams_model::vm::rel_time`, stored without
+/// allocating a `String` on memo hits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum RelAge {
+    Now,
+    Mins(i64),
+    Hours(i64),
+    Days(i64),
+    Weeks(i64),
 }
 
-impl ConvLine {
-    fn of(s: &Teams, chat: &ChatVm, look: u64) -> ConvLine {
-        let model = s.m.read();
-        let open = s.ui.shell.view == teams_model::AppView::Chat && s.open_id(Pane::Main).as_deref() == Some(chat.id.as_str());
-        // In streamer mode the names the window knows of are scrambled in
-        // the last message's line.
-        let preview = match model.prefs.streamer_mode {
-            true => crate::streamer::scramble_names(&chat.preview, &s.known_names(Pane::Main)),
-            false => chat.preview.clone(),
-        };
-        ConvLine {
-            title: chat.title.clone(),
-            preview,
-            media: chat.preview_icon.map(|kind| match kind {
-                PreviewIcon::Image => Media::Image,
-                PreviewIcon::File => Media::File,
-                PreviewIcon::Video => Media::Video,
-            }),
-            face: Face::of(chat, &model.media),
-            person: chat.user_id.clone(),
-            presence: chat.user_id.as_deref().and_then(|id| model.people.of(id)).map(str::to_owned),
-            when: chat.last_time.as_deref().and_then(teams_model::vm::rel_time),
-            unread: chat.unread,
-            muted: chat.muted,
-            private: chat.private_channel,
-            chosen: open || s.filter_highlight().as_deref() == Some(chat.id.as_str()),
-            titled: chat.titled,
-            // (The GPUI app's estimate, from the sidebar's width.)
-            room: ((s.ui.shell.sidebar_w() - 109.0) / 6.4).max(0.0) as usize,
-            listed: model.sidebar.shown_team(&model.prefs).is_none(),
-            live: model.call.chat_is_live(&chat.id),
-            waiting: if teams_model::is_channel(&chat.id) { model.waiting_in(&chat.id) } else { 0 },
-            look,
-            section: None,
-            mark: None,
+impl RelAge {
+    fn parse(iso: &str, now: chrono::DateTime<chrono::Utc>) -> Option<RelAge> {
+        let then = chrono::DateTime::parse_from_rfc3339(iso).ok()?;
+        let secs = (now - then.with_timezone(&chrono::Utc)).num_seconds();
+        Some(match secs {
+            i64::MIN..=59 => RelAge::Now,
+            60..=3_599 => RelAge::Mins(secs / 60),
+            3_600..=86_399 => RelAge::Hours(secs / 3_600),
+            86_400..=604_799 => RelAge::Days(secs / 86_400),
+            _ => RelAge::Weeks(secs / 604_800),
+        })
+    }
+
+    fn format(self) -> String {
+        match self {
+            RelAge::Now => "now".into(),
+            RelAge::Mins(n) => format!("{n}m"),
+            RelAge::Hours(n) => format!("{n}h"),
+            RelAge::Days(n) => format!("{n}d"),
+            RelAge::Weeks(n) => format!("{n}w"),
         }
     }
 }
 
+/// Borrowed avatar inputs hashed by `memo`; converted into `Face` only on miss.
+#[derive(Hash)]
+enum FaceState<'a> {
+    Meeting,
+    Group {
+        members_label: &'a str,
+        ids: &'a [String],
+        pics: [Option<Picture>; 3],
+    },
+    One {
+        key: &'a str,
+        pic: Option<Picture>,
+    },
+}
+
+impl<'a> FaceState<'a> {
+    fn of(chat: &'a ChatVm, media: &Media) -> FaceState<'a> {
+        if chat.is_meeting() {
+            return FaceState::Meeting;
+        }
+        if chat.user_id.is_none() && chat.member_ids.len() >= 2 {
+            let ids = &chat.member_ids[..chat.member_ids.len().min(3)];
+            let pics = std::array::from_fn(|k| ids.get(k).and_then(|id| media.picture(&Pic::Avatar(id.clone()))));
+            return FaceState::Group { members_label: &chat.members_label, ids, pics };
+        }
+        let pic = chat.user_id.as_deref().and_then(|id| media.picture(&Pic::Avatar(id.to_owned())));
+        FaceState::One { key: chat.user_id.as_deref().unwrap_or(chat.id.as_str()), pic }
+    }
+
+    fn to_face(&self, chat: &ChatVm) -> Face {
+        match self {
+            FaceState::Meeting => Face::Meeting,
+            FaceState::Group { members_label, ids, pics } => {
+                let mut names = members_label.split(", ");
+                let members = ids
+                    .iter()
+                    .zip(pics.iter())
+                    .map(|(id, picture)| Disc {
+                        name: names.next().unwrap_or("?").to_owned(),
+                        key: id.clone(),
+                        picture: picture.clone(),
+                    })
+                    .collect();
+                Face::Group(members)
+            }
+            FaceState::One { key, pic } => Face::One(Disc {
+                name: chat.title.clone(),
+                key: (*key).to_owned(),
+                picture: pic.clone(),
+            }),
+        }
+    }
+}
+
+/// What a chat row draws, borrowed for `memo` without cloning strings on hits.
+#[derive(Hash)]
+struct ConvVersion<'a> {
+    title: &'a str,
+    preview: &'a str,
+    /// Drawn before the preview's text when the last message was media.
+    media: Option<PreviewMedia>,
+    face: FaceState<'a>,
+    /// The person a 1:1's avatar is, whose card resting the pointer on it
+    /// opens.
+    person: Option<&'a str>,
+    /// A person's presence, once the service has said: the dot on their
+    /// avatar.
+    presence: Option<&'a str>,
+    /// How long ago its last message came ("5m"), when known.
+    when: Option<RelAge>,
+    unread: bool,
+    /// Open in the chat view, or the filter's keyboard is on it.
+    chosen: bool,
+    /// The chat's title is its own, not its members' names.
+    titled: bool,
+    /// The letters a title has room for at the list's width (only relevant
+    /// for unnamed multi-member groups).
+    room: usize,
+    /// A call is known to be running in it.
+    live: bool,
+    look: u64,
+    /// Matches `Teams::known_names(Pane::Main)`'s cache key in streamer mode.
+    known_key: Option<(u64, u64, usize, &'a str)>,
+    /// The section kind it is listed under (its drags and drops), and what a
+    /// drag over it draws.
+    section: SectionKind,
+    mark: Option<DropMark>,
+}
+
 /// A preview's media mark (teams-core's `PreviewIcon`, which doesn't hash).
 #[derive(Clone, Copy, Hash)]
-enum Media {
+enum PreviewMedia {
     Image,
     File,
     Video,
 }
 
+impl PreviewMedia {
+    fn of(kind: PreviewIcon) -> PreviewMedia {
+        match kind {
+            PreviewIcon::Image => PreviewMedia::Image,
+            PreviewIcon::File => PreviewMedia::File,
+            PreviewIcon::Video => PreviewMedia::Video,
+        }
+    }
+}
+
 /// A chat: its avatar, title over its last message, and its age under the
 /// unread dot.
-fn conv_row(t: &Look, line: &ConvLine) -> El {
+fn conv_row(t: &Look, chat: &ChatVm, line: &ConvVersion<'_>, preview: &str) -> El {
     // A chat you have read rests a step greyer, so an unread one is told
     // by its brightness as well as its weight; the open one is as bright
     // (the GPUI app's).
     let ink = if line.unread || line.chosen { t.sidebar_text } else { t.sidebar_text.mix(t.secondary, 0.6) };
-    let short = short_group_title(&line.title, line.titled, line.room);
+    let short = short_group_title(line.title, line.titled, line.room);
     let title = t
-        .name(short.as_deref().unwrap_or(&line.title))
+        .name(short.as_deref().unwrap_or(line.title))
         .font(if line.unread { look::ROW_TITLE_UNREAD } else { look::ROW_TITLE })
         .color(ink)
         .truncate()
@@ -493,22 +787,22 @@ fn conv_row(t: &Look, line: &ConvLine) -> El {
     // A name the list cuts is whole under the pointer; one shortened to
     // first names always.
     let title = match short {
-        Some(_) if !t.streamer => title.help(line.title.as_str()),
-        _ => whole_when_cut(t, title, &line.title),
+        Some(_) if !t.streamer => title.help(line.title),
+        _ => whole_when_cut(t, title, line.title),
     }
     .key("row-title");
     // The preview well under the title, so the list reads as names; an
     // unread one a step brighter.
     let said = if line.unread { t.sidebar_text } else { t.tertiary };
     let preview = match line.media {
-        None => text(&line.preview).font(look::ROW_PREVIEW).color(said).truncate().shrink(),
+        None => text(preview).font(look::ROW_PREVIEW).color(said).truncate().shrink(),
         Some(kind) => {
             // "You: " stays in front of the icon.
-            let (prefix, rest) = line.preview.strip_prefix("You: ").map(|r| ("You: ", r)).unwrap_or(("", line.preview.as_str()));
+            let (prefix, rest) = preview.strip_prefix("You: ").map(|r| ("You: ", r)).unwrap_or(("", preview));
             let glyph = match kind {
-                Media::Image => &icons::IMAGE,
-                Media::File => &icons::PAPERCLIP,
-                Media::Video => &icons::VIDEO,
+                PreviewMedia::Image => &icons::IMAGE,
+                PreviewMedia::File => &icons::PAPERCLIP,
+                PreviewMedia::Video => &icons::VIDEO,
             };
             row()
                 .min_w(0.0)
@@ -524,13 +818,14 @@ fn conv_row(t: &Look, line: &ConvLine) -> El {
     // seen without opening the chat.
     let age = match line.live {
         true => icon(&icons::VIDEO, 14.0).color(t.success).key("row-live").role("image").label("Call in progress"),
-        false => text(line.when.clone().unwrap_or_default()).font(look::AGE).color(t.tertiary),
+        false => text(line.when.map(RelAge::format).unwrap_or_default()).font(look::AGE).color(t.tertiary),
     };
     let side = col().h(36.0).items_end().justify_between().child(if line.unread { dot(t) } else { el() }).child(age);
-    let mut avatar = el().size(32.0, 32.0).child(line.face.el(32.0));
+    let face = line.face.to_face(chat);
+    let mut avatar = el().size(32.0, 32.0).child(face.el(32.0));
     // A person's presence, as the official client shows it: a dot ringed
     // in the row's ground at the avatar's foot.
-    if let Some(availability) = &line.presence {
+    if let Some(availability) = line.presence {
         let ring = if line.chosen { t.sidebar_item } else { t.sidebar };
         // (Out of office is the official client's ring, the ground showing
         // through it, as everywhere else: `people::badge`.)
@@ -544,9 +839,9 @@ fn conv_row(t: &Look, line: &ConvLine) -> El {
     // A person's avatar opens their card when the pointer rests on it
     // (the GPUI app's `person-anchor-{uid}`), under it; the card is asked
     // for as the pointer arrives, so it is usually in by then.
-    if let Some(uid) = &line.person {
-        let (who, name, under) = (uid.clone(), line.title.clone(), format!("person-anchor-{uid}"));
-        let (ask, ask_name) = (uid.clone(), line.title.clone());
+    if let Some(uid) = line.person {
+        let (who, name, under) = (uid.to_owned(), line.title.to_owned(), prefixed("person-anchor-", uid));
+        let (ask, ask_name) = (uid.to_owned(), line.title.to_owned());
         let anchor = avatar
             .key(under.clone())
             .on_hover_change(move |s: &mut Teams, inside, tx| {
@@ -578,40 +873,40 @@ fn conv_row(t: &Look, line: &ConvLine) -> El {
 /// team's; in a team's own list it starts at the list's edge. The glyph
 /// has a slot of one width, a hash's or a lock's, so the names after them
 /// start in one column (the GPUI app's).
-fn channel_row(t: &Look, line: &ConvLine) -> El {
+fn channel_row(t: &Look, chat: &ChatVm, chosen: bool, listed: bool, waiting: usize) -> El {
     // What waits on you here is there whether or not the channel has
     // anything unread, and whether or not it is muted.
-    let lit = line.waiting > 0 || (line.unread && !line.muted);
-    let mark = if line.private { icon(&icons::LOCK, 12.0).color(t.ghost) } else { text("#").font(look::LABEL).color(t.ghost) };
-    let mark = row().key("channel-glyph").w(if line.listed { 20.0 } else { 16.0 }).shrink_by(0.0).justify_center().items_center().child(mark);
+    let lit = waiting > 0 || (chat.unread && !chat.muted);
+    let mark = if chat.private_channel { icon(&icons::LOCK, 12.0).color(t.ghost) } else { text("#").font(look::LABEL).color(t.ghost) };
+    let mark = row().key("channel-glyph").w(if listed { 20.0 } else { 16.0 }).shrink_by(0.0).justify_center().items_center().child(mark);
     // The channel you're in reads as bright as an unread one, and as firm.
     let name = whole_when_cut(
         t,
-        t.name(&line.title)
-            .font(if lit || line.chosen { look::LABEL_STRONG } else { look::LABEL })
-            .color(if lit || line.chosen { t.sidebar_text } else { t.secondary })
+        t.name(&chat.title)
+            .font(if lit || chosen { look::LABEL_STRONG } else { look::LABEL })
+            .color(if lit || chosen { t.sidebar_text } else { t.secondary })
             .truncate()
             .shrink()
             .grow(1.0),
-        &line.title,
+        &chat.title,
     )
     .key("row-title");
     let row = row()
         .w_full()
         .h(32.0)
-        .pl(if line.listed { 22.0 } else { 10.0 })
+        .pl(if listed { 22.0 } else { 10.0 })
         .pr(10.0)
         .gap(8.0)
         .items_center()
         .radius(t.kit.radius.md)
         .child(mark)
         .child(name)
-        .children(line.muted.then(|| icon(&icons::BELL_OFF, 12.0).color(t.ghost)))
+        .children(chat.muted.then(|| icon(&icons::BELL_OFF, 12.0).color(t.ghost)))
         // The number as the tile has it; with none, the dot of something
         // unread.
-        .children((line.waiting > 0).then(|| crate::activity::waiting_count(line.waiting, t).key("channel-waiting")))
-        .children((line.waiting == 0 && lit).then(|| dot(t)));
-    self::lit(t, row, line.chosen)
+        .children((waiting > 0).then(|| crate::activity::waiting_count(waiting, t).key("channel-waiting")))
+        .children((waiting == 0 && lit).then(|| dot(t)));
+    self::lit(t, row, chosen)
 }
 
 /// A chat's or channel's row under the kit's washes (a `SidebarRow`'s):
@@ -631,4 +926,90 @@ fn chevron(t: &Look, expanded: bool) -> El {
 /// The accent dot of something unread.
 fn dot(t: &Look) -> El {
     col().size(7.0, 7.0).radius(3.5).fill(t.accent)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stub_chat(id: &str) -> ChatVm {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "title": id, "preview": "", "unread": false, "user_id": null, "member_ids": [],
+        }))
+        .unwrap_or_else(|e| panic!("fixture chat: {e}"))
+    }
+
+    #[test]
+    fn section_kind_cursor_matches_backward_scan_in_any_order() {
+        let rows = vec![
+            SideRow::Section { key: "__drafts".into(), label: "Drafts".into(), expanded: true },
+            SideRow::Conv(stub_chat("c0")),
+            SideRow::Section { key: "fx-pinned".into(), label: "Pinned".into(), expanded: true },
+            SideRow::Conv(stub_chat("c1")),
+            SideRow::Conv(stub_chat("c2")),
+            SideRow::Section { key: "__recent".into(), label: "Other chats".into(), expanded: true },
+            SideRow::Conv(stub_chat("c3")),
+            SideRow::Conv(stub_chat("c4")),
+            SideRow::Section { key: "__teams".into(), label: "Teams".into(), expanded: true },
+            SideRow::Conv(stub_chat("c5")),
+        ];
+        let reference = |i: usize| {
+            rows[..i.min(rows.len())]
+                .iter()
+                .rev()
+                .find_map(|r| match r {
+                    SideRow::Section { key, .. } => Some(SectionKind::of_key(key)),
+                    _ => None,
+                })
+                .unwrap_or(SectionKind::Other)
+        };
+        let cursor = Cell::new(None);
+        // Forward
+        for i in 0..=rows.len() {
+            assert_eq!(section_kind_at(&rows, i, &cursor), reference(i), "forward {i}");
+        }
+        // Reverse
+        for i in (0..=rows.len()).rev() {
+            assert_eq!(section_kind_at(&rows, i, &cursor), reference(i), "reverse {i}");
+        }
+        // Alternating jumps across sections
+        for i in [7, 3, 9, 1, 6, 4, 0, 8, 5, 2] {
+            assert_eq!(section_kind_at(&rows, i, &cursor), reference(i), "jump {i}");
+        }
+    }
+
+    #[test]
+    fn rel_age_matches_expected_buckets() {
+        let now = chrono::DateTime::parse_from_rfc3339("2026-10-29T12:00:00Z").expect("valid").with_timezone(&chrono::Utc);
+        let check = |iso: &str, want: Option<&str>| {
+            assert_eq!(RelAge::parse(iso, now).map(RelAge::format).as_deref(), want, "{iso}");
+        };
+        check("2026-10-29T12:05:00Z", Some("now"));
+        check("2026-10-29T11:59:01Z", Some("now"));
+        check("2026-10-29T11:55:00Z", Some("5m"));
+        check("2026-10-29T09:30:00Z", Some("2h"));
+        check("2026-10-26T12:00:00Z", Some("3d"));
+        check("2026-10-01T12:00:00Z", Some("4w"));
+        check("not-a-timestamp", None);
+    }
+
+    #[test]
+    fn is_thread_conv_matches_threads_helper() {
+        let conv = crate::threads::thread_conv("19:fx-eng@thread.tacv2", "1761749900001");
+        assert!(is_thread_conv(&conv, "19:fx-eng@thread.tacv2", "1761749900001"));
+        assert!(!is_thread_conv(&conv, "19:fx-eng@thread.tacv2", "1761749900002"));
+        assert!(!is_thread_conv(&conv, "19:fx-ops@thread.tacv2", "1761749900001"));
+        assert!(!is_thread_conv("19:fx-eng@thread.tacv2", "19:fx-eng@thread.tacv2", ""));
+    }
+
+    #[test]
+    fn short_group_title_preserves_distinct_and_duplicate_first_names() {
+        assert_eq!(
+            short_group_title("Clara Whitmore, Felix Calder, Sloane Avery +2", false, 20).as_deref(),
+            Some("Clara, Felix, Sloane +2")
+        );
+        assert_eq!(short_group_title("Clara Whitmore, Clara Ashford", false, 10), None);
+        assert_eq!(short_group_title("Clara Whitmore, Felix Calder", true, 10), None);
+        assert_eq!(short_group_title("Clara Whitmore, Felix Calder", false, 40), None);
+    }
 }

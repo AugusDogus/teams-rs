@@ -10,7 +10,7 @@ use crate::avatar;
 use crate::icons;
 use crate::look::{self, Look};
 use crate::sidebar_rows;
-use crate::state::Teams;
+use crate::state::{Model, Teams};
 use crate::view::PANE_PAD;
 
 /// The kit's loader keyed `key`, `size` points; under reduced motion,
@@ -33,9 +33,11 @@ pub fn view(s: &Teams, t: &Look) -> El {
     // The calendar's month and agenda are your own space's.
     let agenda = home.then(|| crate::calendar::agenda::view(s, t)).flatten();
     let unread_only = model.sidebar.unread_only;
+    let empty = model.sidebar.is_empty();
+    let first_loading = empty && model.sync.updates.cold_at.is_none();
     let body = if let Some(agenda) = agenda {
         agenda
-    } else if s.m.read().sidebar.is_empty() && !s.svc.online() {
+    } else if empty && !s.svc.online() {
         col().key("sidebar-note").w_full().grow(1.0).px(8.0).py(12.0).child(
             text("No cached chats to show. The sidebar.json file is missing or unreadable. Open the live app to refresh it.")
             .font(look::NOTE)
@@ -43,7 +45,7 @@ pub fn view(s: &Teams, t: &Look) -> El {
             .wrap()
             .w_full(),
         )
-    } else if model.sidebar.is_empty() && model.sync.updates.cold_at.is_none() {
+    } else if first_loading {
         first_load(s, model.sync.updates.fetch != crate::sync::Fetch::Idle, t)
     } else {
         sidebar_rows::list(s)
@@ -55,7 +57,7 @@ pub fn view(s: &Teams, t: &Look) -> El {
             col().key("sidebar-team").h(34.0).px(PANE_PAD + 8.0).justify_end()
                 .child(t.name(&team.name).font(TextStyle::new(14.0, 600.0)).color(t.text).truncate())
         }))
-        .child(filter_row(s, t))
+        .child(filter_row(s, t, first_loading))
         .children(team.map(|_| caption("sidebar-channels", "CHANNELS", t)))
         .children(home.then(|| crate::calendar::toolbar::mini_month(s, t)).flatten())
         // What is waiting on you, while something is, over your own list.
@@ -108,7 +110,7 @@ pub fn icon_button(glyph: &'static rune::Icon, label: &str, shortcut: Option<Str
 }
 
 /// The outlined Search field, with the current shortcut or Clear button.
-fn filter_row(s: &Teams, t: &Look) -> El {
+fn filter_row(s: &Teams, t: &Look, first_loading: bool) -> El {
     let shell = &s.ui.shell;
     let k = &t.kit;
     let field_menu = |s: &mut Teams, p: rune::PointerPress, tx: &mut Tx| s.open_field_menu(crate::menus::field::Field::Filter, (p.x, p.y), tx);
@@ -121,7 +123,7 @@ fn filter_row(s: &Teams, t: &Look) -> El {
         .on_key(|s: &mut Teams, ev, tx| s.filter_key(ev, tx))
         .on_submit(|s: &mut Teams, tx| s.open_filter_match(tx))
         .on_secondary_press(field_menu);
-    if s.filter_highlight().is_some() || !shell.filter.text.is_empty() {
+    if !shell.filter.text.is_empty() {
         field = field.clear_button().on_action(|s: &mut Teams, _| s.clear_filter());
     } else if !shell.filter.focused {
         field = field.trailing(Keybind::new(&s.shortcut_caps(Command::SidebarSearch)).build(k));
@@ -136,7 +138,7 @@ fn filter_row(s: &Teams, t: &Look) -> El {
     row().key("sidebar-search-row").w_full().h(43.0).shrink_by(0.0).px(PANE_PAD).gap(6.0).items_center()
         .child(search)
         // (The first list has its own loader, in the list's place.)
-        .children((s.updates_loading() && !(s.m.read().sidebar.is_empty() && s.m.read().sync.updates.cold_at.is_none())).then(|| loader(s, "sidebar-loading", 13.0, t)))
+        .children((s.updates_loading() && !first_loading).then(|| loader(s, "sidebar-loading", 13.0, t)))
         .child(new_chat)
 }
 
@@ -156,6 +158,38 @@ fn nav_button(s: &Teams, t: &Look, key: &str, glyph: &'static rune::Icon, name: 
         .build(&t.kit)
         .key(key)
         .size(26.0, 26.0)
+}
+
+/// Whether the footer's Activity bell carries its unread/alert dot.
+/// Short-circuits without collecting or sorting `unread_chats` on every frame.
+fn has_activity_dot(model: &Model, recent_shown: usize) -> bool {
+    if model.reminders.alerts.ringing_count() > 0
+        || model.activity.rows.iter().any(|a| !a.read)
+        || model.activity.followed.iter().any(|f| f.unread)
+    {
+        return true;
+    }
+    let sidebar = &model.sidebar;
+    let prefs = &model.prefs;
+    let has_mutes = !prefs.mutes.is_empty();
+    let now = if has_mutes { chrono::Utc::now().timestamp() } else { 0 };
+    let any_team_muted = has_mutes && prefs.mutes.keys().any(|k| k.starts_with("team:"));
+    let team_muted = |team: &str| any_team_muted && prefs.muted_at(&crate::prefs::Prefs::team_key(team), now);
+    let chat_muted = |id: &str| {
+        has_mutes
+            && (prefs.muted_at(id, now)
+                || (any_team_muted && sidebar.team_of(id).is_some_and(&team_muted)))
+    };
+    let channel_muted = |id: &str| has_mutes && prefs.muted_at(id, now);
+    let tree = teams_model::sidebar::SidebarTree {
+        folders: &sidebar.folders,
+        recent: &sidebar.recent,
+        teams: &sidebar.teams,
+        expanded: &sidebar.expanded,
+        recent_shown,
+        filter: "",
+    };
+    tree.has_unread_chat(&chat_muted, &channel_muted, &team_muted)
 }
 
 fn footer(s: &Teams, t: &Look) -> El {
@@ -182,7 +216,7 @@ fn footer(s: &Teams, t: &Look) -> El {
         .build(&t.kit)
         .key("me-avatar").grow(1.0).min_w(0.0).h(40.0).focusable(false);
     let bell = nav_button(s, t, "open-activity", &icons::component::BELL, "Activity", Command::ViewActivity, AppView::Activity)
-        .children((s.unread_badge_count() > 0 || s.ringing_alert_count() > 0).then(|| {
+        .children(has_activity_dot(&model, s.ui.recent_shown).then(|| {
             el().key("activity-dot").size(8.0, 8.0).radius(4.0).fill(t.accent).border(2.0, t.sidebar)
                 .pin(None, Some(3.0), Some(3.0), None)
         }));
@@ -202,4 +236,65 @@ fn footer(s: &Teams, t: &Look) -> El {
     row().key("sidebar-footer").w_full().h(52.0).shrink_by(0.0).pl(PANE_PAD).pr(6.0).gap(1.0).items_center()
         .border_sides([1.0, 0.0, 0.0, 0.0], t.kit.c.border_muted)
         .child(profile).child(bell).child(calendar).child(recordings).child(settings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::has_activity_dot;
+    use crate::prefs::Prefs;
+    use crate::testing;
+
+    #[test]
+    fn activity_dot_matches_unread_badge_and_ringing_count() {
+        let mut s = testing::with_activity();
+        let check = |s: &crate::state::Teams| {
+            let expected = s.unread_badge_count() > 0 || s.ringing_alert_count() > 0;
+            let got = has_activity_dot(&s.m.read(), s.ui.recent_shown);
+            assert_eq!(got, expected);
+            got
+        };
+        assert!(check(&s));
+
+        // Clear activity rows and followed threads so only unread chats remain.
+        {
+            let mut m = s.m.write();
+            for a in &mut m.activity.rows {
+                a.read = true;
+            }
+            for f in &mut m.activity.followed {
+                f.unread = false;
+            }
+        }
+        assert!(check(&s));
+
+        // Mark all chats read, leave one channel unread, then mute its team locally.
+        let team_id = {
+            let mut m = s.m.write();
+            let sidebar = &mut m.sidebar;
+            for c in sidebar.folders.iter_mut().flat_map(|f| f.chats.iter_mut()).chain(sidebar.recent.iter_mut()) {
+                c.unread = false;
+            }
+            for c in m.sidebar.teams.iter_mut().flat_map(|t| t.channels.iter_mut()) {
+                c.unread = false;
+            }
+            let team = &mut m.sidebar.teams[0];
+            team.channels[0].unread = true;
+            team.channels[0].muted = false;
+            team.id.clone()
+        };
+        assert!(check(&s));
+
+        s.m.write().prefs.mutes.insert(Prefs::team_key(&team_id), None);
+        assert!(!check(&s));
+
+        // Removing the local team mute brings the dot back.
+        s.m.write().prefs.mutes.clear();
+        assert!(check(&s));
+
+        // All caught up -> dot clears.
+        for c in s.m.write().sidebar.teams.iter_mut().flat_map(|t| t.channels.iter_mut()) {
+            c.unread = false;
+        }
+        assert!(!check(&s));
+    }
 }

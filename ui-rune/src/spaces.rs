@@ -1,5 +1,7 @@
 //! The leading rail selects which team's channels the sidebar lists.
 
+use std::collections::HashMap;
+
 use rune::{Color, El, ScrollSpec, Tx, col, el, icon, text};
 use teams_model::AppView;
 
@@ -46,7 +48,7 @@ pub fn view(s: &Teams, t: &Look) -> El {
     let mut ids: Vec<_> = model.sidebar.teams.iter().map(|team| team.id.as_str()).collect();
     ids.sort_unstable();
     // (No two teams show the same letters: `team_tile_labels`.)
-    let labels = team_tile_labels(&model.sidebar.teams.iter().map(|team| t.shown(&team.name).into_owned()).collect::<Vec<_>>());
+    let labels = team_tile_labels(model.sidebar.teams.iter().map(|team| t.shown(&team.name)));
     let teams = model.sidebar.teams.iter().zip(labels).map(|(team, label)| {
         let id = team.id.clone();
         let menu_id = id.clone();
@@ -102,36 +104,91 @@ fn count_pill(count: usize, ground: Color, t: &Look) -> El {
 /// together to their first and last words' initials, and then to their
 /// first word's first two letters, until no two match or none has another
 /// form to try (the GPUI app's `team_tile_labels`).
-pub(crate) fn team_tile_labels(names: &[String]) -> Vec<String> {
-    let upper = |word: &str| word.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
-    let forms: Vec<[String; 3]> = names
-        .iter()
-        .map(|name| {
-            let words: Vec<&str> = name.split_whitespace().filter(|word| word.chars().next().is_some_and(char::is_alphanumeric)).collect();
-            let head = words.first().copied().unwrap_or_default();
-            let two = head.chars().take(2).collect::<String>().to_uppercase();
-            match (words.get(1), words.last()) {
-                (Some(second), Some(last)) => [format!("{}{}", upper(head), upper(second)), format!("{}{}", upper(head), upper(last)), two],
-                _ => [two.clone(), two.clone(), two],
-            }
-        })
-        .collect();
+pub(crate) fn team_tile_labels(names: impl IntoIterator<Item = impl AsRef<str>>) -> Vec<String> {
+    let names = names.into_iter();
+    let mut forms = Vec::with_capacity(names.size_hint().0);
+    for shown in names {
+        let mut words = shown.as_ref().split_whitespace().filter(|word| word.chars().next().is_some_and(char::is_alphanumeric));
+        let head = words.next().unwrap_or_default();
+        let second = words.next();
+        let last = words.next_back().or(second);
+        let two: String = head.chars().take(2).flat_map(char::to_uppercase).collect();
+        let entry = match (second, last) {
+            (Some(second), Some(last)) => [initial_pair(head, second), initial_pair(head, last), two],
+            _ => [two.clone(), two.clone(), two],
+        };
+        forms.push(entry);
+    }
     let mut level = vec![0usize; forms.len()];
-    for _ in 0..2 {
-        let shown: Vec<&String> = forms.iter().zip(&level).map(|(forms, level)| &forms[*level]).collect();
-        let clashing: Vec<bool> = shown.iter().map(|label| shown.iter().filter(|other| other == &label).count() > 1).collect();
-        for (level, clashing) in level.iter_mut().zip(clashing) {
-            if clashing && *level < 2 {
-                *level += 1;
+    {
+        let mut counts: HashMap<&str, usize> = HashMap::with_capacity(forms.len());
+        for _ in 0..2 {
+            counts.clear();
+            for (f, &lvl) in forms.iter().zip(&level) {
+                *counts.entry(f[lvl].as_str()).or_insert(0) += 1;
+            }
+            for (f, lvl) in forms.iter().zip(&mut level) {
+                if *lvl < 2 && counts.get(f[*lvl].as_str()).copied().unwrap_or(0) > 1 {
+                    *lvl += 1;
+                }
             }
         }
     }
-    forms.iter().zip(level).map(|(forms, level)| forms[level].clone()).collect()
+    forms
+        .into_iter()
+        .zip(level)
+        .map(|([a, b, c], lvl)| match lvl {
+            0 => a,
+            1 => b,
+            _ => c,
+        })
+        .collect()
+}
+
+fn initial_pair(a: &str, b: &str) -> String {
+    let mut out = String::with_capacity(4);
+    if let Some(c) = a.chars().next() {
+        out.extend(c.to_uppercase());
+    }
+    if let Some(c) = b.chars().next() {
+        out.extend(c.to_uppercase());
+    }
+    out
 }
 
 #[cfg(test)]
 mod team_tile_tests {
     use super::team_tile_labels;
+
+    #[test]
+    fn many_teams_share_the_same_initials() {
+        let mut names: Vec<String> = [
+            "",
+            "---",
+            "IT",
+            "Pricing Platform",
+            "Design - North Wing",
+            "Design - East Wing",
+            "Ask Ops",
+            "Platform Web Site",
+            "Platform Web Notices",
+            "Ask Atlas",
+            "AppDev Atlas Apps",
+            "AppDev Micro Apps",
+            "Larkspur Core",
+            "Larkspur Cloud",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        for i in 0..180 {
+            names.push(format!("Larkspur Group {i} Division"));
+        }
+        let got = team_tile_labels(names);
+        assert_eq!(&got[..14], ["", "", "IT", "PP", "DN", "DE", "AO", "PS", "PN", "AS", "AP", "AM", "LA", "LA"]);
+        assert_eq!(got.len(), 194);
+        assert!(got[14..].iter().all(|name| name == "LA"));
+    }
 
     #[test]
     fn two_teams_never_show_the_same_letters_where_their_names_differ() {
