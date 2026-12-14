@@ -12,7 +12,8 @@
 //! handed to the browser.
 
 use rune::{Align, Drag, El, Phase, ScrollSpec, Side, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, Callout, Collapsible, ControlSize, CopyButton, DescriptionList, IconButton, IconButtonVariant, ListRow, MenuItem};
+use anomaly_rune_ui::{Button, ButtonSize, ButtonTone};
+use rune_kit::{Callout, Collapsible, ControlSize, CopyButton, DescriptionList, IconButton, IconButtonVariant, ListRow, MenuItem};
 use teams_core::api::Change;
 use teams_core::api::models::{GraphAttendee, GraphEvent};
 use teams_model::EventVm;
@@ -491,8 +492,8 @@ pub fn modal_view(s: &Teams, m: &EventModal, size: [f32; 2]) -> El {
     // The meeting's own action heads the sheet beside its title. (No Join
     // on a meeting that is over, or was canceled.)
     if e.join_url.is_some() && !ended {
-        let join = Button::new("Join").icon(&icons::VIDEO).variant(if join_leads { ButtonVariant::Submit } else { ButtonVariant::Outline }).control_size(ControlSize::Large);
-        head = head.child(join.on_press(|s: &mut Teams| s.join_event()).build(k).key("ev-dlg-join"));
+        let join = Button::new("Join").icon(&icons::VIDEO).tone(if join_leads { ButtonTone::Primary } else { ButtonTone::Ghost });
+        head = head.child(join.on_press(|s: &mut Teams| s.join_event()).build(t.paint()).key("ev-dlg-join"));
     }
     // (Close has the keyboard as the sheet opens: Enter, which opened it
     // from the grid, never joins by a second press.)
@@ -523,9 +524,9 @@ pub fn modal_view(s: &Teams, m: &EventModal, size: [f32; 2]) -> El {
         toolbar = toolbar.child(text(answer_words(e)).key("ev-dlg-answer").font(k.ty.ui_medium).color(k.c.text_base).mr(4.0));
         let pending = model.calendar.responding.as_deref() == Some(e.id.as_str());
         let answered = matches!(e.response.as_deref(), Some("Accepted") | Some("TentativelyAccepted") | Some("Declined"));
-        let choice = |answer: &'static str, label: &str, variant: ButtonVariant, current: bool| {
+        let choice = |answer: &'static str, label: &str, tone: ButtonTone, current: bool| {
             let id = e.id.clone();
-            let mut b = Button::new(label).variant(variant).control_size(ControlSize::Large).disabled(pending);
+            let mut b = Button::new(label).tone(tone).disabled(pending);
             if current {
                 b = b.icon(&icons::CHECK);
             }
@@ -534,7 +535,7 @@ pub fn modal_view(s: &Teams, m: &EventModal, size: [f32; 2]) -> El {
                     s.respond_to_event(&id, answer);
                 }
             })
-            .build(k)
+            .build(t.paint())
             .key(format!("ev-dlg-rsvp-{answer}"))
         };
         if ended {
@@ -543,7 +544,7 @@ pub fn modal_view(s: &Teams, m: &EventModal, size: [f32; 2]) -> El {
             let mut respond = row().key("ev-dlg-rsvp").gap(2.0).items_center().padding(2.0).radius(k.radius.lg).fill(t.overlay).border(1.0, t.border);
             for (answer, label, reads) in ANSWERS {
                 let current = e.response.as_deref() == Some(reads);
-                respond = respond.child(choice(answer, label, if current { ButtonVariant::Neutral } else { ButtonVariant::Ghost }, current));
+                respond = respond.child(choice(answer, label, if current { ButtonTone::Neutral } else { ButtonTone::Ghost }, current));
             }
             toolbar = toolbar.child(respond);
         } else {
@@ -551,7 +552,7 @@ pub fn modal_view(s: &Teams, m: &EventModal, size: [f32; 2]) -> El {
             // buttons apart, Accept the filled one until it is time to join.
             for (answer, label, _) in ANSWERS {
                 let leads = answer == "Accept" && !join_leads;
-                toolbar = toolbar.child(choice(answer, label, if leads { ButtonVariant::Submit } else { ButtonVariant::Outline }, false));
+                toolbar = toolbar.child(choice(answer, label, if leads { ButtonTone::Primary } else { ButtonTone::Ghost }, false));
             }
         }
     }
@@ -644,12 +645,12 @@ pub fn modal_view(s: &Teams, m: &EventModal, size: [f32; 2]) -> El {
 
     // What else there is to do with it, labelled, in a quiet row under
     // its facts: Join has the head to itself.
-    let quiet = |label: &str, glyph: &'static rune::Icon| Button::new(label).icon(glyph).variant(ButtonVariant::Neutral);
     let mut secondary = row().key("ev-dlg-secondary").gap(8.0);
     let has_secondary = e.chat_id.is_some() || e.join_url.is_some();
     if e.chat_id.is_some() {
         let ev = e.clone();
-        secondary = secondary.child(quiet("Open chat", &icons::MESSAGE_SQUARE).on_press(move |s: &mut Teams, tx: &mut Tx| s.open_event_chat(&ev, tx)).build(k).key("ev-dlg-chat"));
+        secondary = secondary.child(Button::new("Open chat").icon(&icons::MESSAGE_SQUARE).size(ButtonSize::Small)
+            .on_press(move |s: &mut Teams, tx: &mut Tx| s.open_event_chat(&ev, tx)).build(t.paint()).key("ev-dlg-chat"));
     }
     if let Some(url) = e.join_url.clone() {
         secondary = secondary.child(CopyButton::new(url).show_label(true).label("Copy link").icon(&icons::LINK).build(k).key("ev-dlg-copy"));

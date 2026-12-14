@@ -5,7 +5,8 @@
 //! start there, Exchange's time suggestions to step through, and a legend.
 
 use rune::{Color, Cursor, El, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant};
+use anomaly_rune_ui::{Button, ButtonTone};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant};
 use teams_model::calendar::format_hour;
 use teams_model::new_event::{Busy, EventPicker, EventView, NewEventDraft, SCHEDULE_DAYS, SCHEDULE_FIRST_HOUR, SCHEDULE_LAST_HOUR, SLOT_W};
 
@@ -42,10 +43,9 @@ pub fn view(s: &Teams, form: &NewEventForm, t: &Look) -> El {
     let draft = &form.draft;
     let back = Button::new("Back")
         .icon(&icons::ARROW_LEFT)
-        .variant(ButtonVariant::GhostMuted)
-        .control_size(ControlSize::Large)
+        .tone(ButtonTone::GhostMuted)
         .on_press(|s: &mut Teams| s.set_event_view(EventView::Details))
-        .build(k)
+        .build(t.paint())
         .key("ev-back");
     let toolbar = row()
         .w_full()

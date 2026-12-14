@@ -9,8 +9,7 @@
 
 use chrono::{Datelike, NaiveDate};
 use rune::{El, Tx, col, row, text};
-use anomaly_rune_ui::Segmented;
-use anomaly_rune_ui::{StatusPill, Tone};
+use anomaly_rune_ui::{Button as Action, ButtonSize, ButtonTone, Segmented, StatusPill, Tone};
 use rune_kit::{Button, ButtonMetrics, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 use teams_model::calendar::{self as cal, CalView, WEEKDAY_LETTERS};
 
@@ -44,7 +43,7 @@ pub fn lead(t: &Look, title: Button, width: f32) -> El {
     let today = if width < 500.0 {
         arrow(&icons::CALENDAR, "Today", ControlSize::Regular).on_press(go_today).build(k)
     } else {
-        Button::new("Today").variant(ButtonVariant::Outline).control_size(ControlSize::Regular).on_press(go_today).build(k)
+        Action::new("Today").size(ButtonSize::Small).on_press(go_today).build(t.paint())
     }.key("cal-today");
     let prev = arrow(&icons::CHEVRON_LEFT, "Previous", ControlSize::Regular).on_press(|s: &mut Teams| s.cal_shift(false)).build(k).key("cal-prev");
     let next = arrow(&icons::CHEVRON_RIGHT, "Next", ControlSize::Regular).on_press(|s: &mut Teams| s.cal_shift(true)).build(k).key("cal-next");
@@ -67,11 +66,12 @@ pub fn trail(s: &Teams, t: &Look, width: f32, _floating: &mut Vec<El>) -> El {
         .collect();
     // When the segments would cover the date arrows, the Calendars menu
     // shows the active view and still offers all five choices.
-    let show_views = width >= 800.0 && (choices.len() == 4 || width >= 860.0);
+    let five_views = choices.len() == 5;
+    let show_views = width >= 800.0 && (!five_views || width >= 860.0);
     let labels: Vec<&str> = choices.iter().map(|v| v.label()).collect();
     let shown = choices.iter().position(|v| *v == c.view);
     let views = Segmented::new("cal-views", &labels, shown).label("Calendar view").compact(true)
-        .width(Some(if choices.len() == 5 { 280.0 } else { 224.0 }))
+        .width(Some(if five_views { 280.0 } else { 224.0 }))
         .on_pick(move |s: &mut Teams, i: usize, tx: &mut Tx| {
             // A view is the hand's choice: drawn at once.
             tx.instant();
@@ -80,15 +80,12 @@ pub fn trail(s: &Teams, t: &Look, width: f32, _floating: &mut Vec<El>) -> El {
             }
         })
         .build(t.paint());
-    let new = Button::new(if width >= 720.0 { "New" } else { "" })
-        .icon(&icons::PLUS)
-        .variant(ButtonVariant::GhostMuted)
-        .control_size(ControlSize::Regular)
-        .help("New event")
-        .on_press(|s: &mut Teams| s.open_new_event())
-        .build(k)
-        .label("New event")
-        .key("cal-new");
+    let new = if width >= 720.0 {
+        Action::new("New").icon(&icons::PLUS).tone(ButtonTone::GhostMuted).size(ButtonSize::Small)
+            .label("New event").help("New event").on_press(Teams::open_new_event).build(t.paint())
+    } else {
+        arrow(&icons::PLUS, "New event", ControlSize::Regular).on_press(Teams::open_new_event).build(k)
+    }.key("cal-new");
     let find = arrow(k.glyph.search, "Find in calendar", ControlSize::Regular)
         .on_press(|s: &mut Teams| s.open_calendar_find())
         .build(k)
@@ -143,7 +140,9 @@ pub fn trail(s: &Teams, t: &Look, width: f32, _floating: &mut Vec<El>) -> El {
     // (The count leads the group, which hangs from the bar's right end:
     // a week with conflicts then moves none of the controls after it. The
     // GPUI app's stands after its views, which shift with it.)
-    row().key("cal-controls").gap(4.0).items_center().children(conflict).children(show_views.then_some(views))
+    // Recover space for the date when the view switch first fits.
+    let gap = if show_views && width < 900.0 { 2.0 } else { 4.0 };
+    row().key("cal-controls").gap(gap).items_center().children(conflict).children(show_views.then_some(views))
         .child(find).child(agenda).child(new).child(list)
 }
 

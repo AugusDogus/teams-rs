@@ -4,6 +4,7 @@
 
 use chrono::Duration;
 use rune::{Color, Cursor, El, Key, ScrollSpec, Tx, col, el, icon, row, text};
+use anomaly_rune_ui::{Button as Action, ButtonSize, ButtonTone};
 use rune_kit::{Button, ButtonVariant, Callout, ControlSize, IconButton, IconButtonVariant, Kit, Placement, Switch, TextArea, TextInput};
 use teams_core::api::models::Person;
 use teams_model::calendar::{format_hour, minutes_into};
@@ -40,16 +41,11 @@ pub fn compact(s: &Teams, form: &NewEventForm, width: f32, anchor: &str, side: r
         .child(quick_picker("quick-end", draft.end.format("%-I:%M %p").to_string(), EventPicker::EndTime, k));
     let online = switch("Teams meeting", draft.online, |d| d.online = !d.online)
         .disabled(form.sending).build(k).key("quick-online");
-    let options = Button::new("More options").variant(ButtonVariant::GhostMuted)
+    let options = Action::new("More options").tone(ButtonTone::GhostMuted).size(ButtonSize::Small)
         .disabled(form.sending).on_press(|s: &mut Teams| s.expand_event_form())
-        .build(k).key("ev-expand");
-    let mut save_kit = k.clone();
-    save_kit.c.bg_icon_button_contrast = t.accent;
-    save_kit.c.submit_fg = t.on_accent;
-    save_kit.c.submit_highlight = Color::TRANSPARENT;
-    save_kit.elevation.button_contrast.clear();
+        .build(t.paint()).key("ev-expand");
     let actions = row().w_full().px(10.0).py(8.0).gap(8.0).items_center()
-        .child(options).child(el().grow(1.0)).child(primary(form, &save_kit).h(32.0).px(16.0));
+        .child(options).child(el().grow(1.0)).child(primary_button(form, &t));
     let body = col().key("new-event-compact").w_full()
         .child(col().w_full().px(8.0).pt(12.0).pb(4.0).child(title))
         .child(times)
@@ -142,13 +138,8 @@ pub fn menu_button(s: &Teams, key: &str, glyph: Option<&'static rune::Icon>, lab
     crate::menus::opens_on_press_down(built.key(key.to_owned()), move |s: &mut Teams, at| s.open_event_picker_at(which, &k, at), is_open)
 }
 
-/// Send, or Save without anyone invited: the kit's submit button, its
-/// label rolling to "Sending…" while on its way.
+/// The same Save or Send action in the compact form, details and scheduler.
 pub fn primary_button(form: &NewEventForm, t: &Look) -> El {
-    primary(form, &t.kit)
-}
-
-fn primary(form: &NewEventForm, k: &Kit) -> El {
     let invites = form.draft.invites();
     let label = if form.sending {
         "Sending…"
@@ -157,18 +148,17 @@ fn primary(form: &NewEventForm, k: &Kit) -> El {
     } else {
         "Save"
     };
-    let mut button = Button::new(label);
+    let mut button = Action::new(label);
     if invites {
         button = button.icon(&icons::SEND);
     } else if form.compact_at.is_none() {
         button = button.icon(&icons::SAVE);
     }
     button
-        .variant(ButtonVariant::Submit)
-        .control_size(ControlSize::Large)
+        .tone(ButtonTone::Primary)
         .rolling("ev-send-label")
         .on_press(|s: &mut Teams| s.send_new_event())
-        .build(k)
+        .build(t.paint())
         .key("ev-send")
 }
 
@@ -350,12 +340,11 @@ fn details(s: &Teams, form: &NewEventForm, t: &Look) -> El {
     let optional = (draft.show_optional || !draft.optional.is_empty()).then(|| line(&icons::USER_COG, chips(s, draft, &draft.optional, true, t), None));
 
     let when = teams_model::new_event::when_line(draft.start, draft.end, draft.all_day);
-    let scheduler = Button::new("Scheduler")
+    let scheduler = Action::new("Scheduler")
         .icon(&icons::CALENDAR_CHECK)
-        .variant(ButtonVariant::GhostMuted)
-        .control_size(ControlSize::Large)
+        .tone(ButtonTone::GhostMuted)
         .on_press(|s: &mut Teams| s.set_event_view(EventView::Scheduler))
-        .build(k)
+        .build(t.paint())
         .key("ev-scheduler");
     let time = line(
         &icons::CLOCK,

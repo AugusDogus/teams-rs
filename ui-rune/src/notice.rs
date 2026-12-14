@@ -18,7 +18,8 @@
 use std::sync::Arc;
 
 use rune::{El, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, Callout, ControlSize, CopyButton, CopyButtonState, IconButton, IconButtonVariant};
+use anomaly_rune_ui::{Button, ButtonSize, ButtonTone};
+use rune_kit::{ButtonVariant, Callout, ControlSize, CopyButton, CopyButtonState, IconButton, IconButtonVariant};
 use teams_core::api::{Change, Refused, TeamsClient};
 use teams_model::failure::Failure;
 
@@ -302,9 +303,9 @@ pub fn view(s: &Teams, bottom: f32) -> Option<El> {
     let shown = if t.streamer { notice.masked.as_deref().unwrap_or(&notice.text) } else { &notice.text };
     let words = words(shown, "notice-text", &t);
     let action = s.calendar_history_action().map(|redo| {
-        Button::new(if redo { "Redo" } else { "Undo" }).variant(ButtonVariant::GhostMuted)
-            .control_size(ControlSize::Small).on_press(move |s: &mut Teams| s.repeat_calendar_move(redo))
-            .build(k).key("calendar-move-action")
+        Button::new(if redo { "Redo" } else { "Undo" }).tone(ButtonTone::GhostMuted)
+            .size(ButtonSize::Small).on_press(move |s: &mut Teams| s.repeat_calendar_move(redo))
+            .build(t.paint()).key("calendar-move-action")
     });
     // A failure, or words too long for a glance: a button copies them
     // whole (the service's answer, for whoever looks into it).

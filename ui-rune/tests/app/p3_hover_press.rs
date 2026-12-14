@@ -199,9 +199,7 @@ fn paint_in(rt: &Runtime<Teams>, [x, y, w, h]: [f32; 4]) -> Vec<[f32; 4]> {
 
 #[test]
 fn new_brightens_its_words_under_the_pointer() {
-    // New is a kit button now, which lights its whole face under the
-    // pointer rather than brightening its words (decision 5 of kit-plan's
-    // decisions: kit controls bring their own hover): it still answers it.
+    // Hovering New lights its Anomaly button, including the icon.
     let mut rt = testing::runtime(fx::shown(CalView::WorkWeek));
     settle(&mut rt);
     let button = element(&rt, "cal-new");
