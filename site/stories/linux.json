@@ -3,17 +3,35 @@
     "date": "2026-12-13",
     "platform": "Linux 6.18.44-Unraid x86_64",
     "cpu": "AMD Ryzen 9 5950X",
-    "gpu": "Intel Arc A750 8 GiB, i915, Mesa 26.3.1. Hardware rendering confirmed for each client.",
+    "gpu": "Intel Arc A750 8 GiB, i915, Mesa 26.3.1. GPU access confirmed for each client.",
     "display": "1280 × 820 content area on private Xwayland displays under Weston. Each app in its own container.",
     "teams_rs_commit": "4311955cfd05cb98ff35f39065166aef8e3f9b16",
     "teams_rs_build": "Release with calls. Observer mode for idle, growth and chat tests, dedicated live test profile for meetings.",
+    "teams_rs_retest": {
+      "date_utc": "2026-12-14",
+      "commit": "e5b27ce081867033fda03d52a31ae1cb2cf69044",
+      "scope": "Only the teams.rs switch_ms, wheel_ms and video_call samples were repeated. All browser and Teams for Linux measurements and the other teams.rs tests are from the original run.",
+      "binary_sha256": "54cb00fd81f9c0f5016fe4960df87c713cb41cd40a8896b079270a1b93dac95a",
+      "build": "Linux x64 release with calls and desktop-launch through scripts/rune-linux.py, as in CI. The observer measured chat latency. A separate dedicated live test profile joined the meeting.",
+      "chat": "The switch test revisits a direct chat whose last settled page may be shown during refresh. Timing ends when the message body becomes visible, including cache hits. The build machine was shared with other jobs.",
+      "video": "All three clients received a 960x540 synthetic camera feed at 20 fps. The teams.rs release kept that resolution across three consecutive 30-second recordings. A separate pixel check saw 90 frame changes over 4.5 seconds. The default teams.rs layout draws a 336x207 remote tile in a separate 1280x820 meeting window, with the main window also open. The web clients show a larger tile.",
+      "gpu": "Rune drew the window on the CPU and VA-API scaled the video on the dedicated video engine. Strobe reported zero 3D engine time. The following additional Linux DRM counters span all three recordings and include profiler startup and teardown. They are specific to teams.rs and are excluded from the 3D comparison.",
+      "drm_interval_ns": 91331177897,
+      "drm_engine_busy_ns": {
+        "render": 0,
+        "video": 0,
+        "video-enhance": 840333312
+      },
+      "video_enhance_busy_percent": 0.92,
+      "video_frames_pushed_between_log_samples": 1800
+    },
     "teams_for_linux_package": "CachyOS 2.33.1-1",
     "chrome": "Google Chrome for Testing 159.0.8154.59. Full browser with a single Teams app window, including all child processes.",
     "profiler": "Strobe 0.44.1 (53da950254), timing probes, no pinning, unchanged power settings",
     "idle": "Same signed-in test account and open group chat. Three rounds of 30 seconds per client, with the starting client rotated each round. Medians across samples.",
     "private_bytes": "Sum of Strobe private_working_set across the app process tree after each recording (resident anonymous memory on Linux).",
     "cpu_percent": "Strobe cpu.app.total across the app process tree, averaged over the recording. 100% is one logical CPU.",
-    "gpu_percent": "Average 3D engine busy time per process tree from Strobe gpu.process.3d. Excludes dedicated video decode and encode engines.",
+    "gpu_percent": "Average 3D engine busy time per process tree from Strobe gpu.process.3d. Excludes dedicated video processing, decoding and encoding.",
     "vram_mib": "Strobe gpu.vram, dedicated video memory at the end of each sample.",
     "switches_per_second": "Strobe cpu.wakes, the rate of thread context switches across the app's process tree.",
     "timing": "XTest input to a visible change in the virtual X11 root window. A monotonic clock and matching image regions, including the cost of polling. Switch, typing and wheel tests poll every 1 ms. No physical display latency. Separate app instances from the idle run.",
@@ -131,8 +149,8 @@
     "teams-rune": {
       "launch_ms": [1770.3, 1786.99, 1737.55, 1732.58, 1594.59],
       "typing_ms": [6.62, 6.48, 6.72, 6.67, 6.04, 6.28, 7.12, 6.41, 5.3, 6.73, 6.36, 5.24, 7.16, 6.2, 5.08],
-      "switch_ms": [420.94, 404.73, 404.61, 421.08, 474.29, 424.14, 429.04, 473.99, 405.59, 407.87, 441.58, 408.43, 407.9, 427.76, 390.72],
-      "wheel_ms": [78.93, 88.77, 94.62, 95.72, 95.38, 97.13, 94.98, 94.87, 95.97, 95.59, 95.63, 95.83, 95.06, 94.95, 89.41],
+      "switch_ms": [16.86, 15.76, 17.54, 15.33, 15.74, 15.37, 15.55, 15.7, 17.52, 20.56, 17.97, 30.41, 53.06, 53.9, 45.3],
+      "wheel_ms": [7.52, 22.72, 9.54, 11.56, 9.9, 9.56, 9.66, 8.89, 7.53, 6.23, 6.75, 7.55, 7.52, 6.85, 7.4],
       "scroll_gaps_ms": [
         14.8, 16.99, 17.02, 16.91, 17.47, 14.78, 16.9, 16.97, 16.77, 16.87,
         17.2, 14.81, 16.93, 16.82, 14.82, 17.32, 17.21, 17.91, 14.73, 16.94,
@@ -244,34 +262,34 @@
       "samples": [
         {
           "processes": 1,
-          "private_bytes": 116908032,
-          "cpu_percent": 33.274522959465585,
-          "switches_per_second": 2276.1325542812865,
-          "gpu_percent": 2.03170270585329,
-          "vram_mib": 107.2109375
+          "private_bytes": 79618048,
+          "cpu_percent": 10.458443920092545,
+          "switches_per_second": 804.6903252444987,
+          "gpu_percent": 0.0,
+          "vram_mib": 4.3515625
         },
         {
           "processes": 1,
-          "private_bytes": 116957184,
-          "cpu_percent": 31.509157342760773,
-          "switches_per_second": 2292.5742114120003,
-          "gpu_percent": 1.9890069119908986,
-          "vram_mib": 107.2109375
+          "private_bytes": 79601664,
+          "cpu_percent": 11.068815083117638,
+          "switches_per_second": 809.9131768446348,
+          "gpu_percent": 0.0,
+          "vram_mib": 4.3515625
         },
         {
           "processes": 1,
-          "private_bytes": 116973568,
-          "cpu_percent": 25.73778607596759,
-          "switches_per_second": 2335.663227641278,
-          "gpu_percent": 1.9325738235094472,
-          "vram_mib": 107.2109375
+          "private_bytes": 79847424,
+          "cpu_percent": 10.477843775418545,
+          "switches_per_second": 807.984101733793,
+          "gpu_percent": 0.0,
+          "vram_mib": 4.3515625
         }
       ],
-      "median_private_mib": 111.5,
-      "median_cpu_percent": 31.51,
-      "median_switches_per_second": 2292.6,
-      "median_gpu_percent": 1.989,
-      "median_vram_mib": 107.2
+      "median_private_mib": 75.9,
+      "median_cpu_percent": 10.48,
+      "median_switches_per_second": 808.0,
+      "median_gpu_percent": 0.0,
+      "median_vram_mib": 4.4
     },
     "teams-for-linux": {
       "samples": [

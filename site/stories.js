@@ -139,17 +139,17 @@
     ],
     'In chat': [
       ['Launch', 'From launch to a message and composer', ' s', [1.74, 7.47, 5.25]],
-      ['Switch', 'From clicking a chat to seeing its messages', ' ms', [421, 350, 347]],
+      ['Switch', 'From reopening a chat to seeing its messages', ' ms', [17.5, 349.6, 346.6]],
       ['Typing', 'From pressing a key to seeing the letter', ' ms', [6.4, 20.8, 15.1]],
-      ['Scroll', 'From a wheel step to the first visible movement', ' ms', [95.1, 39.5, 39.9]],
+      ['Scroll', 'From a wheel step to the first visible movement', ' ms', [7.6, 39.5, 39.9]],
       ['Gaps', '95th percentile gap between scroll updates', ' ms', [18.3, 23.4, 23.5]],
     ],
     'Video call': resources({
-      ram: [111.5, 976.5, 1270.5],
-      cpu: [31.51, 45.2, 36.59],
-      gpu: [1.989, 0.644, 0.601],
-      vram: [107.2, 64.7, 61.6],
-      wakes: [2292.6, 4776.6, 3329.7],
+      ram: [75.9, 976.5, 1270.5],
+      cpu: [10.48, 45.2, 36.59],
+      gpu: [0, 0.644, 0.601],
+      vram: [4.4, 64.7, 61.6],
+      wakes: [808, 4776.6, 3329.7],
     }),
   };
   const chart = document.querySelector('.readings');
