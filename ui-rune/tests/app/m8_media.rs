@@ -278,6 +278,30 @@ fn copy_image_puts_the_picture_on_the_clipboard_from_its_menu() {
 }
 
 #[test]
+fn a_masked_link_loses_its_picture_and_leaves_remove_clear_of_the_title() {
+    let mut s = notes();
+    s.ui.shell.pane.set_width(338.0);
+    let title = "Offsite agenda and workshop schedule ".repeat(5);
+    if let Some(History::Known(messages)) = s.m.write().panes[0].conv.as_mut().map(|c| &mut c.history) {
+        messages.iter_mut().find(|m| m.id == LINK_ROW).expect("notes preview").links[0].title = title.clone();
+    }
+    let mut rt = testing::runtime_sized(s, testing::min_size().unwrap_or((720.0, 480.0)));
+    rt.update(|_, tx| tx.scroll_into_view(format!("m-{LINK_ROW}")));
+    settle(&mut rt);
+    arrives(&mut rt, Pic::LinkThumb("https://www.example.com/offsite.png".into()), art::landscape("fx-offsite", 720, 320));
+    settle(&mut rt);
+    assert!(within(&rt, "link-open").iter().any(|e| e.role == "image"));
+    rt.update(|s, _| s.m.write().prefs.streamer_mode = true);
+    settle(&mut rt);
+    let body = within(&rt, "link-open");
+    assert!(!body.iter().any(|e| e.role == "image"));
+    let words = body.iter().find(|e| e.text.as_deref() == Some(title.as_str())).expect("title").rect;
+    let remove = element(&rt, "link-x-0").rect;
+    assert!(words[0] + words[2] <= remove[0], "{words:?} beside {remove:?}");
+    assert!(!element(&rt, "link-open").description.unwrap_or_default().contains("example.com"));
+}
+
+#[test]
 fn a_link_preview_is_a_card_and_ours_loses_it_by_its_cross_in_the_notes_chat_only() {
     let mut rt = shown(notes());
     let card = within(&rt, &format!("m-{LINK_ROW}"));
@@ -298,9 +322,19 @@ fn a_link_preview_is_a_card_and_ours_loses_it_by_its_cross_in_the_notes_chat_onl
     settle(&mut rt);
     // The kit's icon button, saying what it does, out of the Tab order.
     let cross = testing::element(&rt, "link-x-0");
+    let open = testing::element(&rt, "link-open");
+    assert_eq!((open.role, open.label.as_deref(), open.focusable), ("link", Some("Offsite agenda"), true));
+    assert!(!cross.path.starts_with(&open.path), "Remove is outside the link");
     assert_eq!((cross.role, cross.label.as_deref(), cross.help.as_deref()), ("button", Some("Remove preview"), Some("Remove preview")));
     assert!(!cross.focusable, "a press on it leaves the box typing");
+    rt.update(|_, tx| tx.focus("link-open", true));
+    settle(&mut rt);
+    testing::press(&mut rt, rune::Key::Enter, rune::Mods::default());
+    assert_eq!(rt.take_url_requests(), ["https://www.example.com/offsite"]);
+    tap(&mut rt, "link-open");
+    assert_eq!(rt.take_url_requests(), ["https://www.example.com/offsite"]);
     tap(&mut rt, "link-x-0");
+    assert!(rt.take_url_requests().is_empty(), "Remove never opens the page");
     settle(&mut rt);
     let m = |rt: &Runtime<Teams>| rt.state.m.read().panes[0].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.id == LINK_ROW).cloned());
     assert_eq!(m(&rt).map(|m| m.links.len()), Some(0), "the card goes");

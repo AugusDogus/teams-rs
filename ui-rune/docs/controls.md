@@ -29,9 +29,6 @@ the smallest supported layout before replacing a target.
 
 ## Candidates for a trial
 
-- **Rich link cards.** Try `Button::label_with` for the open action only.
-  Keep the hover-only Remove action a sibling, check long text and masked
-  thumbnails, and verify that removing a preview never opens the link.
 - **File and video previews.** Try a separate ghost button for the body
   beneath each Kit header. Keep Download independent. Check loading,
   errors, selection, poster dimensions and playback focus.
@@ -206,7 +203,7 @@ implementation and reason for each retained interaction follow.
 | `recordings/view::recording` | Button×2 CopyButton ScrollOverflow cursor help on_press×3 scroll scroll_x | Keep play or pause on the native share and participant stage. Kit back, transcription, copy and media controls. |
 | `recordings/view::cue_row` | Button hover_group label_with on_press press_on_return selectable | Kit seek action on the heading. Keep transcript words separately selectable. |
 | `transcript/body::picture` | cursor hover_group on_press on_secondary_press selectable | Keep selection across image placeholders, drag-to-copy, open and secondary menu on one image. |
-| `transcript/link_cards::card` | Link cursor hover hover_group on_press×3 | Kit Link for compact cards and a separate remove button. Trial a multiline Button label for rich previews with Remove outside the open target. |
+| `transcript/link_cards::card` | Button Link hover_group label_with link on_press×3 press_on_return | Kit Link for compact cards and a ghost button with a multiline label and link role for rich cards. Remove stays outside both targets. |
 | `transcript/members::panel` | ListRow help hover on_hover_change on_press scroll title_with | Kit member rows plus management action. Retain delayed profile hover. |
 | `transcript/mod::view` | on_at_bottom on_drop_files on_drop_hover on_pointer_move_local on_selection_change on_visible_rows on_visible_rows_detail scroll×2 selectable virtual_rows | Keep virtual transcript selection including image boundaries, file drops, pointer movement and scroll tracking. |
 | `transcript/mod::jump_button` | on_press | Kit jump action via the shared chip. |

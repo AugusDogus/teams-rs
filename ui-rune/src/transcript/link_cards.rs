@@ -7,8 +7,8 @@
 //! with that link's `previewenabled` false. That changes the service, so
 //! an observer does it only in the notes chat.
 
-use rune::{Cursor, El, SurfaceFit, TextStyle, Tx, col, row};
-use rune_kit::Link;
+use rune::{El, SurfaceFit, TextStyle, Tx, col, row};
+use rune_kit::{Button, ButtonVariant, Link};
 use teams_core::util::LinkPreview;
 use teams_model::MessageVm;
 
@@ -54,24 +54,33 @@ fn card(pane: Pane, m: &MessageVm, n: usize, link: &LinkPreview, media: &Media, 
             .h(28.0).pl(9.0).pr(if m.from_me { 30.0 } else { 10.0 });
         frame.max_w(SLIM_W.min(room)).shrink().child(action)
     } else {
-        let mut card = frame.mt(6.0).w(CARD_W.min(room)).clip_rounded(8.0)
-            .cursor(Cursor::Pointer).hover(t.overlay).on_press(open);
-        if let Some(picture) = picture.filter(|_| !t.streamer) {
-            card = card.child(col().w_full().h(160.0).fill(t.sidebar_item).role("image").pixels_fit(picture.pixels(), SurfaceFit::Fill));
+        let picture = picture.filter(|_| !t.streamer);
+        let clear_cross = picture.is_none() && m.from_me && !m.pending;
+        let mut body = col().w_full();
+        if let Some(picture) = picture {
+            body = body.child(col().w_full().h(160.0).fill(t.sidebar_item).role("image").pixels_fit(picture.pixels(), SurfaceFit::Fill));
         }
-        let mut words = col().px(10.0).py(8.0).gap(2.0).min_w(0.0).child(rune::text(title.as_ref()).font(TITLE).color(t.text).max_lines(2));
-        if !link.description.is_empty() {
-            words = words.child(rune::text(t.scrubbed(known, &link.description).as_ref()).font(DESCRIPTION).color(t.secondary).max_lines(2));
+        let description = t.scrubbed(known, &link.description);
+        let mut words = col().pl(10.0).pr(if clear_cross { 32.0 } else { 10.0 }).py(8.0).gap(2.0).min_w(0.0)
+            .child(rune::text(title.as_ref()).font(TITLE).color(t.text).max_lines(2));
+        if !description.is_empty() {
+            words = words.child(rune::text(description.as_ref()).font(DESCRIPTION).color(t.secondary).max_lines(2));
         }
-        card.child(words.child(t.name(&site).font(SITE).color(t.ghost)))
+        let body = body.child(words.child(t.name(&site).font(SITE).color(t.ghost).truncate()));
+        let site = t.shown(&site);
+        let label = if title.trim().is_empty() { "Open link" } else { title.as_ref() };
+        let action = Button::new(label).variant(ButtonVariant::Ghost).press_on_return(true)
+            .label_with(move |_, _| body)
+            .on_press(open).build(&t.kit).key("link-open").role("link")
+            .description(if description.is_empty() { site.into_owned() } else { format!("{description} · {site}") })
+            .w_full().h_fit().px(0.0);
+        frame.mt(6.0).w(CARD_W.min(room)).clip_rounded(8.0).child(action)
     };
     if m.from_me && !m.pending {
         let (msg, url) = (m.id.clone(), link.url.clone());
         // Under the pointer only, as the GPUI app's ("so a sent message
         // doesn't read as a draft"), an opaque chip over the page's
-        // picture or the title's end (`chrome::chip`): always there and a
-        // wash, it sat on the title's first line with the words showing
-        // through.
+        // picture or beside the title (`chrome::chip`).
         let cross = crate::chrome::chip(t, t.kit.glyph.close, 22.0, "Remove preview").on_press(move |s: &mut Teams, tx: &mut Tx| {
             tx.instant();
             s.remove_link_preview(pane, &msg, &url);
