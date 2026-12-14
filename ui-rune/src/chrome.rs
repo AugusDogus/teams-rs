@@ -198,16 +198,22 @@ pub(crate) fn form_with(t: &Look, key: &str, panel: anomaly_rune_ui::ModalPanel,
 }
 
 pub(crate) fn sheet(t: &Look, key: &str, panel: El, close: fn(&mut Teams)) -> El {
+    mount_sheet(t, key, panel, close, true, false)
+}
+
+pub(crate) fn mount_sheet(t: &Look, key: &str, panel: El, close: fn(&mut Teams), outside: bool, busy: bool) -> El {
     use anomaly_rune_ui::{ModalSheet, ScrimBounds};
     let p = t.paint();
     let mut layers = Vec::new();
     let content = overlay(t, panel);
     ModalSheet::new(key, content)
         .bounds(ScrimBounds::Window)
+        .click_outside(outside)
+        .close_disabled(busy)
         .scope("interaction-scope")
         .on_close(close)
         .mount(p, &mut layers);
-    el().absolute(0.0, 0.0).w_full().h_full().children(layers)
+    el().key(format!("{key}-sheet")).absolute(0.0, 0.0).w_full().h_full().children(layers)
 }
 
 /// A dialog as rune_kit::Dialog draws one (a stand-in: G14, no header or
@@ -230,12 +236,11 @@ pub struct Dialog {
     keep: bool,
     keys: Option<fn(&mut Teams, &KeyEvent) -> bool>,
     body: Vec<El>,
-    floating: Vec<El>,
 }
 
 impl Dialog {
     pub fn new(key: impl Into<String>, title: impl Into<String>, close: fn(&mut Teams)) -> Dialog {
-        Dialog { key: key.into(), title: title.into(), title_with: None, description: None, width: 480.0, close, keep: false, keys: None, body: Vec::new(), floating: Vec::new() }
+        Dialog { key: key.into(), title: title.into(), title_with: None, description: None, width: 480.0, close, keep: false, keys: None, body: Vec::new() }
     }
 
     /// Draw the title with `f`, given the type and ink it would be set in
@@ -283,19 +288,7 @@ impl Dialog {
         self
     }
 
-    /// Kit overlays the body built (a Select's list), mounted over it.
-    pub fn floating(mut self, es: impl IntoIterator<Item = El>) -> Dialog {
-        self.floating.extend(es);
-        self
-    }
-
-    /// The whole window's El: the scrim, the panel keyed `KEY-dialog`, and
-    /// what floats over it.
     pub fn build(self, t: &Look) -> El {
-        self.build_with_modal_overlays(t, Vec::new())
-    }
-
-    pub(crate) fn build_with_modal_overlays(self, t: &Look, overlays: Vec<El>) -> El {
         let k = &t.kit;
         let close = self.close;
         let dismiss = IconButton::new(k.glyph.close).variant(IconButtonVariant::Ghost).control_size(ControlSize::Regular).label("Close").help("Close").on_press(close).build(k);
@@ -316,7 +309,6 @@ impl Dialog {
         )
         .child(row().key("header").w_full().padding(16.0).items_start().child(title).child(dismiss))
         .child(col().key("body").w_full().children(self.body))
-        .children(overlays)
         .modal(!self.keep, close)
         .modal_scope("interaction-scope");
         let panel = match self.keys {
@@ -334,7 +326,6 @@ impl Dialog {
             .motion(k.motion.overlay)
             .child(scrim)
             .child(el().absolute(0.0, 0.0).w_full().h_full().padding(16.0).center().child(panel))
-            .children(self.floating)
     }
 }
 

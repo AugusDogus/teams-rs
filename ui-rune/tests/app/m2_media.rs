@@ -157,6 +157,18 @@ fn past_its_bounds_the_store_lets_the_pictures_used_longest_ago_go_but_not_those
     assert!(media.holds(&avatar(3)) && media.holds(&avatar(4)), "the newest stay");
     assert_eq!(media.decoded_bytes(), 3 * one);
 
+    let mut idle = signed_in(no_cache());
+    idle.m.write().media = Media::quiet(None, Limits { entries: 4, bytes: usize::MAX });
+    let mut idle = shown(idle);
+    idle.state.m.write().media.show(Region::Lightbox, vec![avatar(0)]);
+    for n in 0..4 {
+        arrives(&mut idle, avatar(n), art::portrait(&format!("fx-gone-{n}"), 64));
+    }
+    idle.state.m.write().media.trim_at_rest();
+    let kept = &idle.state.m.read().media;
+    assert!(kept.holds(&avatar(0)) && kept.holds(&avatar(3)));
+    assert_eq!(kept.decoded_bytes(), 2 * one);
+
     // Bounded in decoded bytes: two portraits' worth keeps two.
     let mut s = signed_in(no_cache());
     s.m.write().media = Media::quiet(None, Limits { entries: 100, bytes: 2 * one + one / 2 });

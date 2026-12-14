@@ -1,10 +1,9 @@
-//! The pictures' own worker thread, beside rune's decoder. It decodes an
+//! A serial Rune task queue beside the image decoder. It decodes an
 //! animation's every frame, samples screenshots and turns a picture into
 //! PNG for the clipboard. Results wait in a queue the poll takes
-//! (`Media::take_done`), and each wakes the window. The thread starts with
-//! the first job and ends with the window's media.
+//! (`Media::take_done`), and each wakes the window. Idle windows hold no worker thread.
 
-use std::sync::mpsc::{Sender, channel};
+use std::ops::ControlFlow;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use rune::Waker;
@@ -32,9 +31,8 @@ pub enum Done {
 }
 
 pub struct Worker {
-    jobs: Option<Sender<Job>>,
+    jobs: rune::task::Queue<Job>,
     shared: Arc<Shared>,
-    wake: Waker,
 }
 
 struct Shared {
@@ -50,45 +48,25 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Worker {
     pub fn new(wake: Waker) -> Worker {
-        Worker { jobs: None, shared: Arc::new(Shared { done: Mutex::new(Vec::new()), pending: Mutex::new(0), idle: Condvar::new() }), wake }
+        let shared = Arc::new(Shared { done: Mutex::new(Vec::new()), pending: Mutex::new(0), idle: Condvar::new() });
+        let results = shared.clone();
+        let jobs = rune::task::queue("teams-rune-media", move |job| {
+            results.finish(work(job));
+            wake();
+            ControlFlow::Continue(())
+        });
+        Worker { jobs, shared }
     }
 
-    /// Hand `job` to the thread, starting it if need be. A thread that
-    /// can't be had answers the job at once with why.
     pub fn run(&mut self, job: Job) {
-        if self.jobs.is_none() {
-            self.jobs = self.start();
-        }
         *lock(&self.shared.pending) += 1;
-        let refused = match &self.jobs {
-            Some(jobs) => jobs.send(job).err().map(|e| e.0),
-            None => Some(job),
-        };
-        if let Some(job) = refused {
+        if let Err(std::sync::mpsc::SendError(job)) = self.jobs.send(job) {
             let why = "the pictures' worker thread isn't running".to_owned();
             self.shared.finish(match job {
                 Job::Animation { pic, .. } => Done::Animation { pic, result: Err(anim::Still::Failed(why)) },
                 Job::Page { pic, image } => Done::Page { pic, id: image.id(), ground: None },
                 Job::Png { oid, full, .. } => Done::Png { oid, full, result: Err(why) },
             });
-        }
-    }
-
-    fn start(&self) -> Option<Sender<Job>> {
-        let (jobs, inbox) = channel::<Job>();
-        let (shared, wake) = (self.shared.clone(), self.wake.clone());
-        let spawned = std::thread::Builder::new().name("teams-rune-media".into()).spawn(move || {
-            for job in inbox {
-                shared.finish(work(job));
-                wake();
-            }
-        });
-        match spawned {
-            Ok(_) => Some(jobs),
-            Err(e) => {
-                log::warn!("the pictures' worker thread didn't start ({e}); animations stay still and Copy image fails");
-                None
-            }
         }
     }
 
@@ -105,6 +83,11 @@ impl Worker {
     /// Block until every job handed over is done: for tests and scenes,
     /// whose windows nothing wakes.
     pub fn wait(&self) {
+        // On WebAssembly the queue runs on the event loop. Yield to it and
+        // let the normal completion wake paint the finished frames.
+        if cfg!(target_arch = "wasm32") {
+            return;
+        }
         let mut pending = lock(&self.shared.pending);
         while *pending > 0 {
             pending = self.shared.idle.wait(pending).unwrap_or_else(PoisonError::into_inner);

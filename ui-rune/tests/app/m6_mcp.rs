@@ -45,17 +45,25 @@ fn the_card_asks_of_the_first_agent_waiting_and_its_buttons_answer() {
         s.on_mcp_approval(first);
         s.on_mcp_approval(second);
     });
-    settle(&mut rt);
+    rt.frame(1.0 / 60.0);
     let words = texts_in(&rt, "mcp-approval");
-    assert_eq!(words[..2], ["An agent wants in · 1 more waiting".to_owned(), "Allow Fixture Agent to access your account?".to_owned()]);
+    assert_eq!(words[0], "An agent wants in · 1 more waiting");
+    assert_eq!(element(&rt, "unverified-copy").text.as_deref(), Some("Fixture Agent"));
+    assert!(words.iter().any(|w| w == "Agent name · Unverified"));
+    tap(&mut rt, "mcp-allow");
+    assert!(first_answer.try_recv().is_err());
+    testing::at_rest(&mut rt, 0.5);
     for capability in ["files and recordings", "write drafts", "move or delete mail", "manage inbox rules", "cannot send messages"] {
         assert!(words.iter().any(|w| w.contains(capability)), "{words:?}");
     }
 
     tap(&mut rt, "mcp-allow");
-    settle(&mut rt);
+    rt.frame(1.0 / 60.0);
     assert_eq!(first_answer.try_recv(), Ok(true));
-    assert_eq!(texts_in(&rt, "mcp-approval")[..2], ["An agent wants in".to_owned(), "Allow Second Fixture Agent to access your account?".to_owned()]);
+    assert_eq!(texts_in(&rt, "mcp-approval")[0], "An agent wants in");
+    assert_eq!(element(&rt, "unverified-copy").text.as_deref(), Some("Second Fixture Agent"));
+    tap(&mut rt, "mcp-allow");
+    assert!(second_answer.try_recv().is_err(), "a double click must not approve the next request");
 
     // Over the settings page, as over the window.
     rt.update(|s, _| s.open_settings());
@@ -86,6 +94,7 @@ fn allow_takes_a_press_of_the_pointer_and_never_the_keyboard() {
     }
     assert!(find_label(&rt, "button", "Allow").is_some_and(|b| b.key.as_deref() == Some("mcp-allow")), "Allow says what it does");
 
+    testing::at_rest(&mut rt, 0.5);
     // Return and Space where the keyboard is: no answer.
     for key in [Key::Enter, Key::Text(" ".into())] {
         press(&mut rt, key, Mods::default());
@@ -324,6 +333,7 @@ fn a_test_copys_server_signs_an_agent_in_through_the_card_and_answers_list_chats
                 s.on_mcp_approval(request);
             });
             settle(&mut rt);
+            testing::at_rest(&mut rt, 0.5);
             tap(&mut rt, "mcp-allow");
             card_answered = true;
         }

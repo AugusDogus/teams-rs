@@ -32,6 +32,7 @@ pub struct Mcp {
     /// Agents asking to be let in, oldest first: the card asks of the
     /// first, and says how many more wait.
     pub approvals: VecDeque<ApprovalRequest>,
+    guard: anomaly_rune_ui::SettleGuard,
 }
 
 /// Why this copy doesn't serve.
@@ -146,6 +147,7 @@ impl Teams {
             log::info!("mcp: stopped from Settings");
         }
         self.svc.mcp.approvals.clear();
+        self.svc.mcp.guard.reset();
     }
 
     /// Whether this copy serves.
@@ -172,9 +174,27 @@ impl Teams {
         true
     }
 
+    // Start the delay for the visible queue head only, including when a
+    // previously masked identity becomes visible. Denial is always immediate.
+    pub(crate) fn poll_approval(&mut self, tx: &mut rune::Tx) -> bool {
+        let mcp = &mut self.svc.mcp;
+        if mcp.approvals.is_empty() || self.m.read().prefs.streamer_mode {
+            mcp.guard.reset();
+            return false;
+        }
+        if mcp.guard.phase() == anomaly_rune_ui::SettlePhase::Idle {
+            mcp.guard.arm_tx(tx);
+        }
+        mcp.guard.tick(tx.clock())
+    }
+
     /// The user's answer to the card's question.
     pub fn decide_mcp_approval(&mut self, allow: bool) {
+        if allow && (self.m.read().prefs.streamer_mode || !self.svc.mcp.guard.is_ready()) {
+            return;
+        }
         if let Some(request) = self.svc.mcp.approvals.pop_front() {
+            self.svc.mcp.guard.reset();
             log::info!("mcp: {} {}", request.client_name, if allow { "allowed in" } else { "denied" });
             let _client_may_have_disconnected = request.reply.send(allow);
         }
@@ -210,17 +230,18 @@ pub fn approval_card(s: &Teams) -> Option<El> {
     let kicker = if more > 0 { format!("An agent wants in · {more} more waiting") } else { "An agent wants in".to_owned() };
     let deny = Button::new("Deny").key("mcp-deny").focusable(false)
         .on_press(|s: &mut Teams| s.decide_mcp_approval(false)).build(t.paint());
-    let allow = Button::new("Allow").key("mcp-allow").tone(ButtonTone::Primary).focusable(false).disabled(t.streamer)
+    let allow = Button::new("Allow").key("mcp-allow").tone(ButtonTone::Primary).focusable(false).disabled(t.streamer || !s.svc.mcp.guard.is_ready())
         .on_press(|s: &mut Teams| s.decide_mcp_approval(true)).build(t.paint());
-    let title = if t.streamer {
+    let identity = if t.streamer {
         "Turn off streamer mode to see who is requesting access before you allow it.".to_owned()
     } else {
-        format!("Allow {} to access your account?", request.client_name)
+        request.client_name.clone()
     };
     let card = DecisionCard::new("mcp-approval", kicker)
         .width(ModalWidth::Medium).icon(&crate::icons::SHIELD, Tone::Accent)
-        .subtitle(title)
-        .unverified_note("Account access", "It can read chats, calendar, mail, files and recordings, write drafts, move or delete mail and manage inbox rules. It cannot send messages. Revoke access in Settings.")
+        .subtitle("This agent can read chats, calendar, mail, files and recordings, write drafts, move or delete mail and manage inbox rules. It cannot send messages. Revoke access in Settings.")
+        .unverified_note("Agent name · Unverified", identity)
+        .settle_ready(s.svc.mcp.guard.is_ready())
         .extra_action(deny).extra_action(allow).build(t.paint());
     Some(row().pin(Some(0.0), Some(14.0), Some(0.0), None).justify_center().child(card.on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default)))
 }

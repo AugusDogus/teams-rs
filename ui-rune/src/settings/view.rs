@@ -210,7 +210,11 @@ pub(super) fn slider_held(s: &Teams, dial: Dial, t: &Look, held: bool) -> El {
         .hide_label()
         .value_text(dial.label(value))
         .disabled(held)
-        .on_change(move |s: &mut Teams, value, done| {
+        .on_change_tx(move |s: &mut Teams, value, done, tx| {
+            // Reflow every visible message and the composer in one frame.
+            if dial == Dial::MessageTextSize {
+                tx.instant();
+            }
             s.set_dial(dial, value.round() as u16);
             if done {
                 s.prefs_changed();

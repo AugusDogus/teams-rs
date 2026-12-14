@@ -7,6 +7,7 @@
 
 use rune::{El, ScrollSpec, TextStyle, col, el, icon, row, text};
 use anomaly_rune_ui::Segmented;
+use anomaly_rune_ui::{Button as Action, ButtonTone};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, ListRow};
 use teams_core::api::{OrgChart, OrgPerson, PersonRef};
 
@@ -150,8 +151,8 @@ pub fn view(s: &Teams, m: &OrgModal, height: f32) -> El {
     let availability = model.people.of(&uid);
     let subtitle = card.map(|c| [c.title.as_str(), c.department.as_str()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" • ")).filter(|x| !x.is_empty());
     let (chat_id, chat_name) = (uid.clone(), uname.clone());
-    let chat = Button::new("Chat").icon(&crate::icons::REPLY).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Regular).on_press(move |s: &mut Teams, tx: &mut rune::Tx| s.message_person(&chat_id, &chat_name, tx)).build(k).key("org-modal-chat");
-    let org = Button::new("Organization").icon(&crate::icons::USERS).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Regular).on_press(|s: &mut Teams| set_tab(s, OrgTab::Organization)).build(k).key("org-modal-org");
+    let chat = Action::new("Chat").icon(&crate::icons::REPLY).tone(ButtonTone::GhostMuted).on_press(move |s: &mut Teams, tx: &mut rune::Tx| s.message_person(&chat_id, &chat_name, tx)).build(t.paint()).key("org-modal-chat");
+    let org = Action::new("Organization").icon(&crate::icons::USERS).tone(ButtonTone::GhostMuted).on_press(|s: &mut Teams| set_tab(s, OrgTab::Organization)).build(t.paint()).key("org-modal-org");
     let header = row()
         .w_full()
         .px(16.0)
@@ -353,8 +354,8 @@ fn org_card(s: &Teams, p: &OrgPerson, focus: bool, t: &Look) -> El {
             .child(text(p.reports.to_string()).font(LINE).color(t.tertiary)));
     }
     if focus {
-        let view_profile = Button::new("View profile").variant(ButtonVariant::Outline)
-            .on_press(|s: &mut Teams| set_tab(s, OrgTab::Overview)).build(&t.kit).key("org-view-profile");
+        let view_profile = Action::new("View profile")
+            .on_press(|s: &mut Teams| set_tab(s, OrgTab::Overview)).build(t.paint()).key("org-view-profile");
         col().key(key).w_full().max_w(CARD_W).radius(t.kit.radius.lg).border(1.0, t.accent_edge).fill(t.canvas)
             .child(person.build(&t.kit))
             .child(rune_kit::Divider::horizontal().build(&t.kit))

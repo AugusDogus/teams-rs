@@ -1,5 +1,6 @@
 use rune::{El, Key, TextEdit, col, el, icon, row, text};
-use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, Collapsible, ControlSize, IconButton, IconButtonVariant, TextInput};
+use anomaly_rune_ui::{StatusPill, Tone};
+use rune_kit::{Button, ButtonVariant, Collapsible, ControlSize, IconButton, IconButtonVariant, TextInput};
 use teams_core::draft_feed::{Outcome, Source};
 use teams_model::suggested::SuggestedDraft;
 
@@ -190,7 +191,7 @@ fn picker_row(s: &Teams, draft: &SuggestedDraft, n: usize, of: usize, pane: Pane
     let title = row().key(format!("suggestion-{}", draft.id))
         .gap(6.0).items_center().child(words).children(files_mark(draft, t));
     let act = if in_box {
-        Badge::new("In the box").variant(BadgeVariant::Accent).build(&t.kit)
+        StatusPill::new("In the box").tone(Tone::Accent).compact(true).build(t.paint())
             .key(format!("suggestion-in-box-{}", draft.id)).help("This draft is in the message box now")
     } else {
         insert_button(s, pane, draft, t)
@@ -388,7 +389,6 @@ fn feedback_row(pane: Pane, note: &super::Feedback, edit: &TextEdit, source: &st
         .text_style(k.ty.ui)
         .placeholder(asks)
         .on_key(move |s: &mut Teams, key, _| match key.key {
-            Key::Tab => true,
             Key::Escape => {
                 s.composer_mut(pane).draft_feedback = None;
                 s.focus_composer(pane);
@@ -418,6 +418,15 @@ fn feedback_row(pane: Pane, note: &super::Feedback, edit: &TextEdit, source: &st
     });
     row()
         .key("draft-feedback")
+        .on_key_preview(|_: &mut Teams, event: &rune::KeyEvent, tx: &mut rune::Tx| {
+            if event.key != Key::Tab { return false; }
+            if event.mods.shift {
+                tx.focus_previous_in("draft-feedback", true);
+            } else {
+                tx.focus_next_in("draft-feedback", true);
+            }
+            true
+        })
         .min_h(24.0)
         .pl(6.0)
         .gap(6.0)

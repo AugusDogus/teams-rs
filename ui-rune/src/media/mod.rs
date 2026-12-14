@@ -590,7 +590,17 @@ impl Media {
     /// found and ordered once, then let go oldest first until both bounds
     /// hold.
     fn trim(&mut self) {
-        let over = |m: &Media| m.entries.len() > m.limits.entries || m.bytes > m.limits.bytes;
+        self.trim_to(self.limits);
+    }
+
+    /// Release cold pictures at rest, leaving room for a return to the last chat.
+    /// Never evict visible, in-flight or bundled images, even under pressure.
+    pub fn trim_at_rest(&mut self) {
+        self.trim_to(Limits { entries: self.limits.entries / 2, bytes: self.limits.bytes / 2 });
+    }
+
+    fn trim_to(&mut self, limits: Limits) {
+        let over = |m: &Media| m.entries.len() > limits.entries || m.bytes > limits.bytes;
         if !over(self) {
             return;
         }

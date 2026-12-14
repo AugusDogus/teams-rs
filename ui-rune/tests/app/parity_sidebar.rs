@@ -711,7 +711,10 @@ fn waiting_on_you_lists_what_asks_something_of_you_over_your_own_chats() {
     // Over the list, under Search; its count the section's own.
     let (section, search, list) = (testing::element(&rt, "waiting-on-you").rect, testing::element(&rt, "sidebar-search-row").rect, testing::element(&rt, "sidebar").rect);
     assert!(section[1] >= search[1] + search[3] && section[1] + section[3] <= list[1] + 0.5, "between Search and the list");
-    assert_eq!(testing::element(&rt, "waiting-count").fill, Look::current().accent);
+    let count = testing::element(&rt, "waiting-count");
+    assert_eq!(count.role, "status");
+    assert_eq!(part(&rt, "waiting-count", "label").text.as_deref(), Some("3"));
+    assert_eq!(count.fill, Look::current().kit.c.info.icon.alpha(anomaly_rune_ui::color::WASH));
     for waiting in &rows {
         let key = format!("waiting-{}", waiting.id);
         let item = testing::element(&rt, &key);

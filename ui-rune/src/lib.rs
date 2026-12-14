@@ -302,6 +302,8 @@ fn poll(s: &mut Teams, t: f64, tx: &mut rune::Tx) -> bool {
     let mut changed = s.fire_timers(now, tx);
     changed |= s.poll_video_tick(now, tx);
     changed |= s.poll_copy_buttons(tx.clock());
+    #[cfg(not(target_arch = "wasm32"))]
+    { changed |= s.poll_approval(tx); }
     #[cfg(target_arch = "wasm32")]
     {
         changed |= s.poll_sample_presence(tx);
@@ -361,6 +363,10 @@ fn app(cache: &Cache) -> rune::App<Teams> {
     let mut app = window_frame::configure(with_field_menu(rune::App::new(spec_with(&fonts))))
         .keep_running()
         .on_close(windows::main_closed)
+        .on_rest(|s, _| {
+            s.m.write_here().media.trim_at_rest();
+            false
+        })
         .on_focus(|s, focused, _| s.on_focus(focused))
         .on_window(|handle| native_window::made(host::Win::Main, handle))
         .on_quit(quit::on_quit);

@@ -18,7 +18,7 @@ use teams_core::api::Change;
 use teams_model::{ChatVm, MessageVm};
 
 use crate::avatar::Face;
-use crate::chrome::{self, Dialog};
+use crate::chrome;
 use crate::icons;
 use crate::look::Look;
 use crate::state::{Pane, Teams};
@@ -288,7 +288,10 @@ pub fn view(s: &Teams, t: &Look, height: f32) -> Option<El> {
     // still as the matches come and go.)
     let mut list = col().key("forward-destinations").mx(14.0).pt(4.0);
     if state.targets.is_empty() || !query.is_empty() {
-        list = list.h(MATCHES as f32 * ROW_H + 4.0).shrink().min_h(ROW_H + 4.0);
+        // Reserve room for both fields and the fixed actions on short screens.
+        // Keep all matches in the keyboard-navigable popup.
+        let results_h = (height - 400.0).clamp(ROW_H, MATCHES as f32 * ROW_H);
+        list = list.h(results_h + 4.0).shrink().min_h(ROW_H + 4.0);
         let matches = s.forward_matches(state);
         if matches.is_empty() && !query.is_empty() {
             list = list.child(text("No chat or channel by that name").key("forward-none").font(k.ty.ui).color(t.tertiary).px(8.0).py(10.0));
@@ -307,7 +310,7 @@ pub fn view(s: &Teams, t: &Look, height: f32) -> Option<El> {
                 .label("Chats and channels")
                 .items(items)
                 .active(Some(state.highlighted(matches.len())))
-                .max_height(MATCHES as f32 * ROW_H)
+                .max_height(results_h)
                 .on_choose(|s, id, _| {
                     let Some(forward) = &s.ui.forward else { return };
                     if let Some(chat) = s.forward_matches(forward).into_iter().find(|chat| chat.id == id) {
@@ -393,31 +396,18 @@ pub fn view(s: &Teams, t: &Look, height: f32) -> Option<El> {
         .key("forward-cancel");
     // What the keys do here, at the foot's left.
     let hint = if ready { "Enter forwards, Shift+Enter breaks a line" } else { "Pick who to forward to" };
-    let footer = row()
-        .gap(8.0)
-        .px(20.0)
-        .pt(14.0)
-        .pb(16.0)
-        .items_center()
-        .child(text(hint).key("forward-hint").font(k.ty.text_xsmall).color(t.ghost).truncate().grow(1.0).min_w(0.0))
-        .child(cancel)
-        .child(submit);
-    // Keep the header, actions and 16 pt outer margins in view. The
-    // results give way first, then a long note or many picks can scroll.
     let fields = col().key("forward-fields").w_full()
-        .max_h((height - 32.0 - 50.0 - 54.0).max(0.0))
-        .scroll(ScrollSpec { stick_bottom: false })
         .child(field("To", if state.sending { to.inert() } else { to }, t))
         .child(if state.sending { list.inert() } else { list })
         .child(field("Message", message, t).pt(12.0))
         .children(problem);
-    Some(
-        Dialog::new("forward-message", "Forward message", Teams::close_forward)
-            .width(520.0)
-            .keep()
-            .child(fields)
-            .child(footer)
-            .floating(floating)
-            .build(t),
-    )
+    let mut panel = anomaly_rune_ui::ModalPanel::new("forward-message-dialog", "Forward message", anomaly_rune_ui::ModalWidth::Medium)
+        .body(fields)
+        .footer_lead(text(hint).key("forward-hint").font(k.ty.text_xsmall).color(t.ghost).truncate().min_w(0.0))
+        .button(cancel).button(submit);
+    if !state.sending {
+        panel = panel.close_button(Teams::close_forward);
+    }
+    Some(chrome::mount_sheet(t, "forward-message", panel.build(t.paint()), Teams::close_forward, false, state.sending)
+        .children(floating))
 }

@@ -8,7 +8,8 @@
 use std::borrow::Cow;
 
 use rune::{El, GrowthSpec, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, CopyButton};
+use anomaly_rune_ui::Button;
+use rune_kit::{ButtonVariant, ControlSize, CopyButton};
 use teams_core::util::FileCard;
 
 use super::{TextViewer, open_in_browser};
@@ -74,8 +75,8 @@ pub fn view(s: &Teams, v: &TextViewer, size: [f32; 2]) -> El {
     }
     let actions = actions
         .child(el().grow(1.0))
-        .child(button("Open in browser", &icons::VIDEO).on_press(move |_: &mut Teams, tx: &mut Tx| open_in_browser(&url, tx)).build(k).key("text-viewer-open"))
-        .child(button("Download", &icons::DOWNLOAD).on_press(move |s: &mut Teams| s.download_shared_file(&file)).build(k).key("text-viewer-dl"));
+        .child(button("Open in browser", &icons::VIDEO).on_press(move |_: &mut Teams, tx: &mut Tx| open_in_browser(&url, tx)).build(t.paint()).key("text-viewer-open"))
+        .child(button("Download", &icons::DOWNLOAD).on_press(move |s: &mut Teams| s.download_shared_file(&file)).build(t.paint()).key("text-viewer-dl"));
     let (w, h) = (900.0f32.min(size[0] - 48.0), 700.0f32.min(size[1] - 48.0));
     let content = col().key("text-viewer").w_full().h(h - DIALOG_HEADER).px(16.0).pb(16.0).gap(12.0).child(actions).child(body);
     Dialog::new("text-viewer", t.shown(&v.title), Teams::dismiss_top_layer).width(w).child(content).build(&t)
@@ -95,7 +96,7 @@ fn line(s: &Teams, i: usize) -> El {
     row().h(LINE_H).px(12.0).items_center().child(text(words).key("t").font(LINE).color(t.text).selectable(true).selection_color(t.selection))
 }
 
-/// A viewer's button: a kit button with its glyph and word.
+/// Shared document actions.
 pub(super) fn button(label: &str, glyph: &'static rune::Icon) -> Button {
-    Button::new(label).icon(glyph).variant(ButtonVariant::Neutral).control_size(ControlSize::Regular)
+    Button::new(label).icon(glyph)
 }

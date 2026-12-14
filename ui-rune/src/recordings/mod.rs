@@ -262,7 +262,7 @@ impl Teams {
         self.load_local_transcript(id);
         if !self.ui.recordings.talk.contains_key(id) {
             let (tx, wake, dir, id) = (self.ui.recordings.talk_tx.clone(), self.ui.recordings.wake.clone(), entry.dir.clone(), id.to_owned());
-            let spawned = std::thread::Builder::new().name("teams-rune-talk".into()).spawn(move || {
+            let spawned = rune::task::spawn("teams-rune-talk", move || {
                 let talk = Talk::read(&dir);
                 if tx.send((id, talk)).is_ok()
                     && let Some(wake) = wake
@@ -451,7 +451,7 @@ impl Teams {
         if !catches_up(self.svc.live(), self.m.read().prefs.record_calls, std::env::var_os("TEAMS_NO_PERSIST").is_some()) {
             return;
         }
-        if let Err(e) = std::thread::Builder::new().name("teams-rune-catch-up".into()).spawn(transcribe::catch_up) {
+        if let Err(e) = rune::task::spawn_background("teams-rune-catch-up", transcribe::catch_up) {
             log::warn!("recordings: the catch-up didn't start: {e}");
         }
     }

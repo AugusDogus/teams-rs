@@ -18,12 +18,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use rune::{El, Tx, col, row, text};
+use rune::{El, Tx, col, text};
 use anomaly_rune_ui::{Button, ButtonTone};
 use rune_kit::{ControlSize, Link, ListRow, Progress};
 use teams_model::call::Background;
 
-use crate::chrome::Dialog;
 use crate::layers::Layer;
 use crate::look::{self, Look};
 use crate::state::Teams;
@@ -132,8 +131,7 @@ impl Teams {
         self.ui.layers.matting_setup = Some(MattingSetup::new(plan, pending));
     }
 
-    /// Accepted (or tried again): the packs fetched on a thread of their
-    /// own, unless one is still stopping.
+    /// Accepted (or tried again): fetch the packs in the background, unless one is still stopping.
     pub fn start_matting_download(&mut self) {
         let Some(setup) = self.ui.layers.matting_setup.as_mut() else { return };
         if setup.plan.fetching.swap(true, Ordering::AcqRel) {
@@ -146,7 +144,7 @@ impl Teams {
         *setup.progress.lock().unwrap_or_else(|e| e.into_inner()) = (0, total);
         let (progress, cancel, outcome) = (setup.progress.clone(), setup.cancel.clone(), setup.outcome.clone());
         let (fetch, fetching) = (setup.plan.fetch.clone(), setup.plan.fetching.clone());
-        let spawned = std::thread::Builder::new().name("teams-matting-fetch".into()).spawn(move || {
+        let spawned = rune::task::spawn_background("teams-matting-fetch", move || {
             let result = fetch(&mut |done, total| {
                 if let Ok(mut p) = progress.lock() {
                     *p = (done, total);
@@ -224,46 +222,34 @@ fn button(label: String, submit: bool) -> Button {
     Button::new(label).tone(if submit { ButtonTone::Primary } else { ButtonTone::Ghost })
 }
 
-/// The dialog (the GPUI app's `render_matting_setup`), as `chrome::Dialog`
-/// draws one: it stays open on a press beside it, closing by its own
-/// buttons, its Close and Escape. The download's progress is a kit
-/// Progress.
+/// Keep the camera picker in the same focus scope while setup is open.
 pub fn view(m: &MattingSetup, camera_overlays: Vec<El>) -> El {
     let t = Look::current();
     let k = &t.kit;
-    let mut list = col().key("matting-packs").w_full().px(16.0).child(rune_kit::Divider::horizontal().build(k));
+    let mut list = col().key("matting-packs").w_full().child(rune_kit::Divider::horizontal().build(k));
     for pack in &m.plan.packs {
         list = list.child(pack_row(pack, &t)).child(rune_kit::Divider::horizontal().build(k));
     }
-    let close = |key: &str, label: &str| button(label.to_owned(), false).on_press(|s: &mut Teams| s.close_layer(Layer::MattingSetup)).build(t.paint()).key(key);
+    let dismiss = |s: &mut Teams| s.close_layer(Layer::MattingSetup);
+    let close = |label: &str| button(label.to_owned(), false).on_press(dismiss).build(t.paint()).key("matting-cancel");
     let ahead = |key: &str, label: String| button(label, true).on_press(|s: &mut Teams| s.start_matting_download()).build(t.paint()).key(key);
-    let footer = match &m.phase {
-        SetupPhase::Offer => row().w_full().justify_end().gap(8.0).child(close("matting-cancel", "Not now")).child(ahead("matting-accept", format!("Accept and download {}", megabytes(m.plan.bytes())))),
+    let panel = anomaly_rune_ui::ModalPanel::new("matting-setup-dialog", "Camera backgrounds", anomaly_rune_ui::ModalWidth::Medium)
+        .description("Blurring or replacing the room behind you runs a matting model on your GPU. Its weights aren't part of this app and come under their own terms; they're downloaded once and kept with your data.")
+        .close_button(dismiss)
+        .body(list);
+    let panel = match &m.phase {
+        SetupPhase::Offer => panel.button(close("Not now")).button(ahead("matting-accept", format!("Accept and download {}", megabytes(m.plan.bytes())))),
         SetupPhase::Downloading => {
             let (done, total) = m.progress();
             let share = if total > 0 { (done as f32 / total as f32).clamp(0.0, 1.0) } else { 0.0 };
-            col().w_full().gap(8.0).child(Progress::new(Some(share)).build(k).key("matting-progress").label("Downloading the camera background's model")).child(
-                row()
-                    .w_full()
-                    .items_center()
-                    .justify_between()
-                    .child(text(format!("{} of {}", megabytes(done), megabytes(total))).key("matting-progress-text").font(look::META).color(t.secondary))
-                    .child(close("matting-cancel", "Cancel")),
-            )
+            panel.body(Progress::new(Some(share)).build(k).key("matting-progress").label("Downloading the camera background's model"))
+                .footer_lead(text(format!("{} of {}", megabytes(done), megabytes(total))).key("matting-progress-text").font(look::META).color(t.secondary))
+                .button(close("Cancel"))
         }
-        SetupPhase::Failed(e) => crate::notice::dialog_error(e, "matting-error", &t)
-            .action(close("matting-cancel", "Close"))
-            .action(ahead("matting-retry", "Try again".to_owned()))
-            .build(k),
+        SetupPhase::Failed(e) => panel.body(crate::notice::dialog_error(e, "matting-error", &t).build(k))
+            .button(close("Close")).button(ahead("matting-retry", "Try again".to_owned())),
     };
-    let note = "Blurring or replacing the room behind you runs a matting model on your GPU. Its weights aren't part of this app and come under their own terms; they're downloaded once and kept with your data.";
-    Dialog::new("matting-setup", "Camera backgrounds", |s: &mut Teams| s.close_layer(Layer::MattingSetup))
-        .description(note)
-        .width(480.0)
-        .keep()
-        .child(list)
-        .child(col().w_full().px(16.0).pt(14.0).pb(16.0).child(footer))
-        .build_with_modal_overlays(&t, camera_overlays)
+    crate::chrome::mount_sheet(&t, "matting-setup", panel.build(t.paint()).children(camera_overlays), dismiss, false, false)
 }
 
 /// A plan for tests and scenes: `packs` missing, fetched by `fetch`.

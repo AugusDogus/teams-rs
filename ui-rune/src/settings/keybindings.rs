@@ -1,5 +1,6 @@
 use rune::{El, Key, KeyEvent, Tx, col, icon, row, text};
-use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, TextInput};
+use anomaly_rune_ui::{StatusPill, Tone};
+use rune_kit::{Button, ButtonVariant, ControlSize, TextInput};
 use teams_model::keymap::{Command, Group, Keymap, Shortcut};
 
 use super::view::{section, setting_row_marked};
@@ -77,7 +78,7 @@ pub(super) fn view(s: &Teams, t: &Look) -> El {
             for (i, key) in keys.iter().enumerate() {
                 if !super::search::matches_shortcut(&query, command, key) { continue; }
                 let id = format!("keybind-{}-{i}", command as usize);
-                let custom = keymap.is_custom(command).then(|| Badge::new("Custom").variant(BadgeVariant::Subtle).build(&t.kit).key(format!("{id}-custom")));
+                let custom = keymap.is_custom(command).then(|| StatusPill::new("Custom").tone(Tone::Muted).compact(true).build(t.paint()).key(format!("{id}-custom")));
                 if let Some(edit) = s.ui.settings.key_edit.as_ref().filter(|edit| edit.command == command && edit.slot.unwrap_or(0) == i) {
                     let description = edit.description(keymap, key);
                     rows.push(setting_row_marked(s, t, &id, command.title(), custom, description, edit.controls(t)));

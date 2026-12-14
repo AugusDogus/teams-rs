@@ -10,7 +10,8 @@
 use chrono::{Datelike, NaiveDate};
 use rune::{El, Tx, col, row, text};
 use anomaly_rune_ui::Segmented;
-use rune_kit::{Badge, BadgeVariant, Button, ButtonMetrics, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
+use anomaly_rune_ui::{StatusPill, Tone};
+use rune_kit::{Button, ButtonMetrics, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 use teams_model::calendar::{self as cal, CalView, WEEKDAY_LETTERS};
 
 use crate::icons;
@@ -127,8 +128,8 @@ pub fn trail(s: &Teams, t: &Look, width: f32, _floating: &mut Vec<El>) -> El {
         .expanded(open)
         .on_press(|s: &mut Teams| s.toggle_calendar_agenda()).build(k).key("cal-agenda-toggle").label("Calendar agenda");
     let agenda = row().items_center().gap(4.0).child(agenda)
-        .children((!roomy && conflicts > 0).then(|| Badge::new(conflicts.to_string())
-            .variant(BadgeVariant::Warning).build(k).key("cal-agenda-conflicts").label(said.clone()).help(said)));
+        .children((!roomy && conflicts > 0).then(|| StatusPill::new(conflicts.to_string())
+            .tone(Tone::Warning).tabular(true).compact(true).build(t.paint()).key("cal-agenda-conflicts").role("status").label(said.clone()).help(said)));
     let list = {
         let open = s.ui.layers.calendars_menu.is_some();
         let button = if !show_views && width >= 620.0 {

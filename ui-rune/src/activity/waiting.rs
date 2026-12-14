@@ -8,7 +8,8 @@
 //! only while the list beside it isn't saying it.
 
 use rune::{El, TextStyle, col, el, icon, row, text};
-use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, ListRow};
+use anomaly_rune_ui::{StatusPill, Tone};
+use rune_kit::{Button, ButtonVariant, ControlSize, ListRow};
 use teams_model::AppView;
 use teams_model::TeamVm;
 use teams_model::activity::{ActivityKind, ActivityVm};
@@ -131,7 +132,7 @@ impl Teams {
 /// channel's row.
 pub fn count_pill(count: usize, t: &Look) -> El {
     let label = if count > 99 { "99+".into() } else { count.to_string() };
-    Badge::new(label).variant(BadgeVariant::Accent).build(&t.kit).shrink_by(0.0)
+    StatusPill::new(label).tone(Tone::Accent).compact(true).tabular(true).build(t.paint()).role("status").label(count.to_string()).shrink_by(0.0)
 }
 
 /// The section, while something waits and the list under it is your own.
