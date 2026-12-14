@@ -221,7 +221,8 @@ fn card(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
         col().w_full().padding(12.0).gap(4.0)
             .child(t.name(&e.title).font(CARD_TITLE).color(t.text).truncate())
             .child(text(details).font(CARD_LINE).color(t.secondary))
-            .children(status),
+            // Keep the grid aligned as transcription starts and finishes.
+            .child(status.unwrap_or_else(|| el().h(CARD_LINE.line_height))),
     );
     Button::new(label).variant(ButtonVariant::Outline).press_on_return(true)
         .label_with(move |_, _| body)

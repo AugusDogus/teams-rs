@@ -346,6 +346,8 @@ fn grid_tiles_announce_their_details_and_open_on_enter() {
     let key = card_key(STANDUP);
     let tile = element(&rt, &key);
     assert!(tile.focusable);
+    let ready = element(&rt, &card_key(DESIGN));
+    assert_eq!(tile.rect[3], ready.rect[3], "the status line keeps its place");
     let label = tile.label.unwrap_or_default();
     assert!(label.contains("Standup") && label.contains("No transcript"), "{label}");
     rt.update(|_, tx| tx.focus(key, true));
