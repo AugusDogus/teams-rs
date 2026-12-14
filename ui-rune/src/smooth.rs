@@ -350,7 +350,34 @@ fn arrived(now: f64, waited: Option<Duration>) -> f64 {
     now - waited.map_or(0.0, |w| w.as_secs_f64())
 }
 
+// Only the Xwayland main window presents without a second vsync queue.
+// Pace its glides at the current monitor's rate. Input still wakes it
+// immediately, even if the next animation step isn't due yet.
+#[cfg(target_os = "linux")]
+thread_local! {
+    static GLIDE_INTERVAL: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn main_frame(frame: &rune::FrameEncoded) {
+    let hz = frame.refresh_hz().unwrap_or(60.0).clamp(30.0, 500.0);
+    GLIDE_INTERVAL.set(Duration::from_secs_f64(1.0 / hz));
+}
+
 impl Teams {
+    fn next_glide_frame(&mut self, tx: &mut Tx) {
+        #[cfg(target_os = "linux")]
+        if self.m.win() == crate::host::Win::Main && !GLIDE_INTERVAL.get().is_zero() {
+            let at = &mut self.ui.scrollbars.glide_at;
+            if *at <= tx.clock() {
+                *at = tx.clock() + GLIDE_INTERVAL.get().as_secs_f64();
+                tx.wake_at_key(rune::WakeKey::new(2), *at);
+            }
+            return;
+        }
+        tx.wake_after(Duration::ZERO);
+    }
+
     /// A wheel event over `surface`'s viewport: a vertical one glides, or
     /// moves with the fingers and coasts after them; a sideways one is left
     /// to rune. Whether it was taken.
@@ -385,7 +412,7 @@ impl Teams {
             Wheel::Jump(to) => self.ui.scrollbars.ask(surface, to, tx),
         }
         if running {
-            tx.wake_after(Duration::ZERO);
+            self.next_glide_frame(tx);
         }
         // Nothing the view reads changed: the list moves on rune's side.
         tx.live_only();
@@ -395,6 +422,10 @@ impl Teams {
     /// The glides' and flings' part of the poll at `now`: each moves its
     /// list a frame on, and asks for the next frame while it runs.
     pub(crate) fn smooth_poll(&mut self, now: f64, tx: &mut Tx) {
+        // A redraw for another reason need not move the list again.
+        if tx.clock() < self.ui.scrollbars.glide_at {
+            return;
+        }
         for surface in self.ui.scrollbars.gliding() {
             let Some((view, smooth)) = self.ui.scrollbars.smooth(surface) else { continue };
             let tick = smooth.tick(now, view);
@@ -402,7 +433,7 @@ impl Teams {
                 self.ui.scrollbars.ask(surface, to, tx);
             }
             if tick.running {
-                tx.wake_after(Duration::ZERO);
+                self.next_glide_frame(tx);
             }
         }
     }
@@ -414,6 +445,29 @@ mod tests {
 
     fn at(ms: u64) -> f64 {
         ms as f64 / 1000.0
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn unrelated_frames_do_not_advance_a_paced_glide_or_delay_its_next_step() {
+        use crate::testing;
+
+        let mut rt = testing::runtime(testing::sidebar_of(300));
+        testing::settle(&mut rt);
+        let [x, y, w, h] = testing::element(&rt, "sidebar").rect;
+        GLIDE_INTERVAL.set(Duration::from_millis(16));
+        rt.wheel_event(WheelEvent::new(0.0, -120.0).at(x + w / 2.0, y + h / 2.0).notch(true).ticks(Some(-1.0)));
+        rt.frame(at(1));
+        let offset = |s: &Teams| s.scroll_pos(Surface::Sidebar).expect("visible sidebar").offset[1];
+        let first = offset(&rt.state);
+        assert!(first > 0.0);
+        rt.frame(at(10));
+        assert_eq!(offset(&rt.state), first);
+        rt.frame(at(7));
+        assert!(offset(&rt.state) > first);
+        rt.frame(at(200));
+        GLIDE_INTERVAL.set(Duration::ZERO);
+        assert_eq!(offset(&rt.state), 120.0);
     }
 
     #[test]

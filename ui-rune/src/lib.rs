@@ -354,7 +354,7 @@ fn app() -> rune::App<Teams> {
         .on_quit(quit::on_quit);
     #[cfg(target_os = "linux")]
     if window_frame::xwayland() {
-        app = app.vsync(false);
+        app = app.vsync(false).on_frame_encoded(smooth::main_frame);
     }
     let meeting = window_frame::configure(with_field_menu(rune::App::new(meeting_spec_with(&fonts))))
         .windowless()
