@@ -57,7 +57,12 @@ class WindowsPackaging(unittest.TestCase):
 
     def test_mingw_follows_transitive_runtime_imports_and_rejects_missing_dlls(self):
         with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
+            # Windows may shorten TEMP to an 8.3 path. Match the resolved
+            # compiler directory that mingw_runtime uses for its DLLs.
+            root = Path(temp).resolve()
+            archive = root / "lib/libstdc++.a"
+            archive.parent.mkdir()
+            archive.touch()
             runtime = root / "bin"
             runtime.mkdir()
             app = root / "teams-rune.exe"
@@ -72,7 +77,7 @@ class WindowsPackaging(unittest.TestCase):
 
             def compiler(command, **kwargs):
                 if command[0].endswith("-gcc"):
-                    return str(root / "lib/libstdc++.a")
+                    return str(archive)
                 return imports[command[-1]]
 
             with patch.object(packaging.subprocess, "check_output", side_effect=compiler):

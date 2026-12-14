@@ -8,13 +8,12 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: build-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   build:
     name: ${{ matrix.target }}
+    concurrency:
+      group: build-${{ github.ref }}-${{ matrix.target }}
+      cancel-in-progress: true
     timeout-minutes: 100
     strategy:
       fail-fast: false
@@ -77,6 +76,10 @@ jobs:
           mv *.dmg *.dmg.sha256 ../../../dist/
           ditto -c -k --keepParent 'Teams Rune.app' ../../../dist/app.zip
 
+      - name: Check Windows packaging rules
+        if: runner.os == 'Windows'
+        run: python -m unittest discover -s windows/tests
+
       - name: Set up Windows x64 build tools
         if: runner.os == 'Windows'
         run: |
@@ -103,7 +106,6 @@ jobs:
           python scripts/bundle-windows.py release
           New-Item -ItemType Directory dist
           Copy-Item "$env:CARGO_TARGET_DIR\x86_64-pc-windows-msvc\release\Teams-Rune-*.zip*" dist
-          python -m unittest discover -s windows/tests
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         if: matrix.target == 'web'
