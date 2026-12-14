@@ -226,7 +226,7 @@ fn paragraphs_around_pictures(inner: &str) -> Option<String> {
     let pieces: Vec<&str> = inner.split(SLOT).collect();
     let slots = pieces.len() / 2;
     let numbered = pieces.iter().skip(1).step_by(2).all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
-    if slots == 0 || pieces.len() % 2 == 0 || !numbered {
+    if slots == 0 || pieces.len().is_multiple_of(2) || !numbered {
         return None;
     }
     let words = || pieces.iter().step_by(2);
@@ -546,7 +546,8 @@ mod tests {
     #[test]
     fn a_wrap_keeps_the_text_selected_inside_its_markers() {
         assert_eq!(Wrap::Bold.apply("say hi now", 4..6), ("say **hi** now".to_string(), 6..8));
-        assert_eq!(Wrap::Strike.apply("say hi now", 6..4), ("say ~~hi~~ now".to_string(), 6..8));
+        let backwards = Range { start: 6, end: 4 };
+        assert_eq!(Wrap::Strike.apply("say hi now", backwards), ("say ~~hi~~ now".to_string(), 6..8));
         assert_eq!(Wrap::Italic.apply("ab", 1..1), ("a**b".to_string(), 2..2));
     }
 

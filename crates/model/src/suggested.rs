@@ -186,7 +186,7 @@ pub fn added_ranges(old: &str, new: &str) -> Vec<std::ops::Range<usize>> {
     let (a, b) = (words(old), words(new));
     // (Past this the table is too big to be worth it: all of it is new.)
     if a.len().saturating_mul(b.len()) > 4_000_000 {
-        return if new.trim().is_empty() { Vec::new() } else { vec![0..new.len()] };
+        return std::iter::once(0..new.len()).collect();
     }
     // lcs[i][j]: the longest common run of a[i..] and b[j..].
     let width = b.len() + 1;
