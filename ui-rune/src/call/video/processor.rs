@@ -2,6 +2,8 @@
 //! decoder's planes directly to the visible tile. Rune blits the result
 //! with the name and speaker ring, without a full-window GPU swapchain.
 
+#![allow(unsafe_code, reason = "VA video processor FFI")]
+
 use std::ffi::{c_int, c_void};
 use std::fs::{File, OpenOptions};
 use std::os::fd::AsRawFd;

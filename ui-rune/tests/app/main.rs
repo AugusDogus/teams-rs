@@ -4,6 +4,9 @@
 //! one per file. A new file is one `mod` line below; its fixtures stay in
 //! `tests/fixtures`.
 
+// Integration test helpers are compiled outside individual #[test] functions.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
 #[path = "../isolated.rs"]
 mod isolated;
 mod call_camera;

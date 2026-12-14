@@ -187,9 +187,9 @@ async fn serve(mut stream: TcpStream, seen: Arc<Mutex<Seen>>, sequence: Arc<Atom
         }
     }
     let head = format!("HTTP/1.1 {status}\r\nContent-Type: {kind}\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n", body.len());
-    let _ = stream.write_all(head.as_bytes()).await;
-    let _ = stream.write_all(&body).await;
-    let _ = stream.shutdown().await;
+    let _client_disconnected = stream.write_all(head.as_bytes()).await;
+    let _client_disconnected = stream.write_all(&body).await;
+    let _client_disconnected = stream.shutdown().await;
 }
 
 /// A request's line, headers and body (by its Content-Length).
@@ -264,7 +264,7 @@ async fn socket(stream: TcpStream, seen: Arc<Mutex<Seen>>, sequence: Arc<AtomicI
             s = said.recv() => {
                 let Some(s) = s else { return };
                 if s == CLOSE {
-                    let _ = ws.close(None).await;
+                    let _client_disconnected = ws.close(None).await;
                     return;
                 }
                 if ws.send(Message::Text(s)).await.is_err() {

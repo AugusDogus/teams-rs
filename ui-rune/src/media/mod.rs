@@ -617,7 +617,7 @@ impl Media {
     pub fn wait_decoding(&self) {
         for pic in &self.decoding {
             if let Some(Entry { slot: Slot::Decoding { image, .. }, .. }) = self.entries.get(pic) {
-                let _ = image.wait();
+                let _decoded = image.wait();
             }
         }
         self.worker.wait();

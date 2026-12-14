@@ -176,7 +176,7 @@ impl Teams {
     pub fn decide_mcp_approval(&mut self, allow: bool) {
         if let Some(request) = self.svc.mcp.approvals.pop_front() {
             log::info!("mcp: {} {}", request.client_name, if allow { "allowed in" } else { "denied" });
-            let _ = request.reply.send(allow);
+            let _client_may_have_disconnected = request.reply.send(allow);
         }
     }
 

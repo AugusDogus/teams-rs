@@ -99,7 +99,7 @@ impl Updates {
                 Some(store),
                 None,
                 None,
-                Some(Arc::new(move || { let _ = wake.send(Event::Wake); })),
+                Some(Arc::new(move || { let _already_stopped = wake.send(Event::Wake); })),
             );
             while let Ok(event) = receiver.recv() {
                 if service.poll() {
@@ -125,7 +125,7 @@ impl Updates {
     }
 
     pub(crate) fn finish(self, install: bool) {
-        let _ = self.sender.send(Event::Quit { install });
+        let _already_stopped = self.sender.send(Event::Quit { install });
         if self.thread.join().is_err() {
             log::warn!("updater stopped unexpectedly");
         }

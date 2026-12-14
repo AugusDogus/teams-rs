@@ -15,6 +15,7 @@ fn startup_error(error: impl std::fmt::Display) -> ! {
     teams_core::logging::flush();
     eprintln!("teams: {error}");
     #[cfg(all(windows, feature = "desktop-launch"))]
+    #[allow(unsafe_code, reason = "Win32 startup error dialog")]
     if !teams_rune::mode::offline_launch() {
         use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR};
         let text: Vec<u16> = error.to_string().encode_utf16().chain([0]).collect();
@@ -30,6 +31,7 @@ fn main() {
         use windows_sys::Win32::System::LibraryLoader::{SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS};
         // SAFETY: no pointers. Keep the current directory and PATH out of
         // later DLL loads, including GPU and media initialization.
+        #[allow(unsafe_code, reason = "Win32 DLL search policy")]
         if unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS) } == 0 {
             startup_error(std::io::Error::last_os_error());
         }
@@ -48,6 +50,7 @@ fn main() {
         // SAFETY: the first thing `main` does, before any other thread
         // (the log's, tokio's, the event loop's) exists to read the
         // environment as it changes.
+        #[allow(unsafe_code, reason = "Single-threaded startup environment")]
         unsafe {
             std::env::remove_var("WAYLAND_DISPLAY");
             std::env::remove_var("WAYLAND_SOCKET");
@@ -95,7 +98,7 @@ fn main() {
         default_hook(info);
     }));
     // TLS uses ring unless a provider is already installed.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _already_installed = rustls::crypto::ring::default_provider().install_default();
     let mode = match teams_rune::mode::decide() {
         Ok(mode) => mode,
         Err(error) => startup_error(error),

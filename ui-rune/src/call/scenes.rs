@@ -218,7 +218,7 @@ pub fn direct_call_people() -> Teams {
     let (id, name) = PEOPLE[0];
     s.start_direct_call(id, Some(name.to_owned()));
     s.join_from_prejoin();
-    let call = dialer.calls().pop().expect("the fixture joined the direct call");
+    let Some(call) = dialer.calls().pop() else { panic!("the fixture did not join the direct call") };
     call.with(|c| c.status = Some(CallStatus::Connected));
     s.tick_call();
     s.toggle_call_side(CallSide::People);

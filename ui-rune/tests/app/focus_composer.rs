@@ -100,7 +100,7 @@ fn the_boxs_buttons_leave_it_typing() {
     // Attach asks for files and the box goes on typing.
     press_keeps_box(&mut rt, "composer-attach");
     assert!(rt.file_dialog().is_some(), "files asked for");
-    let _ = rt.resolve_file_dialog(None);
+    rt.resolve_file_dialog(None).expect("dismiss the attachment dialog");
     settle(&mut rt);
     // Send sends what is typed; nothing holds the keyboard but the box.
     tap(&mut rt, "composer-send");

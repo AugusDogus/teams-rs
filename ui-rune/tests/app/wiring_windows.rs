@@ -67,7 +67,7 @@ fn files_dropped_anywhere_on_the_meeting_window_stage_on_its_chat() {
     mt.frame(1.0 / 60.0);
     settle(&mut mt);
     let staged = mt.state.composer(Pane::Meeting).staged.files.len();
-    let _ = std::fs::remove_dir_all(&dir);
+    let _cleanup = std::fs::remove_dir_all(&dir);
     assert_eq!(staged, 1, "staged on the meeting's chat");
     run_both(&mut rt, &mut mt, 0.1);
     assert!(rt.state.composer(Pane::Main).staged.files.is_empty(), "nothing on the main window's chat");

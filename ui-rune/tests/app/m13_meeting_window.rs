@@ -184,7 +184,7 @@ fn hanging_up_from_the_main_window_keeps_the_meeting_chats_text_and_files() {
     run_both(&mut rt, &mut mt, 0.1);
     testing::press(&mut rt, Key::Command('h'), CTRL_SHIFT);
     run_both(&mut rt, &mut mt, 0.2);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _cleanup = std::fs::remove_dir_all(&dir);
     assert_eq!(call.asked().last(), Some(&Asked::Leave), "hung up: {:?}", call.asked());
     let m = rt.state.m.read();
     assert_eq!(m.compose.drafts.get(testing::DESIGN_REVIEW), Some("half a thought"), "the text kept with the chat");

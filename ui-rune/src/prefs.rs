@@ -453,7 +453,7 @@ mod tests {
     impl TempDir {
         fn new(name: &str) -> TempDir {
             let dir = std::env::temp_dir().join(format!("teams-rune-prefs-{}-{name}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
+            let _cleanup = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
             TempDir(dir)
         }
@@ -461,7 +461,7 @@ mod tests {
 
     impl Drop for TempDir {
         fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            let _cleanup = std::fs::remove_dir_all(&self.0);
         }
     }
 

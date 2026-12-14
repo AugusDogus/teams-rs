@@ -284,7 +284,7 @@ struct Scratch(PathBuf);
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        let _cleanup = std::fs::remove_dir_all(&self.0);
     }
 }
 

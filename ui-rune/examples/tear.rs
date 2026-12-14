@@ -95,8 +95,8 @@ impl Drop for Window {
         // The worker ends when its sender goes.
         let (closed, _) = channel();
         self.to = closed;
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+        if let Some(thread) = self.thread.take() && thread.join().is_err() {
+            eprintln!("tear worker panicked");
         }
     }
 }
@@ -108,7 +108,7 @@ fn last_panic() -> &'static Mutex<String> {
 }
 
 fn feed() -> Feed {
-    Feed::parse(include_str!("../tests/fixtures/drafts/five-pictures.json")).expect("the draft fixture is not a feed")
+    Feed::parse(include_str!("../tests/fixtures/drafts/five-pictures.json")).unwrap_or_else(|error| panic!("invalid draft fixture: {error:?}"))
 }
 
 fn pictures() -> Vec<Vec<u8>> {
@@ -206,7 +206,7 @@ fn run(actions: Receiver<Action>, answers: Sender<Result<Snap, String>>, bug: Op
             }
             Err(_) => {
                 let said = last_panic().lock().map(|said| said.clone()).unwrap_or_default();
-                let _ = answers.send(Err(said));
+                let _receiver_closed = answers.send(Err(said));
                 // A window that went down mid-frame is drawn no more.
                 std::mem::forget(window);
                 return;

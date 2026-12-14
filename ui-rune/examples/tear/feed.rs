@@ -79,7 +79,7 @@ fn run(source: Source, forget: bool, mut polls: UnboundedReceiver<()>, replies: 
     let network = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
         Ok(network) => network,
         Err(error) => {
-            let _ = replies.send(Err(error.to_string()));
+            let _receiver_closed = replies.send(Err(error.to_string()));
             return;
         }
     };
@@ -100,7 +100,7 @@ fn run(source: Source, forget: bool, mut polls: UnboundedReceiver<()>, replies: 
             tokio::select! {
                 biased;
                 result = &mut fetch => {
-                    let _ = replies.send(Err(format!("fetch finished before the stand-in replied: {result:?}")));
+                    let _receiver_closed = replies.send(Err(format!("fetch finished before the stand-in replied: {result:?}")));
                     return None;
                 }
                 _ = tokio::task::yield_now() => {}
@@ -118,7 +118,7 @@ fn run(source: Source, forget: bool, mut polls: UnboundedReceiver<()>, replies: 
             Err(FeedError::Refused(401)) => 401,
             Err(FeedError::Status(500)) => 500,
             Err(error) => {
-                let _ = replies.send(Err(format!("unexpected feed error: {error}")));
+                let _receiver_closed = replies.send(Err(format!("unexpected feed error: {error}")));
                 break;
             }
         };
@@ -164,7 +164,7 @@ impl Host for FeedHost {
     type Snap = Snap;
 
     fn open(&self, ctx: &HostCtx) -> Result<Window, Failure> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _already_installed = rustls::crypto::ring::default_provider().install_default();
         let url = ctx.services.get(SERVICE).ok_or_else(|| Failure::assert("feed", "tear supplied no feed service"))?;
         if !url.strip_prefix("http://127.0.0.1:").is_some_and(|port| port.parse::<u16>().is_ok()) {
             return Err(Failure::assert("feed", "tear's feed must be a loopback address"));
@@ -199,7 +199,7 @@ impl Host for FeedHost {
 
     fn close(&self, app: Window, _: &HostCtx) {
         drop(app.polls);
-        let _ = app.thread.join();
+        if app.thread.join().is_err() { eprintln!("tear worker panicked"); }
     }
 }
 

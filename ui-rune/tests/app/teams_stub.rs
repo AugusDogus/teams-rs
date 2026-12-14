@@ -97,7 +97,7 @@ impl Service {
                             body.len()
                         );
                         stream.write_all(response.as_bytes()).await.expect("write service response");
-                        let _ = stream.shutdown().await;
+                        let _client_disconnected = stream.shutdown().await;
                         seen.push(request);
                         assert!(seen.len() <= MAX_REQUESTS, "request storm: {} requests served", seen.len());
                     }

@@ -32,7 +32,9 @@ pub(crate) fn keep_picture(source: &Path, dir: &Path) -> anyhow::Result<PathBuf>
             Ok(mut file) => {
                 if let Err(error) = file.write_all(&bytes) {
                     drop(file);
-                    let _ = std::fs::remove_file(&target);
+                    if let Err(cleanup) = std::fs::remove_file(&target) {
+                        log::warn!("Could not remove partial background picture: {cleanup}");
+                    }
                     return Err(error).context("save the background picture");
                 }
                 return Ok(target);

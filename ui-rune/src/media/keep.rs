@@ -193,7 +193,7 @@ mod tests {
         s.m.read().media.wait_decoding();
         s.take_decoded_pictures();
         assert!(s.m.read().media.animation(&pic).is_some(), "its frames from the kept GIF, offline");
-        let _ = std::fs::remove_dir_all(&dir);
+        let _cleanup = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

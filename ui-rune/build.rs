@@ -88,10 +88,10 @@ fn module(dir: &Path, indent: &str) -> String {
         let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("couldn't read {}: {e}", path.display()));
         let (view, body) = convert(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         let ident = name.to_uppercase().replace('-', "_");
-        let _ = writeln!(out, "{indent}pub static {ident}: rune::Icon = rune::Icon {{ name: {name:?}, view: {view:?}, body: r##\"{body}\"## }};");
+        assert!(writeln!(out, "{indent}pub static {ident}: rune::Icon = rune::Icon {{ name: {name:?}, view: {view:?}, body: r##\"{body}\"## }};").is_ok());
         all.push(ident);
     }
-    let _ = writeln!(out, "{indent}/// Every icon above.\n{indent}pub static ALL: &[&rune::Icon] = &[{}];", all.iter().map(|i| format!("&{i}")).collect::<Vec<_>>().join(", "));
+    assert!(writeln!(out, "{indent}/// Every icon above.\n{indent}pub static ALL: &[&rune::Icon] = &[{}];", all.iter().map(|i| format!("&{i}")).collect::<Vec<_>>().join(", ")).is_ok());
     out
 }
 
@@ -112,7 +112,7 @@ fn convert(svg: &str) -> Result<(f32, String), String> {
     for tag in tags(svg)? {
         if tag.starts_with('/') {
             if let Some(Open::Written(close)) = open.pop() {
-                let _ = write!(body, "</{close}>");
+                assert!(write!(body, "</{close}>").is_ok());
             }
             continue;
         }
@@ -181,10 +181,10 @@ fn element(name: &str, attrs: &[(String, String)], keys: &[&str], extra: Option<
     for (k, v) in attrs.iter().filter(|(k, _)| keys.contains(&k.as_str())) {
         // Drawn in the element's colour, as a mask: any paint but none.
         let v = if matches!(k.as_str(), "fill" | "stroke") && v != "none" { "currentColor" } else { v.as_str() };
-        let _ = write!(out, " {k}=\"{v}\"");
+        assert!(write!(out, " {k}=\"{v}\"").is_ok());
     }
     if let Some((k, v)) = extra {
-        let _ = write!(out, " {k}=\"{v}\"");
+        assert!(write!(out, " {k}=\"{v}\"").is_ok());
     }
     out.push_str(if self_closing { "/>" } else { ">" });
     out

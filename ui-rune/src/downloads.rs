@@ -25,6 +25,7 @@ fn start_download() -> anyhow::Result<tempfile::TempPath> {
 // A redirected folder can accept a colon as an ordinary filename character.
 // In that case writing ":Zone.Identifier" would not mark the download.
 #[cfg(windows)]
+#[allow(unsafe_code, reason = "Win32 volume information query")]
 fn supports_zone(path: &Path) -> std::io::Result<bool> {
     use std::os::windows::io::AsRawHandle;
     use std::ptr::null_mut;

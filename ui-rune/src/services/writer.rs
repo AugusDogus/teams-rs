@@ -42,7 +42,7 @@ impl Writer {
     }
 
     pub fn finish(self, thread: JoinHandle<()>) -> Result<(), String> {
-        let _ = self.queue.send(None);
+        let _already_stopped = self.queue.send(None);
         thread.join().map_err(|_| "The storage thread stopped early. Recent changes may not have been saved.".to_owned())
     }
 }
@@ -83,7 +83,8 @@ impl Writer {
     }
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
 mod tests {
     use super::*;
     use crate::{Backend, Pane, Role, Teams, testing};
@@ -94,7 +95,7 @@ mod tests {
     fn latest_snapshot_is_readable_during_a_write_and_drained_before_exit() -> Result<(), String> {
         let (writer, thread) = Writer::start().map_err(|e| e.to_string())?;
         let (release, wait) = mpsc::channel();
-        writer.submit(move || { let _ = wait.recv(); });
+        writer.submit(move || { assert!(wait.recv().is_ok()); });
         for time in [1, 2] {
             writer.save(Cache::Fixtures(Default::default()), "test".into(), Snapshot::Horizons(HashMap::from([("chat".into(), time)])));
         }

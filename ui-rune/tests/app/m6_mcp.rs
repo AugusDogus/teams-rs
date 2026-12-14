@@ -345,5 +345,5 @@ fn a_test_copys_server_signs_an_agent_in_through_the_card_and_answers_list_chats
     let kept = std::fs::read_to_string(&store).expect("the test copy's store");
     assert!(kept.contains("Fixture Agent") && kept.contains("token_hash"));
     drop(server);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _cleanup = std::fs::remove_dir_all(&dir);
 }

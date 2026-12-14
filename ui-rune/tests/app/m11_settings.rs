@@ -343,7 +343,7 @@ struct Dir(std::path::PathBuf);
 impl Dir {
     fn new(name: &str, prefs: Option<&[u8]>) -> Dir {
         let dir = std::env::temp_dir().join(format!("teams-rune-m11-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let _cleanup = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
         let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
         for f in ["sidebar.json", "msg-19_fx_design_review_thread_v2.json"] {
@@ -384,7 +384,7 @@ impl Dir {
 
 impl Drop for Dir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        let _cleanup = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -646,7 +646,7 @@ fn an_observers_changes_apply_in_the_window_and_never_reach_prefs_json() {
     rt.update(|s, _| s.toggle_theme());
     settle(&mut rt);
     assert_eq!(dir.snapshot(), before, "every file as it was, and none beside them");
-    let _ = std::fs::remove_file(&theme_file);
+    let _cleanup = std::fs::remove_file(&theme_file);
 }
 
 #[test]
@@ -858,7 +858,7 @@ fn the_add_theme_dialog_imports_a_file_lists_open_vsx_and_closes_on_escape() {
     assert!(rt.find("add-theme-message").is_some());
     press(&mut rt, Key::Escape, Mods::default());
     assert!(rt.state.ui.layers.add_theme_dialog.is_none() && rt.state.settings_open(), "the dialog closed, the page stays");
-    let _ = std::fs::remove_file(&file);
+    let _cleanup = std::fs::remove_file(&file);
 }
 
 #[test]

@@ -198,7 +198,7 @@ fn the_sidebars_edge_drags_between_the_gpui_apps_limits_folds_past_half_the_narr
     let mut files: Vec<String> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     files.sort();
     assert_eq!(files, ["prefs.json", "sidebar.json"], "and nothing was written beside it");
-    let _ = std::fs::remove_dir_all(&dir);
+    let _cleanup = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -236,7 +236,7 @@ fn reset_sidebar() {
     assert_eq!(rt.state.ui.shell.sidebar_w(), 280.0, "back to the GPUI app's width");
     let file: serde_json::Value = std::fs::read(dir.join("prefs.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     assert_eq!(file["sidebar_w"], 280.0, "kept in prefs.json, though no drag ended");
-    let _ = std::fs::remove_dir_all(&dir);
+    let _cleanup = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -304,7 +304,7 @@ fn resize_settings() {
     testing::at_rest(&mut rt, 0.5);
     assert!(!rt.state.ui.shell.edge_drag, "no drag left on");
     assert_eq!(saved(&dir), f64::from(rt.state.ui.shell.sidebar_w()), "the width it was left at is kept");
-    let _ = std::fs::remove_dir_all(&dir);
+    let _cleanup = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
