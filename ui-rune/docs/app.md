@@ -394,6 +394,13 @@ Set `TEAMS_NO_UPDATE=1` to opt out. Observers, fixtures, isolated Rune roots and
 
 ## Rune bumps
 
+### 46722b5, 2026-12-14
+
+Desktop, web and [Anomaly UI e4dfc3c](https://github.com/anomalyco/anomaly-rune-ui/tree/e4dfc3cc41770363757fd3f25cd2b7b53a54974f)
+share one Rune revision, including the new wgpu patch. The preparation
+script aligns the library and showcase with the desktop pin. Keep the
+web manifest in sync. Both Linux window patches still apply without fuzz.
+
 ### 5250255, 2026-12-14
 
 Rune, Kit, OpenCode theme and updater moved seven commits from `fd70f13`

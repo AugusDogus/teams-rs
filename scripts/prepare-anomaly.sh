@@ -3,10 +3,12 @@
 # Keep the upstream revision and the local patch together, outside Cargo's cache.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-rev=ee0669a95ad3e6a4afae61934ee1aa3425783f72
+rev=e4dfc3cc41770363757fd3f25cd2b7b53a54974f
 patch="$PWD/build/anomaly-rune-ui.patch"
 dest=ui-rune/target/anomaly-rune-ui
-key="$rev-$(git hash-object "$patch")"
+rune=$(sed -n 's/^rune = .*rev = "\([0-9a-f]*\)".*/\1/p' ui-rune/Cargo.toml)
+[[ "$rune" =~ ^[0-9a-f]{40}$ ]] || exit 1
+key="$rev-$rune-$(git hash-object "$patch")"
 if [[ -f "$dest/.prepared" && $(cat "$dest/.prepared") == "$key" ]]; then exit 0; fi
 mkdir -p ui-rune/target
 stage=$(mktemp -d ui-rune/target/anomaly.XXXXXXXX)
@@ -15,6 +17,11 @@ git init -q "$stage"
 git -C "$stage" fetch -q --depth=1 https://github.com/anomalyco/anomaly-rune-ui "$rev"
 git -C "$stage" -c core.autocrlf=false checkout -q --detach "$rev"
 git -C "$stage" apply "$patch"
+# The dependency and its showcase must use the same Rune types as Teams.
+for file in Cargo.toml Cargo.lock; do
+    sed "s/c32993719b769af859af569bf619a01e6c1896c2/$rune/g" "$stage/$file" > "$stage/$file.new"
+    mv "$stage/$file.new" "$stage/$file"
+done
 rm -rf "$stage/.git"
 echo "$key" >"$stage/.prepared"
 rm -rf "$dest"
