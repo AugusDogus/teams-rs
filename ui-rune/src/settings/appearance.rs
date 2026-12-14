@@ -6,7 +6,7 @@
 //! a light and a dark orb to take for that appearance, then the imported
 //! themes, followed by layout, interface, typography and motion.
 
-use rune::{Color, Cursor, El, TextEdit, Tx, col, el, icon, row, text};
+use rune::{Color, El, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ColorPicker, Combobox, ComboboxOption, ControlSize, Hsv, IconButton, IconButtonVariant, SegmentedControl, Select};
 use teams_model::theme::{self as model, Rgba, Theme, ThemePreference};
 
@@ -58,7 +58,7 @@ fn theme(s: &Teams, t: &Look) -> El {
         .w_full()
         .padding(12.0)
         .gap(12.0)
-        .child(row().key("palettes").w_full().gaps(12.0, 10.0).flex_wrap().children(tiles))
+        .child(row().key("palettes").directional_focus().w_full().gaps(12.0, 10.0).flex_wrap().children(tiles))
         .child(text("Choose a light and dark palette independently. System follows your device.").font(k.ty.caption()).color(k.c.text_muted).wrap().w_full());
     let labels: Vec<&str> = ThemePreference::ALL.iter().map(|p| p.label()).collect();
     let current = ThemePreference::ALL.iter().position(|p| *p == prefs.theme);
@@ -356,16 +356,17 @@ fn orb(t: &Look, key: &str, label: &str, theme: &Theme, dark: bool, on: bool) ->
     let ring = layer().border(1.0, if dark { Color::WHITE.alpha(0.14) } else { Color::BLACK.alpha(0.10) });
     let picture = el().size(size, size).radius(size / 2.0).clip_rounded(size / 2.0).fill(look::color(base)).child(glow).child(tint).child(ring);
     let which = if dark { "dark" } else { "light" };
-    let mut e = col()
+    let mut e = Button::new(format!("{label} {which}"))
+        .variant(ButtonVariant::Ghost)
+        .press_on_return(true)
+        .label_with(move |_, _| picture)
+        .build(k)
         .key(key)
         .role("radio")
-        .label(format!("{label} {which}"))
+        .checked(on)
         .size(64.0, 64.0)
         .padding(pad)
-        .radius(32.0)
-        .hover(k.c.hover)
-        .cursor(Cursor::Pointer)
-        .child(picture);
+        .radius(32.0);
     if on {
         let mark = col()
             .size(20.0, 20.0)
@@ -375,7 +376,7 @@ fn orb(t: &Look, key: &str, label: &str, theme: &Theme, dark: bool, on: bool) ->
             .center()
             .pin(None, None, Some(0.0), Some(-2.0))
             .child(icon(if dark { &icons::MOON } else { &icons::SUN }, 11.0).color(k.c.icon_base));
-        e = e.border(2.0, k.c.text_base).child(mark);
+        e = e.border(2.0, k.c.text_base).child(mark.a11y_hidden());
     }
     e
 }

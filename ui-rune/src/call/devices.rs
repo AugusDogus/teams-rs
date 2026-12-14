@@ -24,18 +24,8 @@ const AWAY: &str = " (not connected)";
 /// Keep the system choice separate from backend IDs, including a device
 /// literally named "System default". Suffixes distinguish duplicate names
 /// for the reader only. They never reach the backend or preferences.
-pub(super) fn device_picker(
-    key: &str,
-    default: &str,
-    list: &[Device],
-    selected: Option<&str>,
-    choose: impl Fn(&mut Teams, Option<&str>, &mut rune::Tx) + Clone + 'static,
-) -> Select {
+pub(super) fn device_options(default: &str, list: &[Device]) -> Vec<SelectOption> {
     let mut options = vec![SelectOption::new("default", default)];
-    // Kit includes option IDs in element keys. Backend IDs can be full
-    // picture paths, so keep them in the callback for this exact list.
-    let mut ids = Vec::with_capacity(list.len());
-    let mut current = if selected.is_none() { "default" } else { "unknown" }.to_owned();
     for (index, d) in list.iter().enumerate() {
         let mut label = d.name.clone();
         let mut n = 2;
@@ -43,13 +33,26 @@ pub(super) fn device_picker(
             label = format!("{} ({n})", d.name);
             n += 1;
         }
-        let key = index.to_string();
-        if selected == Some(d.id.as_str()) {
-            current = key.clone();
-        }
-        ids.push(d.id.clone());
-        options.push(SelectOption::new(key, label));
+        options.push(SelectOption::new(index.to_string(), label));
     }
+    options
+}
+
+pub(super) fn device_picker(
+    key: &str,
+    default: &str,
+    list: &[Device],
+    selected: Option<&str>,
+    choose: impl Fn(&mut Teams, Option<&str>, &mut rune::Tx) + Clone + 'static,
+) -> Select {
+    let options = device_options(default, list);
+    // Kit includes option IDs in element keys. Backend IDs can be full
+    // picture paths, so keep them in the callback for this exact list.
+    let ids: Vec<_> = list.iter().map(|d| d.id.clone()).collect();
+    let current = match selected {
+        None => "default".to_owned(),
+        Some(id) => ids.iter().position(|i| i == id).map_or_else(|| "unknown".to_owned(), |i| i.to_string()),
+    };
     Select::options(key, options)
         .current(Some(&current))
         .placeholder("Unknown device")

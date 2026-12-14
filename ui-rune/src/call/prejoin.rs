@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use rune::{Color, El, Live, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Switch};
+use rune_kit::{Badge, Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, ListRow, Switch};
 use teams_model::call::Background;
 
 use crate::call::link::{BackgroundStatus, Device, Devices, JoinTarget, MicLook, Preview, Warmed};
@@ -284,7 +284,7 @@ pub fn view(s: &Teams, pre: &PreJoin, height: f32, t: &Look, floating: &mut Vec<
     let switch = |key: &str, label: &str, on: bool, glyphs: (&'static rune::Icon, &'static rune::Icon), enabled: bool, toggle: fn(&mut Teams)| {
         let (glyph, ink) = if on { (glyphs.0, k.c.icon_muted) } else { (glyphs.1, k.c.danger.icon) };
         let control = Switch::new(on).label(label).hide_label().disabled(!enabled).on_toggle(toggle).build(k).key(key);
-        row().h(36.0).gap(10.0).items_center().child(icon(glyph, 16.0).color(ink)).child(text(label.to_owned()).font(look::LABEL).color(t.text).grow(1.0)).child(control)
+        ListRow::new(label).leading(icon(glyph, 16.0).color(ink)).trailing(control).build(k)
     };
     let has_camera = !pre.devices.cameras.is_empty();
     let switches = col()
@@ -387,7 +387,7 @@ pub fn background_pill(s: &Teams, background: &Background, top: bool, t: &Look) 
     };
     let at = if top { row().pin(Some(8.0), Some(8.0), None, None) } else { row().pin(Some(8.0), None, None, Some(8.0)) };
     // Over a picture, whatever the theme: on a dark wash.
-    Some(at.px(8.0).py(3.0).radius(t.kit.radius.sm).fill(Color::BLACK.alpha(0.6)).child(text(words).key("background-status").font(look::META).color(color)))
+    Some(at.child(Badge::new(words).colors(Color::BLACK.alpha(0.6), color, None).build(&t.kit).key("background-status")))
 }
 
 /// A device's (or the background's) row: its icon and label, and a kit
@@ -414,13 +414,10 @@ fn device_row(pre: &PreJoin, which: DevicePicker, bg_entries: &[Device], t: &Loo
             }
         })
         .build(k, floating);
-    row()
-        .h(36.0)
-        .gap(10.0)
-        .items_center()
-        .child(icon(which.glyph(), 15.0).color(k.c.icon_muted))
-        .child(text(which.label()).font(look::LABEL).color(t.secondary).grow(1.0))
-        .child(select)
+    ListRow::new(which.label())
+        .leading(icon(which.glyph(), 15.0).color(k.c.icon_muted))
+        .trailing(select)
+        .build(k)
 }
 
 impl Teams {

@@ -354,14 +354,7 @@ pub fn view(s: &Teams, m: &SidebarMenu) -> El {
     }
 
     let mut layer = Vec::new();
-    if t.glass {
-        let glass = t.theme.glass_surface();
-        let mut kit = t.kit.clone();
-        kit.c.std_border = crate::look::color(glass.outline);
-        menu.surface_fill(crate::look::color(glass.surface)).backdrop_blur(glass.blur).inner_border(1.0).build(&kit, &mut layer);
-    } else {
-        menu.build(&t.kit, &mut layer);
-    }
+    super::menu_surface(menu, &t).build(&t.kit, &mut layer);
     col().key("sidebar-menu-layer").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .transition(super::menu_fade())
         .children(layer.into_iter().map(|element| element.modal_scope("interaction-scope")))

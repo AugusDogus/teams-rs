@@ -604,10 +604,10 @@ fn the_call_bars_device_menu_takes_the_keyboard_once_reached_and_leaves_it_else(
     // Not a modal: nothing has the keyboard for it, and a row is lit under
     // the pointer without taking it.
     assert!(focused(&rt).is_none_or(|e| !e.path.starts_with(&menu)));
-    let (x, y) = rt.find("call-dev-Microphone-fx-usb-mic").expect("a microphone");
+    let (x, y) = rt.find("call-dev-Microphone-0").expect("a microphone");
     rt.pointer_move(x, y);
     settle(&mut rt);
-    assert!(element(&rt, "call-dev-Microphone-fx-usb-mic").hover > 0.0, "lit under the pointer");
+    assert!(element(&rt, "call-dev-Microphone-0").hover > 0.0, "lit under the pointer");
     assert!(focused(&rt).is_none_or(|e| !e.path.starts_with(&menu)), "the pointer takes no keyboard");
     // Tab reaches its rows; Down walks them; Enter chooses.
     let mut reached = false;
@@ -624,7 +624,7 @@ fn the_call_bars_device_menu_takes_the_keyboard_once_reached_and_leaves_it_else(
     key(&mut rt, Key::Down);
     assert_ne!(focused(&rt).and_then(|e| e.key), first, "Down walks it");
     for _ in 0..8 {
-        if focused(&rt).and_then(|e| e.key).as_deref() == Some("call-dev-Microphone-fx-usb-mic") {
+        if focused(&rt).and_then(|e| e.key).as_deref() == Some("call-dev-Microphone-0") {
             break;
         }
         key(&mut rt, Key::Down);

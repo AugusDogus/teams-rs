@@ -222,7 +222,7 @@ fn the_controls_change_the_call_and_say_so_on_the_bar() {
     tap(&mut rt, "call-mic-more");
     settle(&mut rt);
     assert_eq!(rt.state.call_popover(), Some("devices"));
-    tap(&mut rt, "call-dev-Microphone-fx-usb-mic");
+    testing::tap_label(&mut rt, "menuitemradio", "Fixture USB Microphone");
     settle(&mut rt);
     assert_eq!(rt.state.call_popover(), None);
     assert_eq!(call.asked().last(), Some(&Asked::Devices(Some("fx-usb-mic".into()), None)));
@@ -571,13 +571,14 @@ fn the_backgrounds_model_warms_with_the_prejoin_screen_and_its_state_shows_over_
     let mut rt = shown(s);
     run_for(&mut rt, 0.1);
     settle(&mut rt);
-    assert_eq!(element(&rt, "background-status").text.as_deref(), Some("Setting up the background…"));
+    assert_eq!(element(&rt, "background-status").role, "status");
+    assert_eq!(element(&rt, "background-status").label.as_deref(), Some("Setting up the background…"));
     if let Ok(mut b) = dialer.background.lock() {
         *b = BackgroundStatus::Failed;
     }
     run_for(&mut rt, 0.1);
     settle(&mut rt);
-    assert_eq!(element(&rt, "background-status").text.as_deref(), Some("Background unavailable"));
+    assert_eq!(element(&rt, "background-status").label.as_deref(), Some("Background unavailable"));
     if let Ok(mut b) = dialer.background.lock() {
         *b = BackgroundStatus::Ready;
     }
@@ -757,6 +758,22 @@ fn a_running_meetings_chat_peeks_at_its_call_and_join_joins_it_where_it_is() {
     assert_eq!(dialer.peeks.lock().map(|p| p.last().cloned()).unwrap_or_default(), Some(None));
     assert!(rt.state.m.read().call.meeting_roster.is_empty() && rt.state.m.read().call.peeking.is_none());
     assert!(rt.find("row-live").is_some(), "the call keeps running in its own chat");
+}
+
+#[test]
+fn duplicate_microphones_in_a_call_keep_their_own_ids_out_of_element_keys() {
+    let (s, call) = calls::call_of(2);
+    let mut rt = shown(s);
+    tap(&mut rt, "call-mic-more");
+    rt.update(|s, _| {
+        let inputs = &mut s.m.write().call.listed.inputs;
+        inputs[0].name = inputs[1].name.clone();
+    });
+    settle(&mut rt);
+    assert!(rt.elements().iter().all(|e| !e.path.contains("fx-headset-mic")));
+    testing::tap_label(&mut rt, "menuitemradio", "Fixture Headset (2)");
+    settle(&mut rt);
+    assert_eq!(call.asked().last(), Some(&Asked::Devices(Some("fx-headset-mic".into()), None)));
 }
 
 #[test]

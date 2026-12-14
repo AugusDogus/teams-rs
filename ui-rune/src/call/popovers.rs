@@ -14,7 +14,7 @@
 //! the share pill; the reactions carry Tailwind's shadow-lg.
 
 use rune::{Align, Color, El, Side, col, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Placement};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, ListRow, Placement};
 use teams_model::call::CALL_REACTIONS;
 
 use crate::call::controls::{CallPopover, VideoPanel};
@@ -60,23 +60,20 @@ pub fn view(s: &Teams, call: &ActiveCall, t: &Look) -> Option<El> {
     Some(anchored.on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default))
 }
 
-/// A row of a list: its name, ticked at its end when chosen, as a kit
-/// MenuItem; a row of a menu that isn't modal (`chrome::bar_menu_item`:
-/// lit under the pointer, focusable with a ring), so the call's chat box
-/// keeps the keyboard while the pointer is over it.
-fn choice(key: String, name: String, chosen: bool, t: &Look) -> El {
-    chrome::menu_choice(t, chrome::bar_menu_item(t, key, None, name), chosen)
-}
-
 /// The microphone's menu: the microphones and the speakers.
 fn devices_menu(call: &ActiveCall, devices: &Devices, t: &Look) -> El {
     let section = |which: DevicePicker, title: &'static str, list: &[Device], selected: Option<&str>| {
-        let mut entries: Vec<(Option<String>, String)> = vec![(None, "System default".to_owned())];
-        entries.extend(list.iter().map(|d| (Some(d.id.clone()), d.name.clone())));
-        col().items_stretch().child(chrome::menu_heading(t, title)).children(entries.into_iter().map(move |(id, name)| {
+        let options = super::devices::device_options(super::devices::DEVICE_DEFAULT, list);
+        let ids = std::iter::once(None).chain(list.iter().map(|d| Some(d.id.clone())));
+        col().items_stretch().child(chrome::menu_heading(t, title)).children(ids.zip(options).map(|(id, option)| {
             let chosen = id.as_deref() == selected;
-            let key = format!("call-dev-{title}-{}", id.clone().unwrap_or_default());
-            choice(key, name, chosen, t).on_press(move |s: &mut Teams| s.pick_call_device(which, id.clone()))
+            ListRow::new(option.label())
+                .key(format!("call-dev-{title}-{}", option.id()))
+                .control_size(ControlSize::Small)
+                .trailing_accessory(chrome::menu_check(t, chosen))
+                .on_press(move |s: &mut Teams| s.pick_call_device(which, id.clone()))
+                .build(&t.kit)
+                .role("menuitemradio").checked(chosen).focus_selected(chosen)
         }))
     };
     chrome::menu(t)
@@ -94,7 +91,11 @@ fn devices_menu(call: &ActiveCall, devices: &Devices, t: &Look) -> El {
 /// change can be watched and another tried.
 fn camera_menu(s: &Teams, call: &ActiveCall, panel: Option<&VideoPanel>, t: &Look) -> El {
     let (glyph, words) = if panel.is_some() { (&icons::VIDEO_OFF, "Hide preview") } else { (&icons::VIDEO, "Preview camera") };
-    let switch = chrome::bar_menu_item(t, "call-video-preview", Some(glyph), words).on_press(|s: &mut Teams| s.toggle_camera_preview());
+    let switch = ListRow::new(words).key("call-video-preview")
+        .control_size(ControlSize::Small)
+        .leading(rune::icon(glyph, 14.0).color(t.kit.c.icon_base))
+        .on_press(|s: &mut Teams| s.toggle_camera_preview())
+        .build(&t.kit).role("menuitem");
     #[cfg(feature = "calls")]
     let keep = super::keep::controls(s, super::keep::Preview::Call, t);
     #[cfg(not(feature = "calls"))]

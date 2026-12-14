@@ -18,6 +18,36 @@ const CTRL: Mods = super::PRIMARY;
 const LENA_LAST: &str = "1793185380031";
 
 #[test]
+fn palette_arrows_move_focus_and_activation_changes_only_one_appearance() {
+    let mut rt = review(fixtures());
+    rt.update(|s, _| s.open_settings_at(SettingsPage::Appearance));
+    settle(&mut rt);
+    reveal(&mut rt, "orb-ember-light");
+    rt.update(|_, tx| tx.focus("orb-ember-light", true));
+    settle(&mut rt);
+    let light = element(&rt, "orb-ember-light");
+    assert!(light.focused && light.focus_visible);
+    assert_eq!(&light.rect[2..], &[64.0, 64.0]);
+    press(&mut rt, Key::Right, Mods::default());
+    settle(&mut rt);
+    assert!(element(&rt, "orb-ember-dark").focused);
+    assert!(rt.state.m.read().prefs.dark_theme.is_none());
+    press(&mut rt, Key::Enter, Mods::default());
+    settle(&mut rt);
+    assert_eq!(rt.state.m.read().prefs.dark_theme.as_deref(), Some("builtin:ember:dark"));
+    assert!(rt.state.m.read().prefs.light_theme.is_none());
+    let tree = rt.accessibility_tree();
+    let checked = |label| tree.nodes.iter().find(|(_, n)| n.label() == Some(label)).and_then(|(_, n)| n.toggled());
+    assert!(checked("Ember dark").is_some());
+    assert_ne!(checked("Ember dark"), checked("Ember light"));
+    press(&mut rt, Key::Left, Mods::default());
+    press(&mut rt, Key::Text(" ".into()), Mods::default());
+    settle(&mut rt);
+    assert_eq!(rt.state.m.read().prefs.light_theme.as_deref(), Some("builtin:ember:light"));
+    assert_eq!(rt.state.m.read().prefs.dark_theme.as_deref(), Some("builtin:ember:dark"));
+}
+
+#[test]
 fn wide_controls_wrap_below_settings_text_and_return_beside_it() {
     let mut rt = review(fixtures());
     rt.update(|s, _| s.open_settings_at(SettingsPage::Appearance));

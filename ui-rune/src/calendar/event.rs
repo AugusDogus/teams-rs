@@ -365,15 +365,13 @@ fn attendee_list(s: &Teams, m: &EventModal, detail: Option<&GraphEvent>, me: &st
             for a in members {
                 let name = a.email_address.name.clone();
                 let kind = if a.kind == "optional" { "Optional" } else { "Required" };
-                list = list.child(
-                    row()
-                        .gap(8.0)
-                        .items_center()
-                        .py(2.0)
-                        .child(avatar::disc(&name, &a.email_address.address, 24.0))
-                        .child(t.name(&name).font(t.kit.ty.ui).color(t.text).truncate().shrink().min_w(0.0))
-                        .child(text(kind).font(t.kit.ty.small).color(t.tertiary)),
-                );
+                let title = t.name(&name);
+                list = list.child(ListRow::new(format!("{}, {kind}", t.shown(&name)))
+                    .control_size(ControlSize::Small)
+                    .leading(avatar::disc(&name, &a.email_address.address, 24.0))
+                    .title_with(move |font, color| title.font(font).color(color).truncate().w_full())
+                    .trailing_accessory(text(kind).font(t.kit.ty.small).color(t.tertiary))
+                    .build(&t.kit));
             }
         }
         let surface = crate::scrollbar::Surface::EventTracking;

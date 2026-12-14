@@ -18,7 +18,7 @@
 //! peek's, `call::sync_meeting_peek`). The sidebar toggle leads the band
 //! and the window controls trail it.
 
-use rune::{Cx, El, el, row, text};
+use rune::{Cx, El, row, text};
 use rune_kit::shell::Toolbar;
 use rune_kit::{Button, ButtonVariant, ControlSize};
 use teams_model::{AppView, ChatVm};
@@ -122,7 +122,7 @@ pub fn view(s: &Teams, t: &Look, width: f32, cx: &Cx<Teams>, floating: &mut Vec<
         }
     };
     if let Some(controls) = crate::window_frame::buttons(cx, t) {
-        bar.trailing(el().size(1.0, 16.0).mx(6.0).fill(t.border)).trailing(controls)
+        bar.trailing(rune_kit::Divider::vertical().build(&t.kit).h(16.0).mx(6.0)).trailing(controls)
     } else {
         bar
     }

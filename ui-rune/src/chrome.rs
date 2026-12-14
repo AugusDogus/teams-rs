@@ -14,8 +14,7 @@
 //!   [`menu_choice`], [`menu_separator`] and [`menu_heading`]: a menu as
 //!   rune_kit::Menu draws its rows and takes the keyboard, for the menus
 //!   the kit's can't be (`docs/app.md`'s Rune gaps); [`bar_menu_item`]
-//!   for the call bar's, which aren't modal; [`kit_menu_surface`] for a
-//!   kit Menu's surface over the window.
+//!   for presence actions while editing the status message.
 //! - [`Dialog`]: a dialog as rune_kit::Dialog draws one, closed by the
 //!   close it is given (each overlay clears its own state).
 //! - [`notice_pill`] and [`rise`]: deadbolt's status pill.
@@ -140,7 +139,7 @@ pub fn menu_item(t: &Look, key: impl rune::memo::IntoMemoKey, glyph: Option<&'st
     labelled(t, menu_row(t, key), glyph, label.into())
 }
 
-/// A row of a menu that isn't modal (the call bar's, `call::popovers`),
+/// A row of a menu with a text field (presence's status message),
 /// which must leave the keyboard where it is: lit under the pointer and
 /// while pressed as the kit's rows are, whatever has the keyboard (a
 /// highlight row gives way to a focused field), and focusable, with the
@@ -176,20 +175,6 @@ pub fn menu_check(t: &Look, on: bool) -> El {
 /// a kit `MenuItem` that is checked (NSPopUpButton).
 pub fn menu_choice(t: &Look, row: El, on: bool) -> El {
     row.child(menu_check(t, on)).focus_selected(on)
-}
-
-/// A kit `Menu`'s surface over the window (`menus::kit_menu`): a press on
-/// it (its padding, a disabled item) is its own, not the backdrop's
-/// under it; and while glass is on, the glass's fill, outline and blur,
-/// as [`floating`] gives our surfaces (the Kit has no glass token), its
-/// shadow the kit's floating elevation.
-pub fn kit_menu_surface(t: &Look, surface: El) -> El {
-    let surface = surface.on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default);
-    if !t.glass {
-        return surface;
-    }
-    let glass = t.theme.glass_surface();
-    surface.fill(look::color(glass.surface)).border(1.0, look::color(glass.outline)).backdrop_blur(glass.blur)
 }
 
 /// The line between a menu's groups.

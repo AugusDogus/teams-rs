@@ -177,13 +177,20 @@ pub fn popover(key: &str, place: Place, panel: El, extra: Option<El>, close: fn(
 /// kit's own scrim, so a secondary press off it closes it too, on the
 /// press's way down. The kit's surface, items, check marks, danger ink,
 /// keyboard (a `menu` focus group of focusable items, opening on the
-/// checked one), placement and fade are its own; its surface takes the
-/// glass while glass is on and keeps its presses
-/// ([`crate::chrome::kit_menu_surface`]). A menu hung from an element
+/// checked one), placement and fade are its own. A menu hung from an element
 /// (`Place::By`) is hung from it as the kit hangs a menu from its trigger
 /// using the kit's floating placement, flipping where it doesn't fit.
 pub fn kit_menu(key: &str, place: Place, close: fn(&mut Teams), entries: impl FnOnce(Menu) -> Menu) -> El {
     kit_menu_tx(key, place, move |s, _| close(s), entries)
+}
+
+fn menu_surface(menu: Menu, t: &crate::look::Look) -> Menu {
+    if !t.glass {
+        return menu;
+    }
+    let glass = t.theme.glass_surface();
+    menu.surface_fill(crate::look::color(glass.surface)).backdrop_blur(glass.blur)
+        .inner_border(1.0).border_color(crate::look::color(glass.outline))
 }
 
 fn kit_menu_tx(key: &str, place: Place, close: impl Fn(&mut Teams, &mut Tx) + Copy + 'static, entries: impl FnOnce(Menu) -> Menu) -> El {
@@ -197,7 +204,7 @@ fn kit_menu_tx(key: &str, place: Place, close: impl Fn(&mut Teams, &mut Tx) + Co
     // menu at a point hangs from; there is no scrim (no `on_close`) and
     // no submenu.
     let mut layer = Vec::new();
-    menu.build_overlay(&t.kit, &mut layer);
+    menu_surface(menu, &t).build_overlay(&t.kit, &mut layer);
     let Some(surface) = layer.pop() else {
         log::warn!(
             "the {key} menu: rune_kit::Menu::build_overlay put no surface in its layer, so only its backdrop is drawn (Escape or a press closes it); \
@@ -209,7 +216,8 @@ fn kit_menu_tx(key: &str, place: Place, close: impl Fn(&mut Teams, &mut Tx) + Co
         Place::At(..) => surface,
         Place::By { key: anchor, placement, gap } => rune_kit::popover::anchored(&t.kit, surface, &anchor, placement, gap),
     };
-    backdrop(&format!("{key}-menu"), close).children(layer).child(crate::chrome::kit_menu_surface(&t, surface))
+    let surface = surface.on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default);
+    backdrop(&format!("{key}-menu"), close).children(layer).child(surface)
 }
 
 /// How a submenu of ours came out: under the pointer, going as the

@@ -286,7 +286,6 @@ pub(super) fn slider(s: &Teams, dial: Dial, t: &Look) -> El {
 /// as the GPUI app holds its own. The value stays as it was set.
 pub(super) fn slider_held(s: &Teams, dial: Dial, t: &Look, held: bool) -> El {
     let k = &t.kit;
-    let c = &k.c;
     let value = dial.get(&s.m.read().prefs);
     let (lo, hi, step, default) = dial.range();
     let key = dial.key();
@@ -303,15 +302,8 @@ pub(super) fn slider_held(s: &Teams, dial: Dial, t: &Look, held: bool) -> El {
             .build(k)
             .key(format!("{key}-reset"))
     });
-    let label = row()
-        .key(format!("{key}-value"))
-        .h(24.0)
-        .min_w(48.0)
-        .px(8.0)
-        .radius(k.radius.md)
-        .fill(c.layer_02)
-        .center()
-        .child(text(dial.label(value)).font(k.ty.small_medium.features("'tnum' 1")).color(c.text_base));
+    let label = Badge::new(dial.label(value)).standard().mono().build(k)
+        .key(format!("{key}-value")).min_w(48.0).a11y_hidden();
     let rail = Slider::new(key, f32::from(value))
         .range(f32::from(lo)..=f32::from(hi))
         .step(f32::from(step))
