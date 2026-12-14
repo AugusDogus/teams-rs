@@ -70,16 +70,19 @@ fn every_settings_switch_says_what_it_turns_on() {
             assert!(s.label.as_deref().is_some_and(|l| !l.is_empty()), "{:?} is labelled", s.key);
         }
     }
-    // The pages, the search and Back.
+    // The pages, the search and Close.
     for page in ["General", "Appearance", "Calls", "Agents"] {
         assert!(has(&rt, "button", page), "the {page} page");
     }
-    assert!(has(&rt, "textbox", "Search settings") && has(&rt, "button", "Back"));
+    assert!(has(&rt, "textbox", "Search settings") && has(&rt, "button", "Close settings"));
     assert!(["System", "Light", "Dark"].iter().all(|a| !has(&rt, "radio", a)), "the appearance only on Appearance");
     rt.update(|s, _| s.open_settings_at(SettingsPage::Appearance));
     settle(&mut rt);
     for a in ["System", "Light", "Dark"] {
-        assert!(has(&rt, "radio", a), "the {a} segment");
+        assert!(has(&rt, "radio", a), "the {a} preview");
     }
-    assert!(has(&rt, "button", "Add theme") && has(&rt, "radio", "OpenCode dark"), "Add theme and OpenCode's dark orb");
+    assert!(has(&rt, "button", "Add theme") && has(&rt, "radio", "OpenCode dark"), "Add theme and OpenCode's dark preview");
+    for font in ["Interface font", "Monospace font"] {
+        assert!(has(&rt, "combobox", font), "{font} has an accessible name");
+    }
 }

@@ -179,14 +179,14 @@ fn settings_previews_the_camera_when_asked_and_lets_it_go_with_the_page() {
     settle(&mut rt);
     assert_eq!(camera_previews(&dialer).len(), 2, "not started again by the page");
     assert!(rt.find("settings-camera-picture").is_none());
-    // Back closes the settings, and the preview with them.
+    // Closing settings stops the preview.
     tap(&mut rt, "settings-camera-preview");
     settle(&mut rt);
     let look = last_look(&dialer);
     assert!(held(&look));
-    tap(&mut rt, "settings-back");
+    tap(&mut rt, "settings-close");
     settle(&mut rt);
-    assert!(!held(&look), "Back let the camera go");
+    assert!(!held(&look), "Close let the camera go");
 }
 
 #[test]
@@ -239,6 +239,11 @@ fn an_observer_never_opens_the_camera_from_settings() {
     s.open_settings_at(SettingsPage::Calls);
     let mut rt = shown(s);
     assert!(rt.find("settings-bg-gallery").is_some(), "the background still shows");
+    rt.update(|_, tx| tx.scroll_center_in_instant("settings-scroll", "row-camera-preview"));
+    settle(&mut rt);
+    let [_, y, _, h] = element(&rt, "settings-camera-preview").rect;
+    let [_, top, _, height] = element(&rt, "settings-scroll").rect;
+    assert!(y >= top && y + h <= top + height, "button {y}+{h}, viewport {top}+{height}");
     tap(&mut rt, "settings-camera-preview");
     settle(&mut rt);
     rt.update(|s, _| s.toggle_settings_camera());

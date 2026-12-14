@@ -1,5 +1,5 @@
 //! Anomaly settings controls in the shared, resizable Teams window.
-use anomaly_rune_ui::{Button, ButtonTone, CopyButton, FactRow, NavItem, SettingsCard, SettingsRow, SettingsSection, SettingsShell, ShellLayout, ShellStyle, StatusPill, Tone};
+use anomaly_rune_ui::{Callout, CopyButton, FactRow, NavItem, SettingsCard, SettingsRow, SettingsSection, SettingsShell, ShellLayout, ShellStyle, StatusPill, Tone, settings};
 use rune::{El, Tx, col, el, row, text};
 use rune_kit::{Badge, ControlSize, IconButton, IconButtonVariant, SidebarRow, Slider, Switch, TextInput};
 
@@ -8,15 +8,18 @@ use crate::icons;
 use crate::look::Look;
 use crate::state::Teams;
 
-/// Keep the width shared with chat, including the 480 pt maximum and double-click reset.
-pub fn page(s: &Teams, page: SettingsPage, [width, _]: [f32; 2], t: &Look) -> (El, Vec<El>) {
+/// Keep the conversation mounted behind the dialog. On phone-sized surfaces
+/// use the full width so the device selectors and shortcut editor still fit.
+pub fn page(s: &Teams, page: SettingsPage, [width, height]: [f32; 2], t: &Look) -> (El, Vec<El>) {
+    let inset = if width < 640.0 || height < 520.0 { 0.0 } else if width < 1024.0 { 24.0 } else { 40.0 };
+    let panel_width = (width - inset * 2.0).min(1280.0);
+    let radius = if inset > 0.0 { 16.0 } else { 0.0 };
     let mut p = t.paint();
-    p.layout.compact_nav = width < ShellLayout::COMPACT_NAV_WIDTH;
-    const DETAIL_MIN: f32 = 344.0;
-    const _: () = assert!(DETAIL_MIN < ShellLayout::COMPACT_NAV_WIDTH);
-    if !p.layout.compact_nav {
-        p.m.sidebar_w = s.ui.shell.sidebar_w().min(width - DETAIL_MIN);
-    }
+    p.layout.compact_nav = panel_width < ShellLayout::COMPACT_NAV_WIDTH;
+    // Keep the user's resize delta and double-click reset with the dialog's narrower rail.
+    p.m.sidebar_w = 240.0 + (s.ui.shell.sidebar_w() - crate::prefs::SIDEBAR_W);
+    p.m.content_max = 896.0;
+    if !p.layout.compact_nav { p.m.gutter = 40.0; }
     let mut floating = Vec::new();
     let body = match page {
         SettingsPage::General => general(s, t),
@@ -28,11 +31,11 @@ pub fn page(s: &Teams, page: SettingsPage, [width, _]: [f32; 2], t: &Look) -> (E
     };
     let note = match s.prefs_keep() {
         Keep::Saved => None,
-        Keep::ThisWindow(why) => Some(anomaly_rune_ui::Callout::new("settings-session-note", Tone::Neutral, why.note())
+        Keep::ThisWindow(why) => Some(Callout::new("settings-session-note", Tone::Neutral, why.note())
             .icon(&icons::INFO).role("alert").build(p)),
     };
-    let content = col().key("settings-page").w_full().gap(p.m.section_gap).children(note).child(body);
-    let shell = SettingsShell::new(page.label(), content).style(ShellStyle::FlushHairline).sidebar_top(12.0);
+    let content = settings::page(p, "settings-page", note.into_iter().chain([body])).w_full().pt(16.0).pb(20.0);
+    let shell = SettingsShell::new(format!("Settings / {}", page.label()), content).style(ShellStyle::FlushHairline).sidebar_top(8.0);
     let k = &t.kit;
     let ui = &s.ui.settings;
     let query = ui.search.query().text.trim().to_lowercase();
@@ -89,29 +92,41 @@ pub fn page(s: &Teams, page: SettingsPage, [width, _]: [f32; 2], t: &Look) -> (E
             .press_brightness(0.9);
         pages.push(row);
     }
-    let back = Button::new("Back")
-        .icon(&icons::ARROW_LEFT)
-        .tone(ButtonTone::GhostMuted)
+    let close = IconButton::new(k.glyph.close)
+        .variant(IconButtonVariant::GhostMuted)
+        .label("Close settings")
+        .help("Close settings")
         .on_press(|s: &mut Teams, tx: &mut Tx| {
             tx.instant();
             s.close_settings();
         })
-        .build(t.paint())
-        .key("settings-back")
-        .self_start();
+        .build(k)
+        .key("settings-close")
+        .press_brightness(0.9);
     let shell = if p.layout.compact_nav {
-        // Leave the platform caption buttons clear on narrow windows.
-        shell.compact_head(back).compact_head(search.w(260.0).shrink().min_w(0.0)).compact_foot(el().w(104.0))
+        shell.compact_head(search.w(260.0).shrink().min_w(0.0))
     } else {
-        shell.head(search.w_full().mb(12.0)).foot(back)
+        shell.head(search.w_full().mb(8.0))
     };
     let surface = crate::scrollbar::Surface::Settings;
-    let view = shell.nav(pages).build_with_viewport(p, "settings-sidebar", |viewport| {
-        let viewport = crate::autoscroll::on_middle(s, surface, viewport.key("settings-scroll").w_full());
+    let panel = shell.action(close).nav(pages).build_with_viewport(p, "settings-sidebar", |viewport| {
+        // Fading a switch at the bottom of the viewport makes it look disabled.
+        let viewport = viewport.key("settings-scroll").w_full().scroll_fade(rune::ScrollFade::strength(0.0));
+        let viewport = crate::autoscroll::on_middle(s, surface, viewport);
         crate::scrollbar::framed(s, surface, col().w_full().grow(1.0).min_h(0.0), viewport)
-    }).key("settings").w_full().h_full()
-      .children((!p.layout.compact_nav && p.m.sidebar_w == s.ui.shell.sidebar_w()).then(|| crate::view::resize_handle(p.m.sidebar_w)))
+    }).key("settings").role("dialog").label("Settings")
+      .w_full().max_w(1280.0).h_full().max_h(960.0)
+      .radius(radius).clip_rounded(radius)
+      .on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default)
+      .children((!p.layout.compact_nav).then(|| crate::view::resize_handle(p.m.sidebar_w)))
       .children(crate::notice::view(s, 12.0));
+    let panel = if inset > 0.0 {
+        k.elevate(panel, &k.elevation.overlay).border(1.0, k.c.border_strong)
+    } else { panel };
+    let scrim = el().key("settings-scrim").absolute(0.0, 0.0).w_full().h_full().fill(t.scrim)
+        .on_press(Teams::close_settings).cursor(rune::Cursor::Default);
+    let scrim = if t.glass && inset > 0.0 { scrim.backdrop_blur(teams_model::theme::BACKDROP_BLUR) } else { scrim };
+    let view = el().key("settings-layer").padding(inset).center().child(scrim).child(panel);
     (view, floating)
 }
 
@@ -144,7 +159,7 @@ pub(super) fn setting_row_marked(s: &Teams, t: &Look, key: &str, title: impl Int
 
 /// A card's row that only says something.
 pub(super) fn note_row(t: &Look, key: &str, words: impl Into<String>) -> El {
-    col().key(key).w_full().px(12.0).py(10.0).child(text(words.into()).font(t.kit.ty.caption()).color(t.kit.c.text_muted).wrap().w_full())
+    settings::caption(t.paint(), words).key(key.to_owned()).wrap().w_full().px(16.0).py(10.0)
 }
 
 /// A kit switch keyed `key`, on or not, pressed by `flip` (hokum's
@@ -266,19 +281,19 @@ fn general(s: &Teams, t: &Look) -> El {
         toggle(s, Toggle::AnonymiseFiles, t, "Send attachments under a made-up name. Your own file keeps its name."),
         toggle(s, Toggle::StreamerMode, t, "Blur names and pictures while you stream or record."),
     ];
-    col()
-        .w_full()
-        .gap(20.0)
-        .child(section(t, "Notifications", notifications))
-        .child(section(t, "Messages", messages))
-        .child(section(t, "Meetings", meetings))
-        .child(section(t, "Privacy", privacy))
+    settings::page(t.paint(), "general", [
+        section(t, "Notifications", notifications),
+        section(t, "Messages", messages),
+        section(t, "Meetings", meetings),
+        section(t, "Privacy", privacy),
+    ]).w_full()
 }
 
 /// A section with `note` under its card: said once, of the card, and not
 /// a setting (the GPUI app's notes under Devices and Recording).
 fn section_noted(t: &Look, label: &str, key: &str, rows: Vec<El>, note: impl Into<String>) -> El {
-    section(t, label, rows).child(text(note.into()).key(key.to_owned()).font(t.kit.ty.caption()).color(t.kit.c.text_faint).wrap().w_full().px(12.0))
+    let note = settings::caption(t.paint(), note).key(key.to_owned()).wrap().w_full().px(16.0);
+    SettingsSection::new(format!("section-{label}"), label).rows(rows).below(note).build(t.paint()).w_full()
 }
 
 /// Calls, as the GPUI app's page: the devices a meeting or call starts
@@ -313,12 +328,11 @@ fn calls(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
     );
     let camera = super::camera::view(s, t);
     let recording_rows = std::iter::once(recording).chain(super::audio::model_status(s, t)).collect();
-    col()
-        .w_full()
-        .gap(20.0)
-        .child(section_noted(t, "Devices", "devices-choice-note", rows, "You can choose different devices before joining each call."))
-        .child(camera)
-        .child(section_noted(t, "Recording", "recording-note", recording_rows, super::audio::recording_note()))
+    settings::page(t.paint(), "calls", [
+        section_noted(t, "Devices", "devices-choice-note", rows, "You can choose different devices before joining each call."),
+        camera,
+        section_noted(t, "Recording", "recording-note", recording_rows, super::audio::recording_note()),
+    ]).w_full()
 }
 
 /// The address an agent is given: where this copy's server listens (the
@@ -372,9 +386,11 @@ fn agents_page(s: &Teams, t: &Look) -> El {
     // No agents yet is an empty state, not a group of settings.
     let none_yet = serving && listed.is_empty() && !matches!(s.ui.settings.agents, Agents::Unreadable(_));
     let connected = if !serving {
-        card(t, vec![note_row(t, "agents-note", "The server is off. Turn it on above to let agents in again; the ones already let in keep their access.")])
+        Callout::new("agents-note", Tone::Neutral, "The MCP server is off")
+            .description("Turn it on above to reconnect agents. Existing approvals are saved.").build(t.paint())
     } else if let Agents::Unreadable(why) = &s.ui.settings.agents {
-        card(t, vec![note_row(t, "agents-note", format!("The list of agents (mcp-auth.json) is there but {why}, so none are shown."))])
+        Callout::danger("agents-note", "Couldn’t read the list of agents")
+            .description(format!("Check mcp-auth.json. No agents are shown because {why}.")).role("alert").build(t.paint())
     } else if none_yet {
         // One empty state, its steps a list in it.
         let line = |words: &str| text(words.to_owned()).font(k.ty.caption()).color(k.c.text_muted).wrap().w_full();
@@ -416,10 +432,7 @@ fn agents_page(s: &Teams, t: &Look) -> El {
                 .collect(),
         )
     };
-    col()
-        .w_full()
-        .gap(20.0)
-        .child(section(t, "Server", server_rows))
+    settings::page(t.paint(), "agents", [section(t, "Server", server_rows)]).w_full()
         .child(col().w_full().gap(8.0).child(heading(t, "Connected agents").key("connected-agents")).child(connected))
         .child(section(t, "Draft feed", {
             let feed = crate::composer::suggested::settings(s, t);

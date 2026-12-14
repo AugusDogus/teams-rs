@@ -527,7 +527,10 @@ fn each_join_reads_record_calls_as_settings_have_it_then() {
     // recorded, with nothing restarted.
     s.open_settings_at(teams_rune::SettingsPage::Calls);
     let mut rt = shown(s);
-    tap(&mut rt, teams_rune::settings::Toggle::RecordCalls.key());
+    let toggle = teams_rune::settings::Toggle::RecordCalls.key();
+    rt.update(|_, tx| tx.scroll_into_view(toggle));
+    settle(&mut rt);
+    tap(&mut rt, toggle);
     assert!(rt.state.m.read().prefs.record_calls);
     rt.update(|s, _| {
         s.start_call(MEETING_URL, None);

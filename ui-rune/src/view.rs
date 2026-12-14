@@ -175,14 +175,12 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         split
     };
     let split = if under { split.inert() } else { split };
-    let settings_controls = (settings.is_some()).then(|| crate::window_frame::buttons(cx, &t)).flatten();
     let window = col()
         .key("root")
         .w_full()
         .fill(t.sidebar)
         .child(split)
         .children(settings.map(|page| page.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))))
-        .children(settings_controls.map(|controls| controls.pin(None, Some(11.0), Some(12.0), None)))
         // Files dropped off every pane (the sidebar, a pane's margin) stage
         // on the main chat, whose drop zone shows meanwhile (the GPUI
         // app's root `on_drop` and `on_drag_move`).
@@ -232,13 +230,13 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     crate::window_frame::wrap(s, cx, &t, content)
 }
 
-/// A strip `width` points from the window's left that drags the sidebar's
+/// A strip `width` points from the dialog's left that drags the sidebar's
 /// width from outside its pane (the settings page's list, which is drawn
 /// at it), between the GPUI app's limits, as `SplitView`'s grip drags the
 /// pane's own edge: the width is kept once the drag ends
 /// (`Teams::sidebar_poll` waits for it), and a double-click returns the
 /// GPUI app's width. Unlike the grip's, a drag here never folds the
-/// sidebar away: the settings page's list, with Back in it, is drawn at
+/// sidebar away: the settings page's list is drawn at
 /// its width.
 pub(crate) fn resize_handle(width: f32) -> El {
     el().key("sidebar-resize")

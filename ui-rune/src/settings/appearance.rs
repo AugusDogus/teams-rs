@@ -1,80 +1,95 @@
-//! Settings > Appearance in hokum's look (its Theme section: the themes
-//! as tiles, then the appearance as a kit segmented control), with T3
-//! Code's theme model the GPUI app's `render_appearance_settings` follows
-//! (adapted through Nimbus, MIT; see assets/licenses/t3-code): OpenCode's
-//! theme first, this window's default, then T3 Code's palettes, each with
-//! a light and a dark orb to take for that appearance, then the imported
-//! themes, followed by layout, interface, typography and motion.
+//! Settings > Appearance. The miniature interfaces follow the GPUI client
+//! and T3 Code (adapted through Nimbus, MIT, see assets/licenses/t3-code).
 
-use rune::{Color, El, TextEdit, Tx, col, el, icon, row, text};
-use anomaly_rune_ui::{Button as Action, ButtonSize, ButtonTone, Segmented, SettingsDisclosure};
+use rune::{El, TextEdit, Tx, col, el, icon, row, text};
+use anomaly_rune_ui::{Button as Action, ButtonSize, ButtonTone, Segmented, SettingsDisclosure, settings};
 use rune_kit::{Button, ButtonVariant, ColorPicker, Combobox, ComboboxOption, ControlSize, Hsv, IconButton, IconButtonVariant};
-use teams_model::theme::{self as model, Rgba, Theme, ThemePreference};
+use teams_model::theme::{self as model, Theme, ThemePreference};
 
 use super::{Dial, Toggle};
 use super::view::{section, setting_row, slider, slider_held, toggle, toggle_row};
 use crate::icons;
-use crate::look::{self, Look};
+use crate::look::{self, Look, color};
 use crate::prefs::{INTERFACE_ZOOMS, MessageSpacing};
 use crate::state::Teams;
 
-/// A theme's tile: as wide as three fit the content column, its stage as
-/// tall as its orbs need.
-const TILE_W: f32 = 164.0;
-const STAGE_H: f32 = 84.0;
-
-/// The page.
 pub fn view(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
-    col().w_full().gap(20.0)
-        .child(theme(s, t))
-        .child(layout(s, t, floating))
-        .child(interface(s, t, floating))
-        .child(motion(s, t))
+    settings::page(t.paint(), "appearance", [
+        scheme(s, t),
+        themes(s, t),
+        section(t, "Accent", vec![accent(s, t), accent_disclosure(s, t)]),
+        layout(s, t, floating),
+        interface(s, t, floating),
+        motion(s, t),
+    ]).w_full()
 }
 
-/// The Theme section: the themes as tiles (OpenCode's, no choice or one
-/// naming nothing here; then T3 Code's; then those imported), below the
-/// color scheme and accent controls.
-fn theme(s: &Teams, t: &Look) -> El {
-    let k = &t.kit;
+fn scheme(s: &Teams, t: &Look) -> El {
     let prefs = &s.m.read().prefs;
-    let (light_choice, dark_choice) = (prefs.light_theme.clone(), prefs.dark_theme.clone());
-    let opencode = |dark: bool| look::theme_of_kit(rune_theme_opencode::kit(dark));
-    let is_opencode = |dark: bool| {
-        let choice = if dark { &dark_choice } else { &light_choice };
-        look::palette_of(choice.as_deref(), dark, &prefs.imported_themes).is_none()
-    };
-    let mut tiles = vec![palette_tile(t, "opencode", "OpenCode", (opencode(false), opencode(true)), (None, None), (is_opencode(false), is_opencode(true)))];
-    for p in model::built_in_palettes() {
-        let themes = (Theme::from_palette(&p.light, false), Theme::from_palette(&p.dark, true));
-        let ids = (Some(p.theme_id(false)), Some(p.theme_id(true)));
-        let on = (light_choice == ids.0, dark_choice == ids.1);
-        tiles.push(palette_tile(t, &p.id, &p.name, themes, ids, on));
+    let light = look::theme_of(prefs.light_theme.as_deref(), false, &prefs.imported_themes);
+    let dark = look::theme_of(prefs.dark_theme.as_deref(), true, &prefs.imported_themes);
+    let cards = ThemePreference::ALL.map(|pref| {
+        let (left, right) = match pref {
+            ThemePreference::Light => (&light, &light),
+            ThemePreference::Dark => (&dark, &dark),
+            ThemePreference::System => (&light, &dark),
+        };
+        let on = pref == prefs.theme;
+        let title = pref.label();
+        let face = col().w_full().gap(6.0)
+            .child(preview(left, right, 72.0))
+            .child(caption(t, title, on));
+        choice(t, title, face, on, on)
+            .key(format!("scheme-{}", title.to_lowercase()))
+            .w(0.0).min_w(0.0).grow(1.0).h(126.0).padding(14.0)
+            .on_press(move |s: &mut Teams, tx: &mut Tx| {
+                tx.instant();
+                s.set_theme_preference(pref);
+            })
+    });
+    let group = col().key("row-appearance").w_full().gap(10.0)
+        .child(super::view::heading(t, "Color scheme"))
+        .child(row().key("scheme").role("radiogroup").label("Color scheme").directional_focus().w_full().gap(10.0).children(cards));
+    if s.ui.settings.search.is_highlighted("row-appearance") { group.radius(10.0).fill(t.accent.alpha(0.1)) } else { group }
+}
+
+/// Keep the two choices independent. Only the palette currently on screen
+/// has the accent outline, even when System has two saved selections.
+fn themes(s: &Teams, t: &Look) -> El {
+    let prefs = &s.m.read().prefs;
+    let selected = |dark| if dark { prefs.dark_theme.as_deref() } else { prefs.light_theme.as_deref() };
+    let default = [false, true].map(|dark| {
+        let theme = look::theme_of_kit(rune_theme_opencode::kit(dark));
+        let on = look::palette_of(selected(dark), dark, &prefs.imported_themes).is_none();
+        swatch(t, "opencode", "OpenCode", &theme, None, on)
+    });
+    let mut tiles = vec![tile(t, "opencode", "OpenCode", default, None)];
+    for palette in model::built_in_palettes() {
+        let choices = [false, true].map(|dark| {
+            let id = palette.theme_id(dark);
+            let theme = Theme::from_palette(palette.colors(dark), dark);
+            let on = selected(dark) == Some(&id);
+            swatch(t, &palette.id, &palette.name, &theme, Some(id), on)
+        });
+        tiles.push(tile(t, &palette.id, &palette.name, choices, None));
     }
     for imported in &prefs.imported_themes {
-        let choice = if imported.dark { &dark_choice } else { &light_choice };
-        tiles.push(imported_tile(t, imported, choice.as_deref() == Some(imported.id.as_str())));
+        let id = imported.id.clone();
+        let theme = Theme::from_palette(&imported.colors, imported.dark);
+        let choice = swatch(t, &id, &imported.name, &theme, Some(id.clone()), selected(imported.dark) == Some(&id));
+        let remove = IconButton::new(&icons::TRASH_2)
+            .variant(IconButtonVariant::GhostMuted)
+            .control_size(ControlSize::Small)
+            .label(format!("Remove {}", imported.name))
+            .help(format!("Remove {}", imported.name))
+            .on_press(move |s: &mut Teams, tx: &mut Tx| {
+                tx.instant();
+                s.remove_imported_theme(&id);
+            })
+            .build(&t.kit)
+            .key(format!("rm-{}", imported.id));
+        tiles.push(tile(t, &imported.id, &imported.name, [choice], Some(remove)));
     }
-    let gallery = col()
-        .w_full()
-        .padding(12.0)
-        .gap(12.0)
-        .child(row().key("palettes").directional_focus().w_full().gaps(12.0, 10.0).flex_wrap().children(tiles))
-        .child(text("Choose a light and dark palette independently. System follows your device.").font(k.ty.caption()).color(k.c.text_muted).wrap().w_full());
-    let labels: Vec<&str> = ThemePreference::ALL.iter().map(|p| p.label()).collect();
-    let current = ThemePreference::ALL.iter().position(|p| *p == prefs.theme);
-    let scheme = Segmented::new("scheme", &labels, current)
-        .label("Color scheme")
-        .fit()
-        .on_pick(|s: &mut Teams, i: usize, tx: &mut Tx| {
-            // The whole window recolours in the same frame.
-            tx.instant();
-            if let Some(pref) = ThemePreference::ALL.get(i) {
-                s.set_theme_preference(*pref);
-            }
-        })
-        .build(t.paint());
-    let mode = setting_row(s, t, "row-appearance", "Color scheme", "Follow the system or choose light or dark.", scheme);
     let add = Action::new("Add theme")
         .icon(&icons::PLUS)
         .tone(ButtonTone::GhostMuted)
@@ -82,9 +97,79 @@ fn theme(s: &Teams, t: &Look) -> El {
         .on_press(|s: &mut Teams| s.open_add_theme())
         .build(t.paint())
         .key("add-theme");
-    let mut rows = vec![mode, accent(s, t), accent_disclosure(s, t)];
-    rows.push(gallery);
-    anomaly_rune_ui::SettingsSection::new("section-Theme", "Theme").accessory(add).rows(rows).build(t.paint()).w_full()
+    col().key("section-Theme").w_full().gap(8.0)
+        .child(settings::section_header(t.paint(), "Themes", Some(add)))
+        .child(settings::caption(t.paint(), "Pick one palette for Light and one for Dark.").px(16.0).wrap().w_full())
+        .child(row().key("palettes").directional_focus().w_full().gap(12.0).flex_wrap().children(tiles))
+}
+
+fn tile(t: &Look, id: &str, name: &str, choices: impl IntoIterator<Item = El>, remove: Option<El>) -> El {
+    let title = text(name.to_owned()).font(t.kit.ty.ui_medium).color(t.text).truncate().grow(1.0).min_w(0.0);
+    // Match the scheme columns on desktop and fill a single column on phones.
+    let width = rune::memo::layout_with("settings-page", |r| {
+        let columns = ((r[2] + 12.0) / 244.0).floor().clamp(1.0, 3.0);
+        ((r[2] + 12.0) / columns - 12.0).floor()
+    }).unwrap_or(232.0);
+    col().key(format!("palette-{id}")).w(width).px(12.0).py(8.0).gap(6.0)
+        .radius(12.0).fill(t.kit.c.layer_01).border(1.0, t.border)
+        .child(row().w_full().h(22.0).items_center().child(title).children(remove))
+        .child(row().w_full().gap(10.0).justify_center().children(choices))
+}
+
+fn swatch(t: &Look, id: &str, name: &str, theme: &Theme, pick: Option<String>, on: bool) -> El {
+    let dark = theme.is_dark;
+    let active = on && dark == t.dark;
+    let mode = if dark { "Dark" } else { "Light" };
+    let title = if active { format!("{mode} · in use") } else { mode.to_owned() };
+    let face = col().w_full().gap(5.0).child(preview(theme, theme, 52.0)).child(caption(t, &title, on));
+    let key = format!("swatch-{id}-{}", mode.to_lowercase());
+    choice(t, &format!("{name} {}", mode.to_lowercase()), face, on, active)
+        .key(key).size(96.0, 86.0).padding(4.0)
+        .on_press(move |s: &mut Teams, tx: &mut Tx| {
+            tx.instant();
+            s.choose_palette(dark, pick.clone());
+        })
+}
+
+fn choice(t: &Look, label: &str, face: El, on: bool, active: bool) -> El {
+    Button::new(label.to_owned())
+        .variant(ButtonVariant::Ghost)
+        .press_on_return(true)
+        .label_with(move |_, _| face)
+        .build(&t.kit)
+        .role("radio").checked(on)
+        .radius(10.0).fill(t.kit.c.layer_01)
+        .border(if active { 2.0 } else { 1.0 }, if active { t.accent } else { t.border })
+}
+
+fn caption(t: &Look, title: &str, on: bool) -> El {
+    row().w_full().h(18.0).gap(4.0).center()
+        .children(on.then(|| icon(t.kit.glyph.check_small, 12.0).color(t.text)))
+        .child(text(title.to_owned()).font(t.kit.ty.small_medium).color(if on { t.text } else { t.secondary }))
+}
+
+/// The two halves always meet at the middle, including in the split System card.
+fn preview(left: &Theme, right: &Theme, height: f32) -> El {
+    let bar = |ink| el().h(3.0).radius(2.0).fill(color(ink).alpha(0.55));
+    let half = || col().w(0.0).grow(1.0).h_full().gap(5.0).py(7.0).px(4.0);
+    let sidebar = half().key("rail").fill(color(left.sidebar))
+        .child(el().w_full().h(8.0).radius(3.0).fill(color(left.sidebar_item_background)))
+        .child(bar(left.sidebar_text).w_full())
+        .child(bar(left.sidebar_text_muted).mr(4.0));
+    let thread = half().key("conversation").fill(color(left.canvas))
+        .child(bar(left.text).w_full())
+        .child(bar(left.text_tertiary).mr(5.0))
+        .child(el().grow(1.0))
+        .child(el().h(9.0).w_full().radius(3.0).fill(color(left.composer)));
+    let message = half().key("reply").fill(color(right.canvas))
+        .child(bar(right.text_secondary).ml(10.0))
+        .child(el().h(13.0).w_full().radius(4.0).fill(color(right.message)).padding(5.0).child(bar(right.message_text).w_full()))
+        .child(el().grow(1.0))
+        .child(row().w_full().h(9.0).radius(3.0).fill(color(right.composer)).pr(3.0).items_center().justify_end()
+            .child(el().size(6.0, 6.0).radius(3.0).fill(color(right.accent))));
+    row().key("preview").w_full().h(height).radius(6.0).clip_rounded(6.0).border(1.0, color(left.border_strong))
+        .child(row().w(0.0).grow(1.0).h_full().child(sidebar).child(thread))
+        .child(message).a11y_hidden()
 }
 
 fn accent(s: &Teams, t: &Look) -> El {
@@ -207,6 +292,7 @@ fn interface(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
     let ui_current = current(&s.m.read().prefs.ui_font);
     let mono_current = current(&s.m.read().prefs.mono_font);
     let ui_font = Combobox::new("ui-font", &ui.ui_font, &ui_options, |s: &mut Teams| &mut s.ui.settings.ui_font)
+        .label("Interface font")
         .current(Some(ui_current.as_str()))
         .width(220.0)
         .max_height(320.0)
@@ -214,6 +300,7 @@ fn interface(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
         .on_choose(|s: &mut Teams, id: &str, _| s.set_ui_font((!id.is_empty()).then(|| id.to_owned())))
         .build(&t.kit, floating);
     let mono_font = Combobox::new("mono-font", &ui.mono_font, &mono_options, |s: &mut Teams| &mut s.ui.settings.mono_font)
+        .label("Monospace font")
         .current(Some(mono_current.as_str()))
         .width(220.0)
         .max_height(320.0)
@@ -228,10 +315,8 @@ fn interface(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
         t.glass,
         |s: &mut Teams, _: &mut Tx| s.flip_glass(),
     );
-    col()
-        .w_full()
-        .gap(20.0)
-        .child(section(
+    settings::page(t.paint(), "interface", [
+        section(
             t,
             "Interface",
             vec![
@@ -251,8 +336,8 @@ fn interface(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
                 ),
                 setting_row(s, t, "row-contrast", "Contrast", "Adjust the contrast of colors and borders across the interface.", slider(s, Dial::Contrast, t)),
             ],
-        ))
-        .child(section(
+        ),
+        section(
             t,
             "Typography",
             vec![
@@ -260,115 +345,6 @@ fn interface(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
                 setting_row(s, t, "row-ui-font", "Interface font", "Everything outside code blocks, in front of Inter.", ui_font),
                 setting_row(s, t, "row-mono-font", "Monospace font", "Code blocks, diffs and file previews, in front of IBM Plex Mono.", mono_font),
             ],
-        ))
-}
-
-/// A theme's stage, hokum's tile's: the Kit's deep ground, edged as its
-/// tiles are, `content` centred on it.
-fn stage(t: &Look, content: Vec<El>) -> El {
-    let c = &t.kit.c;
-    row().w(TILE_W).h(STAGE_H).radius(10.0).fill(c.bg_deep).border(1.0, c.border_muted).gap(12.0).center().children(content)
-}
-
-/// A theme's name under its stage, in the kit's small type, brighter
-/// while it is one in force.
-fn name(t: &Look, name: &str, on: bool) -> El {
-    let c = &t.kit.c;
-    text(name.to_owned()).font(t.kit.ty.small_medium).color(if on { c.text_base } else { c.text_muted }).truncate().shrink()
-}
-
-/// A theme's tile: a light and a dark orb, each taken for its appearance
-/// with a press (saved as `light_id` and `dark_id`), whether each is the
-/// one in force, and the theme's name.
-fn palette_tile(t: &Look, id: &str, label: &str, (light, dark): (Theme, Theme), (light_id, dark_id): (Option<String>, Option<String>), (light_on, dark_on): (bool, bool)) -> El {
-    let light_orb = orb(t, &format!("orb-{id}-light"), label, &light, false, light_on).on_press(move |s: &mut Teams, tx: &mut Tx| {
-        tx.instant();
-        s.choose_palette(false, light_id.clone());
-    });
-    let dark_orb = orb(t, &format!("orb-{id}-dark"), label, &dark, true, dark_on).on_press(move |s: &mut Teams, tx: &mut Tx| {
-        tx.instant();
-        s.choose_palette(true, dark_id.clone());
-    });
-    col()
-        .key(format!("palette-{id}"))
-        .w(TILE_W)
-        .gap(6.0)
-        .child(stage(t, vec![light_orb, dark_orb]))
-        .child(row().w_full().h(20.0).justify_center().items_center().child(name(t, label, light_on || dark_on)))
-}
-
-/// An imported theme's tile: its one appearance's orb, its name, and a
-/// way to remove it.
-fn imported_tile(t: &Look, theme: &model::ImportedTheme, on: bool) -> El {
-    let (id, dark) = (theme.id.clone(), theme.dark);
-    let pick = id.clone();
-    let remove = id.clone();
-    let orb = orb(t, &format!("orb-{id}"), &theme.name, &Theme::from_palette(&theme.colors, dark), dark, on).on_press(move |s: &mut Teams, tx: &mut Tx| {
-        tx.instant();
-        s.choose_palette(dark, Some(pick.clone()));
-    });
-    let trash = IconButton::new(&icons::TRASH_2)
-        .variant(IconButtonVariant::GhostMuted)
-        .control_size(ControlSize::Small)
-        .label(format!("Remove {}", theme.name))
-        .help(format!("Remove {}", theme.name))
-        .on_press(move |s: &mut Teams, tx: &mut Tx| {
-            tx.instant();
-            s.remove_imported_theme(&remove);
-        })
-        .build(&t.kit)
-        .key(format!("rm-{id}"));
-    col()
-        .key(format!("palette-{id}"))
-        .w(TILE_W)
-        .gap(6.0)
-        .child(stage(t, vec![orb]))
-        .child(row().w_full().h(20.0).gap(4.0).justify_center().items_center().child(name(t, &theme.name, on)).child(trash))
-}
-
-/// A theme as an orb, T3 Code's preview circle: its canvas leaning a fifth
-/// of the way toward black (dark) or white, an accent glow from one corner
-/// (full at its centre, most of the way at 0.28 of the orb, gone by 0.58)
-/// and a softer tint of it from the opposite one (0.45, gone by 0.55),
-/// each distance over 1.1, as the GPUI app paints it. Chosen, it is ringed
-/// as hokum rings its chosen tile (2 points of the Kit's text), a little
-/// smaller inside the ring, and marked with the appearance's sun or moon.
-fn orb(t: &Look, key: &str, label: &str, theme: &Theme, dark: bool, on: bool) -> El {
-    let k = &t.kit;
-    // The 2 point ring takes room inside the 64 point orb.
-    let pad = if on { 6.0 } else { 4.0 };
-    let size = 64.0 - 2.0 * pad;
-    let base = Rgba::mix(theme.canvas, if dark { Rgba::BLACK } else { Rgba::WHITE }, 0.2);
-    let accent = look::color(theme.accent);
-    let (glow_at, mid) = if dark { ([0.28, 0.78], 0.62) } else { ([0.72, 0.22], 0.72) };
-    let tint_at = if dark { [0.82, 0.18] } else { [0.18, 0.82] };
-    let layer = || el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(size / 2.0);
-    let glow = layer().radial_gradient(glow_at, 0.58 * 1.1 * size, [(0.0, accent), (0.28 / 0.58, accent.alpha(mid)), (1.0, accent.alpha(0.0))]);
-    let tint = layer().radial_gradient(tint_at, 0.55 * 1.1 * size, [(0.0, accent.alpha(0.45)), (1.0, accent.alpha(0.0))]);
-    let ring = layer().border(1.0, if dark { Color::WHITE.alpha(0.14) } else { Color::BLACK.alpha(0.10) });
-    let picture = el().size(size, size).radius(size / 2.0).clip_rounded(size / 2.0).fill(look::color(base)).child(glow).child(tint).child(ring);
-    let which = if dark { "dark" } else { "light" };
-    let mut e = Button::new(format!("{label} {which}"))
-        .variant(ButtonVariant::Ghost)
-        .press_on_return(true)
-        .label_with(move |_, _| picture)
-        .build(k)
-        .key(key)
-        .role("radio")
-        .checked(on)
-        .size(64.0, 64.0)
-        .padding(pad)
-        .radius(32.0);
-    if on {
-        let mark = col()
-            .size(20.0, 20.0)
-            .radius(10.0)
-            .fill(k.c.layer_01)
-            .border(1.0, k.c.border_strong)
-            .center()
-            .pin(None, None, Some(0.0), Some(-2.0))
-            .child(icon(if dark { &icons::MOON } else { &icons::SUN }, 11.0).color(k.c.icon_base));
-        e = e.border(2.0, k.c.text_base).child(mark.a11y_hidden());
-    }
-    e
+        ),
+    ]).w_full()
 }

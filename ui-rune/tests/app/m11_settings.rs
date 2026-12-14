@@ -22,15 +22,15 @@ fn palette_arrows_move_focus_and_activation_changes_only_one_appearance() {
     let mut rt = review(fixtures());
     rt.update(|s, _| s.open_settings_at(SettingsPage::Appearance));
     settle(&mut rt);
-    reveal(&mut rt, "orb-ember-light");
-    rt.update(|_, tx| tx.focus("orb-ember-light", true));
+    reveal(&mut rt, "swatch-ember-light");
+    rt.update(|_, tx| tx.focus("swatch-ember-light", true));
     settle(&mut rt);
-    let light = element(&rt, "orb-ember-light");
+    let light = element(&rt, "swatch-ember-light");
     assert!(light.focused && light.focus_visible);
-    assert_eq!(&light.rect[2..], &[64.0, 64.0]);
+    assert_eq!(&light.rect[2..], &[96.0, 86.0]);
     press(&mut rt, Key::Right, Mods::default());
     settle(&mut rt);
-    assert!(element(&rt, "orb-ember-dark").focused);
+    assert!(element(&rt, "swatch-ember-dark").focused);
     assert!(rt.state.m.read().prefs.dark_theme.is_none());
     press(&mut rt, Key::Enter, Mods::default());
     settle(&mut rt);
@@ -171,13 +171,13 @@ fn layout_controls_resize_the_window_and_change_message_spacing() {
     settle(&mut rt);
     assert!(element(&rt, &message).rect[3] > height);
 
-    let width = element(&rt, "settings").rect[2];
+    let width = element(&rt, "settings-layer").rect[2];
     tap_shown(&mut rt, "interface-zoom-trigger");
     settle(&mut rt);
     tap_label(&mut rt, "option", "150%");
     settle(&mut rt);
     assert_eq!(rt.zoom(), 1.5);
-    assert!((element(&rt, "settings").rect[2] * 1.5 - width).abs() < 1.0);
+    assert!((element(&rt, "settings-layer").rect[2] * 1.5 - width).abs() < 1.0);
 
     rt.set_viewport((720.0, 480.0), 1.0);
     settle(&mut rt);
@@ -202,7 +202,7 @@ fn changing_a_shortcut_replaces_its_default_in_the_composer() {
     press(&mut rt, Key::Enter, Mods::default());
     settle(&mut rt);
     assert!(rt.find("shortcut-capture").is_none());
-    tap(&mut rt, "settings-back");
+    tap(&mut rt, "settings-close");
     settle(&mut rt);
     press(&mut rt, Key::Command('k'), CTRL);
     assert!(!rt.state.search_open());
@@ -411,8 +411,7 @@ fn tap_shown(rt: &mut Runtime<Teams>, key: &str) {
     tap(rt, key);
 }
 
-/// A tap on the appearance's segment saying `scheme`, once the control
-/// is in view (the kit keys its segments by place).
+/// Tap a color scheme after scrolling the preview cards into view.
 fn tap_scheme(rt: &mut Runtime<Teams>, scheme: &str) {
     reveal(rt, "scheme");
     tap_label(rt, "radio", scheme);
@@ -460,7 +459,7 @@ fn the_draft_feed_status_dates_successful_answers_including_unchanged_lists() {
 }
 
 #[test]
-fn every_page_draws_from_the_sidebars_gear_and_back_returns_to_the_chat() {
+fn every_page_draws_from_the_sidebars_gear_and_close_returns_to_the_chat() {
     // The fonts this test switches stay its own thread's measure's.
     let _fonts = own_fonts();
     let mut s = testing::fixtures();
@@ -472,9 +471,9 @@ fn every_page_draws_from_the_sidebars_gear_and_back_returns_to_the_chat() {
     let mut rt = review(s);
     tap(&mut rt, "open-settings");
     assert_eq!(rt.state.ui.settings.page, Some(SettingsPage::General));
-    assert!(element(&rt, "sidebar-pane").inert && element(&rt, "settings").rect == element(&rt, "root").rect, "the page over the window's content, which stays laid out under it, out of reach");
+    assert!(element(&rt, "sidebar-pane").inert && element(&rt, "settings-layer").rect == element(&rt, "root").rect, "the page over the window's content, which stays laid out under it, out of reach");
     assert!(!rt.state.composer(Pane::Main).edit.focused, "the hidden box lets the keyboard go");
-    assert_eq!(texts(&rt, "pane-title"), ["General"]);
+    assert_eq!(texts(&rt, "pane-title"), ["Settings / General"]);
     assert_eq!(keys(&rt, "settings-tab-"), ["settings-tab-general", "settings-tab-appearance", "settings-tab-keybindings", "settings-tab-calls", "settings-tab-agents", "settings-tab-about"]);
     for toggle in Toggle::ALL.into_iter().filter(|t| t.page() == SettingsPage::General) {
         assert!(rt.find(toggle.key()).is_some(), "{toggle:?}'s switch");
@@ -483,14 +482,13 @@ fn every_page_draws_from_the_sidebars_gear_and_back_returns_to_the_chat() {
     assert_eq!(element(&rt, "settings-session-note").role, "alert");
 
     tap(&mut rt, "settings-tab-appearance");
-    assert_eq!(texts(&rt, "pane-title"), ["Appearance"]);
-    for key in ["scheme", "palette-opencode", "orb-opencode-light", "orb-opencode-dark", "add-theme", "glass-toggle", "contrast", "glass-opacity", "ui-font-value-trigger", "mono-font-value-trigger"] {
+    assert_eq!(texts(&rt, "pane-title"), ["Settings / Appearance"]);
+    for key in ["scheme", "palette-opencode", "swatch-opencode-light", "swatch-opencode-dark", "add-theme", "glass-toggle", "contrast", "glass-opacity", "ui-font-value-trigger", "mono-font-value-trigger"] {
         assert!(rt.find(key).is_some(), "Appearance has {key}");
     }
-    // The appearance is a kit segmented control, its segments found by
-    // what they say (the kit keys them by place).
+    // Each scheme is selectable by its accessible name.
     for scheme in ["System", "Light", "Dark"] {
-        assert!(find_label(&rt, "radio", scheme).is_some(), "the {scheme} segment");
+        assert!(find_label(&rt, "radio", scheme).is_some(), "the {scheme} preview");
     }
     let palettes = keys(&rt, "palette-");
     assert_eq!(palettes.len(), 1 + model::built_in_palettes().len(), "OpenCode's and T3 Code's: {palettes:?}");
@@ -532,7 +530,7 @@ fn every_page_draws_from_the_sidebars_gear_and_back_returns_to_the_chat() {
     tap(&mut rt, "agent-remove-0");
     assert!(rt.state.notice_text().is_some_and(|n| n.starts_with("Removing an agent wasn't sent")), "{:?}", rt.state.notice_text());
 
-    tap(&mut rt, "settings-back");
+    tap(&mut rt, "settings-close");
     assert!(!rt.state.settings_open() && rt.find("root").is_some() && rt.find(&format!("m-{LENA_LAST}")).is_some(), "the chat again");
     assert!(rt.state.composer(Pane::Main).edit.focused, "its box has the keyboard back");
 }
@@ -550,7 +548,7 @@ fn settings_navigation_stacks_without_losing_the_search_or_saved_width() {
     let detail = element(&rt, "panel").rect;
     assert_eq!(nav[2], 432.0);
     let search = element(&rt, "settings-search").rect;
-    assert!(search[2] >= 132.0 && search[0] + search[2] <= 328.0, "room for the hint and window buttons at 432 pt: {search:?}");
+    assert!(search[2] >= 132.0 && search[0] + search[2] <= nav[2], "room for the hint at 432 pt: {search:?}");
     assert!(element(&rt, "settings-hit-0").rect[3] <= element(&rt, "nav").rect[3]);
     assert!(nav[3] > 0.0 && nav[3] <= 212.0 && detail[1] >= nav[1] + nav[3] && detail[3] > 300.0, "{nav:?} {detail:?}");
     assert!(rt.find("sidebar-resize").is_none());
@@ -569,7 +567,7 @@ fn the_search_field_leaves_the_pages_whose_words_it_names() {
     tap(&mut rt, "settings-search");
     press(&mut rt, Key::Text("mcp".into()), Mods::default());
     assert_eq!(keys(&rt, "settings-tab-"), ["settings-tab-agents"]);
-    assert_eq!(texts(&rt, "pane-title"), ["General"], "the page showing stays");
+    assert_eq!(texts(&rt, "pane-title"), ["Settings / General"], "the page showing stays");
 }
 
 #[test]
@@ -593,21 +591,21 @@ fn a_theme_switch_recolours_the_sidebar_and_the_transcript_in_the_same_frame() {
     assert!(same(element(&rt, "chat-title").text_color.unwrap_or_default(), light.text), "the title");
     assert!(same(lena_name(&rt), light.text), "the transcript's rows");
 
-    // From the settings' scheme: Back's first frame draws the chat dark.
+    // Closing Settings draws the newly selected theme on the first frame.
     tap(&mut rt, "open-settings");
     tap(&mut rt, "settings-tab-appearance");
     tap_label(&mut rt, "radio", "Dark");
     assert_eq!(rt.state.m.read().prefs.theme, ThemePreference::Dark);
     assert!(same(element(&rt, "settings-sidebar").fill, dark.sidebar), "the page itself, at once");
-    tap(&mut rt, "settings-back");
+    tap(&mut rt, "settings-close");
     assert!(same(element(&rt, "sidebar-slot").fill, dark.sidebar) && same(lena_name(&rt), dark.text), "both dark on the first frame back");
 
-    // A palette's orb: the appearance it is for draws with it.
+    // A palette preview: the appearance it is for draws with it.
     tap(&mut rt, "open-settings");
     tap(&mut rt, "settings-tab-appearance");
-    tap_shown(&mut rt, "orb-ember-dark");
+    tap_shown(&mut rt, "swatch-ember-dark");
     assert_eq!(rt.state.m.read().prefs.dark_theme.as_deref(), Some("builtin:ember:dark"));
-    tap(&mut rt, "settings-back");
+    tap(&mut rt, "settings-close");
     let ember = model::theme_among(Some("builtin:ember:dark"), true, &[]);
     assert!(same(element(&rt, "sidebar-slot").fill, ember.sidebar) && same(lena_name(&rt), ember.text), "Ember's sidebar and text");
 }
@@ -640,7 +638,7 @@ fn an_observers_changes_apply_in_the_window_and_never_reach_prefs_json() {
     tap_shown(&mut rt, "glass-toggle");
     assert_eq!(rt.state.m.read().prefs.glass, Some(false), "glass, on until turned off, off in the window");
     tap_scheme(&mut rt, "Light");
-    tap_shown(&mut rt, "orb-ocean-light");
+    tap_shown(&mut rt, "swatch-ocean-light");
     rt.update(|s, _| {
         s.set_ui_font(Some("Fixture Sans".into()));
         s.open_add_theme();
@@ -652,7 +650,7 @@ fn an_observers_changes_apply_in_the_window_and_never_reach_prefs_json() {
     let id = rt.state.m.read().prefs.imported_themes[0].id.clone();
     tap_shown(&mut rt, &format!("rm-{id}"));
     assert!(rt.state.m.read().prefs.imported_themes.is_empty(), "and removed");
-    tap(&mut rt, "settings-back");
+    tap(&mut rt, "settings-close");
     rt.update(|s, _| s.toggle_theme());
     settle(&mut rt);
     assert_eq!(dir.snapshot(), before, "every file as it was, and none beside them");
@@ -747,7 +745,7 @@ fn save_theme() {
     assert_eq!(dir.prefs(), want, "glass, chosen, is the one field added");
     assert!(!teams_rune::look::Look::current().glass);
 
-    tap_shown(&mut rt, "orb-opencode-dark");
+    tap_shown(&mut rt, "swatch-opencode-dark");
     want["dark_theme"] = serde_json::Value::Null;
     assert_eq!(dir.prefs(), want, "OpenCode's theme is no choice; the imported theme stays listed");
     assert_eq!(teams_model::theme::theme_among(None, true, &[]), teams_model::theme::Theme::dark(), "which the GPUI app draws as its own");
@@ -880,7 +878,7 @@ fn the_windows_shortcuts_dont_reach_past_the_page() {
     }
     assert!(rt.state.settings_open() && !rt.state.search_open() && rt.state.ui.shell.view == teams_model::AppView::Chat, "nothing but the page");
     press(&mut rt, Key::Escape, Mods::default());
-    assert!(rt.state.settings_open(), "Escape doesn't leave it either, as in the GPUI app");
+    assert!(!rt.state.settings_open(), "Escape dismisses Settings");
 }
 
 #[test]
@@ -954,4 +952,53 @@ fn about_copies_the_running_version_and_never_offers_an_offline_update() {
     assert!(rt.find("status-disabled").is_some());
     tap(&mut rt, "copy-version");
     assert_eq!(clipboard.text().as_deref(), Some(&format!("Teams {version}")));
+}
+
+#[test]
+fn settings_dialog_is_centered_and_only_a_backdrop_click_dismisses_it() {
+    let mut rt = review(fixtures());
+    tap(&mut rt, "open-settings");
+    for (w, h, width, height) in [(1600.0, 1100.0, 1280.0, 960.0), (1100.0, 760.0, 1020.0, 680.0), (920.0, 700.0, 872.0, 652.0)] {
+        rt.set_viewport((w, h), 1.0);
+        settle(&mut rt);
+        let panel = element(&rt, "settings");
+        assert_eq!(panel.role, "dialog");
+        assert_eq!(panel.rect, [(w - width) / 2.0, (h - height) / 2.0, width, height]);
+        assert_eq!(element(&rt, "settings-sidebar").rect[2], 240.0);
+        assert!(element(&rt, "sidebar-pane").inert);
+        assert!(element(&rt, "settings-page").rect[2] <= 896.0);
+    }
+    for (x, y, open) in [(35.0, 450.0, true), (10.0, 450.0, false)] {
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        settle(&mut rt);
+        assert_eq!(rt.state.settings_open(), open);
+    }
+    assert!(rt.state.composer(Pane::Main).edit.focused);
+}
+
+#[test]
+fn system_preview_combines_the_two_selected_palettes() {
+    let mut rt = review(fixtures());
+    rt.update(|s, _| {
+        s.set_theme_preference(ThemePreference::Dark);
+        s.choose_palette(false, Some("builtin:ocean:light".into()));
+        s.choose_palette(true, Some("builtin:ember:dark".into()));
+        s.open_settings_at(SettingsPage::Appearance);
+    });
+    settle(&mut rt);
+    let palette = |key: &str, part: &str| {
+        let path = element(&rt, key).path;
+        rt.elements().into_iter().find(|e| e.key.as_deref() == Some(part) && e.path.starts_with(&path))
+            .unwrap_or_else(|| panic!("no {part} in {path}")).fill
+    };
+    assert_eq!(palette("scheme-system", "conversation"), palette("swatch-ocean-light", "conversation"));
+    assert_eq!(palette("scheme-system", "reply"), palette("swatch-ember-dark", "reply"));
+    assert_ne!(palette("scheme-system", "conversation"), palette("scheme-system", "reply"));
+    let active = || rt.elements().into_iter().filter_map(|e| e.text).filter(|line| line.ends_with("· in use")).collect::<Vec<_>>();
+    assert_eq!(active(), ["Dark · in use"]);
+    tap_scheme(&mut rt, "Light");
+    settle(&mut rt);
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Light · in use")));
 }

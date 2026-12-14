@@ -83,11 +83,11 @@ fn the_all_day_gutter_brightens_under_the_pointer_when_it_folds() {
 }
 
 #[test]
-fn the_settings_tabs_back_and_switches_dim_while_pressed() {
+fn the_settings_tabs_close_and_switches_dim_while_pressed() {
     let mut rt = testing::runtime(testing::fixtures());
     rt.update(|s, _| s.open_settings_at(SettingsPage::General));
     settle(&mut rt);
-    for key in ["settings-tab-appearance", "settings-back"] {
+    for key in ["settings-tab-appearance", "settings-close"] {
         let (hovered, pressed) = hovered_then_pressed(&mut rt, key);
         assert_ne!(hovered, pressed, "{key} dims while held");
         assert!(rt.state.ui.settings.page == Some(SettingsPage::General), "let go off {key}: nothing happened");

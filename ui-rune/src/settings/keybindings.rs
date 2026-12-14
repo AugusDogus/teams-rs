@@ -1,4 +1,4 @@
-use rune::{El, Key, KeyEvent, Tx, col, icon, row, text};
+use rune::{El, Key, KeyEvent, Tx, icon, row, text};
 use anomaly_rune_ui::{StatusPill, Tone};
 use rune_kit::{Button, ButtonVariant, ControlSize, TextInput};
 use teams_model::keymap::{Command, Group, Keymap, Shortcut};
@@ -69,7 +69,7 @@ pub(super) fn view(s: &Teams, t: &Look) -> El {
             s.ui.settings.shortcut_filter.focused = true;
             true
         }).build(&t.kit).key("shortcut-filter");
-    let mut page = col().w_full().gap(20.0).child(search);
+    let mut page = anomaly_rune_ui::settings::page(t.paint(), "keybindings", [search]).w_full();
     let mut empty = true;
     for group in Group::ALL {
         let mut rows = Vec::new();

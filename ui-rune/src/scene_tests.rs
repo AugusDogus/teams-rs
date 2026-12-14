@@ -75,7 +75,7 @@ fn searching_settings_reveals_the_whole_font_control() {
     assert!(rt.state.ui.settings.search.is_highlighted("row-mono-font"));
     rt.frame(0.8);
     assert!(!rt.state.ui.settings.search.is_highlighted("row-mono-font"));
-    assert_eq!(unique(&rt, "pane-title").text.as_deref(), Some("Appearance"));
+    assert_eq!(unique(&rt, "pane-title").text.as_deref(), Some("Settings / Appearance"));
     let [_, y, _, h] = unique(&rt, "row-mono-font").rect;
     let [_, top, _, height] = unique(&rt, "settings-scroll").rect;
     assert!(y >= top && y + h <= top + height + 1.0);

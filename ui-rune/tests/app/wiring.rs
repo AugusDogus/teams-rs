@@ -474,7 +474,7 @@ fn escape_peels_the_calendars_and_the_settings_layers_then_the_channels_files_th
 }
 
 #[test]
-fn on_the_settings_page_escape_closes_only_what_is_over_it() {
+fn escape_dismisses_the_theme_dialog_then_settings_then_the_files_panel() {
     let mut s = testing::thread();
     s.toggle_channel_files();
     let mut rt = shown(s);
@@ -486,10 +486,9 @@ fn on_the_settings_page_escape_closes_only_what_is_over_it() {
     assert_eq!(rt.state.ui.layers.top(), Some(Layer::AddThemeDialog));
     escape(&mut rt);
     assert_eq!(rt.state.ui.layers.top(), None);
-    escape(&mut rt);
     assert!(rt.state.settings_open(), "the page stays");
     assert!(rt.state.ui.files.is_some() && rt.state.thread_open(), "and what is under it");
-    tap(&mut rt, "settings-back");
+    escape(&mut rt);
     settle(&mut rt);
     assert!(!rt.state.settings_open());
     escape(&mut rt);

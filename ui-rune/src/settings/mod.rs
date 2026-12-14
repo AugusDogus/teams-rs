@@ -1,9 +1,5 @@
-//! Settings, as the GPUI app's page (`src/ui/settings.rs`): the window's
-//! content gives way to a sidebar (search, the pages, Back) and a column
-//! of cards for General, Appearance, Keybindings, Calls and Agents. Each
-//! control changes the preference the GPUI app's does, with the effect it
-//! has there where this copy has it; a theme changes at once (the look's
-//! rev moves, and every row is drawn again in it).
+//! Settings floats over the conversation. Anomaly handles navigation, rows,
+//! and narrow layouts. Theme changes apply immediately to both layers.
 //!
 //! The live copy saves each change to prefs.json, as the GPUI app does,
 //! the fields it doesn't know written back as they were read. An
@@ -12,7 +8,7 @@
 //! read, which is never written over.
 //!
 //! Like the GPUI app's page, it takes none of the window's shortcuts while
-//! it shows: Back leaves it.
+//! it shows. Escape dismisses one layer at a time.
 
 mod about;
 mod add_theme;
@@ -236,7 +232,7 @@ impl Teams {
         }
     }
 
-    /// Back: the window's content again, the open chat's box taking the
+    /// Return to the window content, the open chat's box taking the
     /// keyboard on the chat view.
     pub fn close_settings(&mut self) {
         self.leave_settings();
@@ -289,7 +285,10 @@ impl Teams {
                 self.close_layer(layer);
                 true
             }
-            None => false,
+            None => {
+                self.close_settings();
+                true
+            }
         }
     }
 
