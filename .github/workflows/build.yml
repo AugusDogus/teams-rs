@@ -3,6 +3,7 @@ name: Build Teams
 on:
   push:
     branches: [main, ci/desktop-builds]
+    paths-ignore: ['site/**', '**/*.md']
   workflow_dispatch:
     inputs:
       sign_windows:
@@ -58,23 +59,22 @@ jobs:
           cache-bin: false
           cache-on-failure: true
 
-      - name: Build the current Arch Linux package
+      - name: Build and exercise the Linux AppImage and archive
         if: matrix.target == 'linux-x64'
         run: |
-          docker build -t teams-build -f scripts/remote-build.Dockerfile scripts
-          mkdir -p .ort
-          docker run --rm -v "$PWD:/work" \
-            -v "$HOME/.cargo/registry:/root/.cargo/registry" -v "$HOME/.cargo/git:/root/.cargo/git" \
-            -e CARGO_INCREMENTAL -e ORT_CACHE_DIR=/work/.ort teams-build bash -euc '
-            cargo build --manifest-path ui-rune/Cargo.toml --locked --release --features desktop-launch
-            mkdir -p dist teams/bin
-            cp ui-rune/target/release/{teams,libwebgpu_dawn.so} teams/bin/
-            cp LICENSE teams/
-            printf "%s\n" "{\"schema\":1,\"channel\":\"beta\",\"installed_at\":0,\"xdg_registered\":false}" > teams/install.json
-            tar --zstd -cf dist/teams-linux-x64.tar.zst teams
-            RUNE_PROFILE=/work/teams/bin scripts/rune-inspect.py
-            chown -R "$(stat -c %u:%g /work)" dist ui-rune/target .ort /root/.cargo/{registry,git}
-          '
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang libclang-dev meson ninja-build nasm squashfs-tools zstd \
+            libasound2-dev libpipewire-0.3-dev libopus-dev libdav1d-dev libyuv-dev \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libdbus-1-dev libxkbcommon-x11-dev \
+            libwayland-dev libvulkan-dev mesa-vulkan-drivers libudev-dev libhidapi-dev \
+            libevdev-dev libfontconfig-dev fonts-dejavu-core fonts-noto-color-emoji
+          cargo build --manifest-path ui-rune/Cargo.toml --locked --release --features desktop-launch
+          scripts/bundle-linux.sh
+          tar --zstd -xf dist/teams-linux-x64.tar.zst
+          RUNE_PROFILE="$PWD/teams/bin" scripts/rune-inspect.py
+          dist/teams.AppImage --appimage-extract-and-run --scene chat --snap chat.png --tree chat.json
+          test -s chat.png && test -s chat.json
 
       - name: Verify dav1d 1.5.4 source
         if: runner.os == 'macOS' || runner.os == 'Windows'

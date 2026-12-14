@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Package a Linux x64 desktop-launch build. The AppImage is also Rune's
+# update payload, so its filename stays useful after an in-place upgrade.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+binary=ui-rune/target/release/teams
+version=$(python3 -c 'import tomllib; print(tomllib.load(open("ui-rune/Cargo.toml", "rb"))["package"]["version"])')
+expected="teams $version (beta)"
+[[ $(uname -m) == x86_64 && $("$binary" --version) == "$expected" ]] || {
+    echo "Expected a Linux x64 desktop-launch build of $expected" >&2
+    exit 1
+}
+
+out=${1:-dist}
+mkdir -p "$out"
+work=$(mktemp -d "$out/.linux.XXXXXXXX")
+trap 'rm -rf "$work"' EXIT
+install -Dm755 "$binary" "$work/teams/bin/teams"
+install -m644 ui-rune/target/release/libwebgpu_dawn.so "$work/teams/bin/"
+install -m644 LICENSE "$work/teams/"
+printf '%s\n' '{"schema":1,"channel":"beta","installed_at":0,"xdg_registered":false}' > "$work/teams/install.json"
+tar --zstd -cf "$out/teams-linux-x64.tar.zst" -C "$work" teams
+
+# Same Type 2 runtime as OpenCode. Verify before concatenating or running it.
+runtime=https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+curl -fsSL --retry 3 "$runtime" -o "$work/runtime"
+echo "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  $work/runtime" | sha256sum -c -
+
+app=$work/AppDir
+mkdir -p "$app/usr/share/applications"
+cp -a "$work/teams/bin" "$app/usr/"
+install -Dm644 LICENSE "$app/usr/share/doc/teams/LICENSE"
+install -Dm644 assets/branding/icons/512.png "$app/usr/share/icons/hicolor/512x512/apps/teams.png"
+sed -e 's/^Exec=.*/Exec=teams %U/' -e 's/^Icon=.*/Icon=teams/' assets/branding/teams-rune.desktop > "$app/usr/share/applications/teams.desktop"
+ln -s usr/bin/teams "$app/AppRun"
+ln -s usr/share/applications/teams.desktop "$app/teams.desktop"
+ln -s usr/share/icons/hicolor/512x512/apps/teams.png "$app/teams.png"
+ln -s teams.png "$app/.DirIcon"
+mksquashfs "$app" "$work/image" -all-root -noappend -no-progress -comp zstd -Xcompression-level 15 -all-time 0 -mkfs-time 0
+cat "$work/runtime" "$work/image" > "$work/teams.AppImage"
+chmod 755 "$work/teams.AppImage"
+[[ $("$work/teams.AppImage" --appimage-extract-and-run --version) == "$expected" ]] || {
+    echo "Packaged AppImage failed the Rune version check for $expected" >&2
+    exit 1
+}
+mv "$work/teams.AppImage" "$out/"
