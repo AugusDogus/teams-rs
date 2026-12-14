@@ -210,6 +210,11 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         .on_input_paste(move |s: &mut Teams, content, tx| s.paste_offer(pane, content, tx))
         .on_submit(move |s: &mut Teams, tx| s.send(pane, tx))
         .spellcheck(spellcheck);
+    // Both the editor and its scroll container cover the first line.
+    // Keep typing and clicks here, but let the hint take wheel events.
+    if suggested.is_some() {
+        field = field.wheel_passes_below();
+    }
     let (chips, exact) = if rich {
         let analysis = c.cache.text_analysis(&c.edit.text);
         let (mut spans, strikes) = decorations(&c.edit.text, &analysis.markup, t);
@@ -267,8 +272,8 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         text_area = text_area
             .cursor(rune::Cursor::Text)
             .on_press(move |s: &mut Teams| s.focus_composer(pane))
-            .child(suggested.w_full().inert())
-            .child(field.pin(Some(0.0), Some(0.0), Some(0.0), None));
+            .child(suggested)
+            .child(field.wheel_passes_below().pin(Some(0.0), Some(0.0), Some(0.0), None));
     } else {
         text_area = text_area.child(field);
     }

@@ -1,6 +1,6 @@
 use rune::{El, Key, TextEdit, col, el, icon, row, text};
 use anomaly_rune_ui::{Button as Action, ButtonSize, ButtonTone, StatusPill, Tone};
-use rune_kit::{Button, ButtonVariant, Collapsible, ControlSize, IconButton, IconButtonVariant, TextInput};
+use rune_kit::{Button, ButtonVariant, Collapsible, ControlSize, IconButton, IconButtonVariant, ScrollBar, TextInput};
 use teams_core::draft_feed::{Outcome, Source};
 use teams_model::suggested::SuggestedDraft;
 
@@ -30,21 +30,32 @@ pub fn hint(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
         .into_iter()
         .map(|run| rune::LineFill::new(run.start, run.end).bg(t.quote_ground()).left_bar(3.0, t.quote_edge().alpha(0.6)).radius(4.0))
         .collect();
+    let hint = text(words)
+        .key("suggested-hint")
+        .w_full()
+        .line_fills(quotes)
+        .label(label)
+        .font(style)
+        .color(t.tertiary)
+        .wrap_anywhere()
+        .inline(
+            end,
+            rune::text::InlineBox::new(38.0, 18.0).align(rune::text::InlineAlign::TextCenter),
+            row().pl(6.0).child(tab),
+        );
+    // Cap the viewport, not the text. Rune measures the full wrapped
+    // paragraph even when the text itself has a smaller paint clip.
+    // Leave eight lines for the banner, controls and some conversation.
+    let line = style.line_px();
+    let lines = rune::memo::layout_size(pane.key()).map_or(1.0, |[_, h]| (h / line - 8.0).floor().clamp(1.0, 24.0));
     Some(
-        text(words)
-            .key("suggested-hint")
-            .line_fills(quotes)
-            .label(label)
-            .font(style)
-            .color(t.tertiary)
-            .wrap()
-            .max_h(style.line_px() * 16.0)
-            .clip_rounded(0.0)
-            .inline(
-                end,
-                rune::text::InlineBox::new(38.0, 18.0).align(rune::text::InlineAlign::TextCenter),
-                row().pl(6.0).child(tab),
-            ),
+        col()
+            .key(format!("draft-scroll-{}", draft.id))
+            .w_full()
+            .max_h(lines * line)
+            .scroll(rune::ScrollSpec { stick_bottom: false })
+            .child(hint.inert())
+            .scroll_bar(&t.kit),
     )
 }
 

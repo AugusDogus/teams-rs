@@ -1,6 +1,8 @@
 //! Draft feed polling and composer placement. Only an explicit Insert or Tab places a draft.
 
 pub mod edits;
+#[cfg(test)]
+mod hint_tests;
 mod view;
 
 use std::collections::{HashMap, HashSet};
