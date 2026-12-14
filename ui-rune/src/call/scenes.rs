@@ -345,8 +345,22 @@ pub fn call_background(s: &mut Teams) {
 
 /// The meeting window's scenes (`--window meeting --scene NAME`): each a
 /// call in the meeting window, drawn in its own state.
-pub const MEETING_SCENES: &[crate::testing::Scene] =
-    &[("meeting-prejoin", meeting_prejoin), ("meeting-call", meeting_call), ("meeting-chat", meeting_chat), ("meeting-notes", meeting_notes)];
+pub const MEETING_SCENES: &[crate::testing::Scene] = &[
+    ("meeting-prejoin", meeting_prejoin),
+    ("meeting-call", meeting_call),
+    ("meeting-chat", meeting_chat),
+    ("meeting-notes", meeting_notes),
+    ("meeting-share", |s| {
+        let (_, mut meeting, call) = call_apart(4);
+        share_from(&mut meeting, &call);
+        *s = meeting;
+    }),
+    ("meeting-video", |s| {
+        let (_, mut meeting, call) = call_apart(2);
+        synthetic_video(&mut meeting, &call, (640, 360));
+        *s = meeting;
+    }),
+];
 
 /// `s`, a window of an app with a meeting window, where the calls it
 /// joins open.

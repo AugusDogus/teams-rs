@@ -165,7 +165,8 @@ pub fn tile_el(s: &Teams, tile: Tile, layout: &TileLayout, t: &Look) -> El {
     // The ring over the hairline, lit while they talk.
     let lit = el().key(format!("call-tile-ring-{id}")).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(k.radius.xl).border(2.0, t.accent).inert();
     let lit = match ring {
-        Some(live) => lit.live_opacity(live),
+        // Windowless scenes can paint before Rune samples live bindings.
+        Some(live) => lit.opacity(live.get()).live_opacity(live),
         None => lit.opacity(0.0),
     };
     body.child(lit)

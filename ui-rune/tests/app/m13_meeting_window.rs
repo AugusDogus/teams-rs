@@ -541,3 +541,23 @@ fn each_window_holds_the_side_panel_in_a_pane_of_its_own_kept_with_the_call() {
     assert!(!mt.state.ui.call_here.pane.is_open() && !rt.state.ui.call_here.pane.is_open());
     assert!(mt.find("call-side-participants").is_none());
 }
+
+#[test]
+fn speaker_rings_follow_the_microphone_in_the_separate_window() {
+    let (_, prejoin, _) = calls::prejoin_apart();
+    let preview = meeting_shown(prejoin);
+    assert_eq!(testing::element(&preview, "prejoin-ring").opacity, 0.0);
+
+    let (_, meeting, call) = calls::call_apart(2);
+    let mut rt = meeting_shown(meeting);
+    let ring = |rt: &Runtime<Teams>, who: &str| testing::element(rt, &format!("call-tile-ring-8:orgid:fx-{who}")).opacity;
+    assert_eq!(ring(&rt, "me"), 0.0);
+    assert_eq!(ring(&rt, "mira"), 0.0);
+    for speaking in [true, false] {
+        call.with(|c| c.remote_speaking = speaking);
+        rt.update_if(|s, _| s.tick_call());
+        settle(&mut rt);
+        assert_eq!(ring(&rt, "mira"), if speaking { 1.0 } else { 0.0 });
+        assert_eq!(ring(&rt, "me"), 0.0);
+    }
+}

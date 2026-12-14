@@ -259,7 +259,7 @@ pub fn view(s: &Teams, pre: &PreJoin, height: f32, t: &Look, floating: &mut Vec<
     let me = &m.me;
     let face = {
         let picture = s.m.read().media.picture(&Pic::Avatar(me.id.clone()));
-        let ring = el().pin(Some(-5.0), Some(-5.0), Some(-5.0), Some(-5.0)).radius(41.0).border(2.0, t.accent).live_opacity(&pre.ring);
+        let ring = el().key("prejoin-ring").pin(Some(-5.0), Some(-5.0), Some(-5.0), Some(-5.0)).radius(41.0).border(2.0, t.accent).opacity(pre.ring.get()).live_opacity(&pre.ring);
         el().size(72.0, 72.0).child(crate::avatar::person(&me.name, &me.id, picture.as_ref(), 72.0)).child(ring)
     };
     let camera = s_camera(s, pre, t);
@@ -368,7 +368,7 @@ fn s_camera(s: &Teams, pre: &PreJoin, t: &Look) -> Option<El> {
         let slot = board.slots.get(&LOCAL_PREVIEW)?;
         el().w_full().h_full().native_surface(&slot.surface, rune::SurfaceFit::Fill)
     };
-    let ring = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(10.0).border(2.0, t.accent).live_opacity(&pre.ring);
+    let ring = el().key("prejoin-ring").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(10.0).border(2.0, t.accent).opacity(pre.ring.get()).live_opacity(&pre.ring);
     let picture = el().key("prejoin-camera-picture").size(232.0, 130.0).radius(10.0).clip_rounded(10.0).child(surface);
     Some(picture.children(background_pill(s, &pre.background, false, t)).child(ring))
 }
