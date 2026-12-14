@@ -3,7 +3,7 @@
 //! recording's stage, controls and transcript.
 
 use rune::{Color, El, ScrollSpec, SurfaceFit, TextStyle, col, el, icon, memo, row, text};
-use anomaly_rune_ui::Segmented;
+use anomaly_rune_ui::{Button as Action, ButtonTone, Segmented};
 use rune_kit::{Button, ButtonVariant, ControlSize, ListRow, Progress as Bar};
 use chrono::Datelike;
 use teams_call::call::record::Entry;
@@ -292,7 +292,7 @@ fn recording(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
         _ => "Transcribe".to_owned(),
     };
     let k = &t.kit;
-    let back = Button::new("Back").variant(ButtonVariant::Neutral).control_size(ControlSize::Large).on_press(|s: &mut Teams| s.close_recording()).build(k).key("rec-back");
+    let back = Action::new("Back").on_press(|s: &mut Teams| s.close_recording()).build(t.paint()).key("rec-back");
     let mut header = row()
         .key("rec-header")
         .w_full()
@@ -316,8 +316,8 @@ fn recording(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
             header.child(col().w(260.0).child(Bar::new(share).label(action).build(k).key("rec-progress")))
         }
         None => {
-            let variant = if cues.is_none() { ButtonVariant::Submit } else { ButtonVariant::Neutral };
-            header.child(Button::new(action).variant(variant).control_size(ControlSize::Large).on_press(move |s: &mut Teams| s.transcribe_recording(&id)).build(k).key("rec-transcribe"))
+            let tone = if cues.is_none() { ButtonTone::Primary } else { ButtonTone::Neutral };
+            header.child(Action::new(action).tone(tone).on_press(move |s: &mut Teams| s.transcribe_recording(&id)).build(t.paint()).key("rec-transcribe"))
         }
     };
     // Keep the scrubber and volume reachable beside a long transcript.

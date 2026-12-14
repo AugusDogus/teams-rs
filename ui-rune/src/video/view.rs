@@ -3,7 +3,8 @@
 //! window, and the controls both draw.
 
 use rune::{Color, El, SurfaceFit, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, CopyButton, IconButton, IconButtonVariant, Slider};
+use anomaly_rune_ui::{Button, ButtonSize};
+use rune_kit::{ControlSize, CopyButton, IconButton, IconButtonVariant, Slider};
 use teams_core::util::FileCard;
 
 use super::{CardState, Phase, Shown, VideoPlayer};
@@ -206,12 +207,11 @@ pub fn clock(ms: u64) -> String {
 /// The video over the window (the GPUI app's `render_video_player`): a
 /// `chrome::Dialog` with its title (Escape, its Close and a press beside
 /// it close it, the topmost layer first), Open in browser and Download as
-/// kit Buttons over the picture (the dialog has no header slots, G14),
+/// Anomaly buttons over the picture (the dialog has no header slots, G14),
 /// the controls under it; Space plays and pauses.
 pub fn layer_view(s: &Teams, height: f32) -> Option<El> {
     let v = s.ui.layers.video_player.as_ref().filter(|v| !v.inline)?;
     let t = Look::current();
-    let k = &t.kit;
     let url = match &v.source {
         super::Source::Share { url, .. } => Some(url.clone()),
         super::Source::Recording(_) => None,
@@ -220,16 +220,16 @@ pub fn layer_view(s: &Teams, height: f32) -> Option<El> {
     if let Some(url) = url {
         let open = url.clone();
         let file = FileCard { name: v.title.clone(), ext: String::new(), url };
-        let button = |label: &str, glyph: &'static rune::Icon| Button::new(label).icon(glyph).variant(ButtonVariant::Neutral);
+        let button = |label: &str, glyph: &'static rune::Icon| Button::new(label).icon(glyph).size(ButtonSize::Small);
         // Kept from the keyboard, as the player's own buttons: Space plays
         // and pauses whatever was pressed last.
-        let open = button("Open in browser", &icons::VIDEO).on_press(move |_: &mut Teams, tx: &mut rune::Tx| {
+        let open = button("Open in browser", &icons::GLOBE).on_press(move |_: &mut Teams, tx: &mut rune::Tx| {
             if let Err(e) = tx.open_url(&open) {
                 log::warn!("a video's link didn't open: {e}");
             }
         });
         let download = button("Download", &icons::DOWNLOAD).on_press(move |s: &mut Teams| s.download_shared_file(&file));
-        actions = actions.child(chrome::keeps_focus(open.build(k).key("video-open"))).child(chrome::keeps_focus(download.build(k).key("video-dl")));
+        actions = actions.child(chrome::keeps_focus(open.build(t.paint()).key("video-open"))).child(chrome::keeps_focus(download.build(t.paint()).key("video-dl")));
     }
     // Leave the dialog header and margins outside the panel. Only the
     // picture shrinks, keeping the actions and playback controls in reach.

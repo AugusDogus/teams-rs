@@ -10,7 +10,8 @@
 //! something of you is listed over the chats (`waiting.rs`).
 
 use rune::{El, TextStyle, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize};
+use anomaly_rune_ui::{Button, ButtonSize, ButtonTone};
+use rune_kit::ControlSize;
 use teams_model::activity::{ActivityCard, CardKind};
 
 use crate::icons;
@@ -71,7 +72,7 @@ pub fn stack(s: &Teams, t: &Look) -> Option<El> {
     let cards = s.activity_cards(if open { EXPANDED_SHOWN } else { COLLAPSED_SHOWN });
     let shown = cards.len();
     let more = count.saturating_sub(shown);
-    let height = if open { shown as f32 * (CARD_H + GAP) - GAP + if more > 0 { 22.0 } else { 0.0 } } else { CARD_H + (shown as f32 - 1.0) * PEEK };
+    let height = if open { shown as f32 * (CARD_H + GAP) - GAP + if more > 0 { ButtonSize::Small.height(t.paint()) } else { 0.0 } } else { CARD_H + (shown as f32 - 1.0) * PEEK };
     let mut stack = el()
         .key("activity-stack")
         .w_full()
@@ -90,10 +91,10 @@ pub fn stack(s: &Teams, t: &Look) -> Option<El> {
     if open && more > 0 {
         stack = stack.child(
             Button::new(format!("{more} more in Activity"))
-                .variant(ButtonVariant::GhostMuted)
-                .control_size(ControlSize::Small)
+                .tone(ButtonTone::GhostMuted)
+                .size(ButtonSize::Small)
                 .on_press(|s: &mut Teams| s.show_view(teams_model::AppView::Activity))
-                .build(&t.kit).key("activity-stack-more")
+                .build(t.paint()).key("activity-stack-more")
                 .pin(Some(0.0), Some(0.0), Some(0.0), None),
         );
     }

@@ -8,8 +8,8 @@
 //! only while the list beside it isn't saying it.
 
 use rune::{El, TextStyle, col, el, icon, row, text};
-use anomaly_rune_ui::{StatusPill, Tone};
-use rune_kit::{Button, ButtonVariant, ControlSize, ListRow};
+use anomaly_rune_ui::{Button, ButtonSize, ButtonTone, StatusPill, Tone};
+use rune_kit::{ControlSize, ListRow};
 use teams_model::AppView;
 use teams_model::TeamVm;
 use teams_model::activity::{ActivityKind, ActivityVm};
@@ -193,13 +193,13 @@ pub fn section(s: &Teams, t: &Look) -> Option<El> {
         // The rest are in Activity, with everything that has happened.
         section = section.child(
             Button::new(format!("{more} more"))
-                .variant(ButtonVariant::GhostMuted)
-                .control_size(ControlSize::Small)
+                .tone(ButtonTone::GhostMuted)
+                .size(ButtonSize::Small)
                 .on_press(|s: &mut Teams, tx: &mut rune::Tx| {
                     tx.instant();
                     s.view_button(AppView::Activity);
                 })
-                .build(k).key("waiting-more").label(format!("{more} more waiting on you")).w_full(),
+                .label(format!("{more} more waiting on you")).build(t.paint()).key("waiting-more").w_full(),
         );
     }
     Some(section)

@@ -6,7 +6,7 @@
 //! The top bar carries Mark all read, dimmed with nothing to mark.
 
 use rune::{El, col};
-use rune_kit::{Button, ButtonVariant, ControlSize};
+use anomaly_rune_ui::{Button, ButtonSize, ButtonTone};
 
 use super::feed::FEED_MAX_W;
 use crate::icons;
@@ -28,11 +28,11 @@ pub fn mark_all(s: &Teams, t: &Look) -> Option<El> {
     shown.then(|| {
         Button::new("Mark all read")
             .icon(&icons::CHECK_CHECK)
-            .variant(ButtonVariant::GhostMuted)
-            .control_size(ControlSize::Regular)
+            .tone(ButtonTone::GhostMuted)
+            .size(ButtonSize::Small)
             .disabled(!unread)
             .on_press(|s: &mut Teams| s.mark_all_activity_read())
-            .build(&t.kit)
+            .build(t.paint())
             .key("activity-mark-read")
     })
 }

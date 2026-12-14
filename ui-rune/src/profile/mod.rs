@@ -13,7 +13,8 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use rune::{Align, El, Side, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, Card, ControlSize, CopyButton, Skeleton};
+use anomaly_rune_ui::{Button, ButtonSize, ButtonTone};
+use rune_kit::{Card, ControlSize, CopyButton, Skeleton};
 use teams_core::api::models::{Person, Profile};
 use teams_core::api::{OrgChart, PeopleCard};
 
@@ -209,8 +210,8 @@ pub fn view(s: &Teams, p: &ProfileCard) -> El {
                 .children(department.map(|x| text(x).font(LINE).color(t.tertiary).truncate())),
         );
     let (chat_id, chat_name, org_id, org_name) = (p.user_id.clone(), name.clone(), p.user_id.clone(), name.clone());
-    let chat = action("Chat", &crate::icons::REPLY).on_press(move |s: &mut Teams, tx: &mut Tx| s.message_person(&chat_id, &chat_name, tx)).build(&t.kit).key("profile-chat");
-    let org = action("Org", &crate::icons::USERS).on_press(move |s: &mut Teams| s.open_org_modal(&org_id, &org_name, OrgTab::Organization)).build(&t.kit).key("profile-org");
+    let chat = action("Chat", &crate::icons::REPLY).on_press(move |s: &mut Teams, tx: &mut Tx| s.message_person(&chat_id, &chat_name, tx)).build(t.paint()).key("profile-chat");
+    let org = action("Org", &crate::icons::USERS).on_press(move |s: &mut Teams| s.open_org_modal(&org_id, &org_name, OrgTab::Organization)).build(t.paint()).key("profile-org");
     let actions = row().px(10.0).pt(8.0).gap(4.0).child(chat).child(org);
     let body = match card {
         Some(c) => card_body(s, &p.user_id, c, &t),
@@ -247,10 +248,8 @@ pub fn avatar(s: &Teams, name: &str, id: &str, availability: Option<&str>, size:
     }))
 }
 
-/// One of the card's two actions: the kit's ghost button, its glyph
-/// before its word.
 fn action(label: &str, glyph: &'static rune::Icon) -> Button {
-    Button::new(label).icon(glyph).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Regular)
+    Button::new(label).icon(glyph).tone(ButtonTone::GhostMuted).size(ButtonSize::Small)
 }
 
 /// The card's body before its answer is in: the facts box and the

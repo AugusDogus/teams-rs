@@ -14,7 +14,8 @@
 use std::collections::HashMap;
 
 use rune::{Color, El, Key, SurfaceFit, TextEdit, TextStyle, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, TextInput};
+use anomaly_rune_ui::{Button as Action, ButtonSize, ButtonTone};
+use rune_kit::{Button, ButtonVariant, TextInput};
 use teams_core::util::{FileCard, RecordingCard, VttCue, parse_vtt};
 use teams_model::MessageVm;
 
@@ -190,9 +191,9 @@ pub fn card(m: &MessageVm, card: &RecordingCard, media: &Media, known: &[String]
         None => m.time.clone(),
     };
     let (c, w) = (card.clone(), m.time.clone());
-    let recap = Button::new("View recap").variant(ButtonVariant::Submit).control_size(ControlSize::Large).on_press(move |s: &mut Teams| s.open_recap(&c, &w)).build(k).key(format!("rec-recap-{}", m.id));
+    let recap = Action::new("View recap").tone(ButtonTone::Primary).on_press(move |s: &mut Teams| s.open_recap(&c, &w)).build(t.paint()).key(format!("rec-recap-{}", m.id));
     let (c, w) = (card.clone(), m.time.clone());
-    let chip = Button::new("Transcript").icon(&icons::REPLY).variant(ButtonVariant::Outline).control_size(ControlSize::Large).on_press(move |s: &mut Teams| s.open_recap(&c, &w)).build(k).key(format!("rec-chip-{}", m.id));
+    let chip = Action::new("Transcript").icon(&icons::REPLY).on_press(move |s: &mut Teams| s.open_recap(&c, &w)).build(t.paint()).key(format!("rec-chip-{}", m.id));
     let mut thumb = col().size(108.0, 60.0).radius(k.radius.md).clip_rounded(k.radius.md).fill(k.c.bg_deep).center();
     match card.thumbnail_id.as_ref().filter(|_| !t.streamer).and_then(|id| media.picture(&Pic::RecordingThumb(id.clone()))) {
         Some(p) => thumb = thumb.child(el().role("image").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).pixels_fit(p.pixels(), SurfaceFit::Fill)),
@@ -271,7 +272,6 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
         Some(d) => format!("Recorded {} · {d} · Playback runs in your browser.", r.when),
         None => format!("Recorded {} · Playback runs in your browser.", r.when),
     };
-    let button = |label: &str, glyph: &'static rune::Icon, variant: ButtonVariant| Button::new(label).icon(glyph).variant(variant).control_size(ControlSize::Large);
     let video_side = col()
         .h_full()
         .grow(1.0)
@@ -282,9 +282,9 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
         .child(
             row().w_full().flex_wrap()
                 .gap(8.0)
-                .child(button("Play here", &icons::PLAY, ButtonVariant::Submit).on_press(move |s: &mut Teams| s.play_recap_here(&c_here)).build(k).key("recap-play"))
-                .child(button("Watch in browser", &icons::VIDEO, ButtonVariant::Neutral).on_press(open_in_browser).build(k).key("recap-watch"))
-                .child(button("Download video", &icons::DOWNLOAD, ButtonVariant::Neutral).on_press(move |s: &mut Teams| s.download_recording(&c_video)).build(k).key("recap-dl-video")),
+                .child(Action::new("Play here").icon(&icons::PLAY).tone(ButtonTone::Primary).on_press(move |s: &mut Teams| s.play_recap_here(&c_here)).build(t.paint()).key("recap-play"))
+                .child(Action::new("Watch in browser").icon(&icons::GLOBE).on_press(open_in_browser).build(t.paint()).key("recap-watch"))
+                .child(Action::new("Download video").icon(&icons::DOWNLOAD).on_press(move |s: &mut Teams| s.download_recording(&c_video)).build(t.paint()).key("recap-dl-video")),
         )
         .child(text(note).font(look::META).color(t.tertiary).wrap().w_full());
     let query = s.ui.recaps.search.text.trim().to_lowercase();
@@ -324,7 +324,7 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
                 .items_center()
                 .justify_between()
                 .child(text("Transcript").font(look::TITLE).color(t.text))
-                .child(Button::new("Download").icon(&icons::DOWNLOAD).variant(ButtonVariant::GhostMuted).on_press(move |s: &mut Teams| s.download_transcript(&c_vtt)).build(k).key("recap-dl-vtt")),
+                .child(Action::new("Download").icon(&icons::DOWNLOAD).tone(ButtonTone::GhostMuted).size(ButtonSize::Small).on_press(move |s: &mut Teams| s.download_transcript(&c_vtt)).build(t.paint()).key("recap-dl-vtt")),
         )
         .child(search);
     let transcript_side = col()
