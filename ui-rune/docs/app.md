@@ -215,10 +215,9 @@ The chat, channel and team context menus use Rune-kit `Menu` and its controlled 
 
 ## Custom controls to revisit
 
-The [control inventory](controls.md) records Kit use and retained custom
-interactions by source function. Review the individual targets inside a
-layout, including nested actions. Run `python3 scripts/rune-controls.py`
-after changing controls or updating Rune.
+Read each view and its shared helpers alongside the pinned Kit source.
+Check how controls compose, including nested actions, and exercise the
+result with pointer and keyboard input in the headless runtime.
 
 At `fd70f13`, stash actions use kit buttons with `keeps_focus`. The composer still handles navigation, restore and deletion. The sidebar footer’s profile button holds the avatar, presence and masked identity. Activity, agenda, calendar search, chat members and call participants use `ListRow`. Names in the rosters use `title_with` for streamer mode. Call rows announce microphone state. Kit `Divider` separates sections and panes. Grid lines, connectors and scroll shadows belong to the content. Keep the following behaviors when updating Rune.
 

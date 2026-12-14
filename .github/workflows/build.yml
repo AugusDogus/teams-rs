@@ -47,11 +47,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check Rune control inventory
-        if: matrix.target == 'linux-x64'
-        run: |
-          python3 scripts/rune-controls.py || echo "::warning file=ui-rune/docs/controls.md::Review changed controls and the pinned Rune Kit revision."
-
       # Follow anomalyco/opencode-rune's per-target caches. Never reuse
       # compiled dependencies for a build that will be sent for signing.
       - name: Install the pinned Rust toolchain

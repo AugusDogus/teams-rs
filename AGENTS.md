@@ -12,9 +12,9 @@ Rust crates, probes and NVIDIA helper.
 - Prefer styled Rune-kit controls and their default design. Use a headless
   primitive or custom control only for a specific requirement the styled
   component cannot meet. Document that gap in the guide and revisit it
-  when updating Rune. Record the decision for each target in the
-  [control inventory](ui-rune/docs/controls.md) and check it with
-  `python3 scripts/rune-controls.py`. Take colours from `Look` and its Kit.
+  when updating Rune. Read the UI code, its shared helpers and the pinned
+  Kit implementation directly. Verify behavior with headless tests.
+  Take colours from `Look` and its Kit.
   Keep the sidebar and transcripts virtualized. Give interactive elements unique
   keys and accessible labels. Check that streamer mode masks private
   content in labels and tooltips as well as on screen.
