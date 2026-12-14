@@ -164,8 +164,12 @@ pub fn fixture_feed() -> Vec<Message> {
 /// by the system's clock).
 pub fn fixture_feed_dated() -> Vec<Message> {
     let now = chrono::Local::now();
+    // Keep the first item under Today even during the first three minutes
+    // after midnight. Count calendar days across daylight saving changes.
+    let recent = now - chrono::Duration::minutes(3);
+    let today = if recent.date_naive() == now.date_naive() { recent } else { now };
     let noon = |ago: i64, minutes: i64| {
-        let day = (now - chrono::Duration::days(ago)).date_naive();
+        let day = now.date_naive() - chrono::Duration::days(ago);
         day.and_hms_opt(12, 0, 0).and_then(|n| n.and_local_timezone(chrono::Local).single()).unwrap_or(now) - chrono::Duration::minutes(minutes)
     };
     let row = |when: chrono::DateTime<chrono::Local>, read: bool, mut activity: serde_json::Value| {
@@ -179,7 +183,7 @@ pub fn fixture_feed_dated() -> Vec<Message> {
         }))
     };
     vec![
-        row(now - chrono::Duration::minutes(3), false, serde_json::json!({
+        row(today, false, serde_json::json!({
             "activityType": "mentionInChat", "activitySubtype": "person", "sourceThreadId": crate::scenes::DESIGN_REVIEW, "sourceMessageId": "1793185380031", "sourceUserId": "8:orgid:fx-lena",
             "sourceUserImDisplayName": "Clara Whitmore", "sourceThreadTopic": "Design review",
             "messagePreview": "Theo Hartley can you check the spacing tokens before the review on Thursday, and say which of the three header heights we are keeping so the comparison build can be cut today?"
