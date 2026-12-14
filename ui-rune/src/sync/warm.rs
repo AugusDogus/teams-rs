@@ -11,13 +11,23 @@
 //! choose for both).
 
 use teams_core::api::models::Message;
-use teams_model::sync::{PAGE, backfill_wanted, prefetch_candidates, preview_source, stale_chats, take_preview};
+use teams_model::sync::{PAGE, PREFETCH_AT_ONCE, backfill_wanted, prefetch_candidates, preview_of_message, preview_source, stale_chats, take_preview};
 use teams_model::vm::build_message_list;
 
 use crate::services::{Cache, Snapshot};
 use crate::state::{History, Model, OpenConv, Pane, Teams};
 
 impl super::SyncState {
+    fn start_prefetches(&mut self, mut candidates: Vec<(String, String)>) -> Vec<(String, String)> {
+        candidates.retain(|(chat, expected)| {
+            !self.prefetching.contains(chat) && self.prefetched.get(chat) != Some(expected)
+        });
+        let mut stale = stale_chats(candidates, |id| self.cache_last.get(id).cloned());
+        stale.truncate(PREFETCH_AT_ONCE.saturating_sub(self.prefetching.len()));
+        stale.retain(|(chat, _)| self.prefetching.insert(chat.clone()));
+        stale
+    }
+
     pub(crate) fn take_previous_direct(&mut self, chat: &str) -> Option<Vec<teams_model::MessageVm>> {
         self.previous_direct.take_if(|(id, _)| id == chat).map(|(_, rows)| rows)
     }
@@ -70,7 +80,7 @@ impl Teams {
             backfill_wanted(sidebar.folders.iter().flat_map(|f| f.chats.iter()).chain(sidebar.recent.iter()), &m.sync.backfilled)
         };
         for (chat, last_id) in wanted {
-            self.m.write().sync.backfilled.insert(chat.clone(), last_id);
+            self.m.write_here().sync.backfilled.insert(chat.clone(), last_id);
             let fetch = chat.clone();
             self.svc.spawn(move |client| async move { client.get_messages(&fetch, PAGE).await }, move |s: &mut Teams, result, _| s.on_backfill(&chat, result));
         }
@@ -91,14 +101,23 @@ impl Teams {
         if self.panes_showing(chat).is_empty() {
             self.keep_fetched(chat, &messages);
         }
-        let marked = self.m.write().call.note_page_calls(chat, &messages);
+        let marked = messages.iter().any(|m| m.call_event.is_some()) && self.m.write_here().call.note_page_calls(chat, &messages);
         let Some(newest) = preview_source(&messages) else { return marked };
-        let mut changed = false;
-        for c in self.m.write().sidebar.rows_of_mut(chat) {
-            take_preview(c, newest);
-            changed = true;
-        }
+        let preview = preview_of_message(newest);
+        let changed = {
+            let m = self.m.read();
+            let chats = m.sidebar.folders.iter().flat_map(|f| &f.chats).chain(&m.sidebar.recent);
+            let channels = m.sidebar.teams.iter().flat_map(|t| &t.channels);
+            chats.chain(channels).filter(|c| c.id == chat).any(|c| {
+                c.preview != preview.text
+                    || c.preview_icon != preview.icon
+                    || (!newest.iso.is_empty() && c.last_time.as_deref() != Some(newest.iso.as_str()))
+            })
+        };
         if changed {
+            for c in self.m.write().sidebar.rows_of_mut(chat) {
+                take_preview(c, newest);
+            }
             self.refresh_sidebar();
             self.persist_sidebar();
         }
@@ -106,7 +125,7 @@ impl Teams {
     }
 
     fn note_cached_times(&mut self, times: Vec<(String, Option<String>)>) {
-        let sync = &mut self.m.write().sync;
+        let sync = &mut self.m.write_here().sync;
         sync.cache_indexing = false;
         for (id, last) in times {
             sync.cache_checked.insert(id.clone());
@@ -137,7 +156,7 @@ impl Teams {
         };
         if !missing.is_empty() {
             if let crate::services::Backend::Online(online) = &self.svc.backend && matches!(self.svc.cache, Cache::Disk(_)) {
-                self.m.write().sync.cache_indexing = true;
+                self.m.write_here().sync.cache_indexing = true;
                 let cache = self.svc.cache.clone();
                 let app = online.app.clone();
                 online.rt.spawn_blocking(move || {
@@ -153,12 +172,15 @@ impl Teams {
             }
             self.note_cached_times(cached_times(&self.svc.cache, missing));
         }
-        let stale = stale_chats(candidates, |id| self.m.read().sync.cache_last.get(id).cloned());
+        let stale = self.m.write_here().sync.start_prefetches(candidates);
         for (chat, expected) in stale {
             let fetch = chat.clone();
-            self.svc.spawn(move |client| async move { client.get_messages(&fetch, PAGE).await }, move |s: &mut Teams, result, _| {
-                s.on_prefetched(&chat, expected, result)
-            });
+            let done = chat.clone();
+            if !self.svc.spawn(move |client| async move { client.get_messages(&fetch, PAGE).await }, move |s: &mut Teams, result, _| {
+                s.on_prefetched(&done, expected, result)
+            }) {
+                self.m.write_here().sync.prefetching.remove(&chat);
+            }
         }
     }
 
@@ -169,6 +191,7 @@ impl Teams {
     /// is kept unless the chat was opened meanwhile (its open path keeps
     /// its own).
     pub fn on_prefetched(&mut self, chat: &str, expected: String, result: anyhow::Result<Vec<Message>>) -> bool {
+        self.m.write_here().sync.prefetching.remove(chat);
         let messages = match result {
             Ok(messages) => messages,
             Err(e) => {
@@ -176,26 +199,31 @@ impl Teams {
                 return false;
             }
         };
-        self.m.write().sync.cache_last.insert(chat.to_owned(), expected);
         if !self.panes_showing(chat).is_empty() {
             return false;
         }
         let messages = build_message_list(&self.m.read().me.id, messages);
-        self.keep_fetched(chat, &messages);
+        if self.keep_fetched(chat, &messages) {
+            self.m.write_here().sync.prefetched.insert(chat.to_owned(), expected);
+        }
         log::info!("{chat}: fetched ahead ({} messages)", messages.len());
-        self.m.write().call.note_page_calls(chat, &messages)
+        messages.iter().any(|m| m.call_event.is_some()) && self.m.write_here().call.note_page_calls(chat, &messages)
     }
 
     /// The live copy keeps `messages` as `chat`'s cache, its newest noted.
-    fn keep_fetched(&mut self, chat: &str, messages: &[teams_model::MessageVm]) {
-        self.m.write().sync.take_previous_direct(chat);
-        if !self.writes_caches() {
-            return;
+    fn keep_fetched(&mut self, chat: &str, messages: &[teams_model::MessageVm]) -> bool {
+        self.m.write_here().sync.take_previous_direct(chat);
+        if !self.writes_caches() || !self.save_cache(&Cache::messages_file(chat), Snapshot::Messages(messages.to_vec())) {
+            return false;
         }
+        let sync = &mut self.m.write_here().sync;
+        sync.prefetched.remove(chat);
         if let Some(newest) = messages.last() {
-            self.m.write().sync.cache_last.insert(chat.to_owned(), newest.time.clone());
+            sync.cache_last.insert(chat.to_owned(), newest.time.clone());
+        } else {
+            sync.cache_last.remove(chat);
         }
-        self.save_cache(&Cache::messages_file(chat), Snapshot::Messages(messages.to_vec()));
+        true
     }
 }
 
@@ -204,4 +232,57 @@ fn cached_times(cache: &Cache, ids: Vec<String>) -> Vec<(String, Option<String>)
         let last = cache.load::<Vec<teams_model::MessageVm>>(&Cache::messages_file(&id)).and_then(|mut m| m.pop().map(|m| m.time));
         (id, last)
     }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::host::Win;
+
+    const TOMAS: &str = "19:fx-me_fx-tomas@unq.gbl.spaces";
+
+    fn msg(id: &str, body: &str, iso: &str) -> Message {
+        Message {
+            id: id.into(),
+            from: Some("8:orgid:fx-tomas".into()),
+            imdisplayname: Some("Felix Calder".into()),
+            content: Some(body.into()),
+            messagetype: Some("Text".into()),
+            composetime: Some(iso.into()),
+            kind: Some("Message".into()),
+            ..Message::default()
+        }
+    }
+
+    #[test]
+    fn backfill_and_prefetch_avoid_redundant_redraws_and_sibling_writes() {
+        let mut s = crate::testing::fixtures();
+        s.m.write().me = crate::testing::fixture_me();
+        s.svc.offline_mode = teams_core::api::Mode::Live;
+        s.open(Pane::Main, crate::testing::DESIGN_REVIEW, None);
+
+        for c in s.m.write().sidebar.rows_of_mut(TOMAS) {
+            c.preview.clear();
+        }
+        let page = vec![msg("1761732000000", "Updated preview", "2026-10-29T10:00:00.000Z")];
+        assert!(s.on_backfill(TOMAS, Ok(page.clone())), "filling an empty preview redraws");
+        let writes = s.m.writes_by(Win::Main);
+
+        // Identical backfill does not redraw or bump sibling writes.
+        assert!(!s.on_backfill(TOMAS, Ok(page.clone())));
+        assert_eq!(s.m.writes_by(Win::Main), writes);
+
+        // Prefetching a closed chat without call events writes cache without waking sibling.
+        let expected = "2026-10-29T10:03:00.000Z";
+        let fetch = |s: &mut Teams| s.m.write_here().sync.start_prefetches(vec![(TOMAS.into(), expected.into())]);
+        assert_eq!(fetch(&mut s).len(), 1);
+        assert!(fetch(&mut s).is_empty(), "in flight");
+        assert!(!s.on_prefetched(TOMAS, expected.into(), Err(anyhow::anyhow!("busy"))));
+        assert_eq!(fetch(&mut s).len(), 1, "can retry");
+        assert!(!s.on_prefetched(TOMAS, expected.into(), Ok(page)));
+        assert_ne!(s.m.read().sync.cache_last[TOMAS], expected);
+        assert!(fetch(&mut s).is_empty(), "covered despite the control event");
+        assert_eq!(s.m.write_here().sync.start_prefetches(vec![(TOMAS.into(), "later".into())]).len(), 1);
+        assert_eq!(s.m.writes_by(Win::Main), writes);
+    }
 }

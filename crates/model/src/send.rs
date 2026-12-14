@@ -242,6 +242,9 @@ pub fn pending_message(pending_id: &str, me: (&str, &str), now: chrono::DateTime
 /// the minute before it, so the second of two sent under a minute apart
 /// left the transcript on the first refresh without it.)
 pub fn settle_pending(messages: &mut Vec<MessageVm>) {
+    if !messages.iter().any(|m| m.pending) {
+        return;
+    }
     let mut own: Vec<i64> = messages.iter().filter(|m| m.from_me && !m.pending).filter_map(|m| m.id.parse::<i64>().ok()).collect();
     own.sort_unstable();
     let (mut answered, mut newest) = (Vec::new(), 0);
@@ -355,6 +358,11 @@ mod tests {
         let mut theirs = vec![row("1000", false, false, 0), row("pending-900", true, true, 0)];
         settle_pending(&mut theirs);
         assert_eq!(theirs.len(), 2);
+        // Malformed own ids are skipped and i64::MAX settles a waiting row.
+        let max = i64::MAX.to_string();
+        let mut edge = vec![row("bad-own", true, false, 0), row("pending-1", true, true, 1000), row(&max, true, false, 0)];
+        settle_pending(&mut edge);
+        assert_eq!(ids(&edge), vec!["bad-own", max.as_str()]);
     }
 
     #[test]

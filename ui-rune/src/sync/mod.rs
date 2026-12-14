@@ -52,6 +52,10 @@ pub struct SyncState {
     pub cache_last: HashMap<String, String>,
     pub cache_checked: HashSet<String>,
     pub cache_indexing: bool,
+    /// At most one background page per chat. The sidebar may name a
+    /// control event newer than the last visible message in the file.
+    prefetching: HashSet<String>,
+    prefetched: HashMap<String, String>,
     /// Main transcript revision at the last successful page load.
     main_page_rev: Option<u64>,
     /// One settled page for an immediate return to the last direct chat.
@@ -140,6 +144,16 @@ pub struct ConvNet {
     /// spinner once it has taken longer than the GPUI app's
     /// `LOADING_DELAY`, and a failure of it is said in the notice.
     pub loading_since: Option<f64>,
+    /// Whether `history` has been normalized (sorted by message id key and
+    /// deduplicated) on entry.
+    pub(crate) history_normalized: bool,
+    /// Whether `history` contains a pending row with a numeric id `< i64::MAX`
+    /// (outside the `i64::MAX` tail).
+    pub(crate) early_pending: bool,
+    /// Channel thread reply lists already normalized on entry.
+    pub(crate) normalized_threads: HashSet<String>,
+    /// Pane revision last successfully queued or written to the message cache.
+    pub(crate) persisted_rev: Option<u64>,
 }
 
 /// The page of history before what is loaded.

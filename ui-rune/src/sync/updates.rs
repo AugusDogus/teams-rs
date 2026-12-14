@@ -4,7 +4,7 @@
 //! `merge_sidebar_delta`, `learn_names*`, `retitle_chats` and
 //! `resolve_profiles`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use teams_core::api::models::{Chat, Profile, UpdatesResponse};
@@ -289,22 +289,25 @@ impl Teams {
     /// See [`Teams::learn_names_from_updates`]: names, by object id, that
     /// came with messages.
     pub fn learn_names(&mut self, pairs: impl IntoIterator<Item = (String, String)>) {
-        let mut learned = false;
-        for (id, name) in pairs {
-            let name = name.trim();
-            let known = {
-                let m = self.m.read();
-                id == m.me.id || m.sidebar.names.contains_key(&id)
-            };
-            if id.is_empty() || name.is_empty() || known {
-                continue;
-            }
-            self.m.write().sidebar.names.insert(id, name.to_owned());
-            learned = true;
+        let new: Vec<(String, String)> = {
+            let m = self.m.read();
+            let mut seen = HashSet::new();
+            pairs
+                .into_iter()
+                .filter_map(|(id, name)| {
+                    let trimmed = name.trim();
+                    if id.is_empty() || trimmed.is_empty() || id == m.me.id || m.sidebar.names.contains_key(&id) || !seen.insert(id.clone()) {
+                        return None;
+                    }
+                    Some((id, trimmed.to_owned()))
+                })
+                .collect()
+        };
+        if new.is_empty() {
+            return;
         }
-        if learned {
-            self.retitle_chats();
-        }
+        self.m.write().sidebar.names.extend(new);
+        self.retitle_chats();
     }
 
     /// The names known applied to chat titles: a 1:1 partner's, a group's
@@ -340,14 +343,14 @@ impl Teams {
     pub fn resolve_profiles(&mut self) {
         let ids: Vec<String> = {
             let m = self.m.read();
-            let (sidebar, directory) = (&m.sidebar, &m.cards.directory);
+            let (sidebar, directory, asked) = (&m.sidebar, &m.cards.directory, &m.sync.names_asked);
             sidebar
                 .folders
                 .iter()
                 .flat_map(|f| &f.chats)
                 .chain(&sidebar.recent)
                 .flat_map(|c| c.user_id.iter().chain(&c.member_ids))
-                .filter(|id| !sidebar.names.contains_key(*id) || !directory.contains_key(*id))
+                .filter(|id| !asked.contains(*id) && (!sidebar.names.contains_key(*id) || !directory.contains_key(*id)))
                 .cloned()
                 .collect()
         };
@@ -375,9 +378,12 @@ impl Teams {
 
     /// Ask for the names of `ids` that aren't known.
     pub(crate) fn ask_names(&mut self, ids: Vec<String>) {
+        if ids.is_empty() {
+            return;
+        }
         let ids: Vec<String> = {
             let m = self.m.read();
-            ids.into_iter().filter(|id| !m.sidebar.names.contains_key(id)).collect()
+            ids.into_iter().filter(|id| !m.sidebar.names.contains_key(id) && !m.sync.names_asked.contains(id)).collect()
         };
         self.ask_profiles(ids);
     }
@@ -385,6 +391,9 @@ impl Teams {
     /// Ask for the profiles of `ids` that aren't mine nor asked for
     /// already this session, in one lookup.
     fn ask_profiles(&mut self, ids: Vec<String>) {
+        if ids.is_empty() {
+            return;
+        }
         let ids: Vec<String> = {
             let mut g = self.m.write();
             let m = &mut *g;
@@ -474,5 +483,25 @@ mod tests {
             chat("19:old", now - 30 * 60_000, "8:orgid:ana"),
         ];
         assert_eq!(newly_arrived(&seen, &chats, "8:orgid:me", now), vec![("19:a".to_owned(), now - 30_000)]);
+    }
+
+    #[test]
+    fn learn_names_preserves_first_wins_skips_me_and_avoids_writes_when_known() {
+        let mut s = Teams::from_cache(crate::services::Cache::Fixtures(HashMap::new()), None);
+        s.m.write().me = crate::state::Me { id: "fx-me".into(), name: "Theo Hartley".into() };
+        s.learn_names(vec![
+            ("fx-me".into(), "Wrong Self".into()),
+            ("".into(), "Blank Id".into()),
+            ("fx-clara".into(), "  ".into()),
+            ("fx-clara".into(), " Clara Whitmore ".into()),
+            ("fx-clara".into(), "Second Name".into()),
+        ]);
+        assert_eq!(s.m.read().sidebar.names.get("fx-clara").map(String::as_str), Some("Clara Whitmore"));
+        assert!(!s.m.read().sidebar.names.contains_key("fx-me"));
+
+        // Repeating already-known pairs performs zero model writes.
+        let writes_before = s.m.writes_by(crate::host::Win::Main);
+        s.learn_names(vec![("fx-clara".into(), "Another".into()), ("fx-me".into(), "Self".into())]);
+        assert_eq!(s.m.writes_by(crate::host::Win::Main), writes_before);
     }
 }

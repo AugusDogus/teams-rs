@@ -26,18 +26,25 @@ impl Teams {
 
     /// Save `value` as `name` when this copy writes the caches; a failure
     /// is logged (the cache is a convenience: the service has it all).
-    pub(super) fn save_cache(&mut self, name: &str, value: Snapshot) {
+    /// Returns whether the write was queued or written.
+    pub(super) fn save_cache(&mut self, name: &str, value: Snapshot) -> bool {
         if !self.writes_caches() {
-            return;
+            return false;
         }
         if let Some(writer) = self.svc.writer() {
             writer.save(self.svc.cache.clone(), name.to_owned(), value);
-            return;
+            return true;
         }
         match self.svc.cache.save(name, &value) {
-            Ok(()) => {}
-            Err(SaveError::NotPersisting) => log::debug!("cache: {name} not saved: this process doesn't persist"),
-            Err(e) => log::warn!("cache: {name} not saved: {e}"),
+            Ok(()) => true,
+            Err(SaveError::NotPersisting) => {
+                log::debug!("cache: {name} not saved: this process doesn't persist");
+                false
+            }
+            Err(e) => {
+                log::warn!("cache: {name} not saved: {e}");
+                false
+            }
         }
     }
 
@@ -72,20 +79,31 @@ impl Teams {
         if !self.writes_caches() {
             return;
         }
-        let (settled, threads, id, newest) = {
+        let (settled, threads, id, newest, rev) = {
             let m = self.m.read();
-            let Some(conv) = m.panes[pane.ix()].conv.as_ref().filter(|c| teams_model::send::draft_members(&c.id).is_none()) else { return };
+            let pane_model = &m.panes[pane.ix()];
+            let Some(conv) = pane_model.conv.as_ref().filter(|c| teams_model::send::draft_members(&c.id).is_none()) else { return };
             let settled: Vec<MessageVm> = conv.messages().iter().filter(|m| !m.pending).cloned().collect();
             let threads = m.sidebar.team_of(&conv.id).is_some().then(|| conv.threads.clone());
             let newest = settled.last().map(|m| m.time.clone());
-            (settled, threads, conv.id.clone(), newest)
+            (settled, threads, conv.id.clone(), newest, pane_model.rev)
         };
-        self.save_cache(&Cache::messages_file(&id), Snapshot::Messages(settled));
-        if let Some(threads) = threads {
-            self.save_cache(&Cache::threads_file(&id), Snapshot::Threads(threads));
-        }
-        if let Some(newest) = newest {
-            self.m.write().sync.cache_last.insert(id, newest);
+        let saved_msgs = self.save_cache(&Cache::messages_file(&id), Snapshot::Messages(settled));
+        let saved_threads = match threads {
+            Some(threads) => self.save_cache(&Cache::threads_file(&id), Snapshot::Threads(threads)),
+            None => true,
+        };
+        if saved_msgs {
+            let mut m = self.m.write_here();
+            if saved_threads
+                && let Some(conv) = m.conv_mut(pane).filter(|c| c.id == id)
+            {
+                conv.net.persisted_rev = Some(rev);
+            }
+            m.sync.prefetched.remove(&id);
+            if let Some(newest) = newest {
+                m.sync.cache_last.insert(id, newest);
+            }
         }
     }
 
