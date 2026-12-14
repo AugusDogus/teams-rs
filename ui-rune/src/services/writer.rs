@@ -14,6 +14,8 @@ use super::Cache;
 #[derive(serde::Serialize)]
 #[serde(untagged)]
 pub(crate) enum Snapshot {
+    #[cfg(not(target_arch = "wasm32"))]
+    Window(crate::resume::Saved),
     Sidebar(SidebarSnapshot),
     Messages(Vec<MessageVm>),
     Threads(HashMap<String, Vec<MessageVm>>),
@@ -163,6 +165,43 @@ mod tests {
         let dirs = rune::dirs::AppDirs::rooted(store::data_root(), "teams-client");
         let paths = crate::services::paths::Paths::open(store::cache_root(), &dirs, store::persists()).expect("open temporary profile");
         Cache::Disk(paths.into())
+    }
+
+    #[test]
+    fn draft_and_window_restore_together_after_the_writer_drains() {
+        draft_profile(|| {
+            use crate::resume::Resume;
+            const TEXT: &str = "Design review notes";
+            let pane = Pane::Main;
+            let cache = draft_cache();
+            let resume = Resume::load(&cache, "tenant", "theo");
+            if !store::persists() {
+                assert_eq!(resume.chat().as_deref(), Some(testing::DESIGN_REVIEW));
+                let bytes = cache.read("window.json").expect("read").expect("window");
+                assert!(!String::from_utf8_lossy(&bytes).contains(TEXT));
+                let mut state = Teams::from_cache(cache, resume.chat());
+                resume.attach(&mut state, true);
+                let edit = &state.composer(pane).edit;
+                assert_eq!(edit.text, TEXT);
+                assert_eq!((edit.anchor, edit.focus), (6, 1));
+                return;
+            }
+            let mut state = testing::fixtures();
+            state.open(pane, testing::DESIGN_REVIEW, None);
+            state.composer_mut(pane).set_text(TEXT);
+            state.composer_mut(pane).edit.set_selection(6, 1);
+            state.composer_changed(pane);
+            state.svc.cache = cache;
+            resume.attach(&mut state, false);
+            let (mut state, _runtime) = testing::online_as(state, Role::Live);
+            let Backend::Online(online) = &mut state.svc.backend else { panic!("fixture backend") };
+            let (writer, thread) = Writer::start().expect("start the storage thread");
+            online.writer = Some(writer.clone());
+            let mut rt = testing::runtime(state);
+            rt.update(crate::quit::on_quit);
+            writer.finish(thread).expect("drain window and draft");
+            assert!(!store::cache_root().join("window.json").exists());
+        });
     }
 
     #[test]

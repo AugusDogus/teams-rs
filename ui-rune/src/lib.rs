@@ -74,6 +74,8 @@ pub mod recordings;
 #[path = "recordings/without.rs"]
 pub mod recordings;
 pub mod reminders;
+#[cfg(not(target_arch = "wasm32"))]
+mod resume;
 pub mod scrollbar;
 #[cfg(test)]
 mod layout_tests;
@@ -331,6 +333,8 @@ fn poll(s: &mut Teams, t: f64, tx: &mut rune::Tx) -> bool {
         s.update_badge();
         changed |= s.sync_live_meeting();
         s.sidebar_poll(tx);
+        #[cfg(not(target_arch = "wasm32"))]
+        s.remember_window(tx, false);
         changed |= s.settings_camera_poll();
         changed |= s.settings_audio_poll(tx);
     }
@@ -487,6 +491,10 @@ fn run_online(
         .build()
         .map_err(|e| format!("couldn't start the network's runtime: {e}; nothing was changed"))?;
     let handle = app.handle();
+    let resume = (role == Role::Live && matches!(client.mode(), teams_core::api::Mode::Live)
+        && teams_core::store::persists() && matches!(cache, Cache::Disk(_)))
+        .then(|| resume::Resume::load(&cache, &tenant, &me.id));
+    let app = if let Some(r) = &resume { r.window(app) } else { app };
     let mut online = Online::new(handle.clone(), rt.handle().clone(), Arc::new(client), role);
     let storage = if online.role == Role::Live {
         let (writer, thread) = services::Writer::start().map_err(|e| format!("Couldn't start the storage thread ({e}). Restart Teams to try again."))?;
@@ -497,9 +505,17 @@ fn run_online(
     };
     let result = app
         .init(move || {
-            let mut s = Teams::from_cache(cache, open_at_start()).online(me, online).windowed(wake);
+            let explicit = open_at_start();
+            let hooks = start_hooks();
+            let restore = explicit.is_none() && hooks.view == teams_model::AppView::Chat
+                && !std::env::args_os().skip(1).any(|arg| arg.to_str().and_then(teams_model::link::TeamsLink::parse).is_some());
+            let chat = if restore { resume.as_ref().and_then(|r| r.chat()) } else { explicit };
+            let mut s = Teams::from_cache(cache, chat).online(me, online).windowed(wake);
+            if let Some(r) = resume {
+                r.attach(&mut s, restore);
+            }
             s.m.write().tenant = tenant;
-            s.apply_start(start_hooks());
+            s.apply_start(hooks);
             if let Some(flag) = signed_out {
                 s.svc.sign_out.relaunch = flag;
             }

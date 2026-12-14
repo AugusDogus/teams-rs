@@ -265,6 +265,8 @@ pub fn main_closed(s: &mut Teams, tx: &mut Tx) {
     if !s.call_shown() || s.m.read().windows.meeting.is_none() {
         return tx.quit();
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    s.remember_window(tx, true);
     log::info!("main window closed during a call: running on until it ends");
     s.m.write().windows.main_closed = true;
     if s.m.read().call.home == Win::Main {

@@ -28,7 +28,7 @@ impl Cache {
 
 impl Paths {
     pub(crate) fn join(&self, name: &str) -> PathBuf {
-        let root = if name == PREFS { &self.config } else if DATA.contains(&name) { &self.data } else { &self.cache };
+        let root = if name == PREFS { &self.config } else if DATA.contains(&name) || name == "window.json" { &self.data } else { &self.cache };
         root.join(name)
     }
 

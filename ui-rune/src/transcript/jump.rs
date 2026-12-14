@@ -39,12 +39,14 @@ pub struct Flash {
 }
 
 /// A jump under way in a pane.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Jump {
     /// The message's id.
     pub id: String,
     pub phase: Phase,
     pages_left: u8,
+    // An ordinary jump highlights the message. A restored position is silent.
+    restored_offset: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,7 +60,21 @@ pub enum Phase {
 impl Teams {
     /// Land `pane` on message `id` from the next frame on.
     pub fn jump_to_message(&mut self, pane: Pane, id: &str) {
-        self.ui.transcript.jumps[pane.ix()] = Some(Jump { id: id.to_owned(), phase: Phase::Seek, pages_left: PAGES });
+        self.ui.transcript.jumps[pane.ix()] = Some(Jump { id: id.to_owned(), phase: Phase::Seek, pages_left: PAGES, restored_offset: None });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn resume_message(&mut self, id: &str, offset: f32) {
+        self.ui.transcript.jumps[Pane::Main.ix()] = Some(Jump {
+            id: id.to_owned(), phase: Phase::Seek, pages_left: PAGES, restored_offset: Some(offset),
+        });
+    }
+
+    pub(crate) fn cancel_resume(&mut self, pane: Pane) {
+        let jump = &mut self.ui.transcript.jumps[pane.ix()];
+        if jump.as_ref().is_some_and(|j| j.restored_offset.is_some()) {
+            *jump = None;
+        }
     }
 
     /// Whether `pane` has a jump under way.
@@ -116,15 +132,17 @@ impl Teams {
         let was = jump.phase;
         let loaded = self.m.read().panes[pane.ix()].conv.as_ref().is_some_and(|c| c.messages().iter().any(|m| m.id == jump.id));
         let key = format!("m-{}", jump.id);
-        let next = match jump.phase {
-            Phase::Seek if loaded => {
+        let next = match (jump.phase, jump.restored_offset) {
+            (Phase::Seek, _) if loaded => {
                 // An unmounted row needs a single ancestor key as its scope.
                 // The transcript path contains several keys, so use the pane.
                 tx.scroll_into_view_in(pane.key(), key);
                 tx.wake_after(Duration::ZERO);
                 Some(Jump { phase: Phase::Place, ..jump })
             }
-            Phase::Seek => {
+            // On startup the network waits for the native window's first frame.
+            (Phase::Seek, Some(_)) if matches!(&self.svc.backend, crate::Backend::Online(online) if !online.started) => Some(jump),
+            (Phase::Seek, _) => {
                 // Not loaded: wait for the page on its way (the newest, of
                 // a chat just opened, names the history before it), then
                 // page back for it while the history goes on, a page at a
@@ -139,12 +157,19 @@ impl Teams {
                     }
                     _ => {
                         log::info!("jump: message {} isn't in the loaded history", jump.id);
-                        self.notify("The original message is further back than the loaded history");
+                        if jump.restored_offset.is_none() {
+                            self.notify("The original message is further back than the loaded history");
+                        }
                         None
                     }
                 }
             }
-            Phase::Place => {
+            (Phase::Place, Some(offset)) => {
+                tx.scroll_key_to(row_path(pane, &jump.id), offset);
+                tx.instant();
+                None
+            }
+            (Phase::Place, None) => {
                 // By its key path in this pane's list: the other pane can
                 // hold a row keyed the same (a thread's root is in the
                 // channel and in its thread), and a bare key would move

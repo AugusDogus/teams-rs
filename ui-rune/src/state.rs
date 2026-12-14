@@ -96,6 +96,8 @@ impl Me {
 
 /// The UI's own state, which Teams doesn't hold.
 pub struct WinUi {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) resume: Option<crate::resume::Resume>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) web: crate::web::Browser,
     /// How many of Recent's chats the sidebar lists before "Show more".
@@ -544,6 +546,8 @@ impl WinUi {
     /// A window's own state as it opens, under `prefs`, over `cache`.
     pub fn fresh(prefs: &crate::prefs::Prefs, cache: &Cache) -> WinUi {
         WinUi {
+            #[cfg(not(target_arch = "wasm32"))]
+            resume: None,
             recent_shown: RECENT_PAGE,
             focused: false,
             at_bottom: [true; Pane::COUNT],

@@ -46,10 +46,14 @@ fn let_go() -> MutexGuard<'static, Vec<NativeSurface>> {
 
 /// rune's `App::on_quit`, in every window still open: its video stopped
 /// and let go, the surfaces kept for [`settle`].
-pub fn on_quit(s: &mut Teams, _: &mut Tx) {
+pub fn on_quit(s: &mut Teams, tx: &mut Tx) {
     // Queue changes since the last poll before run_online drains the writer.
     s.recover_unsent_messages();
     s.persist_drafts();
+    #[cfg(not(target_arch = "wasm32"))]
+    s.remember_window(tx, true);
+    #[cfg(target_arch = "wasm32")]
+    let _ = tx;
     let surfaces = s.let_go_of_video();
     if !surfaces.is_empty() {
         log::info!("quitting: {} video surfaces let go", surfaces.len());
