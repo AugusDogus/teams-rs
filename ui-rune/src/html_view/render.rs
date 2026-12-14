@@ -355,23 +355,11 @@ fn marked(inline: &Inline, window: Range<usize>, style: TextStyle, color: Color,
     let look = cx.look;
     let accent = look.accent_text;
     let src = &inline.text[window.clone()];
-    // Without a place to have their art from, emoji are their characters.
-    let drawn = if cx.art.is_some() && inline.marks.iter().any(|(_, m)| matches!(m, Mark::Emoji(..))) {
-        let in_window = emoji::in_window(&inline.marks, &window);
-        if in_window.is_empty() {
-            None
-        } else {
-            Some(emoji::draw(src, &in_window, style, |art| cx.art.and_then(|a| a.pixels(art))))
-        }
-    } else {
-        None
-    };
-    let mut spans = Vec::with_capacity(inline.marks.len() + drawn.as_ref().map_or(0, |d| d.spans.len()));
+    let mut spans = Vec::with_capacity(inline.marks.len());
     let mut strikes = Vec::new();
     let mut links = Vec::new();
     let mut mention_tone: Option<Color> = None;
     for (range, mark) in &inline.marks {
-        // Drawn by `emoji::draw`, whose spans go last.
         if matches!(mark, Mark::Emoji(..)) {
             continue;
         }
@@ -379,12 +367,7 @@ fn marked(inline: &Inline, window: Range<usize>, style: TextStyle, color: Color,
         if start >= end {
             continue;
         }
-        let rel = start - window.start..end - window.start;
-        let drawn_at = match &drawn {
-            Some(d) => d.range(rel),
-            None => rel,
-        };
-        let (start, end) = (drawn_at.start, drawn_at.end);
+        let (start, end) = (start - window.start, end - window.start);
         let span = Span::new(start, end);
         let span = match mark {
             Mark::Bold => span.weight(BOLD),
@@ -416,12 +399,15 @@ fn marked(inline: &Inline, window: Range<usize>, style: TextStyle, color: Color,
         spans.push(span);
     }
     let has_links = !links.is_empty();
-    let (drawn_text, drawn_spans, icons, uncopied) = match drawn {
-        Some(d) => d.into_parts(),
-        None => (src.to_owned(), Vec::new(), Vec::new(), Vec::new()),
-    };
-    spans.extend(drawn_spans);
-    let mut e = emoji::apply_parts(rich(drawn_text, spans).font(style).color(color).strikes(strikes), icons, uncopied).key(key.to_owned());
+    let mut e = rich(src.to_owned(), spans).font(style).color(color).strikes(strikes).key(key.to_owned());
+    if let Some(art) = cx.art {
+        for (range, image, size) in emoji::in_window(&inline.marks, &window) {
+            // Centre on the text line, about 0.35 em above its baseline.
+            // Empty pixels reserve the same space while the art loads.
+            let ascent = (size * 0.5 + style.size * 0.35).min(size);
+            e = e.inline_image(range, rune::InlineImage::new(art.pixels(image).unwrap_or_default(), size, ascent, size - ascent));
+        }
+    }
     for link in links {
         e = e.link(link);
     }

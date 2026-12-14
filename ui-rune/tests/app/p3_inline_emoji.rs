@@ -219,11 +219,6 @@ fn glyphs_in(rt: &Runtime<Teams>, r: [f32; 4]) -> Vec<[f32; 4]> {
     rt.instances.iter().filter(|i| i.params[1] == GLYPH && inside(r, centre(i.rect))).map(|i| i.rect).collect()
 }
 
-/// `text` without the unseen helpers the pictures are drawn with.
-fn unhelped(text: &str) -> String {
-    text.chars().filter(|c| !matches!(c, '\u{2060}' | '\u{200A}' | '\u{200B}')).collect()
-}
-
 #[test]
 fn an_emoji_has_its_room_from_the_start_and_nothing_moves_when_its_art_comes() {
     let mut rt = shown(emoji_chat());
@@ -236,7 +231,7 @@ fn an_emoji_has_its_room_from_the_start_and_nothing_moves_when_its_art_comes() {
     let drawn = |r: [f32; 4]| rt.instances.iter().filter(|i| i.params[1] == IMAGE && i.rect[2] > 1.0 && inside(r, centre(i.rect))).count();
     assert_eq!(drawn(before.rect), 0, "no emoji font glyph in the rooms");
     assert_eq!(
-        before.text.as_deref().map(unhelped).as_deref(),
+        before.text.as_deref(),
         Some("Agenda 🙂 item one, item two 👍 item three, then the demo 🎉 and questions ❤\u{fe0f} and lunch 🔥 after it, back by two 👋")
     );
     let alone = text_in(&rt, ALONE, "b0.0").rect;
@@ -632,7 +627,7 @@ fn a_quoted_replys_emoji_are_pictures_outside_streamer_mode() {
     });
     settle(&mut rt);
     let quote = text_in(&rt, QUOTING, "q");
-    assert_eq!(quote.text.as_deref().map(unhelped).as_deref(), Some("Ready 🦩 to ship"));
+    assert_eq!(quote.text.as_deref(), Some("Ready 🦩 to ship"));
     assert_eq!(sides(&pictures_in(&rt, quote.rect)), [(20.0, 20.0)], "the flamingo's picture in the quote");
     // In streamer mode the quote is drawn word by word with its names
     // smudged, its emoji characters, as the GPUI app's `text_with_names`.

@@ -10,13 +10,11 @@
 //! come is a clear gap until it does, as the GPUI app's picture draws
 //! nothing while it loads (an `img` with no loading or fallback element).
 //!
-//! rune draws nothing over a field's text but the field's own selection,
-//! glyphs and caret, in one node (`runtime/paint/content.rs`), and takes no
-//! inline picture into one (`El::inline_icon` returns a field untouched,
-//! `el/pills.rs`; a `Mark::Pill`'s chip is an icon and moves the text,
-//! `text/pill_chips.rs`). So the pictures are a layer of their own beside
-//! the field in its viewport's content, where it scrolls and wraps with
-//! the text; each picture is placed at its character's box, which a keyed,
+//! Rune's `pill_inline_image` requires atomic editor pills. Ordinary emoji
+//! stay editable text, including the IME preedit, and follow the font's
+//! glyph advance. Keep their pictures beside the field in its viewport
+//! where they scroll and wrap with the text. Each picture is placed at
+//! its character's box, which a keyed,
 //! clear `TextHighlight` gives the view to read (`Cx::layout` of a
 //! highlight: the commit that moves it lays the view out again, so a
 //! picture lands in the frame its character does). The layer paints after
