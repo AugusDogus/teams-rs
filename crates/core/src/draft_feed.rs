@@ -131,7 +131,10 @@ impl Source {
     /// from the config directory.
     pub fn load() -> Option<Source> {
         let said = |name: &str, file: &str| {
-            let value = std::env::var(name).ok().or_else(|| std::fs::read_to_string(config_dir()?.join(file)).ok())?;
+            // A rooted profile must never combine an inherited account token
+            // with a development URL (or the other way around).
+            let inherited = if crate::store::profile_config().is_none() { std::env::var(name).ok() } else { None };
+            let value = inherited.or_else(|| std::fs::read_to_string(config_dir()?.join(file)).ok())?;
             Some(value.trim().to_string()).filter(|v| !v.is_empty())
         };
         Some(Source { url: said("TEAMS_DRAFT_FEED_URL", URL_FILE)?, token: said("TEAMS_DRAFT_FEED_TOKEN", TOKEN_FILE).unwrap_or_default() })

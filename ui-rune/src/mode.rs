@@ -367,7 +367,7 @@ mod tests {
                 .args(["--exact", std::thread::current().name().expect("test name")])
                 .env(CHILD, "1").env("RUNE_DIRS_ROOT", root.path())
                 .env("TEAMS_NO_PERSIST", "1").env("TEAMS_OFFLINE", "1")
-                .env_remove("TEAMS_DRAFT_FEED_TOKEN").env_remove("TEAMS_DRAFT_FEED_URL")
+                .env("TEAMS_DRAFT_FEED_TOKEN", "inherited").env("TEAMS_DRAFT_FEED_URL", "https://other.example/feed")
                 .env_remove("TEAMS_RUNE_LIVE_ONLY").output().expect("profile test");
             assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"), "{output:?}");
             return;
@@ -382,7 +382,9 @@ mod tests {
         std::fs::write(dirs.config().join("session.json"), b"{}").expect("malformed session");
         assert!(Session::load().is_err());
         std::fs::write(dirs.config().join("draft-feed.url"), "https://larkspur.example/feed").expect("feed");
-        assert_eq!(teams_core::draft_feed::Source::load().expect("isolated feed").url, "https://larkspur.example/feed");
+        let feed = teams_core::draft_feed::Source::load().expect("isolated feed");
+        assert_eq!(feed.url, "https://larkspur.example/feed");
+        assert!(feed.token.is_empty());
     }
 
     #[test]
