@@ -15,6 +15,21 @@ pub fn configure(app: rune::App<Teams>) -> rune::App<Teams> {
     }
 }
 
+/// Xwayland already hands presentation to the Wayland compositor. A
+/// second FIFO on the X11 surface can queue several frames of old scroll
+/// positions. Leave native Wayland and direct X11 presentation alone.
+#[cfg(target_os = "linux")]
+pub fn xwayland() -> bool {
+    use x11rb::protocol::xproto::ConnectionExt as _;
+
+    if std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("WAYLAND_SOCKET").is_some() {
+        return false;
+    }
+    let Ok((conn, _)) = x11rb::connect(None) else { return false };
+    let Ok(query) = conn.query_extension(b"XWAYLAND") else { return false };
+    query.reply().is_ok_and(|reply| reply.present)
+}
+
 pub fn buttons(cx: &Cx<Teams>, t: &Look) -> Option<El> {
     // The site positions its fullscreen toggle in the caption area.
     if cfg!(target_arch = "wasm32") {
@@ -58,7 +73,7 @@ pub fn wrap(s: &Teams, cx: &Cx<Teams>, t: &Look, content: El) -> El {
     let frame = el().w_full().h_full().corners(corners).clip_corners(corners).fill(t.canvas).child(content);
     let shadow = (!tiled.any()).then(|| {
         el().pin(Some(inset(left)), Some(inset(top)), Some(inset(right)), Some(inset(bottom)))
-            .corners(corners).fill(t.canvas)
+            .corners(corners)
             .box_shadow(Shadow { x: 0.0, y: 0.0, blur: 5.0, spread: 0.0, color: Color::BLACK.alpha(if t.dark { 0.5 } else { 0.25 }), inset: false })
     });
     el().key("client-window-frame").w_full().h_full()

@@ -352,6 +352,10 @@ fn app() -> rune::App<Teams> {
         .on_focus(|s, focused, _| s.on_focus(focused))
         .on_window(|handle| native_window::made(host::Win::Main, handle))
         .on_quit(quit::on_quit);
+    #[cfg(target_os = "linux")]
+    if window_frame::xwayland() {
+        app = app.vsync(false);
+    }
     let meeting = window_frame::configure(with_field_menu(rune::App::new(meeting_spec_with(&fonts))))
         .windowless()
         .on_close(windows::meeting_closed)

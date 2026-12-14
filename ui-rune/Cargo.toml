@@ -65,6 +65,10 @@ fontique = "0.12"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_Storage_FileSystem", "Win32_System_SystemServices"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# Detect the XWAYLAND extension before creating the main window.
+x11rb = "0.13"
+
 [[bin]]
 name = "teams"
 path = "src/main.rs"

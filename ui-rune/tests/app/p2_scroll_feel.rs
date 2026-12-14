@@ -77,6 +77,18 @@ fn a_queued_linux_notch_moves_the_transcript_on_the_first_frame() {
 }
 
 #[test]
+fn a_fresh_notch_moves_visible_pixels_even_when_it_did_not_wait_for_a_frame() {
+    let mut rt = sidebar();
+    let (x, y) = over(&mut rt, "sidebar");
+    rt.wheel_event(WheelEvent::new(0.0, -120.0).at(x, y).notch(true).ticks(Some(-1.0)));
+    rt.frame(0.001);
+    let first = offset(&rt, Surface::Sidebar);
+    assert!((1.0..4.0).contains(&first), "first frame moved {first} points");
+    frames(&mut rt, 13);
+    assert_eq!(offset(&rt, Surface::Sidebar), 120.0);
+}
+
+#[test]
 fn a_notch_glides_120_points_on_chromiums_curve_over_200_ms() {
     let mut rt = sidebar();
     let at = over(&mut rt, "sidebar");

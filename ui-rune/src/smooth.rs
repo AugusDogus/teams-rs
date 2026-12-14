@@ -368,11 +368,14 @@ impl Teams {
             arrived(frame, tx.input_time().map(|at| at.elapsed()))
         };
         let Some((view, smooth)) = self.ui.scrollbars.smooth(surface) else { return false };
-        let starting = !smooth.running();
+        // At the head of the ease curve a freshly delivered notch would
+        // move a fraction of a pixel and paint the old position again.
+        // Show at least the first 60 Hz step now. A queued notch may
+        // already be farther along. Keep real times for retargets and fingers.
+        let starting = e.notch && !e.precise && !smooth.running();
+        let now = if starting { now.min(frame - 1.0 / DURATION_DIVISOR) } else { now };
         let mut wheel = smooth.on_wheel(e, view, now, window_h);
-        // The poll ran before this handler. If a notch waited for this
-        // frame, draw the elapsed part of the glide in this frame too.
-        if starting && e.notch && now < frame && let Some(to) = smooth.tick(frame, view).to {
+        if starting && let Some(to) = smooth.tick(frame, view).to {
             wheel = Wheel::Jump(to);
         }
         let running = smooth.running();
