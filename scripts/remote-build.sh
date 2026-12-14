@@ -64,7 +64,10 @@ echo "== image"
 ssh "$HOST" "cd '$DIR' && docker build -q -t $IMAGE -f scripts/remote-build.Dockerfile scripts >/dev/null && echo built $IMAGE"
 
 CARGO="cargo $CMD"
-if [ "$RUNE" = 1 ]; then CARGO="$CARGO --manifest-path ui-rune/Cargo.toml"; fi
+if [ "$RUNE" = 1 ]; then
+  if [ "$CMD" != update ]; then CARGO="python3 scripts/rune-linux.py $CMD"; fi
+  CARGO="$CARGO --manifest-path ui-rune/Cargo.toml"
+fi
 echo "== $CARGO ${ARGS[*]} (-j $JOBS)"
 # Registry, git and the ONNX Runtime download cache persist in volumes.
 STATUS=0

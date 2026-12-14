@@ -1,0 +1,37 @@
+--- a/crates/rune/src/window/cpu_first.rs
++++ b/crates/rune/src/window/cpu_first.rs
+@@ -626,7 +626,9 @@
+         .map(|gpu| gpu.adapter.get_info().device_type);
+     host.effective_cpu_first().opens_on_cpu_with_pool(
+         crate::gpu::pick::env_policy(),
+-        host.options.transparent,
++        // Linux already supports alpha in wl_shm and MIT-SHM buffers.
++        // An explicit CPU-first window can retain its custom frame.
++        host.options.transparent && !(cfg!(target_os = "linux") && host.effective_cpu_first() == CpuFirst::Only),
+         host.gpu.is_some() || host.has_parked_gpu() || host.initial_gpu.is_some(),
+         pool_gpu,
+     )
+--- a/crates/rune/src/window/linux/cpu_frame.rs
++++ b/crates/rune/src/window/linux/cpu_frame.rs
+@@ -261,7 +261,11 @@
+
+     fn prepare_render(&mut self, host: &mut Host, state: &mut CpuFrameState) -> RenderPrep<PreparedFrame> {
+         let has_comp = host.app.has_compositor();
+-        let mode = host.effective_cpu_first();
++        // Keep transparent CPU windows exact. As soon as a frame really
++        // needs the GPU (including privacy blur), use the normal handover
++        // and keep the previous frame until the effect can be drawn.
++        let exact = host.options.transparent && host.effective_cpu_first() == crate::CpuFirst::Only;
++        let mode = if exact { crate::CpuFirst::Gpu } else { host.effective_cpu_first() };
+         let policy = crate::gpu::pick::env_policy();
+         let radius = host.win.as_ref().map_or(0., |l| host.corner_radius(l));
+         let Some(l) = host.win.as_mut() else { return RenderPrep::Abort };
+@@ -291,7 +295,7 @@
+         let opts = CpuPaintOpts { size, has_comp, sync_resident_caches: true, report_degraded_blocker: true };
+         match paint_cpu_frames(
+             frames, painter, rt, &host.frame_capture, opts,
+-            |why| mode.needs_gpu_policy(policy, gpu_state, first_frame_ready, why).paint == NeedsGpuPaint::PaintDegraded,
++            |why| (!exact || gpu_failed) && mode.needs_gpu_policy(policy, gpu_state, first_frame_ready, why).paint == NeedsGpuPaint::PaintDegraded,
+             |bytes, stride, rects| clear_corners(bytes, stride, size, radius, rects),
+         ) {
+             Ok((mut plan, kept, degraded)) => {
