@@ -18,6 +18,32 @@ const CTRL: Mods = super::PRIMARY;
 const LENA_LAST: &str = "1793185380031";
 
 #[test]
+fn wide_controls_wrap_below_settings_text_and_return_beside_it() {
+    let mut rt = review(fixtures());
+    rt.update(|s, _| s.open_settings_at(SettingsPage::Appearance));
+    for width in [1100.0, 480.0, 432.0, 1100.0] {
+        rt.set_viewport((width, 760.0), 1.0);
+        settle(&mut rt);
+        for key in ["row-contrast", "row-message-spacing", "row-ui-font"] {
+            let item = element(&rt, key);
+            let child = |key: &str| {
+                rt.elements().into_iter().find(|e| e.path == format!("{}/{key}", item.path))
+                    .unwrap_or_else(|| panic!("missing {key} in {}", item.path)).rect
+            };
+            let [_, y, w, h] = child("content");
+            let [left, top, control_w, _] = child("trailing");
+            assert!(w >= 100.0, "{key} at {width} has only {w} pt for its description");
+            assert!(left + control_w <= item.rect[0] + item.rect[2] + 0.5, "{key} control overflow at {width}");
+            if width == 480.0 {
+                assert!(top >= y + h, "{key} should stack at {width}");
+            } else if width == 1100.0 {
+                assert!(top < y + h, "{key} should fit beside the text at {width}");
+            }
+        }
+    }
+}
+
+#[test]
 fn the_appearance_slider_steps_clamps_and_resets() {
     let mut rt = review(fixtures());
     rt.update(|s, _| s.open_settings_at(SettingsPage::Appearance));

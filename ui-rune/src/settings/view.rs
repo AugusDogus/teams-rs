@@ -10,7 +10,7 @@
 //! combobox, a kit button.
 
 use rune::{El, ScrollSpec, TextStyle, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, Callout, ControlSize, CopyButton, IconButton, IconButtonVariant, Keybind, MasterDetail, Sidebar, SidebarRow, Slider, Switch, TextInput};
+use rune_kit::{Button, ButtonVariant, Callout, ControlSize, CopyButton, IconButton, IconButtonVariant, Keybind, ListRow, MasterDetail, Sidebar, SidebarRow, Slider, Switch, TextInput};
 
 use super::{Agents, Dial, Keep, SettingsPage, Toggle, agents, visible_pages};
 use crate::icons;
@@ -174,7 +174,7 @@ fn content(s: &Teams, page: SettingsPage, t: &Look, body: El) -> El {
         .child(el().w_full().h(48.0).window_drag().children(crate::scrollbar::scrolled_edge(s, surface, t.border)))
         .child(scroll)
         .children(crate::notice::view(s, 12.0));
-    row().min_w(0.0).h_full().child(el().w(1.0).h_full().fill(t.kit.c.border_muted)).child(column)
+    row().min_w(0.0).h_full().child(rune_kit::Divider::vertical().build(&t.kit)).child(column)
 }
 
 /// Explain when settings apply only to this window.
@@ -192,7 +192,7 @@ pub(super) fn card(t: &Look, rows: Vec<El>) -> El {
     for (i, r) in rows.into_iter().enumerate() {
         card = card.child(r);
         if i + 1 < n {
-            card = card.child(el().h(1.0).ml(12.0).mr(12.0).fill(c.border_muted));
+            card = card.child(col().px(12.0).child(rune_kit::Divider::horizontal().build(&t.kit)));
         }
     }
     card
@@ -216,21 +216,33 @@ pub(super) fn setting_row(t: &Look, key: &str, title: impl Into<String>, descrip
 
 /// [`setting_row`] with `mark` after its title (a keybinding's "Custom").
 pub(super) fn setting_row_marked(t: &Look, key: &str, title: impl Into<String>, mark: Option<El>, description: impl Into<String>, control: El) -> El {
-    let k = &t.kit;
     let title = title.into();
-    let name = text(title.clone()).font(k.ty.ui).color(k.c.text_base).wrap();
-    let name = match mark {
-        Some(mark) => row().w_full().gap(8.0).center_y().child(name.shrink().min_w(0.0)).child(mark),
-        None => name.w_full(),
-    };
-    let words = col()
-        .grow(1.0)
-        .shrink()
-        .min_w(100.0)
-        .gap(2.0)
-        .child(name)
-        .child(text(description.into()).font(k.ty.caption()).color(k.c.text_muted).wrap().w_full());
-    row().key(key).label(title).w_full().min_h(56.0).px(12.0).py(8.0).gaps(16.0, 8.0).center_y().flex_wrap().child(words).child(control)
+    // Kit hides title_with from screen readers, including the shortcut badge.
+    let label = if mark.is_some() { format!("{title}, Custom") } else { title.clone() };
+    let item = ListRow::new(label)
+        .title_with(move |font, color| {
+            let name = text(title).font(font).color(color).wrap();
+            match mark {
+                Some(mark) => row().w_full().gap(8.0).center_y().child(name.shrink().min_w(0.0)).child(mark),
+                None => name.w_full(),
+            }
+        })
+        .description(description);
+    with_control(t, key, item, control)
+}
+
+/// ListRow gives its text a zero flex basis, so flex-wrap alone can leave
+/// just a few pixels beside a slider. Stack the slots when the control,
+/// 100 pt of text and the regular row's padding and gap don't fit.
+fn with_control(t: &Look, key: &str, item: ListRow, control: El) -> El {
+    let row = item.key(key).trailing(control).build(&t.kit).min_h(56.0);
+    let width = rune::memo::layout_with(key, |rect| rect[2]);
+    let trailing = rune::memo::layout_in_with(key, "trailing", |rect| rect[2]);
+    if width.zip(trailing).is_some_and(|(w, control)| w < control + 130.0) {
+        row.equal_columns(1).justify_items(rune::JustifyItems::Start)
+    } else {
+        row
+    }
 }
 
 /// A card's row that only says something.
@@ -462,16 +474,13 @@ fn agents_page(s: &Teams, t: &Look) -> El {
             .build(k)
             .key("mcp-address-copy");
         let listening = if running { state_mark(t, "mcp-listening", t.success, "Listening") } else { state_mark(t, "mcp-listening", t.danger, "Not listening") };
-        let words = col()
-            .grow(1.0)
-            .shrink()
-            .min_w(100.0)
-            .gap(2.0)
-            .child(text("Address").font(k.ty.ui).color(k.c.text_base))
-            .child(text(address).key("mcp-address").font(crate::look::MONO).color(k.c.text_muted).selectable(true).selection_color(t.selection).wrap().w_full());
-        server_rows.push(
-            row().key("row-mcp-address").label("Address").w_full().min_h(56.0).px(12.0).py(8.0).gaps(16.0, 8.0).center_y().flex_wrap().child(words).child(row().gap(12.0).items_center().child(listening).child(copy)),
-        );
+        let value = text(address.clone()).key("mcp-address").font(crate::look::MONO).color(k.c.text_muted)
+            .selectable(true).selection_color(t.selection).wrap().w_full();
+        let item = ListRow::new("Address").title_with(move |font, ink| {
+            col().gap(2.0).child(text("Address").font(font).color(ink)).child(value)
+        });
+        let actions = row().gap(12.0).items_center().child(listening).child(copy);
+        server_rows.push(with_control(t, "row-mcp-address", item, actions).description(address));
     } else if !here {
         server_rows.push(note_row(t, "mcp-owner-note", "This copy can only read the live app's list of agents (mcp-auth.json)."));
     }
