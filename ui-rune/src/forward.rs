@@ -12,7 +12,7 @@
 //! message typed still in its box, so Forward tries them again.
 
 use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, CopyButton, PopupItem, PopupList, PopupRowMetrics, TextInput};
+use rune_kit::{Button, ButtonVariant, Callout, ControlSize, CopyButton, Field, PopupItem, PopupList, PopupRowMetrics, TextInput};
 use teams_core::api::Change;
 use teams_model::{ChatVm, MessageVm};
 
@@ -235,14 +235,10 @@ impl Teams {
     }
 }
 
-/// A line over a field: "To", "Message".
-fn label(words: &'static str, t: &Look) -> El {
-    text(words).font(t.kit.ty.small).color(t.secondary).px(20.0).pb(5.0)
-}
-
-/// What a field of the dialog stands in: a step off the panel, edged.
-fn field(t: &Look) -> El {
-    col().mx(20.0).radius(8.0).border(1.0, t.border).fill(t.inset)
+/// The recipient chips and the message preview each share a surface with their input.
+fn field(label: &'static str, content: El, t: &Look) -> El {
+    let control = col().w_full().radius(8.0).border(1.0, t.border).fill(t.inset).child(content);
+    col().px(20.0).child(Field::new().label(label).control(control).build(&t.kit))
 }
 
 /// The face of chat `id`: its own where the sidebar knows it, else its
@@ -363,12 +359,12 @@ pub fn view(s: &Teams, t: &Look, height: f32) -> Option<El> {
     // (A long message scrolls in its place: the dialog keeps its buttons.)
     let original = col().key("forward-original").mx(10.0).mb(10.0).max_h(200.0).scroll(ScrollSpec { stick_bottom: false }).radius(8.0).child(quoted);
     let composer = if state.sending { composer.inert() } else { composer };
-    let message = field(t).key("forward-message").child(col().pt(4.0).child(composer)).child(original);
+    let message = col().key("forward-message").w_full().pt(4.0).child(composer).child(original);
 
     // Who the last try did not reach, and why, whole, with a button that
     // copies it; what is still here said first.
     let problem = (!state.problem.is_empty()).then(|| {
-        let head = "Not forwarded to everyone picked. Your message and the chats it did not reach are still here: Forward tries them again.";
+        let head = "Some chats didn’t receive your message. Forward again to retry only those chats.";
         let lines = state.problem.iter().enumerate().map(|(n, (title, why))| {
             row()
                 .key(format!("forward-problem-{n}"))
@@ -378,7 +374,8 @@ pub fn view(s: &Teams, t: &Look, height: f32) -> Option<El> {
         });
         let copy = CopyButton::lazy(|s: &mut Teams| s.forward_problem_text()).show_label(true).variant(ButtonVariant::GhostMuted)
             .control_size(ControlSize::Small).help("Copy what went wrong").build(k).key("forward-problem-copy");
-        col().key("forward-problem").px(20.0).pt(10.0).gap(4.0).items_start().child(text(head).font(k.ty.small).color(t.danger).wrap()).children(lines).child(copy)
+        let alert = Callout::danger().role("alert").title(head).children(lines).action(copy).build(k).key("forward-problem");
+        col().px(20.0).pt(10.0).child(alert)
     });
 
     let submit = Button::new(if state.sending { "Forwarding…" } else { "Forward" })
@@ -404,17 +401,14 @@ pub fn view(s: &Teams, t: &Look, height: f32) -> Option<El> {
         .child(text(hint).key("forward-hint").font(k.ty.text_xsmall).color(t.ghost).truncate().grow(1.0).min_w(0.0))
         .child(cancel)
         .child(submit);
-    let to = field(t).child(to);
     // Keep the header, actions and 16 pt outer margins in view. The
     // results give way first, then a long note or many picks can scroll.
     let fields = col().key("forward-fields").w_full()
         .max_h((height - 32.0 - 50.0 - 54.0).max(0.0))
         .scroll(ScrollSpec { stick_bottom: false })
-        .child(label("To", t))
-        .child(if state.sending { to.inert() } else { to })
+        .child(field("To", if state.sending { to.inert() } else { to }, t))
         .child(if state.sending { list.inert() } else { list })
-        .child(label("Message", t).pt(12.0))
-        .child(message)
+        .child(field("Message", message, t).pt(12.0))
         .children(problem);
     Some(
         Dialog::new("forward-message", "Forward message", Teams::close_forward)

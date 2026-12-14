@@ -1,5 +1,5 @@
 use rune::{El, Span, TextStyle, col, row, text};
-use rune_kit::{IconButton, IconButtonVariant};
+use rune_kit::{Callout, IconButton, IconButtonVariant};
 use teams_core::api::Change;
 use teams_core::draft_feed::{Outcome, Told};
 use teams_model::MessageVm;
@@ -260,8 +260,7 @@ pub fn view(pane: Pane, message: &MessageVm, proposal: &Proposal, t: &Look) -> E
         )
         .child(col().px(12.0).py(8.0).border_sides([1.0, 0.0, 0.0, 0.0], t.border).child(preview))
         .children((!named.is_empty()).then(|| {
-            col().px(12.0).py(6.0).border_sides([1.0, 0.0, 0.0, 0.0], t.border)
-                .child(text(format!("Applying this notifies {} again.", named.join(", "))).key("suggested-edit-named")
-                    .font(t.kit.ty.text_xsmall).color(t.warning).wrap())
+            Callout::warning().banner().description(format!("Applying this notifies {} again.", named.join(", ")))
+                .build(k).key("suggested-edit-named")
         }))
 }

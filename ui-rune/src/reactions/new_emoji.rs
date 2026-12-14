@@ -16,7 +16,7 @@
 use std::path::{Path, PathBuf};
 
 use rune::{El, FileDialogOptions, FileDialogResult, SurfaceFit, TextEdit, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, TextInput};
+use rune_kit::{Button, ButtonVariant, Callout, ControlSize, Field, TextInput};
 use teams_core::api::Change;
 use teams_core::api::models::EmojiCatalog;
 
@@ -41,7 +41,13 @@ pub struct NewEmoji {
     /// dialog waits, and stays.
     pub busy: bool,
     /// Why the last Add didn't go, or what the service said.
-    pub error: Option<String>,
+    pub error: Option<EmojiError>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EmojiError {
+    Name(&'static str),
+    Upload(String),
 }
 
 /// The name a picture's file suggests: its name without the extension,
@@ -109,7 +115,7 @@ impl Teams {
             return;
         }
         if let Some(why) = name_problem(&name) {
-            new.error = Some(why.to_owned());
+            new.error = Some(EmojiError::Name(why));
             return;
         }
         #[cfg(target_arch = "wasm32")]
@@ -119,7 +125,7 @@ impl Teams {
         let bytes = match picture_bytes(std::fs::read(&new.path)) {
             Ok(bytes) => bytes,
             Err(why) => {
-                new.error = Some(why);
+                new.error = Some(EmojiError::Upload(why));
                 return;
             }
         };
@@ -155,7 +161,7 @@ impl Teams {
                 log::warn!("custom emoji not made: {e:#}");
                 if let Some(new) = self.ui.reacts.new_emoji.as_mut() {
                     new.busy = false;
-                    new.error = Some(format!("{e:#}"));
+                    new.error = Some(EmojiError::Upload(format!("{e:#}")));
                 }
             }
         }
@@ -185,13 +191,26 @@ pub fn view(s: &Teams) -> Option<El> {
         Some(p) => el().key("new-emoji-picture").role("image").size(64.0, 64.0).radius(k.radius.lg).clip_rounded(k.radius.lg).pixels_fit(p.pixels(), SurfaceFit::Fit),
         None => el().key("new-emoji-picture").size(64.0, 64.0).radius(k.radius.lg).fill(k.c.bg_deep),
     };
-    let field = TextInput::new(&s.ui.reacts.new_emoji_name).placeholder("name").width(None).on_edit(|s: &mut Teams| &mut s.ui.reacts.new_emoji_name).build(k);
-    let name = col()
-        .grow(1.0)
-        .min_w(0.0)
-        .gap(6.0)
-        .child(text("Name, typed as :name: in a message").font(k.ty.text_xsmall).color(t.secondary))
-        .child(field.key("new-emoji-name"));
+    let name_error = match &new.error {
+        Some(EmojiError::Name(why)) => Some(*why),
+        _ => None,
+    };
+    let field = TextInput::new(&s.ui.reacts.new_emoji_name)
+        .label("Name").placeholder("name").width(None).invalid(name_error.is_some())
+        .on_edit(|s: &mut Teams| &mut s.ui.reacts.new_emoji_name)
+        .on_change(|s: &mut Teams, _| {
+            if let Some(new) = &mut s.ui.reacts.new_emoji
+                && matches!(new.error, Some(EmojiError::Name(_))) {
+                new.error = None;
+            }
+        })
+        .build(k).key("new-emoji-name");
+    let name = Field::new().label("Name").suffix("Type :name: in a message.")
+        .control(field).error_opt(name_error).build(k).key("new-emoji-field").grow(1.0).min_w(0.0);
+    let failure = match &new.error {
+        Some(EmojiError::Upload(why)) => Some(Callout::danger().role("alert").description(why).build(k).key("new-emoji-error")),
+        _ => None,
+    };
     let cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).control_size(ControlSize::Large).on_press(|s: &mut Teams| s.cancel_new_custom_emoji()).build(k);
     let add = Button::new(if new.busy { "Adding…" } else { "Add" })
         .variant(ButtonVariant::Submit)
@@ -206,7 +225,7 @@ pub fn view(s: &Teams) -> Option<El> {
         .gap(12.0)
         .child(row().gap(14.0).items_center().child(picture).child(name))
         .child(text(if cfg!(target_arch = "wasm32") { "Available in this demo until you exit." } else { "Everyone in the organization gets it, in their picker and reactions." }).font(k.ty.text_xsmall).color(t.tertiary).wrap().w_full())
-        .children(new.error.as_ref().map(|e| text(e).key("new-emoji-error").font(k.ty.ui).color(k.c.danger.fg).wrap().w_full()))
+        .children(failure)
         .child(row().w_full().justify_end().gap(8.0).child(cancel.key("new-emoji-cancel")).child(add.key("new-emoji-add")));
     Some(chrome::Dialog::new("new-emoji", "New custom emoji", Teams::cancel_new_custom_emoji).width(360.0).child(body).build(&t))
 }

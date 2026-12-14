@@ -10,7 +10,7 @@
 //! combobox, a kit button.
 
 use rune::{El, ScrollSpec, TextStyle, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, Callout, ControlSize, CopyButton, IconButton, IconButtonVariant, Keybind, ListRow, MasterDetail, Sidebar, SidebarRow, Slider, Switch, TextInput};
+use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, Callout, ControlSize, CopyButton, IconButton, IconButtonVariant, Keybind, ListRow, MasterDetail, Sidebar, SidebarRow, Slider, Switch, TextInput};
 
 use super::{Agents, Dial, Keep, SettingsPage, Toggle, agents, visible_pages};
 use crate::icons;
@@ -435,11 +435,6 @@ fn mcp_address() -> String {
     format!("http://127.0.0.1:{port}/mcp")
 }
 
-/// A state beside a control, not a control: a dot and a word.
-fn state_mark(t: &Look, key: &str, dot: rune::Color, word: &str) -> El {
-    row().key(key.to_owned()).gap(6.0).items_center().child(el().size(7.0, 7.0).radius(3.5).fill(dot)).child(text(word.to_owned()).font(t.kit.ty.caption()).color(t.kit.c.text_muted))
-}
-
 /// Agents, as the GPUI app's page: the MCP server this app runs for them
 /// (what it serves, its address with Copy and whether it is listening
 /// there), who has been let in, and the draft feed.
@@ -460,7 +455,7 @@ fn agents_page(s: &Teams, t: &Look) -> El {
     // The switch says it is on; beside it, only that it is not in fact
     // running when it should be.
     let flip = |s: &mut Teams, tx: &mut Tx| s.flip(Toggle::McpServer, tx);
-    let not_running = (here && serving && !running).then(|| state_mark(t, "mcp-not-running", t.danger, "Not running"));
+    let not_running = (here && serving && !running).then(|| Badge::new("Not running").variant(BadgeVariant::Danger).build(k).key("mcp-not-running"));
     let switch = row().gap(12.0).items_center().children(not_running).child(kit_switch(t, Toggle::McpServer.key(), "MCP server", serving, flip));
     let server = setting_row(t, &format!("row-{}", Toggle::McpServer.key()), Toggle::McpServer.title(), status, switch).radius(8.0).hover(k.c.hover).on_press(flip);
     let mut server_rows = vec![server];
@@ -473,7 +468,8 @@ fn agents_page(s: &Teams, t: &Look) -> El {
             .help("Copy the address")
             .build(k)
             .key("mcp-address-copy");
-        let listening = if running { state_mark(t, "mcp-listening", t.success, "Listening") } else { state_mark(t, "mcp-listening", t.danger, "Not listening") };
+        let listening = if running { Badge::new("Listening").variant(BadgeVariant::Success) } else { Badge::new("Not listening").variant(BadgeVariant::Danger) };
+        let listening = listening.build(k).key("mcp-listening");
         let value = text(address.clone()).key("mcp-address").font(crate::look::MONO).color(k.c.text_muted)
             .selectable(true).selection_color(t.selection).wrap().w_full();
         let item = ListRow::new("Address").title_with(move |font, ink| {

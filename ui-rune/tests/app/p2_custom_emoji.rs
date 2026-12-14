@@ -44,7 +44,9 @@ fn name(rt: &Runtime<Teams>) -> String {
 }
 
 fn error(rt: &Runtime<Teams>) -> Option<String> {
-    rt.find("new-emoji-error").map(|_| element(rt, "new-emoji-error").text.unwrap_or_default())
+    let (root, part) = if rt.find("new-emoji-error").is_some() { ("new-emoji-error", "description") } else { ("new-emoji-field", "error") };
+    let path = element(rt, root).path;
+    rt.elements().into_iter().find(|e| e.path.starts_with(&format!("{path}/")) && e.key.as_deref() == Some(part))?.text
 }
 
 #[test]
@@ -61,8 +63,10 @@ fn the_plus_cell_makes_a_custom_emoji_from_a_picture_and_its_name() {
     settle(&mut rt);
     assert!(rt.find("new-emoji-dialog").is_some(), "the dialog");
     assert_eq!(name(&rt), "party_parrot", "named from the file");
+    let group = element(&rt, "new-emoji-field");
+    assert_eq!((group.role, group.label.as_deref()), ("group", Some("Name")));
     let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
-    for line in ["New custom emoji", "Name, typed as :name: in a message", "Everyone in the organization gets it, in their picker and reactions.", "Cancel", "Add"] {
+    for line in ["New custom emoji", "Name", "Type :name: in a message.", "Everyone in the organization gets it, in their picker and reactions.", "Cancel", "Add"] {
         assert!(texts.iter().any(|t| t == line), "{line:?} in {texts:?}");
     }
     rt.state.m.read().media.wait_decoding();
@@ -78,6 +82,8 @@ fn the_plus_cell_makes_a_custom_emoji_from_a_picture_and_its_name() {
     settle(&mut rt);
     assert_eq!(error(&rt).as_deref(), Some("The name is letters, digits and underscores, nothing else."));
     assert!(rt.state.ui.reacts.new_emoji.as_ref().is_some_and(|n| !n.busy), "nothing went");
+    let input = rt.elements().into_iter().find(|e| e.path.starts_with(&group.path) && e.key.as_deref() == Some("input")).expect("name input");
+    assert_eq!(input.description, error(&rt), "the name error is announced on the field");
 
     // A good one goes: the dialog waits on the service and keeps a press
     // off it from closing it.
@@ -95,6 +101,7 @@ fn the_plus_cell_makes_a_custom_emoji_from_a_picture_and_its_name() {
     // The service failed: it says so, and Add can go again.
     rt.update_if(|s, _| s.on_custom_emoji_made(Err(anyhow::anyhow!("custom emoji metadata returned 500"))));
     settle(&mut rt);
+    assert_eq!(element(&rt, "new-emoji-error").role, "alert");
     assert!(error(&rt).is_some_and(|e| e.contains("returned 500")), "{:?}", error(&rt));
     assert!(rt.state.ui.reacts.new_emoji.as_ref().is_some_and(|n| !n.busy));
 

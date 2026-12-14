@@ -285,6 +285,7 @@ async fn forward_posts_once_per_chat_and_retries_only_the_failed_chat() {
     assert!(rt.find(&format!("forward-pick-{first}")).is_some());
     assert!(rt.find(&format!("forward-pick-{second}")).is_none());
     assert_eq!(rt.state.composer(Pane::Forward).text(), "See **this**");
+    assert_eq!(element(&rt, "forward-problem").role, "alert");
     let problem = element(&rt, "forward-problem-0");
     assert!(rt.elements().iter().any(|e| e.path.starts_with(&problem.path) && e.text.as_deref().is_some_and(|t| t.contains("try later"))));
 

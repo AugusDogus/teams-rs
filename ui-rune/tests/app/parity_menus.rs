@@ -395,6 +395,7 @@ fn m12_the_agents_page_gives_the_address_and_says_whether_it_listens() {
     settle(&mut rt);
     assert!(rt.find("mcp-owner-note").is_none());
     assert_eq!(element(&rt, "mcp-address").text.as_deref(), Some("http://127.0.0.1:7325/mcp"));
+    assert_eq!(element(&rt, "mcp-listening").role, "status");
     assert_eq!(says(&rt, "mcp-listening"), ["Not listening"]);
     assert_eq!(says(&rt, "mcp-not-running"), ["Not running"]);
     tap(&mut rt, "mcp-address-copy");

@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rune::{El, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Link, Progress};
+use rune_kit::{Button, ButtonVariant, Callout, ControlSize, Link, ListRow, Progress};
 use teams_model::call::Background;
 
 use crate::chrome::Dialog;
@@ -208,13 +208,13 @@ fn pack_row(pack: &PackOffer, t: &Look) -> El {
             }
         })
         .build(k).key(format!("licence-{url}"));
-    let words = col()
-        .gap(2.0)
-        .grow(1.0)
-        .min_w(0.0)
-        .child(text(pack.title).font(k.ty.ui_medium).color(t.text))
-        .child(row().gap(6.0).items_center().child(text(pack.licence).font(k.ty.small).color(t.tertiary)).child(link));
-    row().w_full().py(8.0).gap(12.0).items_start().child(words).child(text(megabytes(pack.bytes)).font(look::META).color(t.secondary))
+    let title = pack.title;
+    ListRow::new(title)
+        .title_with(move |font, ink| text(title).font(font).color(ink).wrap().w_full())
+        .description(pack.licence)
+        .trailing(text(megabytes(pack.bytes)).font(look::META).color(t.secondary))
+        .trailing(link)
+        .build(k)
 }
 
 /// A dialog button, kit Large: `submit` for the one that goes ahead, the
@@ -250,11 +250,11 @@ pub fn view(m: &MattingSetup, camera_overlays: Vec<El>) -> El {
                     .child(close("matting-cancel", "Cancel")),
             )
         }
-        SetupPhase::Failed(e) => col()
-            .w_full()
-            .gap(8.0)
-            .child(text(e.clone()).key("matting-error").font(look::NOTE).color(t.danger).wrap().w_full())
-            .child(row().w_full().justify_end().gap(8.0).child(close("matting-cancel", "Close")).child(ahead("matting-retry", "Try again".to_owned()))),
+        SetupPhase::Failed(e) => Callout::danger().role("alert")
+            .child(text(e.clone()).key("matting-error").font(k.ty.ui).color(k.c.text_base).wrap().wrap_anywhere().w_full())
+            .action(close("matting-cancel", "Close"))
+            .action(ahead("matting-retry", "Try again".to_owned()))
+            .build(k),
     };
     let note = "Blurring or replacing the room behind you runs a matting model on your GPU. Its weights aren't part of this app and come under their own terms; they're downloaded once and kept with your data.";
     Dialog::new("matting-setup", "Camera backgrounds", |s: &mut Teams| s.close_layer(Layer::MattingSetup))
