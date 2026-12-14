@@ -180,8 +180,7 @@ pub fn speaker(s: &Teams, name: &str, size: f32) -> El {
 /// A meeting recording's card in its message (the GPUI app's
 /// `render_recording_card`). Its title is the line a copy of the message
 /// reads (`r`), the `known` names in it drawn as names in streamer mode.
-/// View recap and Transcript are kit Buttons; the thumbnail is lit under
-/// the pointer as the kit's rows are; each opens the recap. Its title's
+/// The thumbnail repeats View recap without another Tab stop. Its title's
 /// selection is drawn in `title_band` (none while the card is lit whole,
 /// `transcript::stand_in`).
 pub fn card(m: &MessageVm, card: &RecordingCard, media: &Media, known: &[String], t: &Look, title_band: Color) -> El {
@@ -204,7 +203,11 @@ pub fn card(m: &MessageVm, card: &RecordingCard, media: &Media, known: &[String]
         thumb = thumb.child(col().pin(None, None, Some(4.0), Some(4.0)).child(badge));
     }
     let (c, w) = (card.clone(), m.time.clone());
-    let thumb = k.interactive(thumb.key(format!("rec-tile-{}", m.id)).role("button").label("Open the recap")).on_press(move |s: &mut Teams| s.open_recap(&c, &w));
+    let thumb = Button::new("Open the recap").variant(ButtonVariant::Ghost)
+        .label_with(move |_, _| thumb)
+        .on_press(move |s: &mut Teams| s.open_recap(&c, &w))
+        .build(k).key(format!("rec-tile-{}", m.id)).size(108.0, 60.0).px(0.0);
+    let thumb = crate::chrome::keeps_focus(thumb);
     let head = row()
         .w_full()
         .gap(12.0)
@@ -251,13 +254,18 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
         }
     };
     // The thumbnail under a play badge: a press plays it in the browser.
-    let mut player = col().key("recap-player").role("button").label("Watch in browser").w_full().grow(1.0).min_h(0.0).max_h(420.0).radius(k.radius.lg).clip_rounded(k.radius.lg).fill(k.c.black).center();
+    let mut player = col().w_full().h_full().radius(k.radius.lg).clip_rounded(k.radius.lg).fill(k.c.black).center();
     match card.thumbnail_id.as_ref().filter(|_| !t.streamer).and_then(|id| s.m.read().media.picture(&Pic::RecordingThumb(id.clone()))) {
         Some(p) => player = player.child(el().role("image").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).pixels_fit(p.pixels(), SurfaceFit::Fit)),
         None => player = player.child(icon(&icons::VIDEO, 40.0).color(t.ghost)),
     }
     let badge = col().size(72.0, 72.0).radius(36.0).center().fill(k.c.black.alpha(0.6)).border(2.0, k.c.white.alpha(0.9)).child(icon(&icons::PLAY, 28.0).color(k.c.white));
-    let player = player.child(col().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).center().child(badge)).on_press(open_in_browser.clone());
+    let player = player.child(col().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).center().child(badge));
+    let player = Button::new("Watch in browser").variant(ButtonVariant::Ghost)
+        .label_with(move |_, _| player)
+        .on_press(open_in_browser.clone())
+        .build(k).key("recap-player").w_full().px(0.0).grow(1.0).min_h(0.0).max_h(420.0);
+    let player = crate::chrome::keeps_focus(player);
     let (c_here, c_video, c_vtt) = (card.clone(), card.clone(), card.clone());
     let note = match &card.duration {
         Some(d) => format!("Recorded {} · {d} · Playback runs in your browser.", r.when),

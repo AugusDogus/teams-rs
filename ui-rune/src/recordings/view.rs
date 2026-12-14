@@ -124,7 +124,7 @@ fn list_row(s: &Teams, entry: &Entry, (date, time): (String, String), t: &Look) 
         None => thumb.children(people.iter().take(2).map(|name| face(name, 20.0))),
     };
     let details = format!("{} · {with}", short_duration(entry.seconds));
-    let label = if t.streamer { teams_model::streamer::scramble(&entry.title) } else { entry.title.clone() };
+    let label = t.shown(&entry.title);
     let id = entry.id.clone();
     let title = t.name(&entry.title);
     let status = transcript_status(s, entry, t).map(|status| status.max_w(220.0).truncate());
@@ -211,20 +211,22 @@ fn card(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
     let people = if e.participants.is_empty() { String::new() } else { format!(" · {} people", e.participants.len()) };
     let id = e.id.clone();
     let k = &t.kit;
-    // Lit under the pointer and pressed as the kit's rows are.
-    let label = if t.streamer { teams_model::streamer::scramble(&e.title) } else { e.title.clone() };
-    k.interactive(col().key(card_key(&e.id)).role("button").label(label).w(width).radius(k.radius.xl).clip_rounded(k.radius.xl).fill(k.c.layer_01).border(1.0, k.c.border_muted))
-        .child(picture)
-        .child(
-            col()
-                .w_full()
-                .padding(12.0)
-                .gap(4.0)
-                .child(t.name(&e.title).font(CARD_TITLE).color(t.text).truncate())
-                .child(text(format!("{} · {length}{people}", started(e))).font(CARD_LINE).color(t.secondary))
-                .children(card_status(s, e, t)),
-        )
+    let details = format!("{} · {length}{people}", started(e));
+    let mut label = format!("{}, {details}", t.shown(&e.title));
+    let status = card_status(s, e, t).map(|(words, color)| {
+        label.push_str(&format!(", {words}"));
+        text(words).key("rec-status").font(CARD_LINE).color(color)
+    });
+    let body = col().w_full().child(picture).child(
+        col().w_full().padding(12.0).gap(4.0)
+            .child(t.name(&e.title).font(CARD_TITLE).color(t.text).truncate())
+            .child(text(details).font(CARD_LINE).color(t.secondary))
+            .children(status),
+    );
+    Button::new(label).variant(ButtonVariant::Outline).press_on_return(true)
+        .label_with(move |_, _| body)
         .on_press(move |s: &mut Teams| s.open_recording(&id))
+        .build(k).key(card_key(&e.id)).w(width).h_fit().px(0.0).radius(k.radius.xl).clip_rounded(k.radius.xl)
 }
 
 /// What a list's row says of a recording's transcript, where it is not
@@ -233,6 +235,7 @@ fn card(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
 /// none.
 fn transcript_status(s: &Teams, entry: &Entry, t: &Look) -> Option<El> {
     let (status, color) = match (s.ui.recordings.queue.get(&entry.id), entry.has_transcript) {
+        (Some(Progress::Failed(_)), _) if t.streamer => ("Transcript failed".to_owned(), t.danger),
         (Some(Progress::Failed(why)), _) => (format!("Transcript failed: {why}"), t.danger),
         (Some(progress), _) => (progress_label(progress), t.secondary),
         (None, true) => return None,
@@ -244,15 +247,16 @@ fn transcript_status(s: &Teams, entry: &Entry, t: &Look) -> Option<El> {
 /// The same on a grid's card (the GPUI app's `recording_card`): its
 /// progress's own words, a failure's too ("Failed: why", in the danger
 /// ink), under the card's two lines in the quiet ink.
-fn card_status(s: &Teams, entry: &Entry, t: &Look) -> Option<El> {
+fn card_status(s: &Teams, entry: &Entry, t: &Look) -> Option<(String, Color)> {
     let progress = s.ui.recordings.queue.get(&entry.id);
     let status = match (progress, entry.has_transcript) {
+        (Some(Progress::Failed(_)), _) if t.streamer => "Transcript failed".to_owned(),
         (Some(progress), _) => progress_label(progress),
         (None, true) => return None,
         (None, false) => "No transcript".to_owned(),
     };
     let color = if matches!(progress, Some(Progress::Failed(_))) { t.danger } else { t.tertiary };
-    Some(text(status).key("rec-status").font(CARD_LINE).color(color))
+    Some((status, color))
 }
 
 /// Where a recording is: its directory, which is named for its title, so

@@ -337,3 +337,20 @@ fn streamer_mode_hides_cached_screen_shares_in_both_recording_layouts() {
         }
     }
 }
+
+#[test]
+fn grid_tiles_announce_their_details_and_open_on_enter() {
+    let mut rt = shown(recordings());
+    tap_label(&mut rt, "radio", "Grid");
+    settle(&mut rt);
+    let key = card_key(STANDUP);
+    let tile = element(&rt, &key);
+    assert!(tile.focusable);
+    let label = tile.label.unwrap_or_default();
+    assert!(label.contains("Standup") && label.contains("No transcript"), "{label}");
+    rt.update(|_, tx| tx.focus(key, true));
+    settle(&mut rt);
+    testing::press(&mut rt, rune::Key::Enter, rune::Mods::default());
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.recordings.open.as_deref(), Some(STANDUP));
+}
