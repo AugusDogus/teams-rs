@@ -77,16 +77,18 @@ mod desktop {
                 paths.legacy_reads = !marker.try_exists()?;
                 return Ok(paths);
             }
+            fs::create_dir_all(&paths.cache)?;
             fs::create_dir_all(&paths.config)?;
             fs::create_dir_all(&paths.data)?;
             if !marker.try_exists()? {
                 // Publish the attachment tree before its index. If interrupted, the
                 // next launch fills only missing files and finishes the import.
                 if !paths.join(STASH).try_exists()? {
-                    import(&paths.cache.join("stash"), &paths.join("stash"))?;
+                    // stash/<entry>/<index>/<filename>
+                    import(&paths.cache.join("stash"), &paths.join("stash"), 3)?;
                 }
                 for name in DATA.iter().copied().filter(|name| *name != "stash").chain([PREFS]) {
-                    import(&paths.cache.join(name), &paths.join(name))?;
+                    import(&paths.cache.join(name), &paths.join(name), 0)?;
                 }
                 store::write_atomic(&marker, b"1\n")?;
             }
@@ -96,24 +98,29 @@ mod desktop {
 
     // The source may be on another filesystem. Copy privately, never follow
     // symlinks or replace an existing file, and keep the originals for rollback.
-    fn import(from: &Path, to: &Path) -> io::Result<()> {
+    fn import(from: &Path, to: &Path, directories: usize) -> io::Result<()> {
         let source = match from.symlink_metadata() {
             Ok(meta) => meta,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(e) => return Err(e),
         };
-        if source.is_dir() {
-            if to.try_exists()? && !to.symlink_metadata()?.is_dir() {
-                return Err(io::Error::other(format!("expected a directory at {}", to.display())));
-            }
+        let expected = |meta: &fs::Metadata| if directories == 0 { meta.is_file() } else { meta.is_dir() };
+        if !expected(&source) {
+            return Err(io::Error::other(format!("unexpected file type at {}", from.display())));
+        }
+        match to.symlink_metadata() {
+            Ok(meta) if !expected(&meta) => return Err(io::Error::other(format!("unexpected file type at {}", to.display()))),
+            Ok(_) if directories == 0 => return Ok(()),
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        if directories > 0 {
             fs::create_dir_all(to)?;
             for child in fs::read_dir(from)? {
                 let child = child?;
-                import(&child.path(), &to.join(child.file_name()))?;
+                import(&child.path(), &to.join(child.file_name()), directories - 1)?;
             }
-        } else if !source.is_file() {
-            return Err(io::Error::other(format!("unexpected file type at {}", from.display())));
-        } else if !to.try_exists()? {
+        } else {
             let mut temp = tempfile::NamedTempFile::new_in(to.parent().ok_or_else(|| io::Error::other("missing profile folder"))?)?;
             io::copy(&mut fs::File::open(from)?, &mut temp)?;
             temp.as_file().sync_all()?;

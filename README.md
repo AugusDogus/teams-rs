@@ -85,6 +85,19 @@ Complete Microsoft's sign-in and MFA prompts in the window that opens. Your orga
 
 Treat `session.json` and the saved login cookies like passwords. Choose **Sign out** in the profile menu to remove both. To open the sign-in window again on Linux, add `TEAMS_RUNE_SIGN_IN=1` to the launch command.
 
+### Settings and drafts
+
+On Linux, preferences live in `~/.config/teams-client/prefs.json`. Drafts,
+reply targets, suggested draft state and stashed attachments live under
+`~/.local/share/teams-client/`. Teams respects the XDG config and data
+directories. On macOS both use `~/Library/Application Support/teams-client/`,
+and on Windows both use `%APPDATA%\teams-client\`.
+
+The first live launch imports existing files from the old cache. It leaves
+the originals in place and keeps any settings already in the new location.
+The import preserves the saved recording choice. It cannot recover files
+already removed by a cache cleanup.
+
 ## Connect an agent
 
 The desktop app runs a local [Model Context Protocol](https://modelcontextprotocol.io/) server while you're signed in. For example, you can ask an agent to prepare a meeting brief from your calendar, email and recent conversations.

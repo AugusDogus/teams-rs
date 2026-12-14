@@ -273,7 +273,7 @@ impl Cache {
                 if !store::persists() {
                     return Err(SaveError::NotPersisting);
                 }
-                store::write_atomic(&dir.join(name), &bytes).map_err(SaveError::Io)
+                store::write_private_atomic(&dir.join(name), &bytes).map_err(SaveError::Io)
             }
             Cache::Fixtures(files) => {
                 files.insert(name.to_owned(), String::from_utf8_lossy(&bytes).into_owned());

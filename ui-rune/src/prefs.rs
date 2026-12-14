@@ -23,7 +23,7 @@ pub const SIDEBAR_W: f32 = 280.0;
 /// The GPUI app's thread panel width, when prefs.json names none.
 pub const THREAD_PANEL_W: f32 = 400.0;
 
-/// The preferences' file in the cache.
+/// The preferences file in the platform's configuration directory.
 pub const FILE: &str = "prefs.json";
 
 pub const INTERFACE_ZOOMS: [u16; 7] = [80, 90, 100, 110, 125, 140, 150];
@@ -355,7 +355,7 @@ pub fn write(cache: &mut Cache, file: &PrefsFile, prefs: &Prefs) -> Result<(), W
             if !teams_core::store::persists() {
                 return Err(WriteError::NotPersisting);
             }
-            teams_core::store::write_atomic(&dir.join(FILE), &bytes).map_err(WriteError::Io)
+            teams_core::store::write_private_atomic(&dir.join(FILE), &bytes).map_err(WriteError::Io)
         }
         Cache::Fixtures(files) => {
             files.insert(FILE.to_owned(), String::from_utf8_lossy(&bytes).into_owned());

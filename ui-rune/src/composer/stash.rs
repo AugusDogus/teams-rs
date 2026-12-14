@@ -331,7 +331,7 @@ fn write_files(root: &Path, id: &str, staged: &Staged) -> io::Result<()> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        teams_core::store::write_atomic(&path, bytes)?;
+        teams_core::store::write_private_atomic(&path, bytes)?;
     }
     Ok(())
 }
