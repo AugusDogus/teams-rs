@@ -66,6 +66,11 @@ pub fn bundled_art() -> impl Iterator<Item = (Pic, &'static [u8])> {
     BUNDLED.iter().map(|(key, png)| (Pic::Reaction((*key).to_owned()), *png))
 }
 
+/// A custom emoji key ends in a private media identifier.
+pub(crate) fn emoji_name(key: &str) -> &str {
+    key.split_once(';').map_or(key, |(name, _)| name)
+}
+
 /// The picture reaction `key` is drawn with: a custom emoji's own, else
 /// the Fluent art.
 pub fn reaction_pic(key: &str) -> Pic {

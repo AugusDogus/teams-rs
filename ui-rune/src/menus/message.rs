@@ -149,7 +149,7 @@ pub fn view(s: &Teams, m: &MsgMenu) -> El {
     for key in s.m.read().emoji.top() {
         let mine = msg.is_some_and(|x| x.reactions.iter().any(|(k, _, mine)| *k == key && *mine));
         let face = crate::reactions::chips::face(&key, 18.0, &s.m.read().emoji, &s.m.read().media);
-        let cell = cell(&t, format!("msg-menu-react-{key}"), &key, IconButton::from_el(face).pressed(mine));
+        let cell = cell(&t, format!("msg-menu-react-{key}"), crate::reactions::emoji_name(&key), IconButton::from_el(face).pressed(mine));
         let id = m.msg_id.clone();
         quick = quick.child(cell.on_press(move |s: &mut Teams| {
             s.close_layer(Layer::MsgMenu);

@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use rune::{Color, Cursor, El, TextStyle, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant};
+use rune_kit::{Button, ButtonVariant, ControlSize};
 use teams_core::api::models::ForwardContext;
 use teams_core::util::{FileCard, ReplyContext, short_time};
 use teams_model::reactions::{REACTION_SET, reaction_key};
@@ -83,7 +83,6 @@ pub fn forwarded(fwd: &ForwardContext, names: &HashMap<String, String>, media: &
     let name = names.get(&fwd.sender_id).map_or("someone", String::as_str);
     let picture = media.picture(&crate::media::Pic::Avatar(fwd.sender_id.clone()));
     let line = row()
-        .key("forwarded")
         .gap(6.0)
         .min_w(0.0)
         .shrink()
@@ -95,11 +94,15 @@ pub fn forwarded(fwd: &ForwardContext, names: &HashMap<String, String>, media: &
         .children((!when.is_empty()).then(|| lit(text(when).key("forwarded-time").font(FORWARD).color(look.tertiary).shrink_by(0.0))));
     let title = name.to_owned();
     match (fwd.thread_id.clone(), fwd.message_id.clone()) {
-        (Some(conv), target) => line
-            .hover_group()
-            .cursor(Cursor::Pointer)
-            .on_press(move |s: &mut Teams, tx: &mut rune::Tx| s.open_message(&conv, target.as_deref(), Some(title.clone()), tx)),
-        (None, _) => line,
+        (Some(conv), target) => Button::new(format!("Open original message from {}", look.shown(name)))
+            .variant(ButtonVariant::Ghost)
+            .control_size(ControlSize::Mini)
+            .press_on_return(true)
+            .label_with(move |_, _| line)
+            .on_press(move |s: &mut Teams, tx: &mut rune::Tx| s.open_message(&conv, target.as_deref(), Some(title.clone()), tx))
+            .build(&look.kit)
+            .key("forwarded").hover_group().cursor(Cursor::Pointer).min_w(0.0).shrink(),
+        (None, _) => line.key("forwarded"),
     }
 }
 

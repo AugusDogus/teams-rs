@@ -1,6 +1,6 @@
 //! The reactions under a message, as the GPUI app draws them
 //! (`render_reactions`): a chip per reaction, its art (15 pt) and how many
-//! when more than one, ours edged in the accent; a press reacts or takes
+//! even for one, ours edged in the accent; a press reacts or takes
 //! ours back. Resting on a chip that others reacted with lists who did
 //! (`render_reaction_people`): after a short wait, on the kit's raised
 //! popover surface (the glass while glass is on) over the chip, kept
@@ -10,15 +10,14 @@
 use std::time::Duration;
 
 use rune::{Align, Color, El, Side, SurfaceFit, TextStyle, col, el, row, text};
-use rune_kit::RollingText;
+use rune_kit::{Button, ButtonVariant, ControlSize, RollingText};
 use teams_model::MessageVm;
 
-use super::{EmojiBook, popup, reaction_pic};
+use super::{EmojiBook, emoji_name, popup, reaction_pic};
 use crate::look::Look;
 use crate::media::Media;
 use crate::state::{Pane, Teams};
 
-const FACE_LINE: f32 = 18.0;
 /// How long the pointer rests on a chip before its list opens, and how
 /// long the list outlasts it (the GPUI app's `reaction_hover`).
 const OPEN_AFTER: Duration = Duration::from_millis(350);
@@ -53,7 +52,7 @@ pub fn face(key: &str, size: f32, book: &EmojiBook, media: &Media) -> El {
     let glyph = || text(book.glyph(key)).font(TextStyle::new(size * 0.94, 400.0).lh(size));
     match media.picture(&reaction_pic(key)) {
         Some(art) if key.contains(';') => {
-            slot.child(el().role("image").label(key.split(';').next().unwrap_or(key)).size(size, size).pixels_fit(art.pixels(), SurfaceFit::Fit))
+            slot.child(el().role("image").label(emoji_name(key)).size(size, size).pixels_fit(art.pixels(), SurfaceFit::Fit))
         }
         Some(art) => slot.role("image").label(key).pixels_fit(art.pixels(), SurfaceFit::Fit).child(glyph().color(Color::TRANSPARENT)),
         None if key.contains(';') => slot,
@@ -69,37 +68,25 @@ pub fn view(pane: Pane, m: &MessageVm, me: &str, book: &EmojiBook, media: &Media
     let mut r = row().gap(4.0);
     for (key, count, mine) in &m.reactions {
         let (msg, k, was_mine) = (m.id.clone(), key.clone(), *mine);
-        // On the Kit's first layer, ours edged in the accent (the GPUI
-        // app's), lit under the pointer as the kit's rows.
-        let chip = row()
-            .key(chip_key(&m.id, key))
-            .clip_x()
-            .role("button")
-            .label(key.split(';').next().unwrap_or(key).to_owned())
-            .gap(3.0)
-            .items_center()
-            .px(6.0)
-            .py(1.0)
-            .radius(10.0)
-            .fill(kit.c.layer_01)
-            .border(1.0, if *mine { t.accent_edge } else { kit.c.border_base });
-        let mut chip = kit
-            .interactive(chip)
-            .child(col().h(FACE_LINE).center().child(face(key, 15.0, book, media)))
+        let ink = if *mine { t.text } else { t.tertiary };
+        let digits = RollingText::new(format!("rxn-{}-{}-{key}", pane.key(), m.id), count.to_string())
+            .font(crate::look::META).color(ink).value(*count as f64).build(kit);
+        let chip = Button::new(format!("{}, {count}", emoji_name(key)))
+            .variant(ButtonVariant::Ghost)
+            .control_size(ControlSize::Mini)
+            .pressed(*mine)
+            .leading(face(key, 15.0, book, media))
+            .label_with(move |_, _| digits)
             .on_press(move |s: &mut Teams, tx: &mut rune::Tx| {
                 tx.instant();
                 s.toggle_reaction(pane, &msg, &k, !was_mine);
-            });
-        {
-            // Always its count, as the GPUI app's: a face beside the chip
-            // is then never taken for who reacted. Ours in the text's own
-            // ink, the rest fainter. Its digits roll as the count changes;
-            // keyed by pane, message and reaction, the window's one label
-            // of the name.
-            let ink = if *mine { t.text } else { t.tertiary };
-            let count = RollingText::new(format!("rxn-{}-{}-{key}", pane.key(), m.id), count.to_string()).font(crate::look::META).color(ink).value(*count as f64);
-            chip = chip.child(count.build(kit));
-        }
+            })
+            .build(kit)
+            .key(chip_key(&m.id, key))
+            .fill(kit.c.layer_01)
+            .gap(3.0).px(6.0).h(22.0).radius(10.0).clip_x()
+            .border(1.0, if *mine { t.accent_edge } else { kit.c.border_base });
+        let mut chip = crate::chrome::keeps_focus(chip);
         // Nothing to learn from a list of just us.
         if m.reaction_users.get(key).is_some_and(|ids| ids.iter().any(|id| id != me)) {
             let (msg, k) = (m.id.clone(), key.clone());

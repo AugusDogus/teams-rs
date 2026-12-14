@@ -203,7 +203,7 @@ fn view(pane: Pane, msg: &str, bar: &Bar, book: &EmojiBook, media: &Media, t: &L
     for (i, (key, mine)) in bar.faces.iter().enumerate() {
         let (m, kk, on_now) = (msg.to_owned(), key.clone(), *mine);
         let cell = IconButton::from_el(face(key, 16.0, book, media))
-            .variant(IconButtonVariant::Ghost).label(key.clone()).pressed(*mine)
+            .variant(IconButtonVariant::Ghost).label(super::emoji_name(key)).pressed(*mine)
             .on_press(move |s: &mut Teams, tx: &mut Tx| {
                 tx.instant();
                 s.toggle_reaction(pane, &m, &kk, !on_now);

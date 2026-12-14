@@ -183,6 +183,7 @@ fn a_thread_row_has_its_line_and_its_hover_unread_and_open_states() {
     let row = format!("thread-{INCIDENTS}-{INCIDENT_POST}");
     assert!(part_of(&rt, &row, "thread-line").is_some(), "the line down from the channel's glyph");
     let plate = part(&rt, &row, "thread-plate");
+    assert!(!plate.item_selected && !plate.focusable);
     // Its words under the channel's name, bright while unread.
     let (words, channel_name) = (ink(&rt, &plate), part(&rt, &format!("ch-{INCIDENTS}"), "row-title").rect[0]);
     assert!(same(words, t.sidebar_text), "an unread thread's words are bright");
@@ -201,6 +202,7 @@ fn a_thread_row_has_its_line_and_its_hover_unread_and_open_states() {
     tap(&mut rt, &row);
     settle(&mut rt);
     assert_eq!(rt.state.thread_root().as_deref(), Some(INCIDENT_POST));
+    assert!(part(&rt, &row, "thread-plate").item_selected);
     assert!(same(part(&rt, &row, "thread-plate").fill, t.row_active), "the open thread's plate is filled");
 }
 
@@ -233,6 +235,9 @@ fn a_drafted_chat_shows_its_own_face_a_channel_its_hash_and_a_stranger_the_noteb
     let row = |id: &str| format!("draft-{id}");
     assert!(part_of(&rt, &row(DESIGN_REVIEW), "draft-face").is_some(), "a chat's own face");
     assert!(part_of(&rt, &row(DESIGN_REVIEW), "draft-tile").is_none());
+    let draft = testing::element(&rt, &row(DESIGN_REVIEW));
+    assert_eq!(draft.role, "listitem");
+    assert!(!draft.focusable);
     assert_eq!(testing::element(&rt, &row(DESIGN_REVIEW)).label.as_deref(), Some("Draft for Design review"));
     assert_eq!(testing::element(&rt, &row(MIRA)).label.as_deref(), Some("Reply drafted for Sloane Avery"));
     assert!(part_of(&rt, &row(INCIDENTS), "draft-face").is_none(), "a channel has no face");

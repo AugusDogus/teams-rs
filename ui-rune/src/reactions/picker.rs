@@ -11,12 +11,12 @@ use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
 
-use rune::{Align, El, GrowthSpec, KeyEvent, ScrollSpec, Side, TextEdit, Tx, col, el, icon, row, text};
-use rune_kit::TextInput;
+use rune::{Align, El, GrowthSpec, KeyEvent, ScrollSpec, Side, TextEdit, Tx, col, el, row, text};
+use rune_kit::{IconButton, IconButtonVariant, TextInput};
 use teams_model::emoji::{ADD_CUSTOM_EMOJI, PICKER_ROW, PickerRow, picker_rows, picker_sections};
 
 use super::chips::face;
-use super::{popup, reaction_pic};
+use super::{emoji_name, popup, reaction_pic};
 use crate::icons;
 use crate::layers::{Layer, PickerFor, ReactionPicker};
 use crate::look::Look;
@@ -196,7 +196,7 @@ pub fn view(s: &Teams, _size: [f32; 2]) -> Option<El> {
         .build(k)
         .key("emoji-search");
     let header = row().px(2.0).py(2.0).items_center().child(search);
-    let version = (s.ui.reacts.picker.search.text.clone(), s.m.read().emoji.rev, mine);
+    let version = (s.ui.reacts.picker.search.text.clone(), s.m.read().emoji.rev, matches!(open.target, PickerFor::Composer), mine);
     let grid_rows = col()
         .key("emoji-rows")
         .w_full()
@@ -230,21 +230,28 @@ fn grid_row(s: &Teams, i: usize) -> El {
     match row_of {
         PickerRow::Header(title) => col().h(PICKER_ROW).px(4.0).pb(4.0).justify_end().child(text(title).font(k.ty.small).color(t.tertiary)),
         PickerRow::Cells(keys) => {
-            let mine = s.ui.layers.reaction_picker.as_ref().map(|p| match &p.target {
-                PickerFor::Message(msg) => s.my_reactions(p.pane, msg),
-                PickerFor::Composer => Vec::new(),
+            let mine = s.ui.layers.reaction_picker.as_ref().and_then(|p| match &p.target {
+                PickerFor::Message(msg) => Some(s.my_reactions(p.pane, msg)),
+                PickerFor::Composer => None,
             });
             let mut r = row().h(PICKER_ROW).gap(2.0).items_center();
             for key in keys {
                 let on = mine.as_ref().is_some_and(|m| m.contains(key));
-                let inner = if key == ADD_CUSTOM_EMOJI { icon(&icons::PLUS, 18.0).color(k.c.icon_muted) } else { face(key, 24.0, &s.m.read().emoji, &s.m.read().media) };
+                let cell = if key == ADD_CUSTOM_EMOJI {
+                    IconButton::new(&icons::PLUS).label("Add custom emoji")
+                } else {
+                    let art = face(key, 24.0, &s.m.read().emoji, &s.m.read().media);
+                    let button = IconButton::from_el(art).label(emoji_name(key));
+                    if mine.is_some() { button.pressed(on) } else { button }
+                };
                 let kk = key.clone();
-                let cell = col().key(format!("emoji-{key}")).size(CELL, CELL).radius(k.radius.md).center();
-                let cell = if on { cell.fill(k.c.pressed) } else { cell };
-                r = r.child(k.interactive(cell).child(inner).on_press(move |s: &mut Teams, tx: &mut rune::Tx| {
-                    tx.instant();
-                    s.pick_emoji(&kk, on, tx);
-                }));
+                let cell = cell.variant(IconButtonVariant::Ghost).side(CELL)
+                    .on_press(move |s: &mut Teams, tx: &mut rune::Tx| {
+                        tx.instant();
+                        s.pick_emoji(&kk, on, tx);
+                    })
+                    .build(k).key(format!("emoji-{key}"));
+                r = r.child(crate::chrome::keeps_focus(cell));
             }
             r
         }

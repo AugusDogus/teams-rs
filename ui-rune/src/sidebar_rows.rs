@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use rune::{Drag, El, GrowthSpec, PointerPress, ScrollSpec, TextStyle, Tx, col, el, icon, memo, row, text};
-use rune_kit::{Button, ButtonVariant};
+use rune_kit::{Button, ButtonVariant, ControlSize, ListRow};
 use teams_core::util::PreviewIcon;
 use teams_model::{ChatVm, DraftRowVm, SideRow, TeamVm, ThreadRowVm};
 
@@ -482,12 +482,8 @@ fn build_row(s: &Teams, i: usize, ctx: &RowCtx) -> El {
                 .map(|chat| FaceState::of(chat, &model.media));
             let version = (draft.reply, draft.line.as_str(), draft.count, draft.chat.is_some(), title, &face, ctx.t.rev);
             memo(key, version, || {
-                let t: &Look = &ctx.t;
-                let id = draft.conversation.clone();
                 let face = face.as_ref().zip(draft.chat.as_ref()).map(|(state, chat)| state.to_face(chat));
-                let said = format!("{} for {}", if draft.reply { "Reply drafted" } else { "Draft" }, t.shown(title));
-                slot(ROW_H, draft_row(t, draft, title, face)).role("button").label(said)
-                    .on_press(move |s: &mut Teams, tx: &mut Tx| s.open_draft_chat(&id, tx))
+                draft_row(&ctx.t, draft, title, face)
             })
         }
         SideRow::Thread(thread) => {
@@ -537,11 +533,17 @@ fn draft_row(t: &Look, draft: &DraftRowVm, title: &str, face: Option<Face>) -> E
         Some(_) => whole_when_cut(t, t.name(title).font(look::ROW_TITLE).color(t.sidebar_text).truncate(), title),
         None => text(title).font(look::ROW_TITLE).color(t.sidebar_text).truncate(),
     };
-    t.kit.interactive(row().w_full().h(50.0).px(8.0).gap(10.0).items_center().radius(t.kit.radius.md))
-        .child(picture)
-        .child(col().grow(1.0).min_w(0.0).gap(1.0)
-            .child(name)
-            .child(preview))
+    let body = col().w_full().gap(1.0).child(name).child(preview);
+    let said = format!("{} for {}", if draft.reply { "Reply drafted" } else { "Draft" }, t.shown(title));
+    let id = draft.conversation.clone();
+    let item = ListRow::new(said)
+        .leading(picture)
+        .title_with(move |_, _| body)
+        .on_press(move |s: &mut Teams, tx: &mut Tx| s.open_draft_chat(&id, tx))
+        .build(&t.kit);
+    // The full virtual slot is clickable. Align its face with the chats below.
+    let inset = crate::view::PANE_PAD + 8.0;
+    crate::chrome::keeps_focus(item.h(ROW_H).pl(inset).pr(inset - RESIZE_GUTTER))
 }
 
 /// A thread under its channel, as the GPUI app's `render_thread_row`: a
@@ -565,16 +567,22 @@ fn thread_row(t: &Look, thread: &ThreadRowVm, listed: bool, open: bool) -> El {
     let gutter = el().key("thread-line").w(plate_x).h_full().shrink_by(0.0).child(turn).children(down);
     let words = whole_when_cut(t, t.name(&thread.title).font(if lit { look::XSMALL_MEDIUM } else { look::XSMALL })
         .color(if lit || open { t.sidebar_text } else { t.secondary }).truncate().shrink().grow(1.0), &thread.title);
-    let plate = row().key("thread-plate").grow(1.0).min_w(0.0).h(THREAD_ROW_H - 2.0).my(1.0).pl(7.0).pr(10.0).gap(8.0).items_center().radius(t.kit.radius.md)
-        .child(words)
-        .children(lit.then(|| dot(t)));
     let (channel, root) = (thread.channel_id.clone(), thread.root_id.clone());
     let said = if lit { format!("{}, unread", t.shown(&thread.title)) } else { t.shown(&thread.title).into_owned() };
-    let plate = self::lit(t, plate, open).role("button").label(said).on_press(move |s: &mut Teams, tx: &mut Tx| {
-        s.open_from_sidebar(&channel, tx);
-        s.open_thread_from_pill(&root, tx);
-        s.jump_to_message(Pane::Main, &root);
-    });
+    let mut plate = ListRow::new(said).key("thread-plate")
+        .control_size(ControlSize::Mini)
+        .title_with(move |_, _| words)
+        .selected(open)
+        .on_press(move |s: &mut Teams, tx: &mut Tx| {
+            s.open_from_sidebar(&channel, tx);
+            s.open_thread_from_pill(&root, tx);
+            s.jump_to_message(Pane::Main, &root);
+        });
+    if lit {
+        plate = plate.trailing_accessory(dot(t));
+    }
+    let plate = crate::chrome::keeps_focus(plate.build(&t.kit))
+        .shrink().min_w(0.0).h(THREAD_ROW_H - 2.0).my(1.0).pl(7.0);
     slot(THREAD_ROW_H, row().w_full().h(THREAD_ROW_H).child(gutter).child(plate))
 }
 

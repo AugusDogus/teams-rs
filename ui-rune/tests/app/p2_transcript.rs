@@ -236,8 +236,7 @@ fn reaction_rows_mask_their_accessible_names_in_streamer_mode() {
     }
 }
 
-#[test]
-fn a_forwards_header_opens_an_unlisted_original_titled_by_the_forwarder_and_lights_under_the_pointer() {
+fn linked_forward() -> Teams {
     let mut s = showcase();
     let elsewhere = "19:fx-elsewhere@thread.v2";
     if let Some(conv) = s.m.write().panes[0].conv.as_mut()
@@ -247,9 +246,33 @@ fn a_forwards_header_opens_an_unlisted_original_titled_by_the_forwarder_and_ligh
         f.thread_id = Some(elsewhere.to_owned());
     }
     s.m.write().panes[0].rev += 1;
+    s
+}
+
+#[test]
+fn a_forward_can_be_opened_from_the_keyboard_without_announcing_a_hidden_name() {
+    let mut s = linked_forward();
+    s.m.write().prefs.streamer_mode = true;
     let mut rt = shown(s);
     reveal(&mut rt, FORWARDED);
     let header = in_row(&rt, FORWARDED, "forwarded");
+    let masked = teams_model::streamer::scramble("Camille Durand");
+    assert_eq!(header.label, Some(format!("Open original message from {masked}")));
+    rt.update(|_, tx| tx.focus("forwarded", true));
+    settle(&mut rt);
+    testing::press(&mut rt, rune::Key::Enter, rune::Mods::default());
+    settle(&mut rt);
+    assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some("19:fx-elsewhere@thread.v2"));
+}
+
+#[test]
+fn a_forwards_header_opens_an_unlisted_original_titled_by_the_forwarder_and_lights_under_the_pointer() {
+    let elsewhere = "19:fx-elsewhere@thread.v2";
+    let mut rt = shown(linked_forward());
+    reveal(&mut rt, FORWARDED);
+    let header = in_row(&rt, FORWARDED, "forwarded");
+    assert!(header.focusable && header.role == "button");
+    assert_eq!(header.label.as_deref(), Some("Open original message from Camille Durand"));
     // Its words: who it is from (after the Forward glyph and their face).
     let words = rt.elements().into_iter().find(|e| e.path.starts_with(&format!("{}/", header.path)) && e.key.as_deref() == Some("forwarded-name")).unwrap_or_else(|| panic!("its words"));
     let look = teams_rune::look::Look::current();

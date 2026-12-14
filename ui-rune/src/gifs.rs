@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 use rune::{Align, El, GrowthSpec, KeyEvent, ScrollSpec, Side, SurfaceFit, TextEdit, Tx, col, row, text};
-use rune_kit::TextInput;
+use rune_kit::{IconButton, IconButtonVariant, TextInput};
 use teams_core::api::models::Gif;
 
 use crate::layers::Layer;
@@ -229,17 +229,22 @@ fn tile_row(s: &Teams, i: usize) -> El {
         let pic = tile_pic(gif);
         let media = &s.m.read().media;
         let round = t.kit.radius.md;
-        let mut tile = col().key(format!("gif-{j}")).size(TILE, TILE).radius(round).clip_rounded(round).fill(t.inset);
+        let mut tile = col().size(TILE, TILE).radius(round).clip_rounded(round).fill(t.inset);
         if let Some(frames) = media.animation(&pic) {
-            tile = tile.role("image").label(gif.title.clone()).pixels_fit(&frames, SurfaceFit::Fill);
+            tile = tile.pixels_fit(&frames, SurfaceFit::Fill);
         } else if let Some(still) = media.picture(&pic) {
-            tile = tile.role("image").label(gif.title.clone()).pixels_fit(still.pixels(), SurfaceFit::Fill);
+            tile = tile.pixels_fit(still.pixels(), SurfaceFit::Fill);
         }
         let pick = gif.clone();
-        r = r.child(tile.on_press(move |s: &mut Teams, tx: &mut rune::Tx| {
-            tx.instant();
-            s.send_gif(pick.clone());
-        }));
+        let label = if gif.title.trim().is_empty() { format!("Send GIF {}", j + 1) } else { format!("Send GIF, {}", gif.title) };
+        let button = IconButton::from_el(tile).variant(IconButtonVariant::Ghost).side(TILE)
+            .label(label)
+            .on_press(move |s: &mut Teams, tx: &mut rune::Tx| {
+                tx.instant();
+                s.send_gif(pick.clone());
+            })
+            .build(&t.kit).key(format!("gif-{j}"));
+        r = r.child(crate::chrome::keeps_focus(button));
     }
     r
 }

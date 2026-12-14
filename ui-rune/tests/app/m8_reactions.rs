@@ -81,6 +81,9 @@ fn the_hover_bar_comes_with_the_pointer_and_its_buttons_answer() {
 fn a_reaction_toggles_in_the_notes_chat_from_its_chip_and_the_hover_bar() {
     let mut rt = shown(notes());
     assert_eq!(reactions(&rt, LIKED), vec![("like".to_owned(), 1, true)]);
+    let chip = element(&rt, &format!("rx-{LIKED}-like"));
+    assert_eq!((chip.role, chip.label.as_deref()), ("button", Some("like, 1")));
+    assert!(!chip.focusable, "leave the keyboard with the composer");
     tap(&mut rt, &format!("rx-{LIKED}-like"));
     assert_eq!(reactions(&rt, LIKED), Vec::new(), "ours taken back, and the chip with it");
     assert!(rt.find(&format!("rx-{LIKED}-like")).is_none());
@@ -157,7 +160,9 @@ fn the_emoji_picker_searches_and_enter_picks_its_first_match() {
     settle(&mut rt);
     let first = rt.state.picker_rows().iter().find_map(|r| if let PickerRow::Cells(k) = r { k.first().cloned() } else { None });
     assert_eq!(first.as_deref(), Some("laugh"));
-    assert!(rt.find("emoji-laugh").is_some());
+    let cell = element(&rt, "emoji-laugh");
+    assert_eq!((cell.role, cell.label.as_deref()), ("button", Some("laugh")));
+    assert!(!cell.focusable && rt.state.ui.reacts.picker.search.focused);
     press(&mut rt, Key::Enter, Mods::default());
     settle(&mut rt);
     assert_eq!(rt.state.ui.layers.top(), None, "it closes");
@@ -201,6 +206,15 @@ fn escape_or_a_press_off_it_closes_the_picker_and_a_cell_picks() {
 }
 
 #[test]
+fn the_picker_names_custom_emoji_without_their_media_ids() {
+    let mut rt = shown(testing::emoji_chat());
+    rt.update(|s, _| s.open_reaction_picker(Pane::Main, PickerFor::Composer, "sidebar-filter".to_owned()));
+    settle(&mut rt);
+    assert_eq!(element(&rt, "emoji-+custom").label.as_deref(), Some("Add custom emoji"));
+    assert_eq!(element(&rt, &format!("emoji-{}", testing::FX_PARROT)).label.as_deref(), Some("fx_parrot"));
+}
+
+#[test]
 fn the_composers_picker_hands_the_composer_what_is_picked() {
     let mut rt = shown(notes());
     recent_like(&mut rt);
@@ -238,7 +252,11 @@ fn the_gif_picker_searches_once_typing_pauses_and_drops_a_stale_answer() {
     rt.update_if(move |s, _| s.on_gifs(searched, Ok(fixture_gifs(5))));
     settle(&mut rt);
     for i in 0..5 {
-        assert!(rt.find(&format!("gif-{i}")).is_some(), "tile {i}");
+        let tile = element(&rt, &format!("gif-{i}"));
+        assert_eq!(tile.role, "button");
+        assert_eq!(tile.label, Some(format!("Send GIF, Fixture GIF {i}")), "named before the preview loads");
+        assert!(!tile.focusable && rt.state.ui.gifs.search.focused);
+        assert_eq!(&tile.rect[2..], &[104.0, 104.0]);
     }
     // A tile's preview plays once its frames are in.
     rt.update(|s, _| s.ui.focused = true);
