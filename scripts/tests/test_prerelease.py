@@ -6,6 +6,7 @@ import io
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tarfile
 import tempfile
 import tomllib
@@ -18,6 +19,9 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+import beta
+
 VERSION = tomllib.loads((ROOT / "ui-rune/Cargo.toml").read_text())["package"]["version"]
 spec = importlib.util.spec_from_file_location("prerelease", ROOT / "scripts/package-prerelease.py")
 release = importlib.util.module_from_spec(spec)
@@ -121,6 +125,22 @@ class Prerelease(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "AppImage"):
                 release.package(self.args)
             self.assertFalse(self.args.output.exists())
+
+    def test_verify_rejects_wrong_sequence_modified_assets_and_invalid_signatures(self):
+        self.enterContext(patch.object(beta, "PUBLIC_KEY", release.PUBLIC_KEY))
+        release.package(self.args)
+        out = self.args.output
+        self.assertEqual(len(beta.verify(out, VERSION, 7)), 11)
+        with self.assertRaisesRegex(ValueError, "sequence"):
+            beta.verify(out, VERSION, 8)
+        with (out / "teams.AppImage").open("ab") as file:
+            file.write(b"modified")
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            beta.verify(out, VERSION, 7)
+        (out / "teams.AppImage").write_bytes(self.args.appimage.read_bytes())
+        release.PUBLIC_KEY.write_bytes(Ed25519PrivateKey.generate().public_key().public_bytes_raw())
+        with self.assertRaises(InvalidSignature):
+            beta.verify(out, VERSION, 7)
 
     def test_wrong_signer_rejected(self):
         release.PUBLIC_KEY.write_bytes(bytes(32))

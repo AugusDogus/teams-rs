@@ -212,7 +212,38 @@ For Linux x64, make `teams.AppImage` executable and run it from a writable direc
 
 On macOS copy the app from its disk image to a writable Applications folder. On Windows extract the entire `Teams` folder including its inventory file. Updates replace the entire installation directory. Keep unrelated files outside it. Set `TEAMS_NO_UPDATE=1` before launch to turn off [background updates](app.md#desktop-updates).
 
-### Packaging a new release
+### Publish a beta
+
+Bump the numeric version in `ui-rune/Cargo.toml`, regenerate the lockfile with
+`scripts/remote-build.sh --rune update -p teams-rune`, and run the locked tests.
+Land both files on `main`. Tag that commit and push the tag. For example, for
+version 0.1.3 at the tip of main, run `git tag v0.1.3 origin/main` after fetching,
+then `git push origin refs/tags/v0.1.3`.
+
+[Release Teams beta](../../.github/workflows/release.yml) checks the tag against
+the app version and the previous feed. It runs the five builds and both Mac
+checks, verifies the artifacts, and signs nine update targets. Only the
+publish job can write to GitHub. It checks the draft's eleven files, publishes
+the prerelease, downloads and verifies the public assets, then updates the
+README, site links, WebAssembly demo and signed feed on main. It deploys only
+the tracked site to Vercel and checks the live page, demo and both feeds.
+
+Only admins can push release tags. The `beta-release` environment accepts
+`v*.*.*` tags only. It holds `BETA_SIGNING_KEY` (the Ed25519 PEM matching
+`beta.pub`) and `VERCEL_TOKEN` (scoped to the teams-rs project). Keep a private
+backup of the key. Ordinary builds have read access and no release secrets.
+
+Use **Run workflow** with a successful main **Build Teams** run ID to rehearse
+the current version while its artifacts are available. This uses a temporary
+key and skips publication and deployment.
+
+If an upload, main push or deployment fails, rerun **failed jobs** within
+seven days to reuse the verified packages. Matching uploads are reused.
+A conflicting asset, a moved tag or a different feed stops publication.
+Inspect the draft and both feeds before retrying. Never reuse a published
+sequence or replace the legacy `site/updates/beta.json`.
+
+### Manual recovery
 
 1. Bump the numeric version in `ui-rune/Cargo.toml`, regenerate its lockfile on the build host and run the locked tests. Use [Build Teams](../../.github/workflows/build.yml) for all platforms at the same commit. Wait for the package checks on both Mac architectures. Check the downloaded artifacts against their GitHub digests and each package against its `SHA256SUMS`.
 2. Use `teams.AppImage` and the extracted `teams/bin` from the same Linux job. The version probe must print `teams VERSION (beta)`. Extract each Mac `app.zip` beside its matching DMG, preserving symlinks and executable bits. Use the full Windows release ZIP. Choose a sequence higher than the published [manifest](https://teams.rs/updates/teams-beta.json). Never reuse a published sequence.
