@@ -32,6 +32,7 @@ jobs:
       matrix:
         include:
           - {target: linux-x64, runner: ubuntu-24.04}
+          - {target: rune-tests, runner: ubuntu-24.04}
           - {target: macos-arm64, runner: macos-15}
           - {target: macos-x64, runner: macos-15}
           - {target: windows-x64, runner: windows-2025}
@@ -60,8 +61,8 @@ jobs:
           cache-bin: false
           cache-on-failure: true
 
-      - name: Build and exercise the Linux AppImage and archive
-        if: matrix.target == 'linux-x64'
+      - name: Prepare Linux dependencies
+        if: matrix.target == 'linux-x64' || matrix.target == 'rune-tests'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -73,6 +74,18 @@ jobs:
           # rust-cache prunes files under target/, including the patched winit sources.
           # Always reconstruct these two crates from the locked Git revision in CI.
           rm -rf ui-rune/target/linux
+
+      - name: Test Rune fixtures and lint all targets
+        if: matrix.target == 'rune-tests'
+        run: |
+          sudo apt-get install -y --no-install-recommends fonts-noto-core fonts-noto-cjk ffmpeg
+          rustup component add clippy
+          python3 scripts/rune-linux.py test --manifest-path ui-rune/Cargo.toml --workspace --locked
+          python3 scripts/rune-linux.py clippy --manifest-path ui-rune/Cargo.toml --workspace --all-targets --locked -- -D warnings
+
+      - name: Build and exercise the Linux AppImage and archive
+        if: matrix.target == 'linux-x64'
+        run: |
           python3 scripts/rune-linux.py build --manifest-path ui-rune/Cargo.toml --locked --release --features desktop-launch
           scripts/bundle-linux.sh
           tar --zstd -xf dist/teams-linux-x64.tar.zst
@@ -175,12 +188,14 @@ jobs:
           cp site/teams-demo.js dist/
 
       - name: Record package checksums
+        if: matrix.target != 'rune-tests'
         shell: bash
         working-directory: dist
         run: |
           if command -v sha256sum; then sha256sum * > SHA256SUMS; else shasum -a 256 * > SHA256SUMS; fi
           cat SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.target != 'rune-tests'
         with:
           name: teams-${{ matrix.target }}
           path: dist/
