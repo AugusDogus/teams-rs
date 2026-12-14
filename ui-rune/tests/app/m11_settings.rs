@@ -356,7 +356,7 @@ impl Dir {
     }
 
     fn window(&self) -> Teams {
-        Teams::from_cache(Cache::Disk(self.0.clone()), None)
+        Teams::from_cache(Cache::disk(self.0.clone()), None)
     }
 
     /// Every file's name, size and a hash of its bytes.

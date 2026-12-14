@@ -2,6 +2,7 @@
 //! client on the network, an observer's or the live copy's) and the cache
 //! conversations are first read from.
 
+mod paths;
 mod writer;
 pub(crate) use writer::{Snapshot, Writer};
 
@@ -228,10 +229,8 @@ impl Writes {
 /// shares with teams-client (`Cache::save`, `sync::persist`).
 #[derive(Clone)]
 pub enum Cache {
-    /// A directory of cache files: the GPUI app's (teams-core's
-    /// `store::cache_root`, `~/.cache/teams-client`). Only read, never
-    /// created.
-    Disk(PathBuf),
+    /// The desktop profile or a single test directory.
+    Disk(Arc<paths::Paths>),
     /// Files held in memory by name (`sidebar.json`, `msg-<key>.json`):
     /// scenes and tests, which never read the disk, so they draw the same
     /// anywhere.
@@ -244,7 +243,7 @@ impl Cache {
     /// nothing cached to show, as for the GPUI app.
     pub fn load<T: DeserializeOwned>(&self, name: &str) -> Option<T> {
         match self {
-            Cache::Disk(dir) => serde_json::from_slice(&std::fs::read(dir.join(name)).ok()?).ok(),
+            Cache::Disk(dir) => serde_json::from_slice(&std::fs::read(dir.read_path(name)).ok()?).ok(),
             Cache::Fixtures(files) => serde_json::from_str(files.get(name)?).ok(),
         }
     }
@@ -253,7 +252,7 @@ impl Cache {
     /// an error when it is there but couldn't be read.
     pub fn read(&self, name: &str) -> std::io::Result<Option<Vec<u8>>> {
         match self {
-            Cache::Disk(dir) => match std::fs::read(dir.join(name)) {
+            Cache::Disk(dir) => match std::fs::read(dir.read_path(name)) {
                 Ok(bytes) => Ok(Some(bytes)),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
                 Err(e) => Err(e),

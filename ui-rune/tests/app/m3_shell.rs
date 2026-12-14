@@ -176,7 +176,7 @@ fn the_sidebars_edge_drags_between_the_gpui_apps_limits_folds_past_half_the_narr
     let prefs = br#"{"theme":"Dark","sidebar_w":300.0,"something_else":[1,2]}"#;
     std::fs::write(dir.join("prefs.json"), prefs).unwrap_or_else(|e| panic!("{e}"));
 
-    let mut rt = testing::runtime(Teams::from_cache(Cache::Disk(dir.clone()), None));
+    let mut rt = testing::runtime(Teams::from_cache(Cache::disk(dir.clone()), None));
     assert_eq!(rt.state.ui.shell.sidebar_w(), 300.0, "the GPUI app's width");
     assert_eq!(element(&rt, "pane-content").rect[2], 300.0);
     drag_edge(&mut rt, 40.0);
@@ -216,7 +216,7 @@ fn reset_sidebar() {
     std::fs::copy(fixtures_dir.join("sidebar.json"), dir.join("sidebar.json")).unwrap_or_else(|e| panic!("{e}"));
     let prefs = br#"{"theme":"Dark","sidebar_w":312.4}"#;
     std::fs::write(dir.join("prefs.json"), prefs).unwrap_or_else(|e| panic!("{e}"));
-    let mut s = Teams::from_cache(Cache::Disk(dir.clone()), None);
+    let mut s = Teams::from_cache(Cache::disk(dir.clone()), None);
     s.svc.offline_mode = teams_core::api::Mode::Live;
     let mut rt = testing::runtime(s);
     settle(&mut rt);
@@ -257,7 +257,7 @@ fn resize_settings() {
         let file: serde_json::Value = std::fs::read(dir.join("prefs.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         file["sidebar_w"].clone()
     };
-    let mut s = Teams::from_cache(Cache::Disk(dir.clone()), None);
+    let mut s = Teams::from_cache(Cache::disk(dir.clone()), None);
     s.svc.offline_mode = teams_core::api::Mode::Live;
     let mut rt = testing::runtime(s);
     rt.update(|s, _| s.open_settings());

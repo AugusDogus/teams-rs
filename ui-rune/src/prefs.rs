@@ -474,7 +474,7 @@ mod tests {
         let dir = TempDir::new("rmw");
         let text = serde_json::to_string_pretty(&gpui_file()).unwrap_or_default();
         std::fs::write(dir.0.join(FILE), &text).unwrap_or_else(|e| panic!("{e}"));
-        let mut cache = Cache::Disk(dir.0.clone());
+        let mut cache = Cache::disk(dir.0.clone());
         let (mut prefs, file) = Prefs::read(&cache);
         assert_eq!(file, PrefsFile::Read);
         prefs.streamer_mode = false;
@@ -492,7 +492,7 @@ mod tests {
         let dir = TempDir::new("unreadable");
         let broken = br#"{"theme": "Dark", "contrast": "#;
         std::fs::write(dir.0.join(FILE), broken).unwrap_or_else(|e| panic!("{e}"));
-        let mut cache = Cache::Disk(dir.0.clone());
+        let mut cache = Cache::disk(dir.0.clone());
         let (prefs, file) = Prefs::read(&cache);
         assert_eq!(prefs, Prefs::default(), "the defaults stand in");
         assert!(matches!(file, PrefsFile::Unreadable(_)), "{file:?}");

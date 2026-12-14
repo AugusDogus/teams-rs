@@ -146,6 +146,26 @@ mod tests {
     }
 
     #[test]
+    fn profile_layout_is_used_for_the_writer() {
+        draft_profile(|| {
+            let mut cache = draft_cache();
+            if store::persists() {
+                let prefs = crate::Prefs { record_calls: true, ..Default::default() };
+                crate::write_prefs(&mut cache, &crate::PrefsFile::Missing, &prefs).expect("save");
+                assert!(!store::cache_root().join("prefs.json").exists());
+            } else {
+                assert!(crate::Prefs::read(&cache).0.record_calls);
+            }
+        });
+    }
+
+    fn draft_cache() -> Cache {
+        let dirs = rune::dirs::AppDirs::rooted(store::data_root(), "teams-client");
+        let paths = crate::services::paths::Paths::open(store::cache_root(), &dirs, store::persists()).expect("open temporary profile");
+        Cache::Disk(paths.into())
+    }
+
+    #[test]
     fn quitting_during_an_http_send_restores_one_draft_without_retrying() {
         draft_profile(|| {
             let network = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("test runtime");
@@ -166,10 +186,10 @@ mod tests {
             state.open(pane, testing::DESIGN_REVIEW, None);
             state.composer_mut(pane).set_text(WORDS);
             state.composer_changed(pane);
-            state.svc.cache = Cache::Disk(store::cache_root());
+            state.svc.cache = draft_cache();
             state
         } else {
-            Teams::from_cache(Cache::Disk(store::cache_root()), None)
+            Teams::from_cache(draft_cache(), None)
         };
         let network = tokio::runtime::Handle::current();
         let state = testing::online_with(state, client, Role::Live, network.clone());
@@ -231,7 +251,7 @@ mod tests {
     fn pending_messages_survive_process_restart() {
         draft_profile(|| {
             if !store::persists() {
-                let mut state = Teams::from_cache(Cache::Disk(store::cache_root()), None);
+                let mut state = Teams::from_cache(draft_cache(), None);
                 state.open(Pane::Main, testing::DESIGN_REVIEW, None);
                 assert_eq!(state.composer(Pane::Main).text(), "reply in progress");
                 assert!(matches!(&state.composer(Pane::Main).context, crate::composer::Context::Reply(reply) if reply.id == "1793184720027"));
@@ -282,7 +302,7 @@ mod tests {
             state.retry_failed_send(pane);
             assert!(state.composer(pane).sending.is_some());
 
-            state.svc.cache = Cache::Disk(store::cache_root());
+            state.svc.cache = draft_cache();
             let (mut state, _network) = testing::online_as(state, Role::Live);
             state.persist_drafts(); // Simulate a poll during a send.
             crate::quit::on_quit(&mut state, &mut rune::Tx::default());
@@ -294,7 +314,7 @@ mod tests {
         draft_profile(|| {
             let pane = Pane::Main;
             if !store::persists() {
-                let mut state = Teams::from_cache(Cache::Disk(store::cache_root()), None);
+                let mut state = Teams::from_cache(draft_cache(), None);
                 state.open(pane, testing::DESIGN_REVIEW, None);
                 state.stash_shortcut(pane);
                 let files = &state.composer(pane).staged.files;
@@ -312,7 +332,7 @@ mod tests {
             state.stage_files(pane, &[path]);
             assert!(state.send_now(pane));
             assert!(!state.composer(pane).uploads.is_empty());
-            state.svc.cache = Cache::Disk(store::cache_root());
+            state.svc.cache = draft_cache();
             let (mut state, _network) = testing::online_as(state, Role::Live);
             crate::quit::on_quit(&mut state, &mut rune::Tx::default());
         });
@@ -332,7 +352,7 @@ mod tests {
         }
 
         let pane = Pane::Main;
-        let mut state = Teams::from_cache(Cache::Disk(store::cache_root()), None);
+        let mut state = Teams::from_cache(draft_cache(), None);
         assert_eq!(state.open_id(pane).as_deref(), Some(testing::DESIGN_REVIEW));
         let draft = feed.drafts[0].clone();
         let words = format!("{}\n[image 1]\n[image 2]\n[image 3]\n[image 4]\n[image 5]", draft.text);
@@ -359,7 +379,7 @@ mod tests {
         assert_ne!(rt.state.composer(pane).text(), words);
         rt.update(crate::quit::on_quit);
         assert!(rt.state.m.read().compose.drafts.is_dirty());
-        let saved: HashMap<String, String> = store::load(teams_model::drafts::FILE).expect("saved draft");
+        let saved: HashMap<String, String> = draft_cache().load(teams_model::drafts::FILE).expect("saved draft");
         assert_eq!(saved[testing::DESIGN_REVIEW], words);
     }
 
@@ -368,7 +388,7 @@ mod tests {
         std::fs::create_dir(store::cache_root()).expect("save only to a fresh cache");
         let mut state = testing::fixtures();
         state.open(pane, testing::DESIGN_REVIEW, None);
-        state.svc.cache = Cache::Disk(store::cache_root());
+        state.svc.cache = draft_cache();
         // Enable the live copy's saves. The synthetic observer's
         // single-threaded network runtime is never driven.
         let (mut state, _network) = testing::online_as(state, Role::Live);

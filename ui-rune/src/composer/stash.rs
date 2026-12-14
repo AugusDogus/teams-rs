@@ -284,7 +284,7 @@ impl Teams {
 
     fn read_stashed_files(&self, entry: &StashEntry, words: &mut String, missing: &mut Vec<String>) -> Staged {
         let root = match &self.svc.cache {
-            Cache::Disk(path) => Some(path.join("stash")),
+            Cache::Disk(path) => Some(path.read_path("stash")),
             Cache::Fixtures(_) => None,
         };
         let mut staged = Staged::default();

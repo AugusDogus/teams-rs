@@ -180,12 +180,12 @@ fn with_no_cache_the_sidebar_says_what_is_missing() {
 #[test]
 fn a_cache_on_disk_is_read_where_it_is_and_a_missing_one_is_not_created() {
     let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    let rt = testing::runtime(Teams::from_cache(Cache::Disk(fixtures), Some(DESIGN_REVIEW.to_owned())));
+    let rt = testing::runtime(Teams::from_cache(Cache::disk(fixtures), Some(DESIGN_REVIEW.to_owned())));
     assert!(rt.find(&format!("c-{MIRA}")).is_some(), "the sidebar is read from the directory");
     assert!(rt.find(&newest_key(&rt)).is_some(), "and the open chat's messages");
 
     let home = std::env::temp_dir().join(format!("teams-rune-no-cache-{}", std::process::id()));
-    let rt = testing::runtime(Teams::from_cache(Cache::Disk(home.join(".cache/teams-client")), Some(MIRA.to_owned())));
+    let rt = testing::runtime(Teams::from_cache(Cache::disk(home.join(".cache/teams-client")), Some(MIRA.to_owned())));
     assert!(rt.find("transcript-note").is_some(), "nothing cached for the chat");
     assert!(!home.exists(), "{} was created", home.display());
 }

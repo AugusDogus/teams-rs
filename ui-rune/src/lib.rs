@@ -164,11 +164,11 @@ pub const LOG_TARGETS: &[&str] = &["teams", "teams_rune", "teams_core", "teams_c
 /// the chat `TEAMS_OPEN` names open (else the one it had open). A scene
 /// replaces it with fixtures, so for one the cache isn't read at all.
 #[cfg(not(target_arch = "wasm32"))]
-fn boot() -> Teams {
+fn boot_with(cache: Cache) -> Teams {
     if rune::tooling::Args::parse().scene.is_some() {
         return scenes::no_cache();
     }
-    let mut s = Teams::from_cache(Cache::Disk(teams_core::store::cache_root()), open_at_start());
+    let mut s = Teams::from_cache(cache, open_at_start());
     // Who is signed in, from the saved session (read, its
     // tokens unused), for the footer's avatar.
     if let Ok(Some(session)) = Session::load() {
@@ -224,6 +224,8 @@ fn start_hooks() -> StartHooks {
 
 #[cfg(target_arch = "wasm32")]
 use web::boot;
+#[cfg(not(target_arch = "wasm32"))]
+use scenes::no_cache as boot;
 
 /// The window's spec in the default fonts (tests, which read no prefs).
 fn spec() -> rune::AppSpec<Teams> {
@@ -232,11 +234,11 @@ fn spec() -> rune::AppSpec<Teams> {
 
 /// Read the chosen fonts from prefs.json. A fixture scene uses the defaults.
 #[cfg(not(target_arch = "wasm32"))]
-fn chosen_fonts() -> fonts::Chosen {
+fn chosen_fonts(cache: &Cache) -> fonts::Chosen {
     if rune::tooling::Args::parse().scene.is_some() {
         fonts::Chosen::default()
     } else {
-        Cache::Disk(teams_core::store::cache_root()).load::<Prefs>("prefs.json").map(|p| fonts::Chosen::of(&p)).unwrap_or_default()
+        cache.load::<Prefs>("prefs.json").map(|p| fonts::Chosen::of(&p)).unwrap_or_default()
     }
 }
 
@@ -353,8 +355,8 @@ fn with_field_menu(app: rune::App<Teams>) -> rune::App<Teams> {
 /// up after it is closed (`windows::main_closed`), and the meeting's,
 /// made when a call first opens in it.
 #[cfg(not(target_arch = "wasm32"))]
-fn app() -> rune::App<Teams> {
-    let fonts = chosen_fonts();
+fn app(cache: &Cache) -> rune::App<Teams> {
+    let fonts = chosen_fonts(cache);
     let mut app = window_frame::configure(with_field_menu(rune::App::new(spec_with(&fonts))))
         .keep_running()
         .on_close(windows::main_closed)
@@ -385,12 +387,13 @@ pub fn run(mode: Mode) -> Result<(), String> {
     rune::set_app_id(desktop::desktop_id());
     #[cfg(any(windows, target_os = "macos"))]
     rune::set_app_id(desktop::APP_ID);
-    let app = app();
+    let cache = Cache::desktop(&mode)?;
+    let app = app(&cache);
     let handle = app.handle();
     let wake: rune::Waker = Arc::new(move || handle.wake());
     match mode {
         Mode::Offline => {
-            let result = app.init(move || boot().windowed(wake)).try_run();
+            let result = app.init(move || boot_with(cache).windowed(wake)).try_run();
             quit::settle();
             result
         }
@@ -399,7 +402,7 @@ pub fn run(mode: Mode) -> Result<(), String> {
             // Its tokens kept in memory: session.json is never written.
             let client = TeamsClient::new_observer(Arc::new(TokenManager::ephemeral(session)));
             log::info!("observer: writes are refused by the client ({:?}), tokens kept in memory", client.mode());
-            run_online(app, wake, (me, tenant), client, Role::Observer { live_refused: live_refused.map(|why| why.to_string()) }, None)
+            run_online(app, cache, wake, (me, tenant), client, Role::Observer { live_refused: live_refused.map(|why| why.to_string()) }, None)
         }
         Mode::Live { session, lock, canary } => {
             let (me, tenant) = (me_of(&session), session.tenant_id.clone());
@@ -412,7 +415,7 @@ pub fn run(mode: Mode) -> Result<(), String> {
             let client = TeamsClient::with_mode(Arc::new(TokenManager::new(session)), policy);
             log::info!("live: write policy {:?}, rotated tokens saved", client.mode());
             let signed_out = Arc::new(AtomicBool::new(false));
-            let result = run_online(app, wake, (me, tenant), client, Role::Live, Some(signed_out.clone()));
+            let result = run_online(app, cache, wake, (me, tenant), client, Role::Live, Some(signed_out.clone()));
             #[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
             if let Some(updater) = updater {
                 updater.finish(result.is_ok() && !signed_out.load(Ordering::SeqCst));
@@ -460,6 +463,7 @@ fn relaunch_for_sign_in() {
 #[cfg(not(target_arch = "wasm32"))]
 fn run_online(
     app: rune::App<Teams>,
+    cache: Cache,
     wake: rune::Waker,
     (me, tenant): (Me, String),
     client: TeamsClient,
@@ -481,7 +485,7 @@ fn run_online(
     };
     let result = app
         .init(move || {
-            let mut s = Teams::from_cache(Cache::Disk(teams_core::store::cache_root()), open_at_start()).online(me, online).windowed(wake);
+            let mut s = Teams::from_cache(cache, open_at_start()).online(me, online).windowed(wake);
             s.m.write().tenant = tenant;
             s.apply_start(start_hooks());
             if let Some(flag) = signed_out {

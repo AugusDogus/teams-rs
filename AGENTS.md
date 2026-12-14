@@ -68,6 +68,10 @@ Rust crates, probes and NVIDIA helper.
   `TEAMS_OFFLINE=1` and a fixture scene to avoid the service entirely.
   Observers can read the service. The write gate in
   `crates/core/src/api/gate.rs` still permits Notes chat writes.
+- Rune AppDirs for `teams-client` holds preferences in config and drafts,
+  reply targets, suggestion state and the stash in data. Only the locked
+  live copy imports legacy cache files. Preserve the import marker and
+  never copy stale cache files back over the durable profile.
 - Only the live copy holds `~/.cache/teams-client/live.lock` and writes
   shared drafts, preferences and the rotated session. Never restore stale
   copies of `drafts.json` or `prefs.json` over live ones. A stale test copy

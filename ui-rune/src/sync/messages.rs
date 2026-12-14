@@ -1116,7 +1116,7 @@ mod tests {
 
         // A failed save does not advance persisted_rev, so the next quiet delta retries.
         s.m.write().panes[Pane::Main.ix()].rev += 1;
-        let saved_cache = std::mem::replace(&mut s.svc.cache, Cache::Disk(std::path::PathBuf::from("/nonexistent/teams-rune-save-fail")));
+        let saved_cache = std::mem::replace(&mut s.svc.cache, Cache::disk(std::path::PathBuf::from("/nonexistent/teams-rune-save-fail")));
         assert!(!s.on_page(Pane::Main, CONV, true, Ok(page(Vec::new(), Some("https://x/sync-4"), None))));
         s.svc.cache = saved_cache;
         assert!(!s.on_page(Pane::Main, CONV, true, Ok(page(Vec::new(), Some("https://x/sync-5"), None))));

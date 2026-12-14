@@ -283,7 +283,7 @@ fn on_disk_the_live_copys_caches_are_written_whole() {
 
 fn save_caches() {
     let dir = TempDir::new("caches");
-    let mut s = Teams::from_cache(Cache::Disk(dir.0.clone()), None);
+    let mut s = Teams::from_cache(Cache::disk(dir.0.clone()), None);
     s.m.write().me = fixture_me();
     s.svc.offline_mode = Mode::Live;
     s.open(Pane::Main, MIRA, Some("Sloane".to_owned()));

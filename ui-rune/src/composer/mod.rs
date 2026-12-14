@@ -441,19 +441,29 @@ impl Teams {
             }
             (compose.drafts.take_changes(), std::mem::take(&mut compose.reply_changes))
         };
+        let mut cache = self.svc.cache.clone();
         let save = move || {
             use teams_model::drafts::FILE;
-            changes.persist(|| teams_core::store::load(FILE), |merged| teams_core::store::save(FILE, merged));
+            if changes.is_dirty() {
+                let Some(existing) = draft_map(&cache, FILE) else { return };
+                if let Some(merged) = changes.merge(existing)
+                    && let Err(error) = cache.save(FILE, &merged) {
+                    log::error!("Drafts were not saved: {error}");
+                    return;
+                }
+            }
             if !replies.is_empty() {
                 let file = "draft_replies.json";
-                let mut saved: HashMap<String, ReplyTo> = teams_core::store::load(file).unwrap_or_default();
+                let Some(mut saved) = draft_map(&cache, file) else { return };
                 for (conversation, reply) in replies {
                     match reply {
                         Some(reply) => saved.insert(conversation, reply),
                         None => saved.remove(&conversation),
                     };
                 }
-                teams_core::store::save(file, &saved);
+                if let Err(error) = cache.save(file, &saved) {
+                    log::error!("Draft reply targets were not saved: {error}");
+                }
             }
         };
         match self.svc.writer() {
@@ -498,6 +508,20 @@ impl Teams {
     pub fn return_keyboard(&mut self) {
         if self.ui.shell.view == teams_model::AppView::Chat && self.open_id(Pane::Main).is_some() {
             self.focus_composer(Pane::Main);
+        }
+    }
+}
+
+/// Refuse to merge over unreadable drafts. Only a missing file is empty.
+fn draft_map<T: serde::de::DeserializeOwned>(cache: &crate::Cache, file: &str) -> Option<HashMap<String, T>> {
+    match cache.read(file).and_then(|bytes| match bytes {
+        None => Ok(HashMap::new()),
+        Some(bytes) => serde_json::from_slice(&bytes).map_err(std::io::Error::other),
+    }) {
+        Ok(map) => Some(map),
+        Err(error) => {
+            log::error!("Cannot read {file} ({error}). Leaving the existing drafts intact.");
+            None
         }
     }
 }

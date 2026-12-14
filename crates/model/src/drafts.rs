@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-/// The drafts' file in the cache.
+/// The drafts file in the application data directory.
 pub const FILE: &str = "drafts.json";
 
 /// The drafts as this instance knows them, and what it changed since they

@@ -323,7 +323,7 @@ fn the_gpui_apps_image_cache_is_read_and_never_written() {
     std::fs::File::options().write(true).open(&old).and_then(|f| f.set_modified(week_ago)).unwrap_or_else(|e| panic!("{e}"));
     let before = snapshot(&dir.0);
 
-    let mut rt = shown(signed_in(Teams::from_cache(Cache::Disk(dir.0.clone()), None)));
+    let mut rt = shown(signed_in(Teams::from_cache(Cache::disk(dir.0.clone()), None)));
     rt.state.m.read().media.wait_decoding();
     settle(&mut rt);
     for (row, name) in [(MIRA, "Sloane Avery"), (TOMAS, "Tobias Lindgren")] {
