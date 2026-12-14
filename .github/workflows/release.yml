@@ -149,6 +149,7 @@ jobs:
           VERCEL_PROJECT_ID: prj_6w64koue3ifWn22EXeXHClKpweL9
         run: |
           cd "$RUNNER_TEMP/site"
-          "$RUNNER_TEMP/deploy/node_modules/.bin/vercel" deploy --prod --yes --scope augies-projects --token "${VERCEL_TOKEN:?Missing project token}"
+          # --scope looks up the user, which project-only tokens cannot read.
+          "$RUNNER_TEMP/deploy/node_modules/.bin/vercel" deploy --prod --yes --token "${VERCEL_TOKEN:?Missing project token}"
       - name: Check the live page, demo and both feeds
         run: /usr/bin/python3 -B scripts/beta.py live
