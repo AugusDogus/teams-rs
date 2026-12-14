@@ -67,7 +67,7 @@ jobs:
             clang libclang-dev meson ninja-build nasm squashfs-tools zstd \
             libasound2-dev libpipewire-0.3-dev libopus-dev libdav1d-dev libyuv-dev \
             libwebkit2gtk-4.1-dev libgtk-3-dev libdbus-1-dev libxkbcommon-x11-dev \
-            libwayland-dev libvulkan-dev mesa-vulkan-drivers libudev-dev libhidapi-dev \
+            libwayland-dev libvulkan-dev glslc spirv-headers mesa-vulkan-drivers libudev-dev libhidapi-dev \
             libevdev-dev libfontconfig-dev fonts-dejavu-core fonts-noto-color-emoji
           cargo build --manifest-path ui-rune/Cargo.toml --locked --release --features desktop-launch
           scripts/bundle-linux.sh
