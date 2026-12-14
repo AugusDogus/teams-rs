@@ -9,7 +9,8 @@
 use std::sync::Arc;
 
 use rune::{Color, El, Live, col, el, icon, row, text};
-use rune_kit::{Badge, Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, ListRow, Switch};
+use anomaly_rune_ui::{Button, ButtonTone};
+use rune_kit::{Badge, ControlSize, IconButton, IconButtonVariant, ListRow, Switch};
 use teams_model::call::Background;
 
 use crate::call::link::{BackgroundStatus, Device, Devices, JoinTarget, MicLook, Preview, Warmed};
@@ -246,7 +247,7 @@ impl Teams {
 /// draws one: its title, the line under it and a Close button in its
 /// header) with the preview, the microphone's and the camera's kit
 /// Switches, a kit Select for each device and the background, and Cancel
-/// and Join now as kit Buttons. Over the main window it sits under the
+/// and Join now as Anomaly buttons. Over the main window it sits under the
 /// Kit's scrim; in the meeting's own window, which shows nothing else, on
 /// the window's canvas (the GPUI app's), which `chrome::Dialog` can't
 /// give it. Escape closes an open list (the Select's own), else the
@@ -298,8 +299,8 @@ pub fn view(s: &Teams, pre: &PreJoin, height: f32, t: &Look, floating: &mut Vec<
     // switches and selects: Enter joins from anywhere on the screen
     // (`call_key`) and Escape cancels, and a Cancel or Close that took the
     // keyboard would turn Enter on it into a join.
-    let cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).control_size(ControlSize::Large).on_press(|s: &mut Teams| s.cancel_prejoin()).build(k).key("prejoin-cancel");
-    let join = Button::new("Join now").variant(ButtonVariant::Submit).control_size(ControlSize::Large).on_press(|s: &mut Teams| s.join_from_prejoin()).build(k).key("prejoin-join");
+    let cancel = Button::new("Cancel").tone(ButtonTone::Ghost).on_press(|s: &mut Teams| s.cancel_prejoin()).build(t.paint()).key("prejoin-cancel");
+    let join = Button::new("Join now").tone(ButtonTone::Primary).on_press(|s: &mut Teams| s.join_from_prejoin()).build(t.paint()).key("prejoin-join");
     let (cancel, join) = (crate::chrome::keeps_focus(cancel), crate::chrome::keeps_focus(join));
     let footer = row().w_full().px(16.0).pt(12.0).pb(16.0).gap(8.0).justify_end().child(cancel).child(join);
     // The header as `chrome::Dialog` draws its: the title (a direct

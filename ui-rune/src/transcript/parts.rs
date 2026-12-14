@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 
 use rune::{Color, Cursor, El, TextStyle, col, el, icon, row, text};
+use anomaly_rune_ui::{Button as Action, ButtonSize};
 use rune_kit::{Button, ButtonVariant, ControlSize};
 use teams_core::api::models::ForwardContext;
 use teams_core::util::{FileCard, ReplyContext, short_time};
@@ -280,7 +281,6 @@ pub fn call_line(m: &MessageVm, call: &CallEvent, shown: CallLine, clock: &rune:
     if shown.folded {
         return col().key("call-folded");
     }
-    let k = &look.kit;
     let local = |iso: &str| chrono::DateTime::parse_from_rfc3339(iso).ok().map(|d| d.with_timezone(&chrono::Local));
     let piece = || row().shrink_by(0.0).gap(7.0).items_center();
     let named = |name: &str| piece().child(icon(&icons::VIDEO, 13.0).color(look.tertiary)).child(text(name).key("call-name").font(EVENT_STRONG).color(look.secondary));
@@ -301,12 +301,11 @@ pub fn call_line(m: &MessageVm, call: &CallEvent, shown: CallLine, clock: &rune:
         band = band.child(named("Meeting ended")).child(when);
         if let Some((id, transcript)) = shown.recording {
             let label = if transcript { "Recording and transcript" } else { "Recording" };
-            let open = rune_kit::Button::new(label)
+            let open = Action::new(label)
                 .icon(&crate::icons::PLAY)
-                .variant(rune_kit::ButtonVariant::Outline)
-                .control_size(rune_kit::ControlSize::Small)
+                .size(ButtonSize::Small)
                 .on_press(move |s: &mut Teams| s.open_call_recording(&id))
-                .build(k)
+                .build(look.paint())
                 .key("call-recording");
             band = band.child(crate::chrome::keeps_focus(open).ml(4.0).shrink_by(0.0));
         }
@@ -320,13 +319,10 @@ pub fn call_line(m: &MessageVm, call: &CallEvent, shown: CallLine, clock: &rune:
         }
         band = band.child(named("Meeting started")).child(when);
         if let Some(url) = shown.join {
-            // Outlined, as the recording's button is: the header's Join is
-            // the filled one.
-            let join = rune_kit::Button::new("Join")
-                .variant(rune_kit::ButtonVariant::Outline)
-                .control_size(rune_kit::ControlSize::Small)
+            let join = Action::new("Join")
+                .size(ButtonSize::Small)
                 .on_press(move |s: &mut Teams| s.start_live_call(&url))
-                .build(k)
+                .build(look.paint())
                 .key("transcript-join");
             band = band.child(crate::chrome::keeps_focus(join).ml(4.0).shrink_by(0.0));
         }

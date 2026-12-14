@@ -20,6 +20,7 @@
 
 use rune::{Cx, El, row, text};
 use rune_kit::shell::Toolbar;
+use anomaly_rune_ui::{Button as Action, ButtonSize, ButtonTone};
 use rune_kit::{Button, ButtonVariant, ControlSize};
 use teams_model::{AppView, ChatVm};
 
@@ -141,8 +142,13 @@ fn pill(label: &str, glyph: &'static rune::Icon, on: bool) -> Button {
 /// room (`labelled`), the glyph alone with the label as its tooltip where
 /// it hasn't, so the actions never run over the title or off the bar.
 /// Out of the Tab order, a press leaving the keyboard where it was.
-fn action(k: &rune_kit::Kit, key: &str, label: &str, glyph: &'static rune::Icon, on: bool, labelled: bool, press: impl Fn(&mut Teams) + 'static) -> El {
-    let e = if labelled { pill(label, glyph, on).help(label).on_press(press).build(k) } else { icon_button(glyph, label, None, on).on_press(press).build(k) };
+fn action(t: &Look, key: &str, label: &str, glyph: &'static rune::Icon, labelled: bool, press: impl Fn(&mut Teams) + 'static) -> El {
+    let e = if labelled {
+        Action::new(label).icon(glyph).tone(ButtonTone::GhostMuted).size(ButtonSize::Small)
+            .help(label).on_press(press).build(t.paint())
+    } else {
+        icon_button(glyph, label, None, false).on_press(press).build(&t.kit)
+    };
     crate::chrome::keeps_focus(e.key(key))
 }
 
@@ -186,9 +192,9 @@ fn beside_title(s: &Teams, chat: &ChatVm, width: f32, t: &Look) -> Beside {
         // The call's openers keep the keyboard where it was: the pre-join
         // screen gives it back to what had it, and Space on a focused Call
         // would open it again.
-        let call = action(k, "dm-call-btn", "Call", &icons::PHONE, false, labelled, move |s: &mut Teams| s.start_direct_call(&person, Some(name.clone())));
+        let call = action(t, "dm-call-btn", "Call", &icons::PHONE, labelled, move |s: &mut Teams| s.start_direct_call(&person, Some(name.clone())));
         let conv = chat.id.clone();
-        let add = action(k, "dm-add-people-btn", "Add people", &icons::USERS, false, labelled, move |s: &mut Teams| s.open_add_people(&conv));
+        let add = action(t, "dm-add-people-btn", "Add people", &icons::USERS, labelled, move |s: &mut Teams| s.open_add_people(&conv));
         return Beside { near: Some(presence), far: Some(row().gap(2.0).items_center().child(call).child(add)) };
     }
     if chat.group_id.is_some() && model.sidebar.team_of(&chat.id).is_some() {
@@ -221,7 +227,8 @@ fn beside_title(s: &Teams, chat: &ChatVm, width: f32, t: &Look) -> Beside {
             .child(text("Live ·").font(look::SMALL).color(t.secondary))
             .child(clock)
     });
-    let join_live = live.map(|url| crate::chrome::keeps_focus(Button::new("Join").variant(ButtonVariant::Submit).control_size(ControlSize::Regular).on_press(move |s: &mut Teams| s.start_live_call(&url)).build(k).key("join-meeting")));
+    let join_action = || Action::new("Join").tone(ButtonTone::Primary).size(ButtonSize::Small);
+    let join_live = live.map(|url| join_action().on_press(move |s: &mut Teams| s.start_live_call(&url)).build(t.paint()).key("join-meeting"));
     // The meeting this chat belongs to, where the calendar has it: its
     // next occurrence, or the one on now; else the last there was.
     let now = s.ui.cal.now;
@@ -235,8 +242,8 @@ fn beside_title(s: &Teams, chat: &ChatVm, width: f32, t: &Look) -> Beside {
     let join = join_live.or_else(|| {
         let e = details.as_ref().filter(|e| e.start.zip(e.end).is_some_and(|(start, end)| now >= start.naive_local() - chrono::Duration::minutes(10) && now < end.naive_local()))?;
         let (url, subject) = (e.join_url.clone()?, e.subject.clone());
-        Some(crate::chrome::keeps_focus(Button::new("Join").variant(ButtonVariant::Submit).control_size(ControlSize::Regular).on_press(move |s: &mut Teams| s.start_call(&url, Some(subject.clone()))).build(k).key("meeting-join-soon")))
-    });
+        Some(join_action().on_press(move |s: &mut Teams| s.start_call(&url, Some(subject.clone()))).build(t.paint()).key("meeting-join-soon"))
+    }).map(crate::chrome::keeps_focus);
     // When it next is, beside its name. Not while its call is running:
     // the clock and Join say that it is on, and the bar's room is its
     // name's. It gives way before the name does.
@@ -252,13 +259,13 @@ fn beside_title(s: &Teams, chat: &ChatVm, width: f32, t: &Look) -> Beside {
     // when it is on or about to be.
     if chat.is_group() {
         let (thread, name) = (chat.id.clone(), chat.title.clone());
-        far = far.child(action(k, "group-call-btn", "Call", &icons::PHONE, false, labelled, move |s: &mut Teams| s.start_call(&thread, Some(name.clone()))));
+        far = far.child(action(t, "group-call-btn", "Call", &icons::PHONE, labelled, move |s: &mut Teams| s.start_call(&thread, Some(name.clone()))));
     }
     far = far.children(join);
     // A meeting's chat has the way to its meeting among its actions: what
     // tells it from a group's.
     if let Some(event) = details {
-        far = far.child(action(k, "meeting-details", "Meeting details", &icons::CALENDAR, false, labelled, move |s: &mut Teams| s.open_event(event.clone())));
+        far = far.child(action(t, "meeting-details", "Meeting details", &icons::CALENDAR, labelled, move |s: &mut Teams| s.open_event(event.clone())));
     }
     // The members: their number, or while the call runs the faces of who
     // is in it and theirs. It opens the list beside the messages, or the

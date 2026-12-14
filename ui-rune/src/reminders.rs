@@ -15,7 +15,8 @@
 //! `activity::stack`'s.
 
 use rune::{El, col, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, ListRow};
+use anomaly_rune_ui::{Button, ButtonSize, ButtonTone};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant, ListRow};
 use teams_core::api::client::GraphReminder;
 use teams_core::api::models::GraphEvent;
 use teams_model::activity::{ActivityCard, CardKind};
@@ -269,20 +270,10 @@ impl Teams {
     }
 }
 
-/// A small button (Snooze, Join, Bring back), on the stack's meeting
-/// cards and the rows of the reminders over the feed: the kit's, Join its submit button
-/// (rune-kit has no accent-filled one), the others neutral. Its press is
-/// the caller's.
-pub(crate) fn pill(key: String, label: &str, glyph: &'static rune::Icon, accent: bool, t: &Look) -> El {
-    pill_sized(key, label, glyph, accent, ControlSize::Regular, t)
-}
-
-/// [`pill`] at `size`: the stack's cards take the kit's small one, so the
-/// meeting's name keeps some of the card beside its three buttons (the
-/// GPUI app's pills leave it about a third).
-pub(crate) fn pill_sized(key: String, label: &str, glyph: &'static rune::Icon, accent: bool, size: ControlSize, t: &Look) -> El {
-    let variant = if accent { ButtonVariant::Submit } else { ButtonVariant::Neutral };
-    Button::new(label).icon(glyph).variant(variant).control_size(size).build(&t.kit).key(key)
+/// Reminder actions share the same sizing in the stack and the feed.
+/// The caller wires pointer-down and keyboard activation.
+pub(crate) fn pill(key: String, button: Button, t: &Look) -> El {
+    button.size(ButtonSize::Small).build(t.paint()).key(key)
 }
 
 /// `button` doing `act` as a press on it goes down (a drag's first phase:
@@ -308,17 +299,12 @@ pub(crate) fn dismiss_button(key: String, t: &Look) -> El {
 /// it goes down, at the point it landed on (the GPUI app's buttons act on
 /// the press: the card may slide from under the pointer), or under it
 /// from the keyboard.
-pub(crate) fn snooze_pill(key: String, event_id: &str, t: &Look) -> El {
-    snooze_pill_sized(key, event_id, ControlSize::Regular, t)
-}
-
-/// [`snooze_pill`] at `size`.
-pub(crate) fn snooze_pill_sized(key: String, event_id: &str, size: ControlSize, t: &Look) -> El {
+pub(crate) fn snooze_pill(key: String, event_id: &str, button: Button, t: &Look) -> El {
     let (id, anchor) = (event_id.to_owned(), key.clone());
     let open = move |s: &mut Teams, at: Option<(f32, f32)>| s.open_snooze_menu_at(&id, anchor.clone(), at);
     let shown = key.clone();
     let is_open = move |s: &Teams| s.ui.layers.snooze_menu.as_ref().is_some_and(|m| m.anchor == shown);
-    crate::menus::opens_on_press_down(pill_sized(key, "Snooze", &icons::CLOCK, false, size, t), open, is_open)
+    crate::menus::opens_on_press_down(pill(key, button, t), open, is_open)
 }
 
 /// A card's Snooze menu: rune_kit's Menu (`menus::kit_menu`, keyed
@@ -363,9 +349,9 @@ pub fn section(s: &Teams, t: &Look) -> Option<El> {
             let id = &a.event_id;
             let join_id = id.clone();
             let buttons = [
-                snooze_pill(format!("alert-snooze-{id}"), id, t),
+                snooze_pill(format!("alert-snooze-{id}"), id, Button::new("Snooze").icon(&icons::CLOCK), t),
                 // (On the press, as the stack's: the GPUI app's rows act on it.)
-                acts_on_press_down(pill(format!("alert-join-{id}"), "Join", &icons::VIDEO, true, t), move |s: &mut Teams| s.join_meeting_alert(&join_id)),
+                acts_on_press_down(pill(format!("alert-join-{id}"), Button::new("Join").icon(&icons::VIDEO).tone(ButtonTone::Primary), t), move |s: &mut Teams| s.join_meeting_alert(&join_id)),
                 dismiss(id, t),
             ];
             list = list.child(alert_row(a, true, rm::ringing_line(a, now), buttons, t));
@@ -380,7 +366,7 @@ pub fn section(s: &Teams, t: &Look) -> Option<El> {
         for a in &snoozed {
             let back = a.event_id.clone();
             let buttons = [
-                acts_on_press_down(pill(format!("alert-unsnooze-{}", a.event_id), "Bring back", &icons::BELL, false, t), move |s: &mut Teams| s.unsnooze_meeting_alert(&back)),
+                acts_on_press_down(pill(format!("alert-unsnooze-{}", a.event_id), Button::new("Bring back").icon(&icons::BELL), t), move |s: &mut Teams| s.unsnooze_meeting_alert(&back)),
                 dismiss(&a.event_id, t),
             ];
             list = list.child(alert_row(a, false, rm::snoozed_line(a, now), buttons, t));

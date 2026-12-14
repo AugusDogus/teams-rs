@@ -7,7 +7,8 @@
 //! carrying the call), through the write gate, then the add on the call.
 
 use rune::{El, col, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, ListRow};
+use anomaly_rune_ui::{Button, ButtonTone};
+use rune_kit::ListRow;
 use teams_core::api::{Change, Refused};
 use teams_core::api::models::Person;
 
@@ -44,9 +45,9 @@ pub fn view(s: &Teams, call: &ActiveCall, t: &Look) -> El {
     // Bring someone in (a direct call: it moves onto a group chat).
     if call.chat_direct.is_some() {
         let add = Button::new("Add people").icon(&icons::CIRCLE_PLUS)
-            .variant(ButtonVariant::Ghost).control_size(ControlSize::Large)
+            .tone(ButtonTone::Ghost)
             .on_press(|s: &mut Teams| s.open_palette(crate::palette::SearchMode::AddToCall))
-            .build(&t.kit).key("call-add-people");
+            .build(t.paint()).key("call-add-people");
         list = list.child(col().px(8.0).child(add.w_full()));
     }
     list = list.child(col().px(14.0).py(6.0).child(text(format!("In this meeting ({count})")).key("call-people-count-line").font(look::SECTION).color(t.tertiary)));

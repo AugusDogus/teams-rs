@@ -826,12 +826,26 @@ fn the_stack_holds_meeting_reminders_only_with_its_buttons_after_the_words() {
     assert_eq!(testing::keys(&rt, "activity-card-").len(), 5, "fanned out, five");
     assert!(testing::keys(&rt, "activity-card-").iter().all(|k| k.starts_with("activity-card-meeting:")), "meetings only");
     assert_eq!(texts_in(&rt, "activity-stack-more"), ["1 more in Activity"]);
+    let more = testing::element(&rt, "activity-stack-more").rect;
+    for key in testing::keys(&rt, "activity-card-") {
+        let card = testing::element(&rt, &key).rect;
+        assert!(more[1] + more[3] <= card[1] + 0.5, "More {more:?} overlaps a meeting {card:?}");
+    }
     // The card under the pointer: its words end before its buttons, and
     // its dismiss is opaque, on the card's resting ground.
     let hovered = rt.state.ui.activity.hovered_card.clone().expect("a card under the pointer");
     let (line, snooze, dismiss) = (testing::element(&rt, &format!("activity-line-{hovered}")).rect, testing::element(&rt, &format!("meeting-snooze-{hovered}")).rect, testing::element(&rt, &format!("activity-dismiss-{hovered}")));
+    assert!(line[2] > 0.0, "meeting subject collapsed beside the actions: {line:?}");
     assert!(line[0] + line[2] <= snooze[0], "the line {line:?} ends before Snooze {snooze:?}");
     assert_eq!((dismiss.fill.a, dismiss.fill), (1.0, Look::current().kit.c.layer_01));
+    // At the minimum sidebar width the actions still fit beside the subject.
+    rt.update(|s, _| s.ui.shell.pane.set_width(teams_model::resize::SidePanel::Sidebar.bounds().0));
+    settle(&mut rt);
+    let card = testing::element(&rt, &format!("activity-card-{hovered}")).rect;
+    let subject = testing::element(&rt, &format!("activity-line-{hovered}")).rect;
+    let close = testing::element(&rt, &format!("activity-dismiss-{hovered}")).rect;
+    assert!(subject[2] >= 32.0, "no room for the subject: {subject:?}");
+    assert!(close[0] + close[2] <= card[0] + card[2], "Dismiss {close:?} clipped by {card:?}");
     // S25: the more line lights its words under the pointer and goes to Activity.
     let (x, y) = rt.find("activity-stack-more").expect("the more line");
     rt.pointer_move(x, y);

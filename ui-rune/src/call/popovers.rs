@@ -14,7 +14,8 @@
 //! the share pill; the reactions carry Tailwind's shadow-lg.
 
 use rune::{Align, Color, El, Side, col, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, ListRow, Placement};
+use anomaly_rune_ui::{Button, ButtonTone};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant, ListRow, Placement};
 use teams_model::call::CALL_REACTIONS;
 
 use crate::call::controls::{CallPopover, VideoPanel};
@@ -139,10 +140,9 @@ fn video_panel(s: &Teams, call: &ActiveCall, _panel: &VideoPanel, t: &Look) -> E
     #[cfg(feature = "calls")]
     let picture = picture.children(super::keep::overlay(s, super::keep::Preview::Call, t));
     let switch = Button::new(if sending { "Turn camera off" } else { "Turn camera on" })
-        .variant(if sending { ButtonVariant::Neutral } else { ButtonVariant::Submit })
-        .control_size(ControlSize::Large)
+        .tone(if sending { ButtonTone::Neutral } else { ButtonTone::Primary })
         .on_press(|s: &mut Teams| s.toggle_camera())
-        .build(k);
+        .build(t.paint());
     col().key("call-video-panel").padding(4.0).gap(6.0).child(picture).child(chrome::keeps_focus(switch.key("call-video-switch").w_full()))
 }
 

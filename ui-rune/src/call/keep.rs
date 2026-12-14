@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use rune::{Color, Cursor, El, Pixels, PointerEvent, SurfaceFit, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize};
+use anomaly_rune_ui::{Button, ButtonSize, ButtonTone};
 use teams_call::call::background::{self, KeepStatus, Look as Frame};
 use teams_model::call::Background;
 
@@ -220,10 +220,10 @@ pub(crate) fn controls(s: &Teams, preview: Preview, t: &Look) -> Option<El> {
     }
     let count = background::keep_state().0;
     let label = if s.keep_open() { "Done" } else if count == 0 { "Keep an object" } else { "Keep more" };
-    let pick = Button::new(label).variant(ButtonVariant::Neutral).control_size(ControlSize::Regular)
-        .on_press(move |s: &mut Teams| s.toggle_keep(preview)).build(&t.kit).key("camera-keep");
-    let clear = (count > 0).then(|| Button::new("Keep only me").variant(ButtonVariant::Ghost)
-        .control_size(ControlSize::Regular).on_press(|_: &mut Teams| background::keep_clear()).build(&t.kit).key("camera-keep-clear"));
+    let pick = Button::new(label).size(ButtonSize::Small)
+        .on_press(move |s: &mut Teams| s.toggle_keep(preview)).build(t.paint()).key("camera-keep");
+    let clear = (count > 0).then(|| Button::new("Keep only me").tone(ButtonTone::Ghost)
+        .size(ButtonSize::Small).on_press(|_: &mut Teams| background::keep_clear()).build(t.paint()).key("camera-keep-clear"));
     Some(row().gap(6.0).px(6.0).py(4.0).child(pick).children(clear))
 }
 
@@ -253,8 +253,8 @@ pub(crate) fn overlay(s: &Teams, preview: Preview, t: &Look) -> Option<El> {
         _ => "Click a thing to keep it with you",
     };
     let fill = |pixels: &Pixels| el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).pixels_fit(pixels, SurfaceFit::Fill).inert();
-    let done = Button::new("Done").variant(ButtonVariant::Submit).control_size(ControlSize::Regular)
-        .on_press(|s: &mut Teams| s.close_keep()).build(&t.kit).key("camera-keep-done").pin(Some(8.0), Some(8.0), None, None);
+    let done = Button::new("Done").tone(ButtonTone::Primary).size(ButtonSize::Small)
+        .on_press(|s: &mut Teams| s.close_keep()).build(t.paint()).key("camera-keep-done").pin(Some(8.0), Some(8.0), None, None);
     Some(col().key("camera-keep-picker").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).cursor(Cursor::Crosshair)
         .children(view.map(|frame| fill(&frame.still)))
         .children(view.map(|frame| fill(&frame.edges)))

@@ -79,6 +79,22 @@ fn play_here_plays_it_over_the_recap_and_escape_closes_the_video_first() {
 }
 
 #[test]
+fn tab_reaches_the_recap_actions_and_space_downloads_only_the_transcript() {
+    let mut rt = shown(recap());
+    rt.update(|_, tx| tx.focus("recap-play", true));
+    settle(&mut rt);
+    for key in ["recap-watch", "recap-dl-video", "recap-dl-vtt"] {
+        press(&mut rt, Key::Tab, Mods::default());
+        settle(&mut rt);
+        assert!(element(&rt, key).focused, "{key}");
+    }
+    press(&mut rt, Key::Text(" ".into()), Mods::default());
+    settle(&mut rt);
+    assert!(rt.state.notice_text().is_some_and(|notice| notice.contains("Sync.vtt wasn't saved")));
+    assert_eq!(rt.state.ui.layers.top(), Some(Layer::Recap));
+}
+
+#[test]
 fn downloads_are_held_where_this_copy_writes_no_files() {
     let mut rt = shown(recap());
     tap(&mut rt, "recap-dl-video");
