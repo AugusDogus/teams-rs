@@ -38,24 +38,9 @@ pub fn card(s: &Teams, pane: Pane, msg: &str, n: usize, file: &FileCard, room: f
         _ => file.ext.to_uppercase(),
     };
     let k = &t.kit;
-    let saved = file.clone();
-    // Kept from the keyboard: Space after a press on it plays the video
-    // rather than saving it again.
-    let download = IconButton::new(&icons::DOWNLOAD)
-        .variant(IconButtonVariant::GhostMuted)
-        .label("Save to Downloads")
-        .help("Save to Downloads")
-        .on_press(move |s: &mut Teams| s.download_shared_file(&saved))
-        .build(k)
-        .key(format!("file-dl-{msg}-{n}"));
-    let download = chrome::keeps_focus(download);
-    let header = row()
-        .w_full()
-        .gap(10.0)
-        .items_center()
-        .child(icon(&icons::FILE, 22.0).color(t.accent_text))
-        .child(col().grow(1.0).shrink().min_w(0.0).child(text(&file.name).font(look::LABEL_STRONG).color(t.text).truncate()).child(text(kind).font(look::META).color(t.tertiary)))
-        .child(download);
+    // Space after a download must still control playback.
+    let download = chrome::keeps_focus(crate::viewers::card::download(file, msg, n, t));
+    let header = crate::viewers::card::header(file, kind, t).trailing(download).build(k);
     let poster = s.m.read().media.picture(&Pic::VideoPoster(file.url.clone()));
     let preview = match &state {
         CardState::Fetching | CardState::Failed(_) | CardState::Playing(_) => {
@@ -67,9 +52,9 @@ pub fn card(s: &Teams, pane: Pane, msg: &str, n: usize, file: &FileCard, room: f
     let played = file.clone();
     let msg_id = msg.to_owned();
     // Lit under the pointer and pressed as the kit's rows are.
-    k.interactive(col().key(format!("file-{msg}-{n}")).mt(6.0).w(card_w).gap(8.0).px(CARD_PAD).py(8.0).radius(k.radius.lg).fill(t.raised).border(1.0, k.c.border_muted))
+    k.interactive(col().key(format!("file-{msg}-{n}")).mt(6.0).w(card_w).pb(8.0).radius(k.radius.lg).fill(t.raised).border(1.0, k.c.border_muted))
         .child(header)
-        .child(preview)
+        .child(col().px(CARD_PAD).child(preview))
         .on_press(move |s: &mut Teams| {
             if !s.ui.layers.video_player.as_ref().is_some_and(|v| v.plays(&played.url) && !matches!(v.phase, Phase::Failed(_))) {
                 s.open_video(pane, &msg_id, &played, true);

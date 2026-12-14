@@ -30,7 +30,6 @@ const EVENT: TextStyle = crate::look::XSMALL;
 const EVENT_STRONG: TextStyle = crate::look::XSMALL_MEDIUM;
 const DIVIDER: TextStyle = crate::look::CAPTION;
 const DAY: TextStyle = TextStyle { weight: 500.0, ..crate::look::CAPTION };
-const FILE_NAME: TextStyle = crate::look::LABEL_STRONG;
 
 /// The quoted message a reply answers: its author and a preview of up to
 /// 200 characters, on the inset ground with the accent down its left. The
@@ -150,38 +149,11 @@ pub fn reaction_face(key: &str) -> String {
     }
 }
 
-/// A file shared with the message: its name and kind (its extension, in
-/// capitals), pressed to open its link. No wider than `room` (a narrow
-/// pane's, or a forward's box).
+/// A file for which Teams supplied no link has no actions.
 pub fn file_chip(file: &FileCard, room: f32, look: &Look) -> El {
     let kind = if file.ext.is_empty() { "File".to_owned() } else { file.ext.to_uppercase() };
-    let mut chip = row()
-        .mt(6.0)
-        .w(300.0f32.min(room))
-        .gap(10.0)
-        .items_center()
-        .px(10.0)
-        .py(8.0)
-        .radius(8.0)
-        .fill(look.raised)
-        .border(1.0, look.border)
-        .child(icon(&icons::FILE, 22.0).color(look.kit.c.icon_accent))
-        .child(
-            col()
-                .grow(1.0)
-                .shrink()
-                .child(text(&file.name).font(FILE_NAME).color(look.text).truncate())
-                .child(text(kind).font(TIME).color(look.tertiary)),
-        );
-    if !file.url.is_empty() {
-        let url = file.url.clone();
-        chip = look.kit.interactive(chip).on_press(move |_: &mut Teams, tx: &mut rune::Tx| {
-            if let Err(e) = tx.open_url(&url) {
-                log::warn!("a file's link didn't open: {e}");
-            }
-        });
-    }
-    chip
+    crate::viewers::card::header(file, kind, look).build(&look.kit)
+        .mt(6.0).w(300.0f32.min(room)).fill(look.raised).border(1.0, look.border)
 }
 
 /// A file of a message on its way, the `n`th of its files (the GPUI app's
@@ -196,19 +168,8 @@ pub fn uploading(file: &FileCard, progress: Option<f32>, n: usize, msg: &str, ro
         Some(f) => format!("Uploading… {}%", (f * 100.0) as u32),
         None => "Uploading…".to_owned(),
     };
-    let header = row()
-        .w_full()
-        .gap(10.0)
-        .items_center()
-        .child(icon(&icons::FILE, 22.0).color(k.c.icon_accent))
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .shrink()
-                .child(text(&file.name).font(FILE_NAME).color(look.text).truncate())
-                .child(text(label.clone()).key(format!("upload-{msg}-{n}")).font(k.ty.text_xsmall).color(look.tertiary).truncate()),
-        );
+    let header = crate::viewers::card::header(file, label.clone(), look)
+        .key(format!("upload-{msg}-{n}")).build(k);
     let bar = progress.map(|f| rune_kit::Progress::new(Some(f)).build(k).key(format!("upload-bar-{msg}-{n}")).label(label));
     col()
         .key(format!("file-{msg}-{n}"))
@@ -216,14 +177,11 @@ pub fn uploading(file: &FileCard, progress: Option<f32>, n: usize, msg: &str, ro
         .w(300.0f32.min(room))
         .shrink()
         .min_w(0.0)
-        .gap(8.0)
-        .px(10.0)
-        .py(8.0)
-        .radius(8.0)
+        .radius(k.radius.lg)
         .fill(k.c.layer_01)
         .border(1.0, k.c.border_base)
         .child(header)
-        .children(bar)
+        .children(bar.map(|bar| col().w_full().px(10.0).pb(8.0).child(bar)))
 }
 
 /// Who has answered a post, the latest first, each once: up to three, by

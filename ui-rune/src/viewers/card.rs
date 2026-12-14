@@ -7,8 +7,8 @@
 //! kind has the header alone, narrower. A press opens the file
 //! ([`Teams::open_file_card`]).
 
-use rune::{El, SurfaceFit, TextStyle, col, el, icon, row, text};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant};
+use rune::{El, SurfaceFit, TextStyle, col, el, icon, text};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant, ListRow};
 use teams_core::util::FileCard;
 
 use super::{FilePreview, Previews};
@@ -33,6 +33,24 @@ pub fn version(previews: &Previews, files: &[FileCard]) -> u64 {
     if files.is_empty() { 0 } else { previews.rev }
 }
 
+/// An attachment's metadata, with a separate download action only once shared.
+pub(crate) fn header(file: &FileCard, detail: String, t: &Look) -> ListRow {
+    ListRow::new(t.shown(&file.name)).description(detail)
+        .leading(icon(&icons::FILE, 22.0).color(t.kit.c.icon_accent))
+}
+
+pub(crate) fn download(file: &FileCard, msg: &str, n: usize, t: &Look) -> El {
+    let saved = file.clone();
+    IconButton::new(&icons::DOWNLOAD)
+        .variant(IconButtonVariant::GhostMuted)
+        .control_size(ControlSize::Large)
+        .label("Save to Downloads")
+        .help("Save to Downloads")
+        .on_press(move |s: &mut Teams| s.download_shared_file(&saved))
+        .build(&t.kit)
+        .key(format!("file-dl-{msg}-{n}"))
+}
+
 /// `file`'s card, the `n`th of message `msg`'s files, in `pane`'s
 /// transcript, no wider than `room` (a narrow pane's: the GPUI app's
 /// `card_room`).
@@ -45,23 +63,8 @@ pub fn card(s: &Teams, pane: Pane, file: &FileCard, n: usize, msg: &str, room: f
         _ if file.ext.is_empty() => "File".to_owned(),
         _ => ext,
     };
-    let saved = file.clone();
     let k = &t.kit;
-    let download = IconButton::new(&icons::DOWNLOAD)
-        .variant(IconButtonVariant::GhostMuted)
-        .control_size(ControlSize::Large)
-        .label("Save to Downloads")
-        .help("Save to Downloads")
-        .on_press(move |s: &mut Teams| s.download_shared_file(&saved))
-        .build(k)
-        .key(format!("file-dl-{msg}-{n}"));
-    let header = row()
-        .w_full()
-        .gap(10.0)
-        .items_center()
-        .child(icon(&icons::FILE, 22.0).color(k.c.icon_accent))
-        .child(col().grow(1.0).min_w(0.0).shrink().child(text(&file.name).font(k.ty.ui_medium).color(k.c.text_base).truncate()).child(text(kind).font(k.ty.small).color(k.c.text_faint).truncate()))
-        .child(download);
+    let header = header(file, kind, t).trailing(download(file, msg, n, t)).build(k);
     let picture = super::is_picture(file);
     // What the card's padding and edge leave a picture's box.
     let inner = (400.0f32.min(room) - 22.0).max(60.0);
@@ -82,15 +85,13 @@ pub fn card(s: &Teams, pane: Pane, file: &FileCard, n: usize, msg: &str, room: f
             .w(if shown.is_some() { 400.0f32 } else { 300.0 }.min(room))
             .shrink()
             .min_w(0.0)
-            .gap(8.0)
-            .px(10.0)
-            .py(8.0)
+            .pb(if shown.is_some() { 8.0 } else { 0.0 })
             .radius(k.radius.lg)
             .fill(k.c.layer_01)
             .border(1.0, k.c.border_muted),
     )
     .child(header)
-    .children(shown)
+    .children(shown.map(|content| col().w_full().px(10.0).child(content)))
     .on_press(move |s: &mut Teams, tx: &mut rune::Tx| s.open_file_card(&opened, tx))
 }
 
