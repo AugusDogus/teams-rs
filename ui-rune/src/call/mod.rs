@@ -41,6 +41,8 @@ pub mod notes;
 pub mod people;
 pub mod popovers;
 pub mod prejoin;
+#[cfg(test)]
+mod recording_tests;
 pub mod scenes;
 pub mod side;
 pub mod stage;
@@ -195,6 +197,7 @@ pub struct ActiveCall {
     pub connected_at: Option<f64>,
     /// The state and roster as of the last tick.
     pub status: CallStatus,
+    pub recording: link::Recording,
     pub roster: Vec<Participant>,
     /// Messages to the call's chat from others while its panel was closed.
     pub chat_unseen: usize,
@@ -462,6 +465,7 @@ impl Teams {
             share_asked: None,
             connected_at: None,
             status: status.clone(),
+            recording: link.recording(),
             roster: link.roster(),
             chat_unseen: 0,
             reaction: None,
@@ -684,6 +688,11 @@ impl Teams {
                     }
                 }
                 call.status = status;
+                changed = true;
+            }
+            let recording = call.link.recording();
+            if recording != call.recording {
+                call.recording = recording;
                 changed = true;
             }
             let roster = call.link.roster();

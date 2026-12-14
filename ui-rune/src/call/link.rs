@@ -58,10 +58,22 @@ impl Participant {
     }
 }
 
+/// The recorder's own status, independent of the preference for future calls.
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Recording {
+    #[default]
+    Off,
+    Starting,
+    Active,
+    NoAudio,
+    Failed,
+}
+
 /// A call the window shows: its state and roster read on the call's
 /// tick, its controls sent as asked.
 pub trait CallLink: FrameFeed {
     fn status(&self) -> CallStatus;
+    fn recording(&self) -> Recording;
     fn roster(&self) -> Vec<Participant>;
     /// The meeting's chat thread, once known.
     fn thread_id(&self) -> Option<String>;
@@ -264,6 +276,7 @@ pub struct FakeCall {
 #[derive(Default)]
 pub struct FakeState {
     pub status: Option<CallStatus>,
+    pub recording: Recording,
     pub roster: Vec<Participant>,
     pub thread: Option<String>,
     pub speaking: bool,
@@ -314,6 +327,9 @@ impl FrameFeed for FakeCall {
 }
 
 impl CallLink for FakeCall {
+    fn recording(&self) -> Recording {
+        self.read(|s| s.recording).unwrap_or_default()
+    }
     fn status(&self) -> CallStatus {
         self.read(|s| s.status.clone()).flatten().unwrap_or(CallStatus::Connecting)
     }

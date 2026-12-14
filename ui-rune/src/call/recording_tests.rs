@@ -1,0 +1,39 @@
+use super::{link::Recording, scenes};
+use crate::testing::{element, keys, runtime, settle};
+
+#[test]
+fn prejoin_shows_when_recording_is_off_and_which_calls_it_covers() {
+    let mut rt = runtime(scenes::prejoin().0);
+    settle(&mut rt);
+    assert!(element(&rt, "prejoin-subtitle").text.unwrap().starts_with("Local recording is off"));
+    rt.update(|s, _| s.m.write().prefs.record_calls = true);
+    settle(&mut rt);
+    assert_eq!(element(&rt, "prejoin-subtitle").text.as_deref(), Some("Only calls joined in this app are recorded locally."));
+}
+
+#[test]
+fn the_badge_tracks_the_writer_even_when_preferences_change() {
+    let (s, call) = scenes::call_of(2);
+    let mut rt = runtime(s);
+    settle(&mut rt);
+    assert_eq!(element(&rt, "call-recording").label.as_deref(), Some("Recording off"));
+    rt.update(|s, _| s.m.write().prefs.record_calls = true);
+    settle(&mut rt);
+    assert_eq!(element(&rt, "call-recording").label.as_deref(), Some("Recording off"), "a setting alone cannot confirm a recording");
+    for (state, label) in [
+        (Recording::Starting, "Starting recording…"),
+        (Recording::Active, "Recording locally"),
+        (Recording::NoAudio, "No audio to record"),
+        (Recording::Active, "Recording locally"),
+        (Recording::Failed, "Recording error"),
+    ] {
+        call.with(|c| c.recording = state);
+        assert!(rt.state.tick_call());
+        rt.update(|s, _| s.m.write().prefs.record_calls = false);
+        settle(&mut rt);
+        assert_eq!(element(&rt, "call-recording").label.as_deref(), Some(label));
+    }
+    rt.update(|s, _| s.end_call());
+    settle(&mut rt);
+    assert!(keys(&rt, "call-recording").is_empty());
+}

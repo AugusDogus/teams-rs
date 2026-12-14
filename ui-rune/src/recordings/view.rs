@@ -37,9 +37,9 @@ pub fn view(s: &Teams, width: f32) -> El {
     }
     if r.entries.is_empty() {
         let note = if s.m.read().prefs.record_calls {
-            "The next call you join is recorded here."
+            "Join a call in this app to record it locally."
         } else {
-            "Turn on \"Record calls on this computer\" in Settings > Calls, and the calls you join land here."
+            "Turn on \"Record calls on this computer\" in Settings > Calls to save calls you join in this app."
         };
         return anomaly_rune_ui::EmptyState::new("recordings-empty", &icons::VIDEO, "No recordings yet.")
             .description(note).build(t.paint()).grow(1.0).min_h(0.0).justify_center().px(8.0);

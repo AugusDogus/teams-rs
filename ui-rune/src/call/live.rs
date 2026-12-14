@@ -14,12 +14,14 @@ use std::time::Duration;
 
 use rune::AppHandle;
 use teams_call::call::media::{self, CameraPreview, CameraSource, MediaOptions, MicPreview, MicSource};
+use teams_call::call::record::{self, Recorder};
 use teams_call::call::{CallHandle, CallParticipant, CallState, CallingSession, PeekTarget, RosterPeek, Target};
 use teams_core::auth::TokenManager;
 use teams_model::call::Background;
+use tokio::sync::watch;
 
 use crate::call::backgrounds::{Fetch, MattingPlan, PackOffer};
-use crate::call::link::{BackgroundStatus, CallLink, CallStatus, Device, Devices, Dialer, JoinChoice, JoinTarget, MicLook, Participant, PeekAt, Peeked, Preview, Warmed};
+use crate::call::link::{BackgroundStatus, CallLink, CallStatus, Device, Devices, Dialer, JoinChoice, JoinTarget, MicLook, Participant, PeekAt, Peeked, Preview, Recording, Warmed};
 use crate::call::video::{Frame, FrameFeed};
 use crate::services::Backend;
 use crate::state::Teams;
@@ -80,6 +82,7 @@ fn quit_can_wait_for_a_call_from_outside_tokio() -> std::io::Result<()> {
 /// The live copy's dialer: what joining needs, the warm session, and the
 /// peek at the main pane's running meeting (by its call's id).
 pub struct LiveDialer {
+    app: AppHandle<Teams>,
     rt: tokio::runtime::Handle,
     tokens: Arc<TokenManager>,
     me: (String, String),
@@ -95,6 +98,7 @@ pub fn install(s: &mut Teams) {
         return;
     }
     let dialer = LiveDialer {
+        app: online.app.clone(),
         rt: online.rt.clone(),
         tokens: online.client.tokens().clone(),
         me: (s.m.read().me.id.clone(), s.m.read().me.name.clone()),
@@ -131,24 +135,26 @@ impl Teams {
             log::info!("incoming call while busy; not ringing here");
             return;
         }
-        let handle = {
+        let (handle, recording) = {
             let m = self.m.read();
             let Some(dialer) = m.call.dialer.as_ref().and_then(|d| d.live()) else { return };
             // Settings as they are now, and the devices the last call used.
+            let (recorder, recording) = dialer.recorder(m.prefs.record_calls, &invite.caller_name, None);
             let media = MediaOptions {
                 mic: MicSource::Default,
                 mic_device: m.call.mic_device.clone(),
                 speaker_device: m.call.speaker_device.clone(),
                 muted: false,
-                recorder: dialer.recorder(m.prefs.record_calls, &invite.caller_name, None),
+                recorder,
                 ..MediaOptions::default()
             };
             let (id, name) = dialer.me.clone();
-            teams_call::call::join_call(dialer.rt.clone(), dialer.tokens.clone(), id, name, Target::Incoming(Box::new(invite.clone())), media, Some(dialer.calling.clone()))
+            let handle = teams_call::call::join_call(dialer.rt.clone(), dialer.tokens.clone(), id, name, Target::Incoming(Box::new(invite.clone())), media, Some(dialer.calling.clone()));
+            (handle, recording)
         };
         note_joined(&handle);
         // Its camera, once turned on, is the one the last call used.
-        let link: Arc<dyn CallLink> = Arc::new(LiveCall { handle, camera: self.m.read().call.camera_device.clone() });
+        let link: Arc<dyn CallLink> = Arc::new(LiveCall { handle, recording, camera: self.m.read().call.camera_device.clone() });
         self.on_incoming_call(invite.call_id, invite.caller_mri, invite.caller_name, invite.is_multi_party, link);
     }
 }
@@ -193,12 +199,33 @@ fn matting_plan() -> Option<MattingPlan> {
 impl LiveDialer {
     /// A recorder for a call starting now, when Settings asks for one
     /// (`record`, read as the call starts); never in a test copy.
-    fn recorder(&self, record: bool, title: &str, thread: Option<String>) -> Option<teams_call::call::record::Recorder> {
-        if !record || std::env::var_os("TEAMS_NO_PERSIST").is_some() {
-            return None;
+    fn recorder(&self, record: bool, title: &str, thread: Option<String>) -> (Option<Recorder>, watch::Receiver<Recording>) {
+        if !record {
+            log::info!("recording: off in call settings");
+            return (None, watch::channel(Recording::Off).1);
         }
-        let request = teams_call::call::record::Request { dir: teams_call::call::record::dir_for(title), title: title.to_owned(), thread, me: self.me.1.clone() };
-        teams_call::call::record::start(request)
+        if !teams_core::store::persists() {
+            log::warn!("recording: disabled in a non-persistent copy");
+            return (None, watch::channel(Recording::Off).1);
+        }
+        log::info!("recording: starting local recorder");
+        let request = record::Request { dir: record::dir_for(title), title: title.to_owned(), thread, me: self.me.1.clone() };
+        let (tx, rx) = watch::channel(Recording::Starting);
+        // The writer can fail while finalizing, after the call window closed.
+        // Keep the main window's handle, never a recorder, for that notice.
+        let app = self.app.clone();
+        let recorder = record::start(request, move |status| {
+            let (state, notice) = match status {
+                record::Status::Recording => (Recording::Active, None),
+                record::Status::NoAudio => (Recording::NoAudio, Some("No audio is reaching the local recording. Check the call connection and audio devices.")),
+                record::Status::Failed => (Recording::Failed, Some("The local recording may be missing or incomplete. Check free space and folder permissions.")),
+            };
+            tx.send_replace(state);
+            if let Some(message) = notice {
+                app.update(move |s, _| s.notify(message));
+            }
+        });
+        (recorder, rx)
     }
 }
 
@@ -246,13 +273,13 @@ impl Dialer for LiveDialer {
                 Target::Live { conversation_url: conversation_url.clone(), meeting }
             }
         };
-        let thread = target.thread_id();
+        let (recorder, recording) = self.recorder(choice.record, &choice.title, target.thread_id());
         let media = MediaOptions {
             mic: MicSource::Default,
             mic_device: choice.mic.clone(),
             speaker_device: choice.speaker.clone(),
             muted: choice.muted,
-            recorder: self.recorder(choice.record, &choice.title, thread),
+            recorder,
             ..MediaOptions::default()
         };
         let (id, name) = self.me.clone();
@@ -261,7 +288,7 @@ impl Dialer for LiveDialer {
         if let Some(background) = &choice.camera {
             handle.set_camera(Some((camera_source(choice.camera_device.as_deref()), background.clone())));
         }
-        Ok(Arc::new(LiveCall { handle, camera: choice.camera_device.clone() }))
+        Ok(Arc::new(LiveCall { handle, recording, camera: choice.camera_device.clone() }))
     }
 
     fn joinable(&self, url: &str) -> Result<(), String> {
@@ -314,6 +341,7 @@ impl Dialer for LiveDialer {
 /// teams-call's handle as the window reads it, and the camera the
 /// pre-join screen chose (the first one's otherwise).
 struct LiveCall {
+    recording: watch::Receiver<Recording>,
     handle: CallHandle,
     camera: Option<String>,
 }
@@ -342,6 +370,10 @@ impl FrameFeed for LiveCall {
 }
 
 impl CallLink for LiveCall {
+    fn recording(&self) -> Recording {
+        *self.recording.borrow()
+    }
+
     fn status(&self) -> CallStatus {
         match self.handle.state() {
             CallState::Connecting => CallStatus::Connecting,

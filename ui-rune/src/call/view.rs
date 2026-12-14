@@ -13,6 +13,7 @@ use rune_kit::shell::{SplitView, TOOLBAR_HEIGHT, Toolbar};
 use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 
 use crate::call::controls::{CallPopover, CallSide};
+use crate::call::link::Recording;
 use crate::call::{ActiveCall, incoming, popovers, prejoin, side, stage};
 use crate::chrome::{self, Tone};
 use crate::icons;
@@ -85,6 +86,14 @@ fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look, cx: &Cx<Teams
     floating.extend(popovers::view(s, call, t));
     let main = col().key("call-main").w_full().h_full().child(middle);
     let mut toolbar = Toolbar::new().leading(title).leading(clock);
+    let (label, variant) = match call.recording {
+        Recording::Off => ("Recording off", BadgeVariant::Subtle),
+        Recording::Starting => ("Starting recording…", BadgeVariant::Subtle),
+        Recording::Active => ("Recording locally", BadgeVariant::Success),
+        Recording::NoAudio => ("No audio to record", BadgeVariant::Danger),
+        Recording::Failed => ("Recording error", BadgeVariant::Danger),
+    };
+    toolbar = toolbar.leading(Badge::new(label).variant(variant).build(k).key("call-recording").label(label));
     // A phone has room for the panel buttons beside the title, above the stage.
     let compact = cfg!(target_arch = "wasm32") && size[0] < 560.0;
     if compact {

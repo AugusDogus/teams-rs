@@ -1230,6 +1230,9 @@ async fn run_call(
                 if answered && !connected && call.is_connected() {
                     connected = true;
                     log::info!("call connected in {:.1}s", started.elapsed().as_secs_f32());
+                    if let Some(recorder) = &media_opts.recorder {
+                        recorder.connected();
+                    }
                     let _ = state_tx.send(CallState::Connected);
                     roster_dirty = true;
                 }

@@ -180,6 +180,7 @@ pub fn meeting_running(s: &mut Teams) {
 /// The scenes, by name (`scenes::SCENES` lists them).
 pub fn prejoin_scene(s: &mut Teams) {
     *s = prejoin().0;
+    s.m.write().prefs.record_calls = true;
 }
 
 pub fn call_1(s: &mut Teams) {
@@ -189,8 +190,20 @@ pub fn call_2(s: &mut Teams) {
     *s = call_of(2).0;
 }
 pub fn call_4(s: &mut Teams) {
-    *s = call_of(4).0;
+    recording_scene(s, super::link::Recording::Active);
 }
+pub fn recording_error(s: &mut Teams) {
+    recording_scene(s, super::link::Recording::Failed);
+}
+
+fn recording_scene(s: &mut Teams, status: super::link::Recording) {
+    let (mut window, call) = call_of(4);
+    window.m.write().prefs.record_calls = true;
+    call.with(|c| c.recording = status);
+    window.tick_call();
+    *s = window;
+}
+
 pub fn call_6(s: &mut Teams) {
     *s = call_of(6).0;
 }

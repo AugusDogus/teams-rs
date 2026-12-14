@@ -326,7 +326,7 @@ fn calls(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
         s,
         Toggle::RecordCalls,
         t,
-        "Saves each call's audio, shared screen and speakers, and transcribes it when the call ends. Other participants are not notified.",
+        "Only calls joined in this app are recorded. Audio, shared screens and speaker names stay on this computer. Other participants are not notified.",
     );
     let camera = super::camera::view(s, t);
     let recording_rows = std::iter::once(recording).chain(super::audio::model_status(s, t)).collect();

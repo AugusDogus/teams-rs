@@ -895,6 +895,7 @@ pub const SCENES: &[crate::testing::Scene] = &[
     ("call-1", crate::call::scenes::call_1),
     ("call-2", crate::call::scenes::call_2),
     ("call-4", crate::call::scenes::call_4),
+    ("call-recording-error", crate::call::scenes::recording_error),
     ("call-6", crate::call::scenes::call_6),
     ("call-9", crate::call::scenes::call_9),
     ("call-share", crate::call::scenes::call_share),

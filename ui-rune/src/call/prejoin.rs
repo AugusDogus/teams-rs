@@ -308,6 +308,11 @@ pub fn view(s: &Teams, pre: &PreJoin, height: f32, t: &Look, floating: &mut Vec<
     // line under it, Close.
     let title_font = rune::TextStyle { size: 15.0, tracking: -0.13, ..k.ty.ui_medium }.lh(20.0);
     let close = IconButton::new(k.glyph.close).variant(IconButtonVariant::Ghost).control_size(ControlSize::Regular).label("Close").help("Close").on_press(|s: &mut Teams| s.cancel_prejoin()).build(k);
+    let subtitle = if m.prefs.record_calls {
+        "Only calls joined in this app are recorded locally."
+    } else {
+        "Local recording is off. You can enable it in Settings > Calls."
+    };
     let header = row()
         .key("header")
         .w_full()
@@ -319,7 +324,7 @@ pub fn view(s: &Teams, pre: &PreJoin, height: f32, t: &Look, floating: &mut Vec<
                 .min_w(0.0)
                 .gap(4.0)
                 .child(text(t.shown(&pre.title).into_owned()).key("prejoin-title").font(title_font).color(k.c.text_base).truncate())
-                .child(text("Choose your audio and video settings before joining").font(k.ty.ui.lh(20.0)).color(k.c.text_muted).wrap().w_full()),
+                .child(text(subtitle).key("prejoin-subtitle").font(k.ty.ui.lh(20.0)).color(k.c.text_muted).wrap().w_full()),
         )
         .child(crate::chrome::keeps_focus(close.key("close").size(20.0, 20.0).mt(-2.0).mr(-2.0)));
     // In a window too short for it all (the smallest is 480 points

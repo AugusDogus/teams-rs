@@ -13,8 +13,8 @@
 use crate::call::media::{SAMPLE_RATE, SPEECH_DB, SPEECH_HOLD_FRAMES};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
-use std::time::Instant;
+use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
 
 /// A recording to make: where, and what the call is.
 #[derive(Debug, Clone)]
@@ -47,6 +47,7 @@ pub enum Side {
 }
 
 enum Tap {
+    Connected,
     Audio { side: Side, t_ms: u64, pcm: Vec<i16> },
     /// One H.264 access unit of the shared screen (Annex B), decoded
     /// size given.
@@ -70,6 +71,11 @@ pub struct Recorder {
 impl Recorder {
     fn t_ms(&self) -> u64 {
         self.started.elapsed().as_millis() as u64
+    }
+
+    /// A declined or unanswered ring should never raise a missing-audio alert.
+    pub(super) fn connected(&self) {
+        let _ = self.tx.send(Tap::Connected);
     }
 
     pub fn audio(&self, side: Side, pcm: &[i16]) {
@@ -102,31 +108,104 @@ impl Recorder {
     }
 }
 
-/// Start recording as `request` says: the directory made, `meta.json`
-/// written, a writer thread waiting for the media. `None` when the
-/// directory cannot be made (logged).
-pub fn start(request: Request) -> Option<Recorder> {
-    if let Err(e) = std::fs::create_dir_all(&request.dir) {
-        log::warn!("recording: cannot make {}: {e}", request.dir.display());
-        return None;
+/// Only a flushed WAV counts as recording. A disk error stays visible
+/// even if the other track is still writable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    Recording,
+    NoAudio,
+    Failed,
+}
+
+type Notify = Arc<dyn Fn(Status) + Send + Sync>;
+
+struct Report {
+    notify: Notify,
+    status: Option<Status>,
+    connected: Option<Instant>,
+    last_audio: Option<Instant>,
+}
+
+impl Report {
+    fn set(&mut self, status: Status) {
+        if self.status == Some(Status::Failed) || self.status == Some(status) {
+            return;
+        }
+        match status {
+            Status::Recording => log::info!("recording: writing call audio"),
+            Status::NoAudio => log::error!("recording: no audio frames are reaching the recording"),
+            Status::Failed => {}
+        }
+        self.status = Some(status);
+        (self.notify)(status);
     }
+
+    fn check<T, E: std::fmt::Display>(&mut self, what: &str, result: Result<T, E>) -> Option<T> {
+        result.map_err(|e| {
+            log::error!("recording: {what}: {e}");
+            self.set(Status::Failed);
+        }).ok()
+    }
+
+    fn check_audio(&mut self, now: Instant) {
+        if let Some(connected) = self.connected {
+            if now.duration_since(self.last_audio.unwrap_or(connected).max(connected)) >= Duration::from_secs(10) {
+                self.set(Status::NoAudio);
+            }
+        }
+    }
+}
+
+// Calls can reconnect within the same minute. Never truncate the previous take.
+fn reserve_dir(dir: &Path) -> std::io::Result<PathBuf> {
+    if let Some(parent) = dir.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut candidate = dir.to_owned();
+    let mut n = 1;
+    loop {
+        match std::fs::create_dir(&candidate) {
+            Ok(()) => return Ok(candidate),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                n += 1;
+                let Some(name) = dir.file_name() else { return Err(e) };
+                let mut name = name.to_owned();
+                name.push(format!(" ({n})"));
+                candidate.set_file_name(name);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Status goes to the window without keeping a recorder alive. The last
+/// media handle dropping still ends the recording.
+pub fn start(mut request: Request, notify: impl Fn(Status) + Send + Sync + 'static) -> Option<Recorder> {
+    let notify: Notify = Arc::new(notify);
+    let mut report = Report { notify: notify.clone(), status: None, connected: None, last_audio: None };
+    request.dir = report.check("creating recording directory", reserve_dir(&request.dir))?;
     let (tx, rx) = mpsc::channel();
     let started = Instant::now();
-    let dir = request.dir.clone();
     let spawned = std::thread::Builder::new().name("teams-record".into()).spawn(move || {
         let dir = request.dir.clone();
-        let mut writer = Writer::open(request);
-        for tap in rx {
-            writer.take(tap);
+        let mut writer = Writer::open(request, report);
+        loop {
+            match rx.recv_timeout(Duration::from_secs(1)) {
+                Ok(tap) => writer.take(tap),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+            writer.report.check_audio(Instant::now());
         }
-        writer.finish();
-        crate::transcribe::transcribe(dir);
+        if writer.finish() {
+            crate::transcribe::transcribe(dir);
+        }
     });
     if let Err(e) = spawned {
-        log::warn!("recording: cannot start the writer: {e}");
+        log::error!("recording: cannot start the writer: {e}");
+        notify(Status::Failed);
         return None;
     }
-    log::info!("recording to {}", dir.display());
     Some(Recorder { tx, started })
 }
 
@@ -134,56 +213,54 @@ pub fn start(request: Request) -> Option<Recorder> {
 /// arrives (Opus sends nothing in silence) is written as silence, so the
 /// tracks line up with each other and the video.
 struct Track {
-    wav: Option<hound::WavWriter<std::io::BufWriter<std::fs::File>>>,
+    wav: hound::WavWriter<std::io::BufWriter<std::fs::File>>,
     written: u64,
+    flushed_at: Option<u64>,
 }
 
 impl Track {
-    fn open(path: &Path) -> Track {
+    fn open(path: &Path) -> hound::Result<Track> {
         let spec = hound::WavSpec { channels: 1, sample_rate: SAMPLE_RATE, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
-        let wav = match hound::WavWriter::create(path, spec) {
-            Ok(w) => Some(w),
-            Err(e) => {
-                log::warn!("recording: cannot write {}: {e}", path.display());
-                None
-            }
-        };
-        Track { wav, written: 0 }
+        Ok(Track { wav: hound::WavWriter::create(path, spec)?, written: 0, flushed_at: None })
     }
 
-    /// Append `pcm`, which ended at `t_ms`, padding the silence before
-    /// it when it comes more than two frames after what was written.
-    fn write(&mut self, t_ms: u64, pcm: &[i16]) {
-        let Some(wav) = self.wav.as_mut() else { return };
+    /// Pad gaps with silence. Flush the first frame and checkpoint the
+    /// WAV header every second so a partial recording remains playable.
+    fn write(&mut self, t_ms: u64, pcm: &[i16]) -> hound::Result<bool> {
         let ends_at = t_ms * u64::from(SAMPLE_RATE) / 1000;
         let starts_at = ends_at.saturating_sub(pcm.len() as u64);
         if starts_at > self.written + 2 * 960 {
             for _ in self.written..starts_at {
-                let _ = wav.write_sample(0i16);
+                self.wav.write_sample(0i16)?;
             }
             self.written = starts_at;
         }
         for s in pcm {
-            let _ = wav.write_sample(*s);
+            self.wav.write_sample(*s)?;
         }
         self.written += pcm.len() as u64;
-    }
-
-    fn finish(self) {
-        if let Some(wav) = self.wav {
-            if let Err(e) = wav.finalize() {
-                log::warn!("recording: finishing a track: {e}");
-            }
+        if self.flushed_at.is_none_or(|last| t_ms.saturating_sub(last) >= 1000) {
+            self.wav.flush()?;
+            self.flushed_at = Some(t_ms);
+            return Ok(true);
         }
+        Ok(false)
     }
+}
+
+enum Share {
+    Waiting,
+    Writing(Mkv),
+    Failed,
 }
 
 struct Writer {
     dir: PathBuf,
     meta: serde_json::Value,
-    others: Track,
-    me: Track,
-    share: Option<Mkv>,
+    report: Report,
+    others: Option<Track>,
+    me: Option<Track>,
+    share: Share,
     speakers: Option<std::io::BufWriter<std::fs::File>>,
     talkers: Option<std::io::BufWriter<std::fs::File>>,
     participants: Vec<String>,
@@ -194,7 +271,7 @@ struct Writer {
 }
 
 impl Writer {
-    fn open(request: Request) -> Writer {
+    fn open(request: Request, mut report: Report) -> Writer {
         let dir = request.dir;
         let meta = serde_json::json!({
             "title": request.title,
@@ -207,14 +284,15 @@ impl Writer {
             "talkers": "talkers.jsonl",
         });
         let mut w = Writer {
-            others: Track::open(&dir.join("others.wav")),
-            me: Track::open(&dir.join("me.wav")),
-            share: None,
-            speakers: std::fs::File::create(dir.join("speakers.jsonl")).ok().map(std::io::BufWriter::new),
-            talkers: std::fs::File::create(dir.join("talkers.jsonl")).ok().map(std::io::BufWriter::new),
+            others: report.check("others.wav", Track::open(&dir.join("others.wav"))),
+            me: report.check("me.wav", Track::open(&dir.join("me.wav"))),
+            share: Share::Waiting,
+            speakers: report.check("speakers.jsonl", std::fs::File::create(dir.join("speakers.jsonl"))).map(std::io::BufWriter::new),
+            talkers: report.check("talkers.jsonl", std::fs::File::create(dir.join("talkers.jsonl"))).map(std::io::BufWriter::new),
             participants: Vec::new(),
             sources: Default::default(),
             thumb_at: None,
+            report,
             dir,
             meta,
         };
@@ -226,26 +304,52 @@ impl Writer {
         let mut meta = self.meta.clone();
         meta["participants"] = serde_json::json!(self.participants);
         meta["sources"] = self.sources.iter().map(|(source, name)| (source.to_string(), serde_json::json!(name))).collect::<serde_json::Map<_, _>>().into();
-        if let Err(e) = std::fs::write(self.dir.join("meta.json"), serde_json::to_string_pretty(&meta).unwrap_or_default()) {
-            log::warn!("recording: meta.json: {e}");
+        if let Some(bytes) = self.report.check("encoding meta.json", serde_json::to_vec_pretty(&meta)) {
+            self.report.check("meta.json", crate::store::write_private_atomic(&self.dir.join("meta.json"), &bytes));
         }
     }
 
     fn take(&mut self, tap: Tap) {
         match tap {
-            Tap::Audio { side: Side::Others, t_ms, pcm } => self.others.write(t_ms, &pcm),
-            Tap::Audio { side: Side::Me, t_ms, pcm } => self.me.write(t_ms, &pcm),
+            Tap::Connected => self.report.connected = Some(Instant::now()),
+            Tap::Audio { side, t_ms, pcm } => {
+                let (track, name) = match side {
+                    Side::Me => (&mut self.me, "me.wav"),
+                    Side::Others => (&mut self.others, "others.wav"),
+                };
+                let Some(active) = track else { return };
+                if pcm.is_empty() {
+                    return;
+                }
+                match self.report.check(name, active.write(t_ms, &pcm)) {
+                    Some(true) => {
+                        self.report.last_audio = Some(Instant::now());
+                        self.report.set(Status::Recording);
+                    }
+                    Some(false) => {}
+                    None => *track = None,
+                }
+            }
             Tap::Share { t_ms, width, height, data } => {
-                if self.share.is_none() {
-                    // The file opens on a keyframe, which carries the
-                    // parameter sets the track header needs.
+                if matches!(self.share, Share::Waiting) {
                     if !is_keyframe(&data) {
                         return;
                     }
-                    self.share = Mkv::create(&self.dir.join("share.mkv"), width, height, &data);
+                    // An IDR without parameter sets cannot open the track.
+                    // Keep waiting for a complete keyframe in that case.
+                    let Some(header) = avcc(&data) else {
+                        log::warn!("recording: waiting for video parameter sets");
+                        return;
+                    };
+                    self.share = match self.report.check("share.mkv", Mkv::create(&self.dir.join("share.mkv"), width, height, &header)) {
+                        Some(mkv) => Share::Writing(mkv),
+                        None => Share::Failed,
+                    };
                 }
-                if let Some(mkv) = self.share.as_mut() {
-                    mkv.frame(t_ms, &data);
+                let Share::Writing(mkv) = &mut self.share else { return };
+                if self.report.check("share.mkv", mkv.frame(t_ms, &data)).is_none() {
+                    self.share = Share::Failed;
+                    return;
                 }
                 // A picture of the share for its card: the first keyframe,
                 // then a fresh one every five minutes.
@@ -259,12 +363,16 @@ impl Writer {
             }
             Tap::Speaker { t_ms, source, name } => {
                 if let Some(f) = self.speakers.as_mut() {
-                    let _ = writeln!(f, "{}", serde_json::json!({"t_ms": t_ms, "source": source, "name": name}));
+                    if self.report.check("speakers.jsonl", writeln!(f, "{}", serde_json::json!({"t_ms": t_ms, "source": source, "name": name}))).is_none() {
+                        self.speakers = None;
+                    }
                 }
             }
             Tap::Talkers { t_ms, sources } => {
                 if let Some(f) = self.talkers.as_mut() {
-                    let _ = writeln!(f, "{}", serde_json::json!({"t_ms": t_ms, "sources": sources}));
+                    if self.report.check("talkers.jsonl", writeln!(f, "{}", serde_json::json!({"t_ms": t_ms, "sources": sources}))).is_none() {
+                        self.talkers = None;
+                    }
                 }
             }
             Tap::Sources(sources) => self.sources.extend(sources),
@@ -278,18 +386,35 @@ impl Writer {
         }
     }
 
-    fn finish(mut self) {
+    fn finish(mut self) -> bool {
         self.meta["ended"] = serde_json::json!(chrono::Local::now().to_rfc3339());
         self.write_meta();
-        self.others.finish();
-        self.me.finish();
-        if let Some(mkv) = self.share.take() {
-            mkv.finish();
+        for (name, track) in [("others.wav", self.others), ("me.wav", self.me)] {
+            if let Some(track) = track {
+                self.report.check(name, track.wav.finalize());
+            }
         }
-        for mut f in [self.speakers.take(), self.talkers.take()].into_iter().flatten() {
-            let _ = f.flush();
+        if let Share::Writing(mkv) = self.share {
+            self.report.check("share.mkv", mkv.finish());
         }
-        log::info!("recording finished in {}", self.dir.display());
+        for (name, file) in [("speakers.jsonl", self.speakers), ("talkers.jsonl", self.talkers)] {
+            if let Some(mut file) = file {
+                self.report.check(name, file.flush());
+            }
+        }
+        if self.report.last_audio.is_none() {
+            if self.report.connected.is_some() {
+                self.report.set(Status::NoAudio);
+            }
+            log::warn!("recording ended without audio");
+            return false;
+        }
+        if self.report.status == Some(Status::Recording) {
+            log::info!("recording finished in {}", self.dir.display());
+        } else {
+            log::warn!("recording may be incomplete in {}", self.dir.display());
+        }
+        true
     }
 }
 
@@ -560,18 +685,8 @@ fn avcc(keyframe: &[u8]) -> Option<Vec<u8>> {
 }
 
 impl Mkv {
-    fn create(path: &Path, width: u32, height: u32, keyframe: &[u8]) -> Option<Mkv> {
-        let Some(avcc) = avcc(keyframe) else {
-            log::warn!("recording: the share's first keyframe has no parameter sets; not writing video");
-            return None;
-        };
-        let file = match std::fs::File::create(path) {
-            Ok(f) => f,
-            Err(e) => {
-                log::warn!("recording: cannot write {}: {e}", path.display());
-                return None;
-            }
-        };
+    fn create(path: &Path, width: u32, height: u32, avcc: &[u8]) -> std::io::Result<Mkv> {
+        let file = std::fs::File::create(path)?;
         let mut out = std::io::BufWriter::new(file);
         let header = [
             uint(0x4286, 1),
@@ -583,27 +698,27 @@ impl Mkv {
             uint(0x4285, 2),
         ]
         .concat();
-        let _ = out.write_all(&element(0x1A45DFA3, &header));
+        out.write_all(&element(0x1A45DFA3, &header))?;
         let mut segment = ebml_id(0x18538067);
         segment.extend_from_slice(&UNKNOWN_SIZE);
-        let _ = out.write_all(&segment);
+        out.write_all(&segment)?;
         let info = [uint(0x2AD7B1, 1_000_000), string(0x4D80, "teams-client"), string(0x5741, "teams-client")].concat();
-        let _ = out.write_all(&element(0x1549A966, &info));
+        out.write_all(&element(0x1549A966, &info))?;
         let video = [uint(0xB0, u64::from(width)), uint(0xBA, u64::from(height))].concat();
         let track = [
             uint(0xD7, 1),
             uint(0x73C5, 1),
             uint(0x83, 1),
             string(0x86, "V_MPEG4/ISO/AVC"),
-            element(0x63A2, &avcc),
+            element(0x63A2, avcc),
             element(0xE0, &video),
         ]
         .concat();
-        let _ = out.write_all(&element(0x1654AE6B, &element(0xAE, &track)));
-        Some(Mkv { out, cluster_t: None })
+        out.write_all(&element(0x1654AE6B, &element(0xAE, &track)))?;
+        Ok(Mkv { out, cluster_t: None })
     }
 
-    fn frame(&mut self, t_ms: u64, data: &[u8]) {
+    fn frame(&mut self, t_ms: u64, data: &[u8]) -> std::io::Result<()> {
         let key = is_keyframe(data);
         let new_cluster = match self.cluster_t {
             None => true,
@@ -613,7 +728,7 @@ impl Mkv {
             let mut cluster = ebml_id(0x1F43B675);
             cluster.extend_from_slice(&UNKNOWN_SIZE);
             cluster.extend_from_slice(&uint(0xE7, t_ms));
-            let _ = self.out.write_all(&cluster);
+            self.out.write_all(&cluster)?;
             self.cluster_t = Some(t_ms);
         }
         let rel = (t_ms - self.cluster_t.unwrap_or(t_ms)) as u16;
@@ -624,13 +739,17 @@ impl Mkv {
             block.extend_from_slice(&(nal.len() as u32).to_be_bytes());
             block.extend_from_slice(nal);
         }
-        let _ = self.out.write_all(&element(0xA3, &block));
+        self.out.write_all(&element(0xA3, &block))
     }
 
-    fn finish(mut self) {
-        let _ = self.out.flush();
+    fn finish(mut self) -> std::io::Result<()> {
+        self.out.flush()
     }
 }
+
+#[cfg(test)]
+#[path = "record_tests.rs"]
+mod record_tests;
 
 #[cfg(test)]
 mod tests {
@@ -675,11 +794,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("teams-record-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("t.wav");
-        let mut track = Track::open(&path);
-        track.write(20, &[1i16; 960]);
+        let mut track = Track::open(&path).unwrap();
+        track.write(20, &[1i16; 960]).unwrap();
         // Half a second later: the gap is written as silence first.
-        track.write(520, &[2i16; 960]);
-        track.finish();
+        track.write(520, &[2i16; 960]).unwrap();
+        track.wav.finalize().unwrap();
         let samples: Vec<i16> = hound::WavReader::open(&path).unwrap().samples::<i16>().map(|s| s.unwrap()).collect();
         assert_eq!(samples.len(), 520 * 48);
         assert_eq!(samples[0], 1);
@@ -707,12 +826,12 @@ mod tests {
             let data = enc.encode(&yuv).unwrap().to_vec();
             if mkv.is_none() {
                 assert!(is_keyframe(&data), "the first frame is an IDR");
-                mkv = Mkv::create(&path, w as u32, h as u32, &data);
+                mkv = Some(Mkv::create(&path, w as u32, h as u32, &avcc(&data).unwrap()).unwrap());
                 assert!(mkv.is_some());
             }
-            mkv.as_mut().unwrap().frame(u64::from(i) * 66, &data);
+            mkv.as_mut().unwrap().frame(u64::from(i) * 66, &data).unwrap();
         }
-        mkv.unwrap().finish();
+        mkv.unwrap().finish().unwrap();
         let Ok(probe) = std::process::Command::new("ffprobe").args(["-v", "error", "-show_entries", "stream=codec_name,width,height,nb_read_frames", "-count_frames", "-of", "csv=p=0"]).arg(&path).output() else {
             let _ = std::fs::remove_dir_all(&dir);
             return;
