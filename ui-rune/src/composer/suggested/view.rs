@@ -416,14 +416,21 @@ fn feedback_row(pane: Pane, note: &super::Feedback, edit: &TextEdit, source: &st
         s.composer_mut(pane).draft_feedback = None;
         s.focus_composer(pane);
     });
+    // A channel and its thread can both have feedback open.
+    let scope = match pane {
+        Pane::Main => "draft-feedback",
+        Pane::Thread => "thread-draft-feedback",
+        Pane::Meeting => "meeting-draft-feedback",
+        Pane::Forward => "forward-draft-feedback",
+    };
     row()
-        .key("draft-feedback")
-        .on_key_preview(|_: &mut Teams, event: &rune::KeyEvent, tx: &mut rune::Tx| {
+        .key(scope)
+        .on_key_preview(move |_: &mut Teams, event: &rune::KeyEvent, tx: &mut rune::Tx| {
             if event.key != Key::Tab { return false; }
             if event.mods.shift {
-                tx.focus_previous_in("draft-feedback", true);
+                tx.focus_previous_in(scope, true);
             } else {
-                tx.focus_next_in("draft-feedback", true);
+                tx.focus_next_in(scope, true);
             }
             true
         })

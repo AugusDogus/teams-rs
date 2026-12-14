@@ -145,3 +145,24 @@ fn switches_keep_drafts_separate_and_scroll_the_open_transcript() {
     assert_eq!(unique(&rt, "composer-input").text.as_deref(), Some("release only"));
     assert!(rt.find("m-1793185380031").is_none());
 }
+
+#[test]
+fn tab_in_thread_feedback_stays_in_the_thread_with_two_feedback_rows() {
+    use crate::Pane;
+
+    let mut s = crate::testing::thread();
+    s.show_draft_feedback(Pane::Main, false, "Channel note");
+    s.show_draft_feedback(Pane::Thread, true, "Thread note");
+    let mut rt = crate::testing::runtime_sized(s, (1500.0, 800.0));
+    crate::testing::settle(&mut rt);
+    let channel = unique(&rt, "draft-feedback");
+    let thread = unique(&rt, "thread-draft-feedback");
+    rt.update(|_, tx| tx.focus_in("thread-draft-feedback", "draft-feedback-text", true));
+    crate::testing::settle(&mut rt);
+    assert!(rt.state.composer(Pane::Thread).draft_feedback_text.focused);
+    press(&mut rt, Key::Tab, Mods::default());
+    let focused = rt.elements().into_iter().find(|e| e.focused).expect("feedback action");
+    assert_eq!(focused.key.as_deref(), Some("draft-feedback-send"));
+    assert!(focused.path.starts_with(&thread.path));
+    assert!(!focused.path.starts_with(&channel.path));
+}

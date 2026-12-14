@@ -473,40 +473,6 @@ fn missed_message(chat: &Chat, id: i64) -> Option<PushMessage> {
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn raw_links_only_handle_the_form_rune_does_not_dispatch() {
-        let link = "msteams:/l/chat/19:demo@thread.v2/0";
-        assert_eq!(single_slash_link(link.into()).as_deref(), Some(link));
-        for other in ["msteams://teams.microsoft.com/l/chat/19:demo@thread.v2/0",
-            "https://teams.microsoft.com/meet/123456", "msteams:/invalid", "https://example.org"] {
-            assert!(single_slash_link(other.into()).is_none());
-        }
-    }
-
-    #[test]
-    fn reopening_during_a_meeting_cancels_quit_after_the_call() {
-        let mut state = crate::testing::notes();
-        state.m.write().windows.main_closed = true;
-        state.reopen_main();
-        assert!(!state.m.read().windows.main_closed);
-    }
-
-    #[test]
-    fn a_channels_level_is_its_own_else_its_teams() {
-        let mut prefs = Prefs::default();
-        assert_eq!(channel_level(&prefs, "19:fx-chan@thread.tacv2", Some("fx-team")), None);
-        prefs.notify_levels.insert(Prefs::team_key("fx-team"), NotifyLevel::Mentions);
-        assert_eq!(channel_level(&prefs, "19:fx-chan@thread.tacv2", Some("fx-team")), Some(Level::Mentions));
-        prefs.notify_levels.insert("19:fx-chan@thread.tacv2".into(), NotifyLevel::All);
-        assert_eq!(channel_level(&prefs, "19:fx-chan@thread.tacv2", Some("fx-team")), Some(Level::All));
-        assert_eq!(channel_level(&prefs, "19:other@thread.tacv2", None), None);
-    }
-}
-
 #[cfg(any(windows, target_os = "macos"))]
 struct NativeNotifier;
 
@@ -563,3 +529,7 @@ fn single_slash_link(arg: std::ffi::OsString) -> Option<String> {
     let (scheme, rest) = link.split_once(":/")?;
     (scheme.eq_ignore_ascii_case("msteams") && !rest.starts_with('/') && teams_model::link::TeamsLink::parse(&link).is_some()).then_some(link)
 }
+
+#[cfg(test)]
+#[path = "desktop_tests.rs"]
+mod tests;
