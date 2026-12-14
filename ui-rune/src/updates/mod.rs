@@ -32,7 +32,9 @@ const APP: &str = "teams";
 const FEED_APP: &str = "teams-rune";
 const CHANNEL: &str = "beta";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const MANIFEST: &str = "https://teams.rs/updates/beta.json";
+// The 0.1.0 updater requires the old executable and bundle names. Keep
+// its feed intact until it can migrate those installations safely.
+const MANIFEST: &str = "https://teams.rs/updates/teams-beta.json";
 
 fn data_dir() -> Option<PathBuf> {
     let path = teams_core::store::data_root();
