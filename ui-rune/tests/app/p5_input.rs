@@ -42,7 +42,7 @@ fn paste_is_dimmed_while_the_clipboard_holds_nothing() {
     let mut s = testing::fixtures();
     s.open(Pane::Main, DESIGN_REVIEW, None);
     s.focus_composer(Pane::Main);
-    let mut rt = testing::runtime_with_field_menu(s);
+    let mut rt = testing::runtime(s);
     settle(&mut rt);
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);

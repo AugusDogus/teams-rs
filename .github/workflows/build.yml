@@ -76,7 +76,8 @@ jobs:
           python3 scripts/rune-linux.py build --manifest-path ui-rune/Cargo.toml --locked --release --features desktop-launch
           scripts/bundle-linux.sh
           tar --zstd -xf dist/teams-linux-x64.tar.zst
-          RUNE_PROFILE="$PWD/teams/bin" scripts/rune-inspect.py
+          teams/bin/teams --scene compose --script ui-rune/tests/fixtures/scripts/composer.json --at mark:draft --snap compose.png --tree compose.json
+          test -s compose.png && grep -q 'Typed by the script' compose.json
           dist/teams.AppImage --appimage-extract-and-run --scene chat --snap chat.png --tree chat.json
           test -s chat.png && test -s chat.json
 

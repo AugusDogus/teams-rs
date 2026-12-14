@@ -203,6 +203,10 @@ fn the_sidebars_edge_drags_between_the_gpui_apps_limits_folds_past_half_the_narr
 
 #[test]
 fn a_double_click_on_the_edge_returns_the_gpui_apps_width_which_the_live_copy_keeps() {
+    crate::isolated::storage_test(reset_sidebar);
+}
+
+fn reset_sidebar() {
     // A saved width with a fraction, which the pane rounds to a whole
     // point: kept as read until it changes, so nothing is written at the
     // start.
@@ -237,6 +241,10 @@ fn a_double_click_on_the_edge_returns_the_gpui_apps_width_which_the_live_copy_ke
 
 #[test]
 fn the_settings_pages_edge_keeps_the_width_once_its_drag_ends_and_a_double_click_resets_it() {
+    crate::isolated::storage_test(resize_settings);
+}
+
+fn resize_settings() {
     // The live copy, over a prefs.json of the test's own: the width is
     // written once, at the release, not on every frame of the drag (the
     // GPUI app shares the file).

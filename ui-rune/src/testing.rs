@@ -2,7 +2,6 @@
 //! the app builds its window (same view, fonts, hooks and sRGB blending),
 //! offline, from fixtures.
 
-use rune::text::TextSystem;
 use rune::{ElementInfo, Env, Runtime};
 use teams_model::{ChatVm, FolderVm, SidebarSnapshot};
 
@@ -48,12 +47,8 @@ pub fn meeting_runtime(state: Teams) -> Runtime<Teams> {
 /// its own), in the window's size and fonts, sRGB blending and keys, on a
 /// dark system, after its first frame.
 pub fn runtime_of(state: Teams, view: fn(&Teams, &mut rune::Cx<Teams>) -> rune::El) -> Runtime<Teams> {
-    let spec = crate::spec();
-    let mut rt = Runtime::with_text(state, view, spec.size, Env::new(true, 1.0), TextSystem::new(spec.fonts, spec.families));
-    rt.on_key = spec.on_key;
-    rt.set_srgb_blend(true);
-    rt.frame(0.0);
-    rt
+    let spec = rune::AppSpec { view, poll: None, ..crate::spec() };
+    runtime_with_spec(state, spec.size, Env::new(true, 1.0), spec)
 }
 
 /// Every scene `--window meeting --snap --scene` draws, by name.
@@ -71,25 +66,15 @@ fn runtime_at(state: Teams, size: (f32, f32), system_dark: bool) -> Runtime<Team
 }
 
 fn runtime_full(state: Teams, size: (f32, f32), system_dark: bool, scale: f32) -> Runtime<Teams> {
-    let spec = crate::spec();
-    let mut rt = Runtime::with_text(state, spec.view, size, Env::new(system_dark, scale), TextSystem::new(spec.fonts, spec.families));
-    rt.poll = spec.poll;
-    rt.on_key = spec.on_key;
-    rt.set_srgb_blend(true);
-    rt.frame(0.0);
-    rt
+    runtime_with_spec(state, size, Env::new(system_dark, scale), crate::spec())
 }
 
-/// A main-window runtime with Rune's app-level context menu hook.
-pub fn runtime_with_field_menu(state: Teams) -> Runtime<Teams> {
-    let spec = crate::spec();
-    runtime_with_spec(state, spec.size, Env::new(true, 1.0), spec)
-}
-
-fn runtime_with_spec(state: Teams, size: (f32, f32), env: Env, mut spec: rune::AppSpec<Teams>) -> Runtime<Teams> {
+pub(crate) fn runtime_with_spec(state: Teams, size: (f32, f32), env: Env, mut spec: rune::AppSpec<Teams>) -> Runtime<Teams> {
+    // Keep the window's events, fonts and field menu, without starting native services.
     spec.setup = None;
     let mut rt = crate::with_field_menu(rune::App::new(spec)).init(move || state).headless_runtime(size, env);
     rt.set_srgb_blend(true);
+    rt.enable_key_warnings();
     rt.frame(0.0);
     rt
 }

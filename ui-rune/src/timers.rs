@@ -213,10 +213,10 @@ impl Teams {
     }
 
     /// Fire the timers due at `now`: whether the view changed.
-    pub fn fire_timers(&mut self, now: f64) -> bool {
+    pub fn fire_timers(&mut self, now: f64, tx: &mut Tx) -> bool {
         let mut changed = false;
         for timer in self.ui.timers.take_due(now) {
-            changed |= match timer {
+            let fired = match timer {
                 Timer::TypingExpiry => self.expire_typists(now),
                 Timer::FlashOver(pane) => self.end_flash(pane, now),
                 Timer::LoadingShown => self.any_loading() && (self.updates_loading() || Pane::ALL.into_iter().any(|pane| self.conv_loading(pane))),
@@ -242,6 +242,10 @@ impl Teams {
                 Timer::ProfileGrace => self.profile_grace_due(now),
                 Timer::HoverInstantOver => self.hover_instant_over(now),
             };
+            if fired && matches!(timer, Timer::NoticeOver | Timer::ToastOver(_) | Timer::ProfileOpen | Timer::ProfileGrace) {
+                tx.animated();
+            }
+            changed |= fired;
         }
         changed
     }
@@ -388,12 +392,12 @@ mod tests {
 
         // First timer fires while the extended window is still active: no redraw.
         s.ui.clock.polled(1.401);
-        assert!(!s.fire_timers(1.401));
+        assert!(!s.fire_timers(1.401, &mut Tx::default()));
         assert_eq!(s.ui.reacts.people.last_closed, Some(1.2));
 
         // Second timer fires after the extended window passes: redraws and clears.
         s.ui.clock.polled(1.601);
-        assert!(s.fire_timers(1.601));
+        assert!(s.fire_timers(1.601, &mut Tx::default()));
         assert_eq!(s.ui.reacts.people.last_closed, None);
     }
 
@@ -406,8 +410,8 @@ mod tests {
         s.ui.clock.polled(0.2);
         s.begin_loading_updates();
         s.ui.clock.polled(0.26);
-        assert!(!s.fire_timers(0.26), "stale timer must not redraw while the fresh load is within LOADING_DELAY");
+        assert!(!s.fire_timers(0.26, &mut Tx::default()), "stale timer must not redraw while the fresh load is within LOADING_DELAY");
         s.ui.clock.polled(0.46);
-        assert!(s.fire_timers(0.46), "fresh load crossed LOADING_DELAY");
+        assert!(s.fire_timers(0.46, &mut Tx::default()), "fresh load crossed LOADING_DELAY");
     }
 }

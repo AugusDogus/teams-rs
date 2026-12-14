@@ -278,6 +278,10 @@ impl Drop for TempDir {
 
 #[test]
 fn on_disk_the_live_copys_caches_are_written_whole() {
+    crate::isolated::storage_test(save_caches);
+}
+
+fn save_caches() {
     let dir = TempDir::new("caches");
     let mut s = Teams::from_cache(Cache::Disk(dir.0.clone()), None);
     s.m.write().me = fixture_me();

@@ -1,0 +1,112 @@
+//! Exercise the same named fixtures as --scene without a window or a live account.
+
+use rune::{ClipboardContent, ElementInfo, Key, Mods, Runtime, WheelEvent};
+
+use crate::Teams;
+use crate::testing::{no_cache, press, runtime, scenes};
+
+fn scene(name: &str) -> Runtime<Teams> {
+    let (_, load) = scenes().iter().find(|(key, _)| *key == name).unwrap_or_else(|| panic!("missing scene {name}"));
+    let mut state = no_cache();
+    load(&mut state);
+    runtime(state)
+}
+
+#[track_caller]
+fn unique(rt: &Runtime<Teams>, key: &str) -> ElementInfo {
+    let mut found = rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref() == Some(key));
+    let first = found.next().unwrap_or_else(|| panic!("missing {key}"));
+    assert!(found.next().is_none(), "ambiguous {key}");
+    first
+}
+
+#[test]
+fn undoing_a_pasted_quote_leaves_the_composer_ready_for_mentions() {
+    let mut rt = scene("compose");
+    rt.click("composer-input");
+    rt.paste_content(ClipboardContent::new("quoted words").with_html("<blockquote>quoted words</blockquote>"));
+    rt.frame(0.016);
+    assert_eq!(unique(&rt, "composer-input").text.as_deref(), Some("> quoted words"));
+    press(&mut rt, Key::Command('z'), Mods { cmd: true, ctrl: !cfg!(target_os = "macos"), logo: cfg!(target_os = "macos"), ..Mods::default() });
+    assert_eq!(unique(&rt, "composer-input").text.as_deref(), Some(""));
+    press(&mut rt, Key::Text("@cl".into()), Mods::default());
+    press(&mut rt, Key::Enter, Mods::default());
+    let input = unique(&rt, "composer-input");
+    assert_eq!(input.text.as_deref(), Some("@Clara Whitmore "));
+    assert!(input.focused);
+}
+
+#[test]
+fn restoring_from_the_stash_by_keyboard_returns_focus_to_the_composer() {
+    let mut rt = scene("stash");
+    rt.click("pane-main-stash-tab");
+    assert_eq!(unique(&rt, "stash-menu").role, "list");
+    press(&mut rt, Key::Down, Mods::default());
+    press(&mut rt, Key::Enter, Mods::default());
+    let input = unique(&rt, "composer-input");
+    assert_eq!(input.text.as_deref(), Some("Could we review the empty states together after the design crit?"));
+    assert!(input.focused);
+    assert!(rt.find("stash-menu").is_none());
+}
+
+#[test]
+fn switching_suggestions_after_resize_returns_the_first_to_the_list() {
+    let mut rt = scene("suggested-several");
+    rt.click("suggestion-insert-to-lena");
+    assert_eq!(unique(&rt, "composer-input").text.as_deref(), Some("Thanks, that matches what I see too."));
+    rt.set_viewport((640.0, 547.0), 1.0);
+    rt.frame(0.5);
+    rt.click("suggestion-insert-to-mira");
+    rt.frame(0.5);
+    unique(&rt, "suggestion-in-box-to-mira");
+    unique(&rt, "suggestion-insert-to-lena");
+    assert_eq!(unique(&rt, "composer-input").text.as_deref(), Some("Yes: the time labels pass at 4.6:1 on both themes."));
+}
+
+#[test]
+fn searching_settings_reveals_the_whole_font_control() {
+    let mut rt = scene("chat");
+    rt.click("open-settings");
+    rt.click("settings-search");
+    press(&mut rt, Key::Text("monospace".into()), Mods::default());
+    assert_eq!(unique(&rt, "settings-hit-0").label.as_deref(), Some("Monospace font, Appearance"));
+    press(&mut rt, Key::Enter, Mods::default());
+    rt.frame(0.5);
+    assert_eq!(unique(&rt, "settings-title").text.as_deref(), Some("Appearance"));
+    let [_, y, _, h] = unique(&rt, "row-mono-font").rect;
+    let [_, top, _, height] = unique(&rt, "settings-scroll").rect;
+    assert!(y >= top && y + h <= top + height + 1.0);
+}
+
+#[test]
+fn switches_keep_drafts_separate_and_scroll_the_open_transcript() {
+    let mut rt = scene("default");
+    let short = "c-19:fx-release-train@thread.v2";
+    rt.click(short);
+    assert_eq!(unique(&rt, "chat-title").text.as_deref(), Some("Release train"));
+    unique(&rt, "m-1793263080003");
+    rt.click("composer-input");
+    press(&mut rt, Key::Text("release only".into()), Mods::default());
+
+    rt.click("c-19:fx-design-review@thread.v2");
+    assert_eq!(unique(&rt, "chat-title").text.as_deref(), Some("Design review"));
+    unique(&rt, "m-1793185380031");
+    assert_eq!(unique(&rt, "composer-input").text.as_deref(), Some(""));
+    rt.frame(0.35);
+
+    let anchor_y = |rt: &Runtime<Teams>| unique(rt, "m-1793184720027").rect[1];
+    let start = anchor_y(&rt);
+    let (x, y) = rt.find("transcript").expect("transcript");
+    rt.wheel_event(WheelEvent::new(0.0, 40.0).at(x, y).precise(false).notch(true));
+    rt.frame(1.0 / 60.0);
+    let first = anchor_y(&rt) - start;
+    rt.frame(0.25);
+    let total = anchor_y(&rt) - start;
+    assert!(first > 0.0 && first < total && (total - 120.0).abs() < 0.5, "first {first}, total {total}");
+
+    rt.click(short);
+    assert_eq!(unique(&rt, "chat-title").text.as_deref(), Some("Release train"));
+    unique(&rt, "m-1793263080003");
+    assert_eq!(unique(&rt, "composer-input").text.as_deref(), Some("release only"));
+    assert!(rt.find("m-1793185380031").is_none());
+}

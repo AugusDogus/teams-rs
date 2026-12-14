@@ -64,7 +64,8 @@ fn the_thumb_rests_hidden_shows_while_the_list_scrolls_then_is_held_and_fades() 
     assert_eq!(opacity(&rt), 0.0, "hidden at rest");
     let (x, y) = rt.find("sidebar").unwrap_or_default();
     rt.pointer_move(x - 40.0, y);
-    rt.wheel(x - 40.0, y, -400.0);
+    // Deliver through on_wheel. Runtime::wheel bypasses the app handler.
+    rt.wheel_event(rune::WheelEvent::new(0.0, -400.0).at(x - 40.0, y).precise(true));
     frames(&mut rt, 2.0 / 60.0);
     assert!(offset(&rt) > 300.0, "scrolled: {}", offset(&rt));
     assert!(opacity(&rt) > 0.0, "shown while scrolled");

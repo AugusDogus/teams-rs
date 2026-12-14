@@ -469,6 +469,10 @@ mod tests {
 
     #[test]
     fn read_modify_write_on_disk_keeps_every_unknown_field() {
+        crate::isolated::storage_test(write_on_disk);
+    }
+
+    fn write_on_disk() {
         let dir = TempDir::new("rmw");
         let text = serde_json::to_string_pretty(&gpui_file()).unwrap_or_default();
         std::fs::write(dir.0.join(FILE), &text).unwrap_or_else(|e| panic!("{e}"));

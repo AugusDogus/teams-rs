@@ -160,8 +160,19 @@ fn a_dialog_fades_in_and_out_on_the_kits_overlay_spring() {
     // Decision 5: the kit Dialog's motion (`chrome::Dialog`): scrim and
     // panel fade on the overlay spring, with no rise; the panel centred.
     let mut rt = shown(chat(DESIGN_REVIEW));
-    rt.update(|s, _| s.open_new_section_dialog(MIRA));
+    let (x, y) = rt.find(&format!("c-{MIRA}")).expect("chat");
+    rt.pointer_move(x, y);
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
     rt.frame(1.0 / 60.0);
+    let (x, y) = rt.find("sidebar-menu-sections").expect("sections");
+    rt.pointer_move(x, y);
+    testing::at_rest(&mut rt, 0.4);
+    settle(&mut rt);
+    let (x, y) = rt.find("sidebar-section-new").expect("new section");
+    rt.pointer_move(x, y);
+    settle(&mut rt);
+    tap(&mut rt, "sidebar-section-new");
     let (panel, layer) = (element(&rt, "new-section-dialog"), element(&rt, "new-section-layer"));
     assert!(layer.opacity < 1.0 && panel.opacity < 1.0, "it fades in: {}", layer.opacity);
     assert!((panel.rect[1] - panel.target[1]).abs() < 0.1, "in place, not rising: {:?} {:?}", panel.rect, panel.target);
@@ -184,7 +195,10 @@ fn the_notice_rises_into_place_and_leaves_the_way_it_came() {
     // Decision 5 and the kit look's notice (deadbolt's status pill): it
     // rises 12 points with a fade.
     let mut rt = shown(chat(DESIGN_REVIEW));
-    rt.update(|s, _| s.notify("A fixture notice"));
+    rt.update(|s, tx| {
+        tx.animated();
+        s.notify("A fixture notice");
+    });
     rt.frame(1.0 / 60.0);
     let pill = element(&rt, "notice");
     assert!(pill.moving && pill.opacity < 0.5, "it rises in, fading: {} {}", pill.moving, pill.opacity);
@@ -207,7 +221,10 @@ fn the_notice_leaves_the_way_it_came_when_its_time_runs_out() {
     // As by its close (kit-plan §6.2's notice row): when its eight seconds
     // are up it sinks and fades rather than vanishing.
     let mut rt = shown(chat(DESIGN_REVIEW));
-    rt.update(|s, _| s.notify("A fixture notice"));
+    rt.update(|s, tx| {
+        tx.animated();
+        s.notify("A fixture notice");
+    });
     wait(&mut rt, 7.5);
     assert!(rt.find("notice").is_some(), "still up before its time");
     let mut frames = 0;

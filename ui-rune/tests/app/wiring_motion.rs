@@ -116,7 +116,7 @@ fn the_composers_toast_rises_into_place() {
     s.m.write().me = fixture_me();
     s.open(Pane::Main, DESIGN_REVIEW, None);
     let mut rt = shown(s);
-    rt.update(|s, _| s.stage_files(Pane::Main, &[PathBuf::from("/nonexistent/teams-rune-int/minutes.txt")]));
+    rt.drop_files(vec![PathBuf::from("/nonexistent/teams-rune-int/minutes.txt")], rt.find("composer-input"));
     rt.frame(1.0 / 60.0);
     // On the notice's pill (`chrome::notice_pill`), rising 12 pt with a
     // fade, as deadbolt's status pill.

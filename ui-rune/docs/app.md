@@ -308,6 +308,12 @@ Normal quit queues drafts changed since the last three-second save before draini
 
 ## Offline inspection and service tests
 
+The headless app uses Rune’s desktop motion rules. User input animates changes.
+An unprompted update lands immediately unless it requests motion with
+`tx.animated()`. Message highlights, timed notice and toast exits, and profile
+card timers request motion explicitly. Use `wheel_event` for scrolling tests
+so input passes through the app’s wheel handler.
+
 On Linux the main window checks for the XWAYLAND extension when Rune
 uses X11. Under Xwayland the compositor already schedules presentation.
 The main window skips the extra FIFO queue and times wheel glides and
@@ -338,10 +344,10 @@ Use the dedicated accounts in `scripts/callharness/README.md` and
 sizes and whether the meeting has its own window, since both affect GPU
 work and video memory.
 
-- Run `scripts/rune-inspect.py` after a release build. It opens an offline fixture with a private stdin inspect socket and a virtual clock. It checks quote paste and undo, mentions, stash navigation, draft switching, settings search and one wheel notch across chat switches. Use `--scene compose` for one check or `--snap-dir NEW_DIR` for the final frames. The app accepts inspection only on headless fixture launches. Use a private compositor for native clipboard and platform checks.
-- Compare release builds with `scripts/bench-rune.py /path/to/baseline/teams-rune ui-rune/target/release/teams-rune > /tmp/rune-times.json`. Keep the shared libraries beside each binary. Four rounds alternate the run order. Each fresh process warms up three times, then times 20 switches each way, wheel glides and single character edits. The JSON includes every sample and pooled p50 and p95 in milliseconds. Each timer ends when the inspector acknowledges the frame (for a wheel, after advancing the virtual clock by one frame). Assertions run outside the timers. This measures offline processing plus inspector overhead. Use `scripts/bench-linux.py` for signed-in measurements through the display.
+- Use Rune’s `App::headless_runtime` with fixture state, real input and explicit `frame` steps. The workspace tests include `src/scene_tests.rs` for quote paste and undo, mentions, stash navigation, draft switching, settings search and one wheel notch across chat switches. Run just those with `scripts/remote-build.sh --rune test --workspace --locked --lib scene_tests`. Use sibling `*_tests.rs` files for new module tests. Keep the inspector restricted to headless fixtures. Use a private compositor for native clipboard and platform checks.
+- Compare release builds with `scripts/bench-rune.py /path/to/baseline/teams ui-rune/target/release/teams > /tmp/rune-times.json`. Keep the shared libraries beside each binary. Four rounds alternate the run order. Each fresh process warms up three times, then times 20 switches each way, wheel glides and single character edits. The JSON includes every sample and pooled p50 and p95 in milliseconds. Each timer ends when the inspector acknowledges the frame (for a wheel, after advancing the virtual clock by one frame). Assertions run outside the timers. This measures offline processing plus inspector overhead. Use `scripts/bench-linux.py` for signed-in measurements through the display.
 - Check single-notch travel with the virtual clock. With a wall-clock inspection session, the first frame after an idle interval can include the entire glide. In a private Xvfb window the glide shows intermediate frames, but one synthetic XTEST wheel click can move 240 points. Rune `314b793`'s [X11 input handler](https://github.com/anomalyco/rune/blob/314b7938eebae0e3aaa25ac389c5fc439790e7c0/vendor/winit/src/platform_impl/linux/x11/event_processor.rs#L1187-L1236) converts both the press and release of an unflagged wheel button into a scroll. Physical scroll axes have their own path. Do not halve native wheel distances based on this synthetic click.
-- Run `scripts/rune-snap-all.sh --smoke` for a small layout check and `scripts/rune-snap-all.sh --sweep` for every fixture in both themes at three sizes and scales. Append scene names for a focused run. The sweep checks the element tree, including viewport bounds of active menus, dialogs, toolbars and composer fields. Follow its snapshot command to inspect a failure. Pixel appearance still needs visual review.
+- Run `scripts/rune-snap-all.sh --smoke` for a small layout check and `scripts/rune-snap-all.sh --sweep` for every fixture in both themes at three sizes and scales. Append scene names for a focused run. The workspace suite includes the full sweep in `src/layout_tests.rs`. It checks Rune’s elements in memory, including viewport bounds of active menus, dialogs, toolbars and composer fields. Pass the failing case’s arguments to `scripts/rune-snap.sh --remote /tmp/case.png` after building the same revision. Pixel appearance still needs visual review.
 - Run `scripts/remote-build.sh --rune test --locked teams_stub` for message pages and deltas, first-chat creation, observer refusal and forwarding with partial failure and retry. The dev-only `test-service` constructor uses an invented identity and a loopback HTTP proxy with redirects disabled. It reads no real session. Keep the separate Trouter client off. Neither these tests nor tear control Tokio scheduling.
 - Run `scripts/remote-build.sh --rune test --locked quitting_during_an_http_send` to check interrupted delivery. A local server reads the complete message request and withholds its response. The app quits, drains its writer and reopens the private cache in a second process. The message must be present once as a draft with no automatic retry.
 
@@ -421,8 +427,9 @@ At 8ea2c07 (from 27e9745, 156 commits; `rune`, `rune-kit`, and `rune-theme-openc
 Never run cargo on the desktop: builds and tests run on the build machine through `scripts/remote-build.sh` (`.remote-build.env`).
 
 ```sh
-scripts/remote-build.sh --rune test                          # every test, calls on
-scripts/remote-build.sh --rune test --no-default-features    # without calls
+scripts/remote-build.sh --rune test --workspace --locked
+scripts/remote-build.sh --rune test --workspace --locked --no-default-features
+scripts/remote-build.sh --rune clippy --workspace --locked --all-targets -- -D warnings
 scripts/remote-build.sh --rune test chrome::                 # one module of tests/app
 scripts/remote-build.sh --rune --release                     # the release binary, fetched to ui-rune/target/release
 scripts/remote-build.sh test --no-fail-fast                  # shared crates and probes

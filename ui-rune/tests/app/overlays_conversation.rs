@@ -224,7 +224,7 @@ fn right_click(rt: &mut Runtime<Teams>, key: &str) {
 
 #[test]
 fn a_text_fields_menu_closes_on_escape_and_a_press_off_it() {
-    let mut rt = testing::runtime_with_field_menu(review_state());
+    let mut rt = testing::runtime(review_state());
     settle(&mut rt);
     typed(&mut rt, "hello");
     right_click(&mut rt, "composer-input");

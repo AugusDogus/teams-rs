@@ -24,8 +24,9 @@ Rust crates, probes and NVIDIA helper.
   checkouts need distinct remote directories. The nightly in
   `rust-toolchain.toml` supports the per-package profile flags.
 - `scripts/remote-build.sh --rune` fetches the release into `ui-rune/target/`.
-  Run `scripts/remote-build.sh --rune test --locked` and repeat with
-  `--no-default-features` for the build without calls. The Rune workspace
+  Run `scripts/remote-build.sh --rune test --workspace --locked` and repeat with
+  `--no-default-features` for the build without calls. Run
+  `scripts/remote-build.sh --rune clippy --workspace --locked --all-targets -- -D warnings`. The Rune workspace
   has its own lockfile. Plain `scripts/remote-build.sh test --locked`
   tests the root default members. Build a probe with
   `scripts/remote-build.sh --release --locked -p teams-probes --bin api-probe`.
@@ -35,9 +36,10 @@ Rust crates, probes and NVIDIA helper.
 - Verify UI changes with Rune's headless runtime tests, scripted input and
   synthetic fixtures. For example, run
   `scripts/rune-snap.sh /tmp/teams-chat.png --scene chat`.
-  Run `scripts/rune-inspect.py` for scripted interactions and
-  `scripts/rune-snap-all.sh --sweep` for every scene across sizes,
-  scales and themes. `--tree` shows the element hierarchy. For native behavior that the
+  The workspace tests include interactive scenes and the full layout sweep.
+  Write new UI checks in Rust using `App::headless_runtime`, fixture input and
+  explicit frame times. Use `scripts/rune-snap-all.sh --sweep chat` for a
+  specific scene. `--tree` shows the element hierarchy. For native behavior that the
   headless runtime cannot exercise, `scripts/rune-xshot.sh` runs a fixture
   on its own Xvfb display, D-Bus and runtime directory. Never drive the
   user's display or share their desktop bus for tests.

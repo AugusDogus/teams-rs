@@ -18,5 +18,6 @@ RUN pacman -Syu --noconfirm --needed \
     libyuv dbus systemd-libs libevdev hidapi ffmpeg dav1d \
     && pacman -Scc --noconfirm \
     && rustup toolchain install nightly-2026-08-05 --profile minimal -c rust-src -c rustfmt
+RUN rustup component add clippy --toolchain nightly-2026-08-05
 ENV CARGO_TERM_COLOR=never
 WORKDIR /work

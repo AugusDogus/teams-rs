@@ -73,7 +73,14 @@ pub mod recordings;
 pub mod recordings;
 pub mod reminders;
 pub mod scrollbar;
+#[cfg(test)]
+mod layout_tests;
+#[cfg(test)]
+#[path = "../tests/isolated.rs"]
+mod isolated;
 mod scenes;
+#[cfg(test)]
+mod scene_tests;
 mod services;
 pub mod settings;
 mod shell;
@@ -290,7 +297,7 @@ fn poll(s: &mut Teams, t: f64, tx: &mut rune::Tx) -> bool {
     // when they change nothing drawn.
     s.tell_sibling();
     // A notice whose time runs out leaves the way it came, as by its close.
-    let mut changed = s.fire_timers(now);
+    let mut changed = s.fire_timers(now, tx);
     changed |= s.poll_video_tick(now, tx);
     changed |= s.poll_copy_buttons(tx.clock());
     #[cfg(target_arch = "wasm32")]

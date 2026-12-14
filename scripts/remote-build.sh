@@ -9,6 +9,7 @@
 #   scripts/remote-build.sh --bin api-probe  # debug build of one binary
 #   scripts/remote-build.sh --rune           # the rune app (ui-rune/), release
 #   scripts/remote-build.sh --rune test      # its tests
+#   scripts/remote-build.sh --rune clippy --workspace --all-targets --locked -- -D warnings
 #   scripts/remote-build.sh --rune test --no-default-features   # without calls
 #   scripts/remote-build.sh --rune update -p ort --precise 2.0.0-rc.13
 #                                            # cargo update there; the
@@ -46,7 +47,7 @@ set -- "${ARGS[@]}"
 # `update <cargo update args>` changes the lockfile there (it comes back,
 # as after any build); nothing is fetched back either.
 CMD=build
-case "${1:-}" in test|check|update) CMD="$1"; shift ;; esac
+case "${1:-}" in test|check|clippy|update) CMD="$1"; shift ;; esac
 ARGS=("$@")
 if [ "$CMD" = build ] && [ ${#ARGS[@]} -eq 0 ]; then ARGS=(--release); fi
 PROFILE=debug
@@ -71,10 +72,17 @@ fi
 echo "== $CARGO ${ARGS[*]} (-j $JOBS)"
 # Registry, git and the ONNX Runtime download cache persist in volumes.
 STATUS=0
+TEST_ENV=""
+if [ "$RUNE" = 1 ] && [ "$CMD" = test ]; then
+  TEST_ENV="-e TEAMS_OFFLINE=1 -e TEAMS_NO_PERSIST=1 -e TEAMS_OBSERVER=1"
+  for name in TEAMS_TEST_SCENES TEAMS_TEST_SMOKE; do
+    if [[ -v "$name" ]]; then TEST_ENV+=" -e $(printf '%q' "$name=${!name}")"; fi
+  done
+fi
 ssh "$HOST" "docker run --rm -v '$DIR':/work \
   -v teams-cargo-registry:/root/.cargo/registry -v teams-cargo-git:/root/.cargo/git \
   -v teams-build-cache:/root/.cache \
-  -e CARGO_BUILD_JOBS=$JOBS $IMAGE sh -c 'set -o pipefail; $CARGO ${ARGS[*]} 2>&1 | grep -v \"^\s*Compiling\|^\s*Downloaded\|^\s*Downloading\"'" || STATUS=$?
+  -e CARGO_BUILD_JOBS=$JOBS $TEST_ENV $IMAGE sh -c 'set -o pipefail; $CARGO ${ARGS[*]} 2>&1 | grep -v \"^\s*Compiling\|^\s*Downloaded\|^\s*Downloading\"'" || STATUS=$?
 # Build the NVIDIA matting helper separately so Cargo does not unify its
 # TensorRT ONNX Runtime features with the app's WebGPU features.
 if [ "$STATUS" = 0 ] && [ "$RUNE" = 0 ] && [ "$CMD" = build ] && [ "${ARGS[*]}" = --release ]; then

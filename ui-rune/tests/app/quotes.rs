@@ -180,7 +180,7 @@ fn the_boxs_menu_quotes_and_names_what_it_will_do() {
     let mut s = testing::fixtures();
     let make = testing::scenes().iter().find(|(n, _)| *n == "compose").map(|(_, f)| *f).unwrap_or_else(|| panic!("no compose scene"));
     make(&mut s);
-    let mut rt = testing::runtime_with_field_menu(s);
+    let mut rt = testing::runtime(s);
     settle(&mut rt);
     typed(&mut rt, "one\ntwo", 0, 7);
     let shift = Mods { shift: true, ..Mods::default() };

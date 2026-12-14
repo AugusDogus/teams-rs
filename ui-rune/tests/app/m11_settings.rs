@@ -651,6 +651,10 @@ fn an_observers_changes_apply_in_the_window_and_never_reach_prefs_json() {
 
 #[test]
 fn the_live_copy_saves_each_change_keeping_the_fields_it_doesnt_know() {
+    crate::isolated::storage_test(save_changes);
+}
+
+fn save_changes() {
     let dir = Dir::new("live", Some(GPUI_PREFS));
     let mut s = dir.window();
     s.svc.offline_mode = Mode::Live;
@@ -700,6 +704,10 @@ fn the_live_copy_saves_each_change_keeping_the_fields_it_doesnt_know() {
 /// GPUI app reads as its own palette.
 #[test]
 fn the_live_copy_writes_every_theme_field_back_as_the_gpui_app_wrote_it() {
+    crate::isolated::storage_test(save_theme);
+}
+
+fn save_theme() {
     // The fonts this test switches stay its own thread's measure's.
     let _fonts = own_fonts();
     let mut file: serde_json::Value = serde_json::from_slice(GPUI_PREFS).unwrap_or_default();
@@ -737,6 +745,10 @@ fn the_live_copy_writes_every_theme_field_back_as_the_gpui_app_wrote_it() {
 
 #[test]
 fn a_prefs_json_that_doesnt_read_is_never_written_over_even_live() {
+    crate::isolated::storage_test(preserve_broken_file);
+}
+
+fn preserve_broken_file() {
     let broken = br#"{"theme":"Dark","contrast":"#;
     let dir = Dir::new("unreadable", Some(broken));
     let mut s = dir.window();

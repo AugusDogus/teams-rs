@@ -261,8 +261,11 @@ fn the_lightbox_the_card_and_the_calls_menus_arrive_as_the_gpui_apps_do() {
     // The lightbox: the dark and the picture fade in where they rest, as
     // the kit's dialogs arrive (decision 5 retired the GPUI app's rise).
     let mut rt = shown(testing::pictures());
-    rt.update(|s, _| s.open_lightbox("fx-img-2"));
-    rt.frame(1.0 / 60.0);
+    rt.update(|_, tx| tx.scroll_into_view("m-1761664800000"));
+    settle(&mut rt);
+    let row = element(&rt, "m-1761664800000").path;
+    let picture = rt.elements().into_iter().find(|e| e.path.starts_with(&row) && e.key.as_deref() == Some("pic0")).expect("picture");
+    tap(&mut rt, &picture.path);
     let (backdrop, picture) = (element(&rt, "lightbox"), element(&rt, "lightbox-img"));
     assert!(backdrop.opacity < 1.0, "it fades in");
     assert!(picture.rect == picture.target, "where it rests, no rise: {:?} {:?}", picture.rect, picture.target);
@@ -279,8 +282,14 @@ fn the_lightbox_the_card_and_the_calls_menus_arrive_as_the_gpui_apps_do() {
     // A person's card arrives as rune-kit's raised overlays do: fading in
     // from 0.96 of its size, held at the corner by its anchor.
     let mut rt = shown(chat(DESIGN_REVIEW));
-    rt.update(|s, _| s.open_profile("fx-lena", "Clara Whitmore", "chat-title"));
-    rt.frame(1.0 / 60.0);
+    let (x, y) = rt.find("person-anchor-fx-mira").expect("avatar");
+    rt.pointer_move(x, y);
+    for _ in 0..40 {
+        rt.frame(1.0 / 60.0);
+        if rt.find("profile-card").is_some() {
+            break;
+        }
+    }
     let card = element(&rt, "profile-card");
     let (r, at) = (card.rect, card.target);
     assert!(card.moving && card.opacity < 1.0, "it fades in, growing: {} {}", card.moving, card.opacity);
@@ -289,8 +298,7 @@ fn the_lightbox_the_card_and_the_calls_menus_arrive_as_the_gpui_apps_do() {
     // A call's menu comes up from its pill.
     let (s, _call) = testing::calls::call_of(2);
     let mut rt = shown(s);
-    rt.update(|s, _| s.toggle_call_popover("reactions"));
-    rt.frame(1.0 / 60.0);
+    tap(&mut rt, "call-react");
     let menu = element(&rt, "call-reactions");
     assert!(menu.moving && menu.rect[1] > menu.target[1] + 0.1, "from below: {:?} {:?}", menu.rect, menu.target);
 }
@@ -307,7 +315,7 @@ fn right_click(rt: &mut Runtime<Teams>, key: &str) {
 
 #[test]
 fn a_text_fields_menu_cuts_copies_pastes_and_selects_all() {
-    let mut rt = testing::runtime_with_field_menu(chat(DESIGN_REVIEW));
+    let mut rt = testing::runtime(chat(DESIGN_REVIEW));
     settle(&mut rt);
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);
@@ -366,7 +374,7 @@ fn a_text_fields_menu_cuts_copies_pastes_and_selects_all() {
 /// would.
 #[test]
 fn a_field_menus_choice_leaves_the_keyboard_in_its_field() {
-    let mut rt = testing::runtime_with_field_menu(chat(DESIGN_REVIEW));
+    let mut rt = testing::runtime(chat(DESIGN_REVIEW));
     settle(&mut rt);
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);
@@ -409,7 +417,7 @@ fn shift_f10_and_the_menu_key_open_the_focused_fields_menu() {
     const CTRL: Mods = super::PRIMARY;
     let shift = Mods { shift: true, ..Mods::default() };
     let menu = |rt: &Runtime<Teams>| rt.state.ui.menus.field_menu.map(|m| m.field);
-    let mut rt = testing::runtime_with_field_menu(chat(DESIGN_REVIEW));
+    let mut rt = testing::runtime(chat(DESIGN_REVIEW));
     settle(&mut rt);
     rt.update(|s, _| s.focus_composer(Pane::Main));
     settle(&mut rt);

@@ -386,7 +386,10 @@ fn sections_submenu(m: &SidebarMenu, sections: &[(String, String)]) -> Vec<MenuE
     }).collect();
     let id = m.id.clone();
     entries.push(MenuEntry::Separator);
-    entries.push(MenuEntry::item(action("sidebar-section-new", "New section…", move |s, _| s.open_new_section_dialog(&id))));
+    entries.push(MenuEntry::item(action("sidebar-section-new", "New section…", move |s, tx| {
+        tx.animated();
+        s.open_new_section_dialog(&id);
+    })));
     if m.section.is_some() {
         let id = m.id.clone();
         entries.push(MenuEntry::item(action("sidebar-section-remove", "Remove from section", move |s, _| s.move_to_section(&id, None))));

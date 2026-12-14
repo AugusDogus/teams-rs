@@ -15,7 +15,7 @@
 #   scripts/rune-snap-all.sh --smoke              # quick headless layout checks
 #   scripts/rune-snap-all.sh --sweep              # every scene across sizes and scales
 #   scripts/rune-snap-all.sh --sweep thread meeting-chat  # only these scenes
-# Sweeps use --tree. A failure prints a command to render that exact case.
+# Sweeps test the current sources in Rune's headless runtime. Failures include snapshot arguments.
 # `--prefs FILE` (a path in the repo) is the fixtures' prefs.json for every
 # scene (TEAMS_SCENE_PREFS), so a theme, imported themes included, can be
 # chosen for the whole set; a scene that sets its own palette keeps it.
@@ -74,6 +74,24 @@ shift
 ONLY="$*"
 THEMES="${RUNE_THEMES:-dark light}"
 case "$LABEL" in */* | .* | '') echo "rune-snap-all: LABEL is one plain name" >&2; exit 2 ;; esac
+if [ "$LABEL" = --sweep ] || [ "$LABEL" = --smoke ]; then
+  [ -z "$PREFS" ] || { echo "rune-snap-all: sweeps use the fixture preferences" >&2; exit 2; }
+  case "$THEMES" in
+    dark|light) FILTER="layout_tests::$THEMES" ;;
+    "dark light"|"light dark") FILTER="layout_tests::" ;;
+    *) echo "RUNE_THEMES must contain dark, light or both." >&2; exit 2 ;;
+  esac
+  EXTRA=()
+  unset TEAMS_TEST_SMOKE
+  if [ "$LABEL" = --smoke ]; then
+    [ $# = 0 ] || { echo "Use --sweep SCENE... to select scenes." >&2; exit 2; }
+    ONLY="chat thread suggested-draft gif-picker new-event search forward-list field-menu settings-general video-over meeting-chat meeting-prejoin"
+    export TEAMS_TEST_SMOKE=1
+    EXTRA=(--skip hidpi)
+  fi
+  export TEAMS_TEST_SCENES="$ONLY"
+  exec "$ROOT/scripts/remote-build.sh" --rune test --workspace --locked --lib "$FILTER" -- --show-output "${EXTRA[@]}"
+fi
 
 [ -f "$ROOT/.remote-build.env" ] && . "$ROOT/.remote-build.env"
 HOST="${TEAMS_BUILD_HOST:-}"
@@ -84,13 +102,6 @@ if [ -z "$HOST" ] || [ -z "$DIR" ]; then
 fi
 IMAGE="teams-build:$(sha256sum "$ROOT/scripts/remote-build.Dockerfile" | cut -c1-12)"
 ENVS="-e HOME=/tmp -e TEAMS_OFFLINE=1 -e TEAMS_NO_PERSIST=1 -e TEAMS_OBSERVER=1"
-if [ "$LABEL" = --sweep ] || [ "$LABEL" = --smoke ]; then
-  [ -z "$PREFS" ] || { echo "rune-snap-all: sweeps use the fixture preferences" >&2; exit 2; }
-  # Stream the checker so even a fresh checkout can test the last release
-  # without a sync. Read-only workspace, no network and no display.
-  ARGS="$(printf '%q ' "$LABEL" "$THEMES" "$@")"
-  exec ssh "$HOST" "docker run -i --rm --network none -v '$DIR':/work:ro -w /work $ENVS $IMAGE python3 -I -u - $ARGS" < "$ROOT/scripts/rune-sweep.py"
-fi
 # Under ui-rune/target, which the build's sync leaves alone. A prefs file
 # goes there too, so a set can be drawn under one the build didn't sync.
 OUT="ui-rune/target/rune-snap-all/$LABEL"

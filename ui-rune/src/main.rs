@@ -59,7 +59,7 @@ fn main() {
         || std::env::var_os("RUNE_INSPECT_SOCKET").is_some_and(|path| !path.is_empty()))
         && !inspect_fixture(&rune::tooling::Args::parse())
     {
-        startup_error("Rune inspection requires a headless fixture. Use --scene NAME --realtime or scripts/rune-inspect.py.");
+        startup_error("Rune inspection requires a headless fixture. Use --scene NAME --realtime --inspect-socket stdin.");
     }
     // Hand links to the running copy before opening the cache. Only the
     // live lock holder can write the cache, drafts and session.

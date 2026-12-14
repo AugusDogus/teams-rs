@@ -74,7 +74,10 @@ impl Teams {
         for pane in Pane::ALL {
             // A flash lit by the last poll has been drawn lit: it fades
             // now, not in the poll that lights it.
-            changed |= self.fade_flash(pane);
+            if self.fade_flash(pane) {
+                tx.animated();
+                changed = true;
+            }
             changed |= self.advance_jump(pane, tx);
         }
         changed

@@ -103,7 +103,7 @@ fn members_menu(rt: &mut Runtime<Teams>) {
 
 #[test]
 fn a_field_menu_stays_on_screen_after_the_window_shrinks() {
-    let mut rt = testing::runtime_with_field_menu(chat());
+    let mut rt = testing::runtime(chat());
     rt.use_clipboard(&rune::clipboard::memory());
     rt.update(|s, tx| s.open_field_menu(Field::Composer(Pane::Main), (1040.0, 600.0), tx));
     settle(&mut rt);
@@ -115,7 +115,7 @@ fn a_field_menu_stays_on_screen_after_the_window_shrinks() {
 
 #[test]
 fn a_fields_menu_opened_by_shift_f10_is_used_from_the_keyboard_end_to_end() {
-    let mut rt = testing::runtime_with_field_menu(chat());
+    let mut rt = testing::runtime(chat());
     settle(&mut rt);
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);

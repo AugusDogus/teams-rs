@@ -4,6 +4,8 @@
 //! one per file. A new file is one `mod` line below; its fixtures stay in
 //! `tests/fixtures`.
 
+#[path = "../isolated.rs"]
+mod isolated;
 mod call_camera;
 mod call_fit;
 mod chrome;
