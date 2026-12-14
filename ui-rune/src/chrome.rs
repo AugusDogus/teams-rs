@@ -55,10 +55,15 @@ pub fn overlay(t: &Look, e: El) -> El {
     if t.glass { on_glass(e, &t.theme.dialog_glass()) } else { t.kit.elevate(e.fill(t.kit.c.layer_01), &t.kit.elevation.overlay) }
 }
 
+/// The theme's saturation applies to the blurred backdrop, before the surface tint.
+pub(crate) fn glass_blur(glass: &Glass) -> rune::BackdropBlur {
+    rune::BackdropBlur::new(glass.blur).saturate(glass.saturation)
+}
+
 /// `e` on `glass`: its surface and outline over what is behind blurred,
 /// its shadows, and in the dark a hair of light along its top.
 fn on_glass(e: El, glass: &Glass) -> El {
-    let mut e = e.fill(look::color(glass.surface)).border(1.0, look::color(glass.outline)).backdrop_blur(glass.blur);
+    let mut e = e.fill(look::color(glass.surface)).border(1.0, look::color(glass.outline)).backdrop_blur(glass_blur(glass));
     for s in glass.shadows() {
         e = e.box_shadow(Shadow { x: s.x, y: s.y, blur: s.blur, spread: s.spread, color: look::color(s.color), inset: s.inset });
     }

@@ -79,10 +79,7 @@ pub fn view(s: &Teams, pane: Pane, typing: Option<TypingLine>, t: &Look, floatin
     let typing = typing.map(|line| {
         let sf = surface(t);
         let tab = row().key("typing-tab").h(TAB_H).px(8.0).items_center().corners([8.0, 8.0, 0.0, 0.0]).fill(sf.fill).border_sides([1.0, 1.0, 0.0, 1.0], sf.outline).child(typing_line(&line, t));
-        match sf.blur {
-            Some(blur) => tab.backdrop_blur(blur),
-            None => tab,
-        }
+        tab.backdrop_blur(sf.blur)
     });
     let (stash, stash_tab) = if pane != Pane::Forward { super::stash::dock(s, pane, t) } else { (None, None) };
     let card = super::suggested::card(s, pane, t);
@@ -163,15 +160,15 @@ fn composer_column(inner: El) -> El {
 struct Surface {
     fill: Color,
     outline: Color,
-    blur: Option<f32>,
+    blur: rune::BackdropBlur,
 }
 
 fn surface(t: &Look) -> Surface {
     if t.glass {
         let g = t.theme.glass_surface();
-        Surface { fill: color(g.surface), outline: color(g.outline), blur: Some(g.blur) }
+        Surface { fill: color(g.surface), outline: color(g.outline), blur: chrome::glass_blur(&g) }
     } else {
-        Surface { fill: t.kit.c.layer_01, outline: t.kit.c.border_base, blur: None }
+        Surface { fill: t.kit.c.layer_01, outline: t.kit.c.border_base, blur: rune::BackdropBlur::default() }
     }
 }
 
@@ -179,7 +176,7 @@ pub(super) fn attached_banner(t: &Look, element: El) -> El {
     let sf = surface(t);
     let element = element.corners([BOX_RADIUS, BOX_RADIUS, 0.0, 0.0]).fill(sf.fill)
         .border_sides([1.0, 1.0, 0.0, 1.0], sf.outline);
-    if let Some(blur) = sf.blur { element.backdrop_blur(blur) } else { element }
+    element.backdrop_blur(sf.blur)
 }
 
 /// The key of the column `pane`'s box sits in, which its mention list
@@ -328,13 +325,11 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         .radius(BOX_RADIUS)
         .border(1.0, sf.outline)
         .fill(sf.fill)
+        .backdrop_blur(sf.blur)
         .pt(6.0)
         .pb(12.0)
         .child(col().w_full().px(16.0).child(text_area))
         .child(controls.pl(10.0).pr(12.0));
-    if let Some(blur) = sf.blur {
-        b = b.backdrop_blur(blur);
-    }
     if t.glass {
         // The theme's own shadow only (none in the dark), not the deep one
         // floating panels fall back on, and in the dark a hair of light
@@ -465,10 +460,7 @@ fn context_bar(pane: Pane, c: &Composer, t: &Look, square: bool) -> Option<El> {
             .border_sides([1.0, 1.0, 0.0, 1.0], sf.outline)
             .child(text(title).font(bar_title).color(t.text).pl(6.0))
             .child(col().grow(1.0).min_w(0.0).children(detail));
-        match sf.blur {
-            Some(blur) => bar.backdrop_blur(blur),
-            None => bar,
-        }
+        bar.backdrop_blur(sf.blur)
     };
     let (detail, cancel) = match &c.context {
         Context::New => return None,
