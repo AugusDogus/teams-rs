@@ -3,10 +3,10 @@
 //! message's and a link's (`message`), an open group's members
 //! (`members`), my presence's and its duration (`presence`), and the
 //! dialogs they open (`dialogs`), and a text field's menu (`field`, no
-//! layer). Kit menus include the message's reaction strip and New event's
-//! switch rows, both through `Menu::custom`. Presence, member and calendar
-//! surfaces still use the app's rows and placement (see the
-//! Rune gaps in `docs/app.md`). Dialogs are `chrome::Dialog`. Their writes go through the
+//! layer). Kit menus embed the reaction strip, New event's switches,
+//! the member roster and the calendar choices through `Menu::custom`.
+//! Presence keeps a separate surface so the status field can hold focus.
+//! Dialogs are `chrome::Dialog`. Their writes go through the
 //! gate in `crate::notice`.
 
 pub mod dialogs;

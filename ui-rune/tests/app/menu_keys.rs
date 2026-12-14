@@ -288,6 +288,10 @@ fn the_calendars_menu_ticks_from_the_keyboard_and_stays_open() {
     let under = (menu[1] - (list[1] + list[3] + 4.0)).abs() < 0.5;
     let edge = (menu[0] - list[0]).abs() < 0.5 || (menu[0] + menu[2] - (list[0] + list[2])).abs() < 0.5;
     assert!(under && edge, "under its button: {menu:?} {list:?}");
+    for view in CalView::ALL {
+        let item = element(&rt, &format!("calendar-view-{}", view.label()));
+        assert_eq!(item.role, "menuitemradio");
+    }
     // The default calendar always shows: checked and disabled.
     let default = find_label(&rt, "menuitemcheckbox", "Calendar").expect("the default calendar");
     assert!(!default.focusable);

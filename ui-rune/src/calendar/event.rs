@@ -12,14 +12,14 @@
 //! handed to the browser.
 
 use rune::{Align, Drag, El, Phase, ScrollSpec, Side, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, Collapsible, ControlSize, CopyButton, DescriptionList, IconButton, IconButtonVariant, ListRow};
+use rune_kit::{Button, ButtonVariant, Collapsible, ControlSize, CopyButton, DescriptionList, IconButton, IconButtonVariant, ListRow, MenuItem};
 use teams_core::api::Change;
 use teams_core::api::models::{GraphAttendee, GraphEvent};
 use teams_model::EventVm;
 use teams_model::calendar::{self as cal, ANSWERS};
 use teams_model::vm::{response_group, response_label};
 
-use super::{menu_layer, ts};
+use super::ts;
 use crate::avatar;
 use crate::chrome;
 use crate::icons;
@@ -667,7 +667,7 @@ pub fn modal_view(s: &Teams, m: &EventModal, size: [f32; 2]) -> El {
         secondary = secondary.child(CopyButton::new(url).show_label(true).label("Copy link").icon(&icons::LINK).build(k).key("ev-dlg-copy"));
     }
 
-    let rule = || el().w_full().h(1.0).fill(t.border);
+    let rule = || rune_kit::Divider::horizontal().build(&t.kit);
     // (What is under the head and your answer scrolls where the window is
     // too short for it all.)
     let content = col()
@@ -734,14 +734,7 @@ pub fn modal_view(s: &Teams, m: &EventModal, size: [f32; 2]) -> El {
         .child(placed)
 }
 
-/// One of the user's own events' menu, ours on the Kit's tokens
-/// (`chrome::menu`, keyed `event-menu`): a kit `Menu` closes on a choice,
-/// and deleting asks once more, the menu staying to say what it does (it
-/// can't be taken back here as a move can). Open, then the danger row: a
-/// meeting with people invited is canceled for them all ("Cancel
-/// meeting…"), an appointment of one's own only taken off the calendar
-/// ("Delete event"); armed, the row asks again and its consequence is
-/// said under it (the GPUI app's `render_event_menu`).
+/// Keep the menu open on the first delete so the user can review who is affected.
 pub fn menu_view(s: &Teams, m: &EventMenu) -> El {
     let t = Look::current();
     let k = &t.kit;
@@ -753,63 +746,36 @@ pub fn menu_view(s: &Teams, m: &EventMenu) -> El {
         ("Delete event", "Delete it? Click again", "It is taken off your calendar. It can't be undone here.")
     };
     let words = if m.armed { armed } else { label };
-    let open = chrome::menu_item(&t, "ev-menu-open", Some(&icons::CALENDAR), "Open").on_press(move |s: &mut Teams| {
+    let open = MenuItem::new("Open").key("ev-menu-open").icon(&icons::CALENDAR).on_select(move |s: &mut Teams| {
         s.close_layer(Layer::EventMenu);
         s.open_event(open.clone());
     });
-    let remove = chrome::menu_row(&t, "ev-menu-delete")
-        .label(words)
-        .child(icon(&icons::X, 14.0).color(k.c.danger.fg))
-        .child(text(words).font(k.ty.ui_compact).color(k.c.danger.fg).truncate().grow(1.0).shrink())
-        .on_press(move |s: &mut Teams| {
-            let armed = s.ui.layers.event_menu.as_ref().is_some_and(|m| m.armed);
-            if !armed {
-                if let Some(m) = s.ui.layers.event_menu.as_mut() {
-                    m.armed = true;
-                }
+    let remove = MenuItem::new(words).key("ev-menu-delete").icon(&icons::X).danger(true).wrap(true)
+        .on_select(move |s: &mut Teams| {
+            let Some(menu) = s.ui.layers.event_menu.as_mut() else { return };
+            if !menu.armed {
+                menu.armed = true;
                 return;
             }
             s.close_layer(Layer::EventMenu);
             s.delete_event(&delete);
         });
-    let mut panel = chrome::menu(&t).w(250.0).child(open).child(chrome::menu_separator(&t)).child(remove);
-    if m.armed {
-        panel = panel.child(col().px(12.0).pt(2.0).pb(6.0).child(text(consequence).key("ev-menu-consequence").font(k.ty.text_xsmall).color(k.c.text_faint).wrap().w_full()));
-    }
-    menus::popover("event-menu", Place::At(m.at.0, m.at.1), panel, None, Teams::dismiss_top_layer)
+    menus::kit_menu("event", Place::At(m.at.0, m.at.1), Teams::dismiss_top_layer, |menu| {
+        let menu = menu.min_width(250.0).max_width(250.0).item(open).separator().item(remove);
+        if !m.armed {
+            return menu;
+        }
+        menu.custom(col().px(12.0).pt(2.0).pb(6.0)
+            .child(text(consequence).key("ev-menu-consequence").font(k.ty.text_xsmall).color(k.c.text_faint).wrap().w_full()))
+    })
 }
 
-/// The Calendars menu, ours on the Kit's floating surface
-/// (`chrome::menu`, keyed `calendars-menu`, under its button by
-/// `menu_layer`) rather than the kit's Menu: a calendar's name and its
-/// owner's are names, blurred in streamer mode as the GPUI app draws
-/// them, and a kit item's label and description are Strings (G16). A
-/// checkbox row per calendar (`cal-pick-ID`), its owner under its name,
-/// the kit menu's tick at its end while it shows, ticked and unticked in
-/// place with the keyboard staying on it; the default one always shows,
-/// in the faint ink, and is no control.
+/// The views are radio items. Kit's checked items are checkboxes that take
+/// initial focus, which belongs to the first checked, editable calendar.
 pub fn calendars_view(s: &Teams) -> El {
     let t = Look::current();
     let k = &t.kit;
     let model = s.m.read();
-    // The views, each with its key: this is 3 days' way by the pointer
-    // where the bar has no button for it.
-    let mut panel = chrome::menu(&t).min_w(240.0).child(chrome::menu_heading(&t, "View"));
-    for (view, key) in cal::CalView::ALL.into_iter().zip(["D", "3", "X", "W", "M"]) {
-        let line = chrome::menu_row(&t, format!("calendar-view-{}", view.label()))
-            .role("menuitemradio").label(view.label()).checked(s.ui.cal.view == view)
-            .child(text(view.label()).font(k.ty.ui_compact).color(t.text))
-            .child(el().grow(1.0))
-            .child(rune_kit::Keybind::new(&[key]).build(k))
-            .on_press(move |s: &mut Teams| {
-                s.set_cal_view(view);
-                s.close_layer(Layer::CalendarsMenu);
-            });
-        panel = panel.child(chrome::menu_choice(&t, line, s.ui.cal.view == view).focus_selected(false));
-    }
-    if !model.calendar.calendars.is_empty() {
-        panel = panel.child(chrome::menu_separator(&t)).child(chrome::menu_heading(&t, "Calendars"));
-    }
     // (A long list of colleagues' calendars scrolls in its own height:
     // the views over it and the sheet's row under it stay.)
     let mut calendars = col().key("cal-menu-calendars").w_full().max_h(264.0).scroll(rune::ScrollSpec { stick_bottom: false });
@@ -834,18 +800,30 @@ pub fn calendars_view(s: &Teams) -> El {
         let line = line.role("menuitemcheckbox").checked(shown).label(t.shown(&c.name).into_owned()).h(if two { 40.0 } else { 28.0 }).child(names);
         calendars = calendars.child(chrome::menu_choice(&t, line, shown));
     }
-    // The way to the sheet of keys and gestures.
-    let help = chrome::menu_row(&t, "cal-menu-help")
-        .label("Shortcuts and legend")
-        .child(text("Shortcuts and legend").font(k.ty.ui_compact).color(t.text).truncate().grow(1.0).shrink().min_w(0.0))
-        .child(rune_kit::Keybind::new(&["?"]).build(k))
-        .on_press(|s: &mut Teams| {
+    let at = s.ui.layers.calendars_menu.and_then(|m| m.at);
+    let place = Place::at_or_under(at, (0.0, CALENDARS_MENU_DROP), "cal-list");
+    menus::kit_menu("calendars", place, Teams::dismiss_top_layer, |menu| {
+        let mut menu = menu.min_width(240.0).group_label("View");
+        for (view, key) in cal::CalView::ALL.into_iter().zip(["D", "3", "X", "W", "M"]) {
+            let line = chrome::menu_row(&t, format!("calendar-view-{}", view.label()))
+                .role("menuitemradio").label(view.label()).checked(s.ui.cal.view == view)
+                .child(text(view.label()).font(k.ty.ui_compact).color(t.text))
+                .child(el().grow(1.0))
+                .child(rune_kit::Keybind::new(&[key]).build(k))
+                .on_press(move |s: &mut Teams| {
+                    s.set_cal_view(view);
+                    s.close_layer(Layer::CalendarsMenu);
+                });
+            menu = menu.custom(chrome::menu_choice(&t, line, s.ui.cal.view == view).focus_selected(false));
+        }
+        if !model.calendar.calendars.is_empty() {
+            menu = menu.separator().group_label("Calendars").custom(calendars);
+        }
+        menu.separator().item(MenuItem::new("Shortcuts and legend").key("cal-menu-help").shortcut("?").on_select(|s: &mut Teams| {
             s.close_layer(Layer::CalendarsMenu);
             s.open_calendar_help();
-        });
-    panel = panel.child(calendars).child(chrome::menu_separator(&t)).child(help);
-    let at = s.ui.layers.calendars_menu.and_then(|m| m.at);
-    menu_layer("calendars-menu", Place::at_or_under(at, (0.0, CALENDARS_MENU_DROP), "cal-list"), panel, Teams::dismiss_top_layer)
+        }))
+    })
 }
 
 #[cfg(test)]

@@ -10,7 +10,7 @@
 //! its first message makes (`start_group_draft`).
 
 use rune::{El, ScrollSpec, Tx, col};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant, MenuItem};
 use teams_core::api::Change;
 use teams_core::api::models::Person;
 use teams_model::send::DRAFT_PREFIX;
@@ -256,38 +256,35 @@ pub fn view(s: &Teams, m: &MembersMenu) -> El {
         }
         rows = rows.child(member);
     }
-    let list = col().key("members-scroll").w_full().max_h(370.0).shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(rows);
+    // Keep the actions reachable even for a long roster.
+    let actions = if group.is_some() { 3 } else { usize::from(direct.is_some()) };
+    let list_height = 370.0 - actions as f32 * 32.0;
+    let list = col().key("members-scroll").w_full().max_h(list_height).shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(rows);
     let list = crate::scrollbar::watch(s, crate::scrollbar::Surface::Plain(crate::scrollbar::Plain::Members), list);
-    let mut panel = chrome::menu(&t).min_w(240.0).max_h(420.0).child(chrome::menu_heading(&t, format!("{} members", people.len()))).child(list);
-    if let Some(conv) = direct {
-        panel = panel
-            .child(chrome::menu_separator(&t))
-            .child(chrome::menu_item(&t, "members-add", Some(&crate::icons::USERS), "Add people").on_press(move |s: &mut Teams| s.open_add_people(&conv)));
-    }
-    if let Some(conv) = group {
-        let leave = if m.leave_armed { "Leave the chat? Click again" } else { "Leave" };
-        let (add, rename, leave_conv) = (conv.clone(), conv.clone(), conv);
-        panel = panel
-            .child(chrome::menu_separator(&t))
-            .child(chrome::menu_item(&t, "members-add", Some(&crate::icons::USERS), "Add people").on_press(move |s: &mut Teams| s.open_add_people(&add)))
-            .child(chrome::menu_item(&t, "members-rename", Some(&crate::icons::PENCIL), "Name the group").on_press(move |s: &mut Teams| {
-                s.close_layer(Layer::MembersMenu);
-                s.open_rename_dialog(&rename);
-            }))
-            .child(chrome::menu_item(&t, "members-leave", Some(&crate::icons::X), leave).on_press(move |s: &mut Teams| {
-                let armed = s.ui.layers.members_menu.as_ref().is_some_and(|m| m.leave_armed);
-                if armed {
-                    let me = s.m.read().me.id.clone();
-                    s.remove_member(&leave_conv, &me);
-                } else if let Some(m) = s.ui.layers.members_menu.as_mut() {
-                    m.leave_armed = true;
-                }
-            }));
-    }
     let place = if m.pane == Pane::Main && s.members_panel_shown() {
         Place::By { key: "members-panel-menu".to_owned(), placement: rune_kit::Placement::BottomEnd, gap: 4.0 }
     } else {
         Place::By { key: "members-count".to_owned(), placement: rune_kit::Placement::BottomStart, gap: 16.0 }
     };
-    super::popover("members-menu", place, panel, None, Teams::dismiss_top_layer)
+    super::kit_menu("members", place, Teams::dismiss_top_layer, |menu| {
+        let menu = menu.min_width(240.0).group_label(format!("{} members", people.len())).custom(list);
+        let Some(add) = direct.or_else(|| group.clone()) else { return menu };
+        let menu = menu.separator().item(MenuItem::new("Add people").key("members-add").icon(&crate::icons::USERS)
+            .on_select(move |s: &mut Teams| s.open_add_people(&add)));
+        let Some(rename) = group else { return menu };
+        let leave_conv = rename.clone();
+        let leave = if m.leave_armed { "Leave the chat? Click again" } else { "Leave" };
+        menu.item(MenuItem::new("Name the group").key("members-rename").icon(&crate::icons::PENCIL).on_select(move |s: &mut Teams| {
+            s.close_layer(Layer::MembersMenu);
+            s.open_rename_dialog(&rename);
+        })).item(MenuItem::new(leave).key("members-leave").icon(&crate::icons::X).danger(true).wrap(true).on_select(move |s: &mut Teams| {
+            let Some(menu) = s.ui.layers.members_menu.as_mut() else { return };
+            if !menu.leave_armed {
+                menu.leave_armed = true;
+                return;
+            }
+            let me = s.m.read().me.id.clone();
+            s.remove_member(&leave_conv, &me);
+        }))
+    })
 }
