@@ -3,4 +3,4 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 export TEAMS_RUNE_LIVE=1 TEAMS_RUNE_DESKTOP_ID=teams-client
-exec "$root/ui-rune/target/release/teams-rune" "$@"
+exec "$root/ui-rune/target/release/teams" "$@"

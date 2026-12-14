@@ -8,7 +8,7 @@ if [ "${1:-}" = --rune ]; then shift; fi
 BIN=${1:-}
 APP_ID=teams-rune
 BUILD_HINT="scripts/remote-build.sh --rune --release"
-CANDIDATES=(ui-rune/target/release/teams-rune ui-rune/target/debug/teams-rune)
+CANDIDATES=(ui-rune/target/release/teams ui-rune/target/debug/teams)
 if [ -z "$BIN" ]; then
   for c in "${CANDIDATES[@]}"; do
     [ -x "$c" ] && BIN=$(realpath "$c") && break

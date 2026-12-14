@@ -105,7 +105,7 @@ fi
 # message has landed.
 LOOP='
 set -u
-B=ui-rune/target/release/teams-rune
+B=ui-rune/target/release/teams
 [ -x "$B" ] || { echo "no $B: build it with scripts/remote-build.sh --rune --release" >&2; exit 1; }
 main=$("$B" --list-scenes) || exit 1
 meeting=$("$B" --window meeting --list-scenes) || exit 1

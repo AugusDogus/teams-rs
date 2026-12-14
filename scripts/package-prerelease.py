@@ -60,30 +60,30 @@ def archive(root: Path, output: Path, *, include_root: bool = True) -> None:
 
 
 def windows_bundle(source: Path, scratch: Path) -> Path:
-    root = scratch / "Teams Rune"
+    root = scratch / "Teams"
     with zipfile.ZipFile(source) as package:
         names = package.namelist()
         if len(set(name.lower() for name in names)) != len(names) or not all(
-            re.fullmatch(r"Teams Rune/(teams-rune\.exe|LICENSE|teams-rune-beta\.json|[\w+.\-]+\.dll)", name)
+            re.fullmatch(r"Teams/(teams\.exe|LICENSE|teams-beta\.json|[\w+.\-]+\.dll)", name)
             for name in names
         ):
             raise ValueError("Unexpected or duplicate path in Windows ZIP")
         package.extractall(scratch)
-    receipt = root / "teams-rune-beta.json"
+    receipt = root / "teams-beta.json"
     inventory = {path.name: sha256(path) for path in root.iterdir() if path != receipt}
-    if not {"teams-rune.exe", "LICENSE"} <= inventory.keys() or json.loads(receipt.read_bytes()) != inventory:
+    if not {"teams.exe", "LICENSE"} <= inventory.keys() or json.loads(receipt.read_bytes()) != inventory:
         raise ValueError("Windows ZIP contents do not match the beta receipt")
     return root
 
 
 def assets(args, version: str, scratch: Path, out: Path) -> dict[str, Path]:
-    prefix = f"Teams-Rune-{version}"
+    prefix = f"Teams-{version}"
     paths = {}
-    linux = scratch / "teams-rune"
+    linux = scratch / "teams"
     (linux / "bin").mkdir(parents=True)
-    for name in ["teams-rune", "libwebgpu_dawn.so"]:
+    for name in ["teams", "libwebgpu_dawn.so"]:
         shutil.copyfile(args.linux / name, linux / "bin" / name)
-    (linux / "bin/teams-rune").chmod(0o755)
+    (linux / "bin/teams").chmod(0o755)
     shutil.copyfile(ROOT / "LICENSE", linux / "LICENSE")
     # Rune extracts directly into the new install root and carries the existing receipt forward.
     paths["linux-x64-zst"] = out / f"{prefix}-linux-x64-update.tar.zst"
@@ -94,7 +94,7 @@ def assets(args, version: str, scratch: Path, out: Path) -> dict[str, Path]:
     archive(linux, paths["linux-x64-tar"])
 
     for dmg, arch, target in [(args.arm, "arm64", "macos-arm64"), (args.intel, "x86_64", "macos-x64")]:
-        app = dmg.parent / "Teams Rune.app"
+        app = dmg.parent / "Teams.app"
         if app.is_symlink() or out.resolve().is_relative_to(app.resolve()) or args.key.resolve().is_relative_to(app.resolve()):
             raise ValueError(f"Use a real app bundle separate from signing inputs and output: {app}")
         build = json.loads((app / "Contents/Resources/build.json").read_bytes())
@@ -144,9 +144,9 @@ def package(args) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--linux", required=True, type=Path, help="release directory with teams-rune and libwebgpu_dawn.so")
-    parser.add_argument("--arm", required=True, type=Path, help="Apple silicon DMG beside its signed Teams Rune.app")
-    parser.add_argument("--intel", required=True, type=Path, help="Intel DMG beside its signed Teams Rune.app")
+    parser.add_argument("--linux", required=True, type=Path, help="release directory with teams and libwebgpu_dawn.so")
+    parser.add_argument("--arm", required=True, type=Path, help="Apple silicon DMG beside its signed Teams.app")
+    parser.add_argument("--intel", required=True, type=Path, help="Intel DMG beside its signed Teams.app")
     parser.add_argument("--windows", required=True, type=Path, help="x64 release ZIP")
     parser.add_argument("--key", required=True, type=Path, help="path to the private Ed25519 PEM outside the repository")
     parser.add_argument("--sequence", required=True, type=int)

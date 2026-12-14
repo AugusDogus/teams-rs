@@ -28,7 +28,7 @@ libraries = load_script("bundle-macos-libs")
 
 class PackagingTests(unittest.TestCase):
     def test_package_architecture_comes_from_the_compiled_binary(self):
-        binary = Path("target/x86_64-apple-darwin/release/teams-rune")
+        binary = Path("target/x86_64-apple-darwin/release/teams")
         for architecture in ("x86_64", "arm64"):
             with self.subTest(architecture=architecture), patch.object(packaging, "run") as inspect:
                 inspect.return_value.stdout = architecture + "\n"
@@ -39,12 +39,12 @@ class PackagingTests(unittest.TestCase):
         with patch.object(packaging, "run") as inspect:
             inspect.return_value.stdout = "x86_64 arm64\n"
             with self.assertRaisesRegex(RuntimeError, "x86_64 arm64"):
-                packaging.binary_architecture(Path("teams-rune"))
+                packaging.binary_architecture(Path("teams"))
 
     def test_build_takes_helper_from_core_and_executable_from_app(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            executable = root / "teams-rune"
+            executable = root / "teams"
             helper = root / "core/teams-macos"
             helper.parent.mkdir()
             executable.touch()
@@ -62,20 +62,22 @@ class PackagingTests(unittest.TestCase):
                 self.assertEqual(packaging.build("release", "app", "core"), (executable, helper))
             command = popen.call_args.args[0]
             self.assertEqual(command[command.index("--manifest-path") + 1], "ui-rune/Cargo.toml")
-            self.assertEqual(command[command.index("--bin") + 1], "teams-rune")
+            self.assertEqual(command[command.index("--bin") + 1], "teams")
             self.assertEqual(command[command.index("--features") + 1], "desktop-launch")
             self.assertIn("--locked", command)
 
     def test_rune_bundle_declares_the_executable_links_and_privacy_usage(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            binary = root / "teams-rune"
+            binary = root / "teams"
             binary.write_bytes(b"fixture")
-            app = root / "Teams Rune.app"
+            app = root / "Teams.app"
             packaging.rune_bundle(app, binary, "0.1.0")
             packaging.complete_plist(app)
             info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
             self.assertEqual(info["CFBundleIdentifier"], "gg.augie.teams-rune")
+            self.assertEqual(info["CFBundleName"], "Teams")
+            self.assertEqual(info["CFBundleExecutable"], "teams")
             self.assertEqual(info["CFBundleURLTypes"][0]["CFBundleURLSchemes"], ["msteams"])
             self.assertTrue(info["NSCameraUsageDescription"])
             self.assertTrue(info["NSMicrophoneUsageDescription"])
@@ -129,7 +131,7 @@ class PackagingTests(unittest.TestCase):
     def check_library(self, reference, minimum="14.0"):
         with tempfile.TemporaryDirectory() as directory:
             app = Path(directory)
-            executable = app / "Contents/MacOS/teams-rune"
+            executable = app / "Contents/MacOS/teams"
             executable.parent.mkdir(parents=True)
             executable.touch()
             frameworks = app / "Contents/Frameworks"

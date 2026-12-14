@@ -19,20 +19,20 @@ class WindowsPackaging(unittest.TestCase):
     def test_only_a_full_release_gets_the_portable_update_receipt(self):
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
-            exe = directory / "teams-rune.exe"
+            exe = directory / "teams.exe"
             dll = directory / "WebView2Loader.dll"
             exe.write_bytes(b"app")
             dll.write_bytes(b"runtime")
             archive = directory / "portable.zip"
-            receipt = "Teams Rune/teams-rune-beta.json"
+            receipt = "Teams/teams-beta.json"
             packaging.write_package(archive, [exe, dll], updates=False)
             with zipfile.ZipFile(archive) as package:
                 self.assertNotIn(receipt, package.namelist())
             packaging.write_package(archive, [exe, dll], updates=True)
             with zipfile.ZipFile(archive) as package:
-                self.assertEqual(set(package.namelist()), {receipt, "Teams Rune/teams-rune.exe", "Teams Rune/WebView2Loader.dll", "Teams Rune/LICENSE"})
+                self.assertEqual(set(package.namelist()), {receipt, "Teams/teams.exe", "Teams/WebView2Loader.dll", "Teams/LICENSE"})
                 expected = {
-                    name.removeprefix("Teams Rune/"): hashlib.sha256(package.read(name)).hexdigest()
+                    name.removeprefix("Teams/"): hashlib.sha256(package.read(name)).hexdigest()
                     for name in package.namelist() if name != receipt
                 }
                 self.assertEqual(json.loads(package.read(receipt)), expected)
@@ -65,7 +65,7 @@ class WindowsPackaging(unittest.TestCase):
             archive.touch()
             runtime = root / "bin"
             runtime.mkdir()
-            app = root / "teams-rune.exe"
+            app = root / "teams.exe"
             cpp = runtime / "libstdc++-6.dll"
             threads = runtime / "libwinpthread-1.dll"
             cpp.touch()
@@ -90,6 +90,9 @@ class WindowsPackaging(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp, patch.object(packaging.subprocess, "run"):
             stage = Path(temp)
             packaging.resources(stage, packaging.MSVC, "0.1.0")
+            resource = (stage / "teams.rc").read_text(encoding="ascii")
+            self.assertIn('VALUE "ProductName", "Teams"', resource)
+            self.assertIn('VALUE "OriginalFilename", "teams.exe"', resource)
             icon = (stage / "teams.ico").read_bytes()
             self.assertEqual(struct.unpack_from("<HHH", icon), (0, 1, 6))
             for i in range(6):

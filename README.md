@@ -49,6 +49,8 @@ Use <kbd>⌘</kbd> in place of <kbd>Ctrl</kbd> on macOS. You can change shortcut
 
 ## Build & run
 
+Current builds use `teams/bin/teams` on Linux, `Teams.app` on macOS and `Teams/teams.exe` on Windows. The v0.1.0 downloads above retain their original names.
+
 Install [rustup](https://rustup.rs/) and the dependencies for your platform. The repository pins the [Rust nightly toolchain](rust-toolchain.toml). Clone it once, then run the commands below from the repository root.
 
 ```sh
@@ -62,7 +64,7 @@ Install the development packages for GTK 3, WebKitGTK 4.1, ALSA, PipeWire and th
 
 ```sh
 cargo build --release --locked --manifest-path ui-rune/Cargo.toml
-TEAMS_RUNE_LIVE=1 ui-rune/target/release/teams-rune
+TEAMS_RUNE_LIVE=1 ui-rune/target/release/teams
 ```
 
 Run [`scripts/install-desktop.sh`](scripts/install-desktop.sh) to add the launcher and register the `msteams:` link handler. Keep the binary in place. The launcher points to it.

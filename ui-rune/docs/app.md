@@ -1,6 +1,6 @@
 # The rune window
 
-2026-10-30. How the rune window (`ui-rune/`, package `teams-rune`) looks, moves and takes the keyboard in rune-kit's look, and what it stands in for where rune-kit falls short. Modelled on deadbolt's `docs/app.md`. The plan was `~/work/teams-rune-notes/kit-plan.md` (its "Decisions (2026-10-30)" section won over its earlier ones); this file says what the window does now. A change to the window's look, motion or keys updates its row here, and a new stand-in gets a Rune gaps row.
+2026-10-30. How the rune window (`ui-rune/`, package `teams-rune`, executable `teams`) looks, moves and takes the keyboard in rune-kit's look, and what it stands in for where rune-kit falls short. Modelled on deadbolt's `docs/app.md`. The plan was `~/work/teams-rune-notes/kit-plan.md` (its "Decisions (2026-10-30)" section won over its earlier ones); this file says what the window does now. A change to the window's look, motion or keys updates its row here, and a new stand-in gets a Rune gaps row.
 
 Rune is the desktop client. References to GPUI and its old root `src/`
 paths below record behavior carried over from that implementation. For
@@ -52,7 +52,7 @@ account sign-in for the user and check authenticated behavior headlessly.
 
 For a supervised sign-in, use a release built with `scripts/remote-build.sh --rune
 --release --no-default-features --features canary`. Stage that binary at
-`ui-rune/target/canary/teams-rune` separately from the everyday release.
+`ui-rune/target/canary/teams` separately from the everyday release.
 Close the live app, then run `python3 scripts/rune-live-check.py --sign-in` and finish
 Microsoft sign-in in the window. Omit `--sign-in` to check session resumption.
 

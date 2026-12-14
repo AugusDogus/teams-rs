@@ -34,7 +34,7 @@ for a in "$@"; do
 done
 [ ${#ARGS[@]} -gt 0 ] || ARGS=(--runs 300)
 if [ "$BUILD" = 1 ]; then
-  "$ROOT/scripts/remote-build.sh" --rune --example tear | grep -v '^== fetch\|teams-rune$' >&2
+  "$ROOT/scripts/remote-build.sh" --rune --example tear | grep -v '^== fetch\|teams$' >&2
 fi
 QUOTED="$(printf '%q ' "${ARGS[@]}")"
 # The command, once, at the pinned revision (a stamp beside it says which).

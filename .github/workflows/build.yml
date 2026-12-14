@@ -1,4 +1,4 @@
-name: Build Teams Rune
+name: Build Teams
 
 on:
   push:
@@ -67,12 +67,12 @@ jobs:
             -v "$HOME/.cargo/registry:/root/.cargo/registry" -v "$HOME/.cargo/git:/root/.cargo/git" \
             -e CARGO_INCREMENTAL -e ORT_CACHE_DIR=/work/.ort teams-build bash -euc '
             cargo build --manifest-path ui-rune/Cargo.toml --locked --release --features desktop-launch
-            mkdir -p dist teams-rune/bin
-            cp ui-rune/target/release/{teams-rune,libwebgpu_dawn.so} teams-rune/bin/
-            cp LICENSE teams-rune/
-            printf "%s\n" "{\"schema\":1,\"channel\":\"beta\",\"installed_at\":0,\"xdg_registered\":false}" > teams-rune/install.json
-            tar --zstd -cf dist/teams-rune-linux-x64.tar.zst teams-rune
-            RUNE_PROFILE=/work/teams-rune/bin scripts/rune-inspect.py
+            mkdir -p dist teams/bin
+            cp ui-rune/target/release/{teams,libwebgpu_dawn.so} teams/bin/
+            cp LICENSE teams/
+            printf "%s\n" "{\"schema\":1,\"channel\":\"beta\",\"installed_at\":0,\"xdg_registered\":false}" > teams/install.json
+            tar --zstd -cf dist/teams-linux-x64.tar.zst teams
+            RUNE_PROFILE=/work/teams/bin scripts/rune-inspect.py
             chown -R "$(stat -c %u:%g /work)" dist ui-rune/target .ort /root/.cargo/{registry,git}
           '
 
@@ -86,7 +86,10 @@ jobs:
           mkdir dav1d
           tar xzf dav1d.tar.gz -C dav1d --strip-components=1
 
-      - name: Build both Mac architectures on Apple silicon
+      - name: Check Mac packaging and Swift helpers
+        if: matrix.target == 'macos-arm64'
+        run: python3 -m unittest discover -s macos/tests
+      - name: Build the Mac package on Apple silicon
         if: runner.os == 'macOS'
         env:
           MACOSX_DEPLOYMENT_TARGET: "14.0"
@@ -111,7 +114,7 @@ jobs:
           cd "$out"
           shasum -a 256 -c *.dmg.sha256
           mv *.dmg "$GITHUB_WORKSPACE/dist/"
-          ditto -c -k --sequesterRsrc --keepParent 'Teams Rune.app' "$GITHUB_WORKSPACE/dist/app.zip"
+          ditto -c -k --sequesterRsrc --keepParent 'Teams.app' "$GITHUB_WORKSPACE/dist/app.zip"
 
       - name: Check Windows packaging rules
         if: runner.os == 'Windows'
@@ -141,9 +144,9 @@ jobs:
           pkg-config --modversion dav1d
           python scripts/bundle-windows.py release
           New-Item -ItemType Directory dist
-          Copy-Item "ui-rune\target\x86_64-pc-windows-msvc\release\Teams-Rune-*.zip" dist
+          Copy-Item "ui-rune\target\x86_64-pc-windows-msvc\release\Teams-[0-9]*-windows-x64-release.zip" dist
           Expand-Archive (Get-Item dist/*.zip).FullName -DestinationPath test-package
-          $app = Start-Process -Wait -PassThru -FilePath "test-package/Teams Rune/teams-rune.exe" -ArgumentList "--scene chat --snap chat.png --tree chat.json"
+          $app = Start-Process -Wait -PassThru -FilePath "test-package/Teams/teams.exe" -ArgumentList "--scene chat --snap chat.png --tree chat.json"
           if ($app.ExitCode -ne 0 -or !(Get-Item chat.png).Length -or !(Get-Item chat.json).Length) {
             throw "The packaged Windows app failed to render the offline chat"
           }
@@ -174,7 +177,7 @@ jobs:
           cat SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: teams-rune-${{ matrix.target }}
+          name: teams-${{ matrix.target }}
           path: dist/
           if-no-files-found: error
           compression-level: 0
@@ -194,17 +197,17 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: teams-rune-${{ matrix.target }}
+          name: teams-${{ matrix.target }}
       - name: Check the app ZIP against the disk image and render an offline chat
         run: |
           shasum -a 256 -c SHA256SUMS
           ditto -x -k app.zip unpacked
           hdiutil attach -quiet -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" *.dmg
           trap 'hdiutil detach -quiet "$RUNNER_TEMP/dmg"' EXIT
-          app="$RUNNER_TEMP/dmg/Teams Rune.app"
+          app="$RUNNER_TEMP/dmg/Teams.app"
           codesign --verify --deep --strict "$app"
-          diff -qr "$app" "unpacked/Teams Rune.app"
-          HOME=$(mktemp -d) "$app/Contents/MacOS/teams-rune" --scene chat --snap chat.png --tree chat.json
+          diff -qr "$app" "unpacked/Teams.app"
+          HOME=$(mktemp -d) "$app/Contents/MacOS/teams" --scene chat --snap chat.png --tree chat.json
           test -s chat.png && test -s chat.json
 
   # Only an explicit dispatch reaches the signing environment. No source
@@ -221,17 +224,17 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: teams-rune-windows-x64
+          name: teams-windows-x64
       - name: Check and unpack the Windows build
         shell: bash
         run: |
           sha256sum -c SHA256SUMS
-          unzip -q Teams-Rune-*.zip -d package
+          unzip -q Teams-[0-9]*-windows-x64-release.zip -d package
       - id: unsigned
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: teams-rune-signing-input
-          path: package/Teams Rune/teams-rune.exe
+          name: teams-signing-input
+          path: package/Teams/teams.exe
           if-no-files-found: error
           retention-days: 7
       - name: Request SignPath approval for the executable
@@ -247,25 +250,25 @@ jobs:
           output-artifact-directory: signed
       - name: Verify the publisher and refresh the portable update inventory
         run: |
-          $exe = "signed/teams-rune.exe"
+          $exe = "signed/teams.exe"
           $sig = Get-AuthenticodeSignature $exe
           if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.GetNameInfo('SimpleName', $false) -ne 'SignPath Foundation') {
-            throw "Expected a valid SignPath Foundation signature on teams-rune.exe"
+            throw "Expected a valid SignPath Foundation signature on teams.exe"
           }
-          $app = "package/Teams Rune"
-          Copy-Item $exe "$app/teams-rune.exe" -Force
-          $manifest = "$app/teams-rune-beta.json"
+          $app = "package/Teams"
+          Copy-Item $exe "$app/teams.exe" -Force
+          $manifest = "$app/teams-beta.json"
           $files = Get-Content $manifest -Raw | ConvertFrom-Json -AsHashtable
-          $files['teams-rune.exe'] = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $files['teams.exe'] = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
           $files | ConvertTo-Json -Compress | Set-Content $manifest -Encoding utf8NoBOM
           New-Item -ItemType Directory dist
-          $name = (Get-Item Teams-Rune-*.zip).Name
+          $name = (Get-Item Teams-[0-9]*-windows-x64-release.zip).Name
           [IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path $app).Path, "$PWD/dist/$name", 'Optimal', $true)
           $digest = (Get-FileHash "dist/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
           "$digest  $name" | Set-Content dist/SHA256SUMS -Encoding ascii
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: teams-rune-windows-x64-signed
+          name: teams-windows-x64-signed
           path: dist/
           if-no-files-found: error
           retention-days: 7

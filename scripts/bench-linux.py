@@ -34,7 +34,7 @@ import time
 
 
 SECONDS = 30
-CLIENTS = ("teams-rune", "teams-for-linux", "chrome")
+CLIENTS = ("teams", "teams-for-linux", "chrome")
 # Strobe counter, published name, decimal places in the median.
 OPTIONAL_COUNTERS = (
     ("cpu.wakes", "switches_per_second", 1),
@@ -60,7 +60,7 @@ def record(strobe: str, pid: int, name: str) -> dict[str, int | float]:
     reading = memory["reading"]
     processes = reading["processes"]
     if (reading["unreadable"] or not any(p["pid"] == pid for p in processes)
-            or (name != "teams-rune" and len(processes) < 2)):
+            or (name != "teams" and len(processes) < 2)):
         sys.exit(f"Incomplete process tree for {name}. Check the main process ID.")
     metrics = result["values"]
     sample = {

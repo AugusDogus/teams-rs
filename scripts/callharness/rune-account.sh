@@ -32,7 +32,7 @@ case "${1:-}" in
   *) sed -n '2,8p' "$0" >&2; exit 2 ;;
 esac
 ACCOUNT="${2:-coderabbit}"
-BIN="$ROOT/ui-rune/target/release/teams-rune"
+BIN="$ROOT/ui-rune/target/release/teams"
 [ -x "$BIN" ] || { echo "rune-account: no $BIN; build it with scripts/remote-build.sh --rune" >&2; exit 1; }
 if [ -z "${RUNE_ACCOUNT_BUS:-}" ]; then
   for f in "/tmp/.X$N-lock" "/tmp/.X11-unix/X$N"; do [ -e "$f" ] && { echo "rune-account: display $DPY is in use" >&2; exit 1; }; done

@@ -20,7 +20,7 @@ def check_package(archive: Path, output: Path, scratch: Path):
             raise SystemExit(f"Checksum mismatch for {archive}. Rebuild the ZIP and its checksum together.")
     with zipfile.ZipFile(archive) as package:
         package.extractall(scratch)
-    app = scratch / "Teams Rune"
+    app = scratch / "Teams"
     fixtures = Path("ui-rune/tests/fixtures")
     shutil.copytree(Path(__file__).resolve().parents[1] / fixtures, app / fixtures)
     env = dict(os.environ, TEAMS_OFFLINE="1", TEAMS_NO_PERSIST="1", TEAMS_OBSERVER="1")
@@ -32,23 +32,23 @@ def check_package(archive: Path, output: Path, scratch: Path):
         # Keep Xvfb alive until Wine's background processes have exited.
         runner = ["xvfb-run", "-a", "sh", "-c", 'wine "$@"; status=$?; wineserver -w; exit "$status"', "wine"]
 
-    command = [*runner, str(app / "teams-rune.exe")]
-    receipt = app / "teams-rune-beta.json"
+    command = [*runner, str(app / "teams.exe")]
+    receipt = app / "teams-beta.json"
     if receipt.exists():
         # The helper runs outside the install folder and must load before
         # the old version exits. Keep its working directory separate too.
         updates = scratch / "updates"
         updates.mkdir()
         helper = updates / "rune-update-helper-1.exe"
-        shutil.copyfile(app / "teams-rune.exe", helper)
+        shutil.copyfile(app / "teams.exe", helper)
         for name in json.loads(receipt.read_bytes()):
             if name.endswith(".dll"):
                 shutil.copyfile(app / name, updates / name)
         version = subprocess.check_output([*runner, str(helper), "--version"], cwd=updates, env=env, timeout=120)
-        if not version.strip().startswith(b"teams-rune ") or not version.strip().endswith(b" (beta)"):
+        if not version.strip().startswith(b"teams ") or not version.strip().endswith(b" (beta)"):
             raise SystemExit(f"Unexpected update helper banner: {version!r}")
         result = subprocess.run(
-            [*runner, str(helper), "--apply-update", "--root", "wrong", "--staged", "wrong", "--exe", "teams-rune.exe"],
+            [*runner, str(helper), "--apply-update", "--root", "wrong", "--staged", "wrong", "--exe", "teams.exe"],
             cwd=updates, env=env, timeout=120,
         )
         if result.returncode != 2:

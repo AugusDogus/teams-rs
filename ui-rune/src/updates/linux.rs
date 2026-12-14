@@ -71,9 +71,9 @@ mod tests {
     #[test]
     fn unexpected_files_prevent_whole_directory_replacement() {
         let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().join("teams-rune");
+        let root = tmp.path().join("teams");
         fs::create_dir_all(root.join("bin")).unwrap();
-        for file in ["bin/teams-rune", "bin/libwebgpu_dawn.so", "LICENSE", "install.json"] {
+        for file in ["bin/teams", "bin/libwebgpu_dawn.so", "LICENSE", "install.json"] {
             fs::write(root.join(file), []).unwrap();
         }
         assert!(owned(&root));

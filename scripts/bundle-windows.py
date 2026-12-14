@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a portable Teams Rune x64 ZIP. Never install or register it."""
+"""Build a portable Teams x64 ZIP. Never install or register it."""
 
 import argparse
 import hashlib
@@ -25,12 +25,12 @@ def write_package(archive: Path, files: list[Path], *, updates: bool) -> None:
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as package:
         inventory = {}
         for file in [*files, ROOT / "LICENSE"]:
-            package.write(file, f"Teams Rune/{file.name}")
+            package.write(file, f"Teams/{file.name}")
             if updates:
                 with file.open("rb") as source:
                     inventory[file.name] = hashlib.file_digest(source, "sha256").hexdigest()
         if updates:
-            package.writestr("Teams Rune/teams-rune-beta.json", json.dumps(inventory, sort_keys=True))
+            package.writestr("Teams/teams-beta.json", json.dumps(inventory, sort_keys=True))
 
 
 def resources(stage: Path, target: str, version: str) -> Path:
@@ -57,11 +57,11 @@ BEGIN
  BEGIN
   BLOCK "040904B0"
   BEGIN
-   VALUE "FileDescription", "Teams Rune"
+   VALUE "FileDescription", "Teams"
    VALUE "FileVersion", "{version}"
-   VALUE "ProductName", "Teams Rune"
+   VALUE "ProductName", "Teams"
    VALUE "ProductVersion", "{version}"
-   VALUE "OriginalFilename", "teams-rune.exe"
+   VALUE "OriginalFilename", "teams.exe"
   END
  END
  BLOCK "VarFileInfo"
@@ -113,7 +113,7 @@ def mingw_runtime(binary: Path) -> list[Path]:
 
 def build(args, stage: Path, version: str, packages: dict) -> list[Path]:
     obj = resources(stage, args.target, version)
-    command = ["cargo", "rustc", *MANIFEST, "--bin", "teams-rune", "--target", args.target,
+    command = ["cargo", "rustc", *MANIFEST, "--bin", "teams", "--target", args.target,
                "--features", "desktop-launch", "--message-format=json-render-diagnostics"]
     if args.profile == "release":
         command.append("--release")
@@ -126,7 +126,7 @@ def build(args, stage: Path, version: str, packages: dict) -> list[Path]:
     with subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, text=True, encoding="utf-8") as process:
         for line in process.stdout:
             message = json.loads(line)
-            if message["reason"] == "compiler-artifact" and message["target"]["name"] == "teams-rune" and message["executable"]:
+            if message["reason"] == "compiler-artifact" and message["target"]["name"] == "teams" and message["executable"]:
                 binary = Path(message["executable"])
             if message["reason"] == "build-script-executed" and "#ort-sys@" in message["package_id"]:
                 for path in message["linked_paths"]:
@@ -134,7 +134,7 @@ def build(args, stage: Path, version: str, packages: dict) -> list[Path]:
                     if (directory / "webgpu_dawn.dll").is_file():
                         dawn = directory
         if process.wait() or binary is None:
-            raise RuntimeError("Cargo did not produce teams-rune.exe. The previous ZIP is unchanged.")
+            raise RuntimeError("Cargo did not produce teams.exe. The previous ZIP is unchanged.")
     files = [binary]
     if args.target == GNU:
         loader = Path(packages["webview2-com-sys"]["manifest_path"]).parent / "x64/WebView2Loader.dll"
@@ -170,7 +170,7 @@ def package(args):
         stage = Path(temp)
         files = build(args, stage, version, packages)
         suffix = "-no-calls" if args.no_calls else ""
-        archive = stage / f"Teams-Rune-{version}-windows-x64-{args.profile}{suffix}.zip"
+        archive = stage / f"Teams-{version}-windows-x64-{args.profile}{suffix}.zip"
         write_package(archive, files, updates=args.profile == "release" and not args.no_calls)
         with zipfile.ZipFile(archive) as package:
             bad = package.testzip()

@@ -82,6 +82,10 @@ wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
 wl-clipboard-rs = "0.9"
 x11rb = "0.13"
 
+[[bin]]
+name = "teams"
+path = "src/main.rs"
+
 [[test]]
 name = "app"
 path = "tests/app/main.rs"

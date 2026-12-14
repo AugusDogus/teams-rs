@@ -96,10 +96,10 @@ if [ "$RUNE" = 1 ]; then
   echo "== fetch ui-rune/target/$PROFILE"
   mkdir -p "$ROOT/ui-rune/target/$PROFILE"
   # The shared objects staged beside it come too (Dawn, with `calls`).
-  rsync -az --info=stats0 --include='teams-rune' --include='*.so' --exclude='*' \
+  rsync -az --info=stats0 --include='teams' --include='*.so' --exclude='*' \
     "$HOST:$DIR/ui-rune/target/$PROFILE/" "$ROOT/ui-rune/target/$PROFILE/"
-  if [ -f "$ROOT/ui-rune/target/$PROFILE/teams-rune" ]; then
-    ls -l --time-style=+%H:%M "$ROOT/ui-rune/target/$PROFILE/teams-rune" | awk '{print $5, $6, $7}'
+  if [ -f "$ROOT/ui-rune/target/$PROFILE/teams" ]; then
+    ls -l --time-style=+%H:%M "$ROOT/ui-rune/target/$PROFILE/teams" | awk '{print $5, $6, $7}'
   fi
   exit 0
 fi

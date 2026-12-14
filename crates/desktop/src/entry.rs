@@ -26,7 +26,7 @@ fn installed_binary(entry: &str) -> Option<&Path> {
 
 #[test]
 fn installed_path_survives_the_live_flag_and_url_argument() {
-    let path = "/opt/Teams Rune/teams-rune";
+    let path = "/opt/My Apps/teams";
     let template = include_str!("../../../assets/branding/teams-rune.desktop");
     for entry in [template.replace("@EXEC@", path), format!("Exec={path} %U"), format!("Exec=env TEAMS_RUNE_LIVE=1 {path} %U")] {
         assert_eq!(installed_binary(&entry), Some(Path::new(path)));

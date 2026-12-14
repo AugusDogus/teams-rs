@@ -25,7 +25,7 @@ pub(super) fn platform(exe: &Path, engine: Arc<UpdateEngine>) -> Option<Arc<dyn 
 // supervisor replaces dest and removes ready_dir, so bind both paths to
 // this app and its stage receipt before passing it any command-line values.
 fn valid_handoff(args: &MacosApplyArgs, updates: &Path, exe: &Path) -> bool {
-    if args.relaunch || args.wait == 0 || args.updates != updates || args.exe_rel != Path::new("Contents/MacOS/teams-rune") {
+    if args.relaunch || args.wait == 0 || args.updates != updates || args.exe_rel != Path::new("Contents/MacOS/teams") {
         return false;
     }
     let Some(stage) = receipt::read_staged_receipt(updates) else { return false };
@@ -67,10 +67,10 @@ mod tests {
         let name = format!("ready-{sha256}-1-1");
         let ready_dir = updates.join(&name);
         receipt::ensure_private_dir(&ready_dir).unwrap();
-        let staged = ready_dir.join("unpacked/Teams Rune.app");
-        let dest = root.join("Teams Rune.app");
+        let staged = ready_dir.join("unpacked/Teams.app");
+        let dest = root.join("Teams.app");
         let version = env!("CARGO_PKG_VERSION");
-        let exe_rel = Path::new("Contents/MacOS/teams-rune");
+        let exe_rel = Path::new("Contents/MacOS/teams");
         for (app, ver) in [(&dest, "0.0.1"), (&staged, version)] {
             fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
             fs::write(app.join(exe_rel), b"test").unwrap();

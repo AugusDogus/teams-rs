@@ -29,7 +29,7 @@ export CMAKE_POLICY_VERSION_MINIMUM=3.5
 scripts/bundle-macos.sh release
 ```
 
-The output under `ui-rune/target/release` includes `Teams Rune.app`, a DMG,
+The output under `ui-rune/target/release` includes `Teams.app`, a DMG,
 and its SHA-256 checksum. Use `debug --dmg` for a development image. The
 packager checks each bundled library's architecture and minimum OS. If a
 Homebrew bottle requires a newer OS, build the dependency from source with
@@ -94,7 +94,7 @@ python scripts/bundle-windows.py release
 ```
 
 Extract the ZIP under `ui-rune/target/x86_64-pc-windows-msvc/release` into
-a user-controlled directory. Keep all its DLLs beside `teams-rune.exe`.
+a user-controlled directory. Keep all its DLLs beside `teams.exe`.
 The script embeds the icon, version, per-monitor DPI and non-elevated
 manifest. It checks PE architecture, the GUI subsystem and ZIP integrity
 and writes a SHA-256 file. It does not sign the executable. Keep SmartScreen,
@@ -168,7 +168,7 @@ Use the actual packaged binary, with a writable scratch directory for output.
 cargo test --locked --manifest-path ui-rune/Cargo.toml
 cargo test --locked --manifest-path ui-rune/Cargo.toml --no-default-features
 export TEAMS_OFFLINE=1 TEAMS_NO_PERSIST=1 TEAMS_OBSERVER=1
-app="ui-rune/target/release/Teams Rune.app/Contents/MacOS/teams-rune"
+app="ui-rune/target/release/Teams.app/Contents/MacOS/teams"
 "$app" --scene chat --snap chat.png --tree chat.json
 "$app" --scene call-video --snap call.png
 ```
@@ -177,8 +177,8 @@ app="ui-rune/target/release/Teams Rune.app/Contents/MacOS/teams-rune"
 $env:TEAMS_OFFLINE = "1"
 $env:TEAMS_NO_PERSIST = "1"
 $env:TEAMS_OBSERVER = "1"
-Start-Process -Wait -FilePath ".\Teams Rune\teams-rune.exe" -ArgumentList "--scene chat --snap chat.png --tree chat.json"
-Start-Process -Wait -FilePath ".\Teams Rune\teams-rune.exe" -ArgumentList "--scene call-video --snap call.png"
+Start-Process -Wait -FilePath ".\Teams\teams.exe" -ArgumentList "--scene chat --snap chat.png --tree chat.json"
+Start-Process -Wait -FilePath ".\Teams\teams.exe" -ArgumentList "--scene call-video --snap call.png"
 ```
 
 From the repository root, the following arguments also exercise typing,
@@ -207,14 +207,14 @@ cleanup after repeated calls on the intended hardware.
 
 ## Beta releases
 
-For Linux x64 use `scripts/remote-build.sh --rune --release --locked --features desktop-launch`. The Arch build requires glibc 2.44+, GTK 3, WebKitGTK 4.1, PipeWire, ALSA, the Vulkan loader, Opus and `libdav1d.so.7`. Extract the whole archive under a writable parent that you own and run `teams-rune/bin/teams-rune`. Keep `install.json` and the Dawn library in place.
+For Linux x64 use `scripts/remote-build.sh --rune --release --locked --features desktop-launch`. The Arch build requires glibc 2.44+, GTK 3, WebKitGTK 4.1, PipeWire, ALSA, the Vulkan loader, Opus and `libdav1d.so.7`. Extract the whole archive under a writable parent that you own and run `teams/bin/teams`. Keep `install.json` and the Dawn library in place.
 
-On macOS copy the app from its disk image to a writable Applications folder. On Windows extract the entire `Teams Rune` folder including its inventory file. Updates replace the entire installation directory. Keep unrelated files outside it. Set `TEAMS_NO_UPDATE=1` before launch to turn off [background updates](app.md#desktop-updates).
+On macOS copy the app from its disk image to a writable Applications folder. On Windows extract the entire `Teams` folder including its inventory file. Updates replace the entire installation directory. Keep unrelated files outside it. Set `TEAMS_NO_UPDATE=1` before launch to turn off [background updates](app.md#desktop-updates).
 
 ### Packaging a new release
 
-1. Bump the numeric version in `ui-rune/Cargo.toml`, regenerate its lockfile on the build host and run the locked tests. Build all four packages from the same source. Check each package offline. The version probe must print `teams-rune VERSION (beta)`.
-2. Keep each DMG beside its matching signed `Teams Rune.app` in a separate directory. Use the full Windows release ZIP. Choose a sequence higher than the published [manifest](../../site/updates/beta.json). Once a sequence has shipped, never reuse it, even if a build needs replacing.
+1. Bump the numeric version in `ui-rune/Cargo.toml`, regenerate its lockfile on the build host and run the locked tests. Build all four packages from the same source. Check each package offline. The version probe must print `teams VERSION (beta)`.
+2. Keep each DMG beside its matching signed `Teams.app` in a separate directory. Use the full Windows release ZIP. Choose a sequence higher than the published [manifest](../../site/updates/beta.json). Once a sequence has shipped, never reuse it, even if a build needs replacing.
 3. Use Python 3.11+, `cryptography` 40+ and `zstd` on the signing machine. Keep the Ed25519 PEM private, outside the checkout and release directory. Its public key must match [beta.pub](../src/updates/beta.pub). Back up the private key securely. To rotate it, first distribute a build trusting both keys, signed with the existing key.
 
 ```sh
@@ -226,5 +226,5 @@ python3 -B scripts/package-prerelease.py \
 (cd "$RELEASE_DIR" && sha256sum -c SHA256SUMS)
 ```
 
-4. Check the signed feed and a quit-time update against disposable installs. The Linux download wraps the app in `teams-rune/`. Its update archive starts at `bin/` and Rune carries the installation receipt forward. macOS and Windows take separate Zstandard archives of the signed app and the portable directory.
+4. Check the signed feed and a quit-time update against disposable installs. The Linux download wraps the app in `teams/`. Its update archive starts at `bin/` and Rune carries the installation receipt forward. macOS and Windows take separate Zstandard archives of the signed app and the portable directory.
 5. Upload only the ten generated files to a GitHub draft prerelease tagged `vVERSION`. Compare asset digests before publishing. Update the download links in the README and site. Publish the exact generated `beta.json` at `site/updates/beta.json` once those assets are publicly accessible. Deploy only the site and recheck the public feed and downloads.

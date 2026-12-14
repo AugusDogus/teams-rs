@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Microsoft Teams
+Name=Teams
 GenericName=Team chat and meetings
 Comment=Native Microsoft Teams client
 Exec=env TEAMS_RUNE_LIVE=1 "@EXEC@" %U

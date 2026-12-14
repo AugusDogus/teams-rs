@@ -22,7 +22,7 @@ def main():
     args = parser.parse_args()
     if args.test_group and not re.fullmatch(r"19:[A-Za-z0-9_-]+@thread\.v2", args.test_group):
         parser.error("--test-group must be the exact Teams group conversation ID")
-    binary = root / "ui-rune/target/canary/teams-rune"
+    binary = root / "ui-rune/target/canary/teams"
     if not os.access(binary, os.X_OK):
         parser.error(f"guarded release not found at {binary}")
 
@@ -66,7 +66,7 @@ def main():
             self.send_response(204)
             self.end_headers()
 
-    with tempfile.TemporaryDirectory(prefix="teams-rune-live-check-") as scratch, HTTPServer(("127.0.0.1", 0), Feed) as server:
+    with tempfile.TemporaryDirectory(prefix="teams-live-check-") as scratch, HTTPServer(("127.0.0.1", 0), Feed) as server:
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
         env = os.environ.copy()

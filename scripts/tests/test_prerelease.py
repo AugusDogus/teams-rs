@@ -47,13 +47,13 @@ class Prerelease(unittest.TestCase):
         self.enterContext(patch.object(release, "PUBLIC_KEY", root / "beta.pub"))
         release.PUBLIC_KEY.write_bytes(self.pub.public_bytes_raw())
         args.linux.mkdir()
-        for file in ["teams-rune", "libwebgpu_dawn.so", "unrelated.so"]:
+        for file in ["teams", "libwebgpu_dawn.so", "unrelated.so"]:
             (args.linux / file).write_bytes(b"linux")
         for dmg in [args.arm, args.intel]:
-            contents = dmg.parent / "Teams Rune.app/Contents"
+            contents = dmg.parent / "Teams.app/Contents"
             (contents / "MacOS").mkdir(parents=True)
             (contents / "Resources").mkdir()
-            binary = contents / "MacOS/teams-rune"
+            binary = contents / "MacOS/teams"
             binary.write_bytes(b"macOS")
             binary.chmod(0o755)
             (contents / "MacOS/link").symlink_to(binary.name)
@@ -61,11 +61,11 @@ class Prerelease(unittest.TestCase):
             (contents / "Resources/build.json").write_text(json.dumps(build))
             dmg.write_bytes(b"dmg")
         with zipfile.ZipFile(args.windows, "w") as archive:
-            files = {"teams-rune.exe": b"binary", "dxil.dll": b"dll", "LICENSE": b"license"}
+            files = {"teams.exe": b"binary", "dxil.dll": b"dll", "LICENSE": b"license"}
             for name, data in files.items():
-                archive.writestr("Teams Rune/" + name, data)
+                archive.writestr("Teams/" + name, data)
             receipt = {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}
-            archive.writestr("Teams Rune/teams-rune-beta.json", json.dumps(receipt))
+            archive.writestr("Teams/teams-beta.json", json.dumps(receipt))
 
     def test_layout_and_signatures(self):
         release.package(self.args)
@@ -89,19 +89,19 @@ class Prerelease(unittest.TestCase):
                 self.pub.verify(signature, message.replace(b"beta", b"stable"))
 
         with unpack(files["linux-x64-zst"]) as linux:
-            self.assertEqual(set(linux.getnames()), {"bin", "bin/teams-rune", "bin/libwebgpu_dawn.so", "LICENSE"})
-            self.assertEqual(linux.getmember("bin/teams-rune").mode, 0o755)
-        with unpack(out / f"Teams-Rune-{VERSION}-linux-x64.tar.zst") as linux:
-            self.assertEqual(linux.extractfile("teams-rune/bin/teams-rune").read(), b"linux")
-            receipt = json.load(linux.extractfile("teams-rune/install.json"))
+            self.assertEqual(set(linux.getnames()), {"bin", "bin/teams", "bin/libwebgpu_dawn.so", "LICENSE"})
+            self.assertEqual(linux.getmember("bin/teams").mode, 0o755)
+        with unpack(out / f"Teams-{VERSION}-linux-x64.tar.zst") as linux:
+            self.assertEqual(linux.extractfile("teams/bin/teams").read(), b"linux")
+            receipt = json.load(linux.extractfile("teams/install.json"))
             self.assertEqual(receipt, dict(schema=1, channel="beta", installed_at=0, xdg_registered=False))
         with unpack(files["windows-x64-zst"]) as windows, zipfile.ZipFile(self.args.windows) as archive:
             for name in archive.namelist():
                 self.assertEqual(windows.extractfile(name).read(), archive.read(name))
         for key in ["macos-arm64-zst", "macos-x64-zst"]:
             with unpack(files[key]) as mac:
-                self.assertEqual(mac.getmember("Teams Rune.app/Contents/MacOS/teams-rune").mode, 0o755)
-                self.assertEqual(mac.getmember("Teams Rune.app/Contents/MacOS/link").linkname, "teams-rune")
+                self.assertEqual(mac.getmember("Teams.app/Contents/MacOS/teams").mode, 0o755)
+                self.assertEqual(mac.getmember("Teams.app/Contents/MacOS/link").linkname, "teams")
         sums = (out / "SHA256SUMS").read_bytes()
         subprocess.run(["sha256sum", "--quiet", "-c", "SHA256SUMS"], cwd=out, check=True)
         self.assertEqual(len(sums.splitlines()), 9)
@@ -116,14 +116,14 @@ class Prerelease(unittest.TestCase):
         self.assertFalse(self.args.output.exists())
 
     def test_key_in_app_package_rejected(self):
-        destination = self.args.arm.parent / "Teams Rune.app/sign.pem"
+        destination = self.args.arm.parent / "Teams.app/sign.pem"
         self.args.key = self.args.key.rename(destination)
         with self.assertRaisesRegex(ValueError, "signing inputs"):
             release.package(self.args)
         self.assertFalse(self.args.output.exists())
 
     def test_bundle_symlink_must_stay_in_app(self):
-        (self.args.arm.parent / "Teams Rune.app/link").symlink_to("../app.dmg")
+        (self.args.arm.parent / "Teams.app/link").symlink_to("../app.dmg")
         with self.assertRaisesRegex(ValueError, "Unsafe bundle symlink"):
             release.package(self.args)
         self.assertFalse(self.args.output.exists())
@@ -136,7 +136,7 @@ class Prerelease(unittest.TestCase):
 
     def test_unlisted_windows_dll_rejected(self):
         with zipfile.ZipFile(self.args.windows, "a") as archive:
-            archive.writestr("Teams Rune/unexpected.dll", b"extra")
+            archive.writestr("Teams/unexpected.dll", b"extra")
         with self.assertRaisesRegex(ValueError, "receipt"):
             release.package(self.args)
         self.assertFalse(self.args.output.exists())

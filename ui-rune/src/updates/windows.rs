@@ -13,13 +13,13 @@ use rune_update::store::FileUpdateStore;
 use rune_update::windows::{WindowsOptions, WindowsPlatform, bundle, receipt, supervisor};
 use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 
-const EXE: &str = "teams-rune.exe";
-const INVENTORY: &str = "teams-rune-beta.json";
+const EXE: &str = "teams.exe";
+const INVENTORY: &str = "teams-beta.json";
 
 // Rune swaps a whole directory. An unsigned portable exe alone is not proof
 // of ownership. Leave renamed folders, junctions and user files untouched.
 fn inventory(dir: &Path) -> io::Result<BTreeMap<String, String>> {
-    let invalid = || io::Error::other("Expected an intact Teams Rune beta folder with no extra files");
+    let invalid = || io::Error::other("Expected an intact Teams beta folder with no extra files");
     let meta = dir.symlink_metadata()?;
     if !meta.is_dir() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
         return Err(invalid());
@@ -47,7 +47,7 @@ fn inventory(dir: &Path) -> io::Result<BTreeMap<String, String>> {
 }
 
 fn owned(root: &Path) -> bool {
-    root.is_absolute() && root.ends_with("Teams Rune") && inventory(root).is_ok()
+    root.is_absolute() && root.ends_with("Teams") && inventory(root).is_ok()
 }
 
 pub(super) fn platform(exe: &Path, engine: Arc<UpdateEngine>) -> Option<Arc<dyn Platform>> {
@@ -156,9 +156,9 @@ mod tests {
     fn helper_requires_the_staged_release_and_an_intact_portable_folder() {
         let temp = tempfile::tempdir().unwrap();
         let updates = temp.path().join("updates");
-        let root = temp.path().join("Teams Rune");
+        let root = temp.path().join("Teams");
         let sha256 = "a".repeat(64);
-        let staged = temp.path().join(format!(".Teams Rune.ready-{sha256}-1-1"));
+        let staged = temp.path().join(format!(".Teams.ready-{sha256}-1-1"));
         package(&root, b"previous");
         package(&staged, b"new");
         assert!(owned(&root));

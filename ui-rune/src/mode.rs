@@ -438,7 +438,7 @@ mod tests {
     #[test]
     fn the_scan_finds_teams_client_by_its_binary_but_not_this_copy_or_others() {
         let procs = |list: &[(u32, &str)]| list.iter().map(|(pid, exe)| (*pid, PathBuf::from(exe))).collect::<Vec<_>>();
-        let found = teams_client_among(procs(&[(10, "/usr/bin/bash"), (11, "/w/ui-rune/target/release/teams-rune"), (12, "/w/target/release/teams-client")]), 11);
+        let found = teams_client_among(procs(&[(10, "/usr/bin/bash"), (11, "/w/ui-rune/target/release/teams"), (12, "/w/target/release/teams-client")]), 11);
         assert_eq!(found, Some(Running { pid: 12, exe: PathBuf::from("/w/target/release/teams-client") }));
         let rebuilt = teams_client_among(procs(&[(20, "/w/target/release/teams-client (deleted)")]), 1);
         assert_eq!(rebuilt.map(|r| r.pid), Some(20), "a binary rebuilt under it still counts");

@@ -79,7 +79,7 @@ pub(crate) fn desktop_id() -> &'static str {
 pub(crate) const APP_ID: &str = "gg.augie.teams-rune";
 
 #[cfg(target_os = "linux")]
-const APP_NAME: &str = "Microsoft Teams";
+const APP_NAME: &str = "Teams";
 
 /// What the window keeps for the desktop.
 #[derive(Default)]
@@ -502,7 +502,7 @@ impl Notifier for NativeNotifier {
 #[cfg(any(windows, target_os = "macos"))]
 pub(crate) fn native_app(app: rune::App<Teams>) -> rune::App<Teams> {
     #[cfg(windows)]
-    if let Err(error) = rune_notify::register(&rune_notify::Identity::new(APP_ID, "Teams Rune")) {
+    if let Err(error) = rune_notify::register(&rune_notify::Identity::new(APP_ID, "Teams")) {
         log::warn!("Windows notification registration failed: {error}");
     }
     let handle = app.handle();

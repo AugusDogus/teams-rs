@@ -158,9 +158,9 @@ def main():
     parser.add_argument("--snap-dir", type=Path, help="save each final frame to a new PNG (no overwrites)")
     args = parser.parse_args()
     profile = os.environ.get("RUNE_PROFILE", "release")
-    binary = Path(__file__).resolve().parents[1] / "ui-rune/target" / profile / "teams-rune"
+    binary = Path(__file__).resolve().parents[1] / "ui-rune/target" / profile / "teams"
     if not os.access(binary, os.X_OK):
-        parser.error(f"Build teams-rune with scripts/remote-build.sh --rune first. Missing {binary}")
+        parser.error(f"Build teams with scripts/remote-build.sh --rune first. Missing {binary}")
     if args.snap_dir:
         args.snap_dir = args.snap_dir.resolve()
         args.snap_dir.mkdir(parents=True, exist_ok=True)

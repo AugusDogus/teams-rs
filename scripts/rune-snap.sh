@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Render the rune app headless: one frame to a PNG and its element tree
 # beside it (OUT.json), with no window. Arguments after OUT go to
-# teams-rune and win over the defaults (1100x760 at scale 1):
+# teams and win over the defaults (1100x760 at scale 1):
 #   scripts/rune-snap.sh /tmp/rune/demo.png --scene demo
 #   scripts/rune-snap.sh /tmp/rune/s.png --script s.json --at mark:end
 # Locally it reads the real cache (read-only) and briefly uses this
@@ -18,7 +18,7 @@ PROFILE="${RUNE_PROFILE:-release}"
 REMOTE=0
 if [ "${1:-}" = --remote ]; then REMOTE=1; shift; fi
 if [ $# -lt 1 ]; then
-  echo "usage: scripts/rune-snap.sh [--remote] OUT.png [teams-rune args...]" >&2
+  echo "usage: scripts/rune-snap.sh [--remote] OUT.png [teams args...]" >&2
   exit 2
 fi
 OUT="$1"
@@ -28,7 +28,7 @@ mkdir -p "$(dirname "$OUT")"
 DEFAULTS=(--size 1100x760 --scale 1)
 
 if [ "$REMOTE" = 0 ]; then
-  BIN="$ROOT/ui-rune/target/$PROFILE/teams-rune"
+  BIN="$ROOT/ui-rune/target/$PROFILE/teams"
   [ -x "$BIN" ] || { echo "rune-snap: no $BIN; build it with scripts/remote-build.sh --rune" >&2; exit 1; }
   # No Wayland or X connection: rune's GPU pick would otherwise ask the
   # user's compositor for its device. TEAMS_NO_PERSIST keeps the shared
@@ -53,7 +53,7 @@ else
   # a volume.
   ssh "$HOST" "mkdir -p '$DIR/$SNAPS' && rm -f '$DIR/$SNAPS/$NAME' '$DIR/$SNAPS/${NAME%.png}.json' \
     && docker run --rm -v '$DIR':/work -e HOME=/tmp -e TEAMS_OFFLINE=1 -e TEAMS_NO_PERSIST=1 -e TEAMS_OBSERVER=1 $IMAGE \
-    ui-rune/target/$PROFILE/teams-rune --snap '$SNAPS/$NAME' --tree '$SNAPS/${NAME%.png}.json' ${DEFAULTS[*]}$QUOTED"
+    ui-rune/target/$PROFILE/teams --snap '$SNAPS/$NAME' --tree '$SNAPS/${NAME%.png}.json' ${DEFAULTS[*]}$QUOTED"
   rsync -az "$HOST:$DIR/$SNAPS/$NAME" "$OUT"
   rsync -az "$HOST:$DIR/$SNAPS/${NAME%.png}.json" "$TREE"
 fi

@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from itertools import product
 from pathlib import Path
 
-BINARY = Path("ui-rune/target/release/teams-rune")
+BINARY = Path("ui-rune/target/release/teams")
 SMOKE = {"chat", "thread", "suggested-draft", "gif-picker", "new-event", "search",
          "forward-list", "field-menu", "settings-general", "video-over", "meeting-chat", "meeting-prejoin"}
 FIXED_ROLES = {"dialog", "alertdialog", "menu", "toolbar"}
@@ -72,7 +72,7 @@ def run(args, home):
            "TEAMS_NO_PERSIST": "1", "TEAMS_OBSERVER": "1"}
     result = subprocess.run([BINARY, *args], env=env, capture_output=True, text=True, timeout=30)
     if result.returncode or "panicked at" in result.stderr:
-        raise ValueError(f"teams-rune exited {result.returncode}: {result.stderr.strip()}")
+        raise ValueError(f"teams exited {result.returncode}: {result.stderr.strip()}")
     return result.stdout
 
 

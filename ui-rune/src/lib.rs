@@ -5,8 +5,8 @@
 //! Headless runs and `TEAMS_OFFLINE=1` stay offline. Scenes use fixtures
 //! without reading the account's cache.
 //!
-//! `teams-rune` opens the window, with the chat `TEAMS_OPEN` names open if
-//! set; `teams-rune --snap out.png --scene chat` renders a scene headless
+//! `teams` opens the window, with the chat `TEAMS_OPEN` names open if
+//! set; `teams --snap out.png --scene chat` renders a scene headless
 //! (`--list-scenes` names them).
 
 pub mod activity;
@@ -150,11 +150,11 @@ pub use timers::{Clock, Timer, Timers};
 pub use transcript::{CopyBook, FLASH, Flash, JUMP_CONTEXT, Jump, Reads, Receipt, TranscriptUi, Typing, TypingLine, receipt};
 
 /// The window's title.
-pub const TITLE: &str = "Microsoft Teams (rune)";
+pub const TITLE: &str = "Teams";
 
 /// The crates whose lines go to `teams-rune.log` (at info, unless
 /// `RUST_LOG` says otherwise).
-pub const LOG_TARGETS: &[&str] = &["teams_rune", "teams_core", "teams_call", "teams_model", "teams_desktop", "teams_mcp"];
+pub const LOG_TARGETS: &[&str] = &["teams", "teams_rune", "teams_core", "teams_call", "teams_model", "teams_desktop", "teams_mcp"];
 
 /// The window's first state offline uses the cache, read only, with
 /// the chat `TEAMS_OPEN` names open (else the one it had open). A scene
@@ -441,7 +441,7 @@ fn relaunch_for_sign_in() {
     rune::release_instance();
     match std::env::current_exe().and_then(|exe| std::process::Command::new(exe).args(std::env::args_os().skip(1)).spawn()) {
         Ok(_) => log::info!("signed out; started again for sign-in"),
-        Err(e) => log::warn!("signed out, but couldn't start again for sign-in ({e}); start teams-rune again to sign in"),
+        Err(e) => log::warn!("signed out, but couldn't start again for sign-in ({e}); start Teams again to sign in"),
     }
 }
 

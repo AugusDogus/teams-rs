@@ -3,7 +3,7 @@
 # a free display, the app on it, one ffmpeg grab, then both stopped (only
 # the processes this script started). It refuses a display already in use,
 # so it never takes another session's.
-#   scripts/rune-xshot.sh [out.png] [wait_secs] [-- teams-rune args...]
+#   scripts/rune-xshot.sh [out.png] [wait_secs] [-- teams args...]
 # Env:
 #   RUNE_XDISPLAY=:98         the display to start (default :98)
 #   RUNE_PROFILE=release      the build to run (release or debug)
@@ -46,7 +46,7 @@ WAIT=5
 if [ $# -gt 0 ] && [ "$1" != -- ]; then OUT="$1"; shift; fi
 if [ $# -gt 0 ] && [ "$1" != -- ]; then WAIT="$1"; shift; fi
 if [ "${1:-}" = -- ]; then shift; fi
-BIN="$ROOT/ui-rune/target/${RUNE_PROFILE:-release}/teams-rune"
+BIN="$ROOT/ui-rune/target/${RUNE_PROFILE:-release}/teams"
 [ -x "$BIN" ] || { echo "rune-xshot: no $BIN; build it with scripts/remote-build.sh --rune" >&2; exit 1; }
 
 N="${DPY#:}"

@@ -27,7 +27,9 @@ mod windows;
 use windows as native;
 
 const BUNDLE_ID: &str = "gg.augie.teams-rune";
-const APP: &str = "teams-rune";
+const APP: &str = "teams";
+// The feed identity is part of the signed target payload, independent of the executable name.
+const FEED_APP: &str = "teams-rune";
 const CHANNEL: &str = "beta";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const MANIFEST: &str = "https://teams.rs/updates/beta.json";
@@ -42,7 +44,7 @@ fn updates_dir() -> Option<PathBuf> {
 }
 
 fn config(dir: PathBuf) -> UpdaterConfig {
-    let mut cfg = UpdaterConfig::new("Teams Rune", VERSION)
+    let mut cfg = UpdaterConfig::new("Teams", VERSION)
         .with_channels(BuildChannel::Beta, CHANNEL)
         .with_updates_dir(dir);
     cfg.app_slug = APP.into();
@@ -87,7 +89,7 @@ impl Updates {
         let thread = thread::Builder::new().name("teams-updates".into()).spawn(move || {
             let cfg = config(dir.clone());
             let store = Arc::new(FileUpdateStore::new(dir.join("state.json")));
-            let feed = StaticJsonFeed::new(MANIFEST).with_expected_identity(APP, "desktop", CHANNEL);
+            let feed = StaticJsonFeed::new(MANIFEST).with_expected_identity(FEED_APP, "desktop", CHANNEL);
             let engine = Arc::new(UpdateEngine::new(cfg.clone(), Arc::new(feed), Arc::new(UreqTransport::new()), store.clone()));
             let mut service = UpdaterService::start(
                 &cfg,

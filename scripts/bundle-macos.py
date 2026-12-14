@@ -13,7 +13,7 @@ import sys
 import tempfile
 
 
-APP_NAME = "Teams Rune"
+APP_NAME = "Teams"
 MINIMUM_OS = "14.0"
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -43,7 +43,7 @@ def build(profile: str, package_id: str, core_package_id: str) -> tuple[Path, Pa
     binary = helper = dawn = None
     command = [
         "cargo", "build", "--locked", "--message-format=json-render-diagnostics",
-        "--manifest-path", "ui-rune/Cargo.toml", "--bin", "teams-rune", "--features", "desktop-launch",
+        "--manifest-path", "ui-rune/Cargo.toml", "--bin", "teams", "--features", "desktop-launch",
     ]
     if profile == "release":
         command.append("--release")
@@ -110,13 +110,13 @@ def rune_bundle(app: Path, binary: Path, version: str) -> None:
     resources = contents / "Resources"
     resources.mkdir(parents=True)
     (contents / "MacOS").mkdir()
-    shutil.copy2(binary, contents / "MacOS/teams-rune")
+    shutil.copy2(binary, contents / "MacOS/teams")
     shutil.copy2(ROOT / "assets/branding/teams-macos.icns", resources / "Teams.icns")
     shutil.copy2(ROOT / "LICENSE", resources)
     info = {
         "CFBundleIdentifier": "gg.augie.teams-rune",
         "CFBundleName": APP_NAME,
-        "CFBundleExecutable": "teams-rune",
+        "CFBundleExecutable": "teams",
         "CFBundleIconFile": "Teams.icns",
         "CFBundlePackageType": "APPL",
         "CFBundleVersion": version,
@@ -165,7 +165,7 @@ def package(profile: str, dmg: bool) -> None:
         artifacts = [(app, output / app_name)]
         if dmg:
             suffix = "-debug" if profile == "debug" else ""
-            name = f"Teams-Rune-{package['version']}-macos-{arch}{suffix}.dmg"
+            name = f"Teams-{package['version']}-macos-{arch}{suffix}.dmg"
             image = stage / name
             contents = stage / "dmg"
             contents.mkdir()

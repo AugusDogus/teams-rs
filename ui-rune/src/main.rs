@@ -11,15 +11,15 @@ fn inspect_fixture(args: &rune::tooling::Args) -> bool {
 }
 
 fn startup_error(error: impl std::fmt::Display) -> ! {
-    log::error!("teams-rune: {error}");
+    log::error!("teams: {error}");
     teams_core::logging::flush();
-    eprintln!("teams-rune: {error}");
+    eprintln!("teams: {error}");
     #[cfg(all(windows, feature = "desktop-launch"))]
     if !teams_rune::mode::offline_launch() {
         use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR};
         let text: Vec<u16> = error.to_string().encode_utf16().chain([0]).collect();
         // SAFETY: both strings are terminated and alive throughout the modal call.
-        unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), windows_sys::w!("Teams Rune"), MB_ICONERROR) };
+        unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), windows_sys::w!("Teams"), MB_ICONERROR) };
     }
     std::process::exit(1);
 }
