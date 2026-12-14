@@ -269,7 +269,11 @@ fn a_title_and_site_preview_is_one_row_and_nothing_where_the_words_give_the_addr
         let row = part_of(&rt, LINKS, "link-1");
         assert!((row.rect[3] - 28.0).abs() < 1.0, "{layout}: one 28 pt row, {}", row.rect[3]);
         assert!(row.rect[2] <= 420.5, "{layout}: no wider than 420, {}", row.rect[2]);
-        let title = part_of(&rt, LINKS, "link-title");
+        let link = part_of(&rt, LINKS, "link-open");
+        assert_eq!(link.role, "link");
+        assert!(link.focusable);
+        let title = row_elements(&rt, LINKS).into_iter()
+            .find(|e| e.path.starts_with(&link.path) && e.key.as_deref() == Some("label")).expect("Kit link title");
         let site = part_of(&rt, LINKS, "link-site");
         assert_eq!(site.text.as_deref(), Some("docs.example.com"), "{layout}");
         assert!(title.text.as_deref().is_some_and(|t| t.starts_with("Design review handbook")), "{layout}");

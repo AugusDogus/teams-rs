@@ -7,7 +7,8 @@
 //! with that link's `previewenabled` false. That changes the service, so
 //! an observer does it only in the notes chat.
 
-use rune::{Cursor, El, SurfaceFit, TextStyle, Tx, col, icon, row};
+use rune::{Cursor, El, SurfaceFit, TextStyle, Tx, col, row};
+use rune_kit::Link;
 use teams_core::util::LinkPreview;
 use teams_model::MessageVm;
 
@@ -37,43 +38,33 @@ fn card(pane: Pane, m: &MessageVm, n: usize, link: &LinkPreview, media: &Media, 
         return None;
     }
     let url = link.url.clone();
-    let mut c = col()
-        .key(format!("link-{n}"))
-        .radius(8.0)
-        .clip_rounded(8.0)
-        .border(1.0, t.border)
-        .fill(t.inset)
-        .cursor(Cursor::Pointer)
-        .hover_group()
-        .hover(t.overlay)
-        .on_press(move |_: &mut Teams, tx: &mut Tx| {
-            if let Err(e) = tx.open_url(&url) {
-                log::info!("a link preview wasn't opened: {e}");
-            }
-        });
-    c = if slim { c.max_w(SLIM_W.min(room)).shrink() } else { c.mt(6.0).w(CARD_W.min(room)) };
-    if let Some(picture) = picture.filter(|_| !t.streamer) {
-        c = c.child(col().w_full().h(160.0).fill(t.sidebar_item).role("image").pixels_fit(picture.pixels(), SurfaceFit::Fill));
-    }
-    c = c.child(if slim {
-        row()
-            .h(28.0)
-            .pl(9.0)
-            // Room for the cross on one of ours.
-            .pr(if m.from_me { 30.0 } else { 10.0 })
-            .gap(7.0)
-            .items_center()
-            .min_w(0.0)
-            .child(icon(&crate::icons::GLOBE, 13.0).color(t.tertiary))
-            .child(rune::text(title.as_ref()).key("link-title").font(SLIM_TITLE).color(t.text).truncate().min_w(0.0).shrink())
-            .child(t.name(&link.site()).key("link-site").font(SITE).color(t.tertiary).shrink_by(0.0))
+    let open = move |_: &mut Teams, tx: &mut Tx| {
+        if let Err(e) = tx.open_url(&url) {
+            log::info!("a link preview wasn't opened: {e}");
+        }
+    };
+    let frame = col().key(format!("link-{n}")).radius(8.0).border(1.0, t.border).fill(t.inset).hover_group();
+    let site = link.site();
+    let mut c = if slim {
+        // The remove action stays outside the link, with room over its trailing padding.
+        let action = Link::new(title.as_ref()).font(SLIM_TITLE).truncate()
+            .leading_icon(&crate::icons::GLOBE)
+            .trailing(t.name(&site).key("link-site").font(SITE).color(t.tertiary))
+            .on_press(open).build(&t.kit).key("link-open").description(t.shown(&site).into_owned())
+            .h(28.0).pl(9.0).pr(if m.from_me { 30.0 } else { 10.0 });
+        frame.max_w(SLIM_W.min(room)).shrink().child(action)
     } else {
+        let mut card = frame.mt(6.0).w(CARD_W.min(room)).clip_rounded(8.0)
+            .cursor(Cursor::Pointer).hover(t.overlay).on_press(open);
+        if let Some(picture) = picture.filter(|_| !t.streamer) {
+            card = card.child(col().w_full().h(160.0).fill(t.sidebar_item).role("image").pixels_fit(picture.pixels(), SurfaceFit::Fill));
+        }
         let mut words = col().px(10.0).py(8.0).gap(2.0).min_w(0.0).child(rune::text(title.as_ref()).font(TITLE).color(t.text).max_lines(2));
         if !link.description.is_empty() {
             words = words.child(rune::text(t.scrubbed(known, &link.description).as_ref()).font(DESCRIPTION).color(t.secondary).max_lines(2));
         }
-        words.child(t.name(&link.site()).font(SITE).color(t.ghost))
-    });
+        card.child(words.child(t.name(&site).font(SITE).color(t.ghost)))
+    };
     if m.from_me && !m.pending {
         let (msg, url) = (m.id.clone(), link.url.clone());
         // Under the pointer only, as the GPUI app's ("so a sent message
