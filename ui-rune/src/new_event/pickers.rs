@@ -18,7 +18,7 @@ use crate::chrome;
 use crate::look::{self, Look};
 use crate::menus::Place;
 use crate::state::Teams;
-use crate::suggestions::{Hang, Suggestion};
+use crate::suggestions::{self, Hang};
 
 /// A choice of one of the kit pickers: a kit `MenuItem` labelled `label`,
 /// checked when it is the one in force (the menu opening on it from the
@@ -31,19 +31,11 @@ fn item(label: String, on: bool, act: impl Fn(&mut NewEventDraft<String>) + 'sta
     })
 }
 
-/// A row of ours that flips one of the draft's switches, the picker
-/// staying open (hokum's whole-row toggle: the row and its kit switch
-/// alike). The row is what the keyboard reaches (Space or Enter flips
-/// it); the switch in it takes the pointer only, so Up and Down don't
-/// stop on it as well.
+/// The switch owns the entire row. Toggling leaves the picker open.
 fn toggle(key: &str, label: &str, on: bool, t: &Look, act: fn(&mut NewEventDraft<String>)) -> El {
-    let k = &t.kit;
-    chrome::menu_row(t, key)
-        .label(label.to_owned())
-        .h(32.0)
-        .child(text(label.to_owned()).font(k.ty.ui_compact).color(k.c.text_base).grow(1.0).shrink())
-        .child(switch(label, on, act).hide_label().build(k).key(format!("{key}-switch")).focusable(false))
-        .on_press(move |s: &mut Teams| s.edit_draft(act))
+    switch(label, on, act).build(&t.kit).key(key)
+        .w_full().h(32.0).pl(12.0).pr(6.0).justify_between().radius(4.0)
+        .focus_highlight(t.kit.c.hover).press_on_return()
 }
 
 /// The date picker has its own surface. Kit menus host the other
@@ -118,11 +110,10 @@ pub fn picker_view(s: &Teams, draft: &NewEventDraft<String>, which: EventPicker,
             if cals.is_empty() {
                 return kit(vec![MenuEntry::Label("Loading calendars…".into())], 280.0);
             }
-            // As on the calendar button, the GPUI app shows these names in streamer mode.
             let choices = cals.iter().map(|c| {
                 let on = draft.calendar.as_ref().map_or(c.is_default_calendar, |id| *id == c.id);
                 let pick = (!c.is_default_calendar).then(|| c.id.clone());
-                item(c.name.clone(), on, move |d| d.calendar = pick.clone()).key(format!("ev-cal-{}", c.id))
+                item(t.shown(&c.name).into_owned(), on, move |d| d.calendar = pick.clone()).key(format!("ev-cal-{}", c.id))
             });
             return kit(items(choices.collect()), 280.0);
         }
@@ -172,7 +163,7 @@ fn dates(s: &Teams, which: EventPicker, t: &Look) -> El {
 }
 
 /// The people matching what is typed, under the attendee field in use
-/// (`suggestions::list`, rune-kit's PopupList as drawn): it takes no
+/// (`suggestions::list`, Kit PopupList): it takes no
 /// keyboard, so the field keeps the keys (Enter takes the first); each a
 /// face, a name and an address, blurred in streamer mode as the GPUI app
 /// draws a name. Shown while that field has the keyboard: as a press
@@ -187,7 +178,14 @@ pub fn suggestions_view(s: &Teams, sug: &Suggestions) -> El {
     if !s.suggestions_field_focused(optional) {
         return layer;
     }
-    let items = sug.people.iter().map(|p| Suggestion::person(p.object_id.clone(), &p.display_name, face(s, &p.display_name, &p.object_id, 20.0), p.email.as_deref(), &t)).collect();
+    let items = sug.people.iter().map(|p| {
+        let avatar = face(s, &p.display_name, &p.object_id, 20.0);
+        let item = suggestions::person(&p.object_id, &p.display_name, avatar, &t);
+        match p.email.as_deref() {
+            Some(email) => item.description(t.shown(email)),
+            None => item,
+        }
+    }).collect();
     // Under whichever of the form's fields for it is drawn.
     let anchor = match (optional, s.new_event_draft().map(|d| d.view)) {
         (false, Some(ne::EventView::Scheduler)) => "ev-s-add-req-field",
@@ -207,5 +205,5 @@ pub fn suggestions_view(s: &Teams, sug: &Suggestions) -> El {
     };
     // No backdrop: the form under it takes presses as ever. No row lit
     // but the pointer's, as the GPUI app's hover card.
-    layer.child(crate::suggestions::list("ev-sug", hang, "Suggested people", items, None, choose, &t))
+    layer.child(suggestions::list("ev-sug", hang, "Suggested people", None, items, None, choose, &t))
 }

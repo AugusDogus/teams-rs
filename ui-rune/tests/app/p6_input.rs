@@ -1,8 +1,8 @@
 //! Input as the GPUI app takes it, past `p5_input`: a suggestion list's
 //! row picked as the press on it goes down, the pointer over a row only
 //! lighting it; New event's Series opening how it repeats as the press
-//! goes down; New event's calendars and an attendee's address drawn in the
-//! clear in streamer mode, as the GPUI app draws them; and a picked
+//! goes down; New event's calendars and attendee addresses masked in
+//! streamer mode; and a picked
 //! person's chip starting where its `@` does.
 
 use rune::{Key, Mods, Runtime};
@@ -151,25 +151,23 @@ fn under(rt: &Runtime<Teams>, key: &str) -> Vec<rune::ElementInfo> {
     rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{path}/"))).collect()
 }
 
-/// `words` drawn under `key` with no blur.
-fn clear(rt: &Runtime<Teams>, key: &str, words: &str) {
+fn masked(rt: &Runtime<Teams>, key: &str, words: &str) {
     let drawn = under(rt, key);
-    let e = drawn.iter().find(|e| e.text.as_deref().is_some_and(|t| t.contains(words))).unwrap_or_else(|| panic!("{words:?} isn't drawn under {key}: {drawn:?}"));
-    assert_eq!(e.blur, 0.0, "{words:?} under {key} in the clear: {e:?}");
+    let expected = scramble(words);
+    assert!(drawn.iter().any(|e| e.text.as_deref() == Some(&expected)), "missing masked text under {key}");
+    assert!(drawn.iter().all(|e| [e.text.as_ref(), e.label.as_ref()].into_iter().flatten().all(|v| !v.contains(words))));
+    assert!(!rt.a11y_json().contains(words));
 }
 
 #[test]
-fn streamer_mode_draws_new_events_calendars_and_an_attendees_address_as_the_gpui_app_does() {
-    // The calendar's button and list: in the clear, as the GPUI app draws
-    // `calendar_name` and its list's items.
+fn streamer_mode_masks_new_event_calendars_owners_and_attendee_addresses() {
     let rt = streamed("new-event", |s| s.open_event_picker(EventPicker::Calendar, "ev-calendar"));
-    clear(&rt, "event-picker-menu", "Holidays");
-    let label = element(&rt, "ev-calendar").label.unwrap_or_default();
-    assert!(!label.is_empty() && label != scramble(&label), "its label the calendar's own words: {label:?}");
-    clear(&rt, "ev-calendar", &label);
-    // An attendee suggestion: the name blurred, the address in the clear.
+    masked(&rt, "event-picker-menu", "Holidays");
+    let calendar = "Calendar (alex@example.com)";
+    assert_eq!(element(&rt, "ev-calendar").label, Some(scramble(calendar)));
+    masked(&rt, "ev-calendar", calendar);
     let rt = streamed("new-event-suggest", |_| {});
-    clear(&rt, "ev-sug-content", "lena@example.com");
+    masked(&rt, "ev-sug-content", "lena@example.com");
     let name = under(&rt, "ev-sug-content").into_iter().find(|e| e.text.as_deref() == Some(scramble("Clara Whitmore").as_str())).unwrap_or_else(|| panic!("the name scrambled"));
     assert!(name.blur > 0.0, "the name still blurred: {name:?}");
 }

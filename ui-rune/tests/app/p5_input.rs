@@ -183,8 +183,6 @@ fn streamer_mode_blurs_the_names_kit_labels_held() {
     blurred(&rt, &format!("{}-content", teams_rune::composer::mentions_key(Pane::Main)), "Clara Whitmore");
     let rt = streamed("new-event-suggest", |_| {});
     blurred(&rt, "ev-sug-content", "Clara Whitmore");
-    // (New event's calendar is drawn in the clear, as the GPUI app's:
-    // `p6_input`.)
     // The event sheet's title: its subject.
     let rt = streamed("event-modal", |_| {});
     let subject = rt.state.ui.layers.event_modal.as_ref().map(|m| m.event.subject.clone()).unwrap_or_default();
@@ -192,6 +190,9 @@ fn streamer_mode_blurs_the_names_kit_labels_held() {
     // The Files path's channel, a button once a folder is open in it.
     let rt = streamed("files-folder", |_| {});
     blurred(&rt, "files-crumb-0", "Incidents");
+    blurred(&rt, "files-crumb-1", "Postmortems");
+    blurred(&rt, "file-fx-file-outage", "last week's outage.md");
+    assert!(!rt.a11y_json().contains("last week's outage.md"));
 }
 
 /// The box with Felix picked into it, and the frames after.

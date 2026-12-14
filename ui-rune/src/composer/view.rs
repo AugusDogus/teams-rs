@@ -23,7 +23,7 @@ use crate::layers::PickerFor;
 use crate::look::{self, Look, color};
 use crate::media::Pic;
 use crate::state::{Pane, Teams};
-use crate::suggestions::{Hang, Suggestion};
+use crate::suggestions::{self, Hang};
 use crate::transcript::TypingLine;
 
 /// The transcript column's cap, which the box keeps to.
@@ -517,7 +517,7 @@ fn staged(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
             .w(132.0)
             .gap(3.0)
             .child(frame)
-            .child(text(name).font(k.ty.small).color(if anonymised { t.tertiary } else { t.secondary }).truncate().px(2.0))
+            .child(t.name(name).font(k.ty.small).color(if anonymised { t.tertiary } else { t.secondary }).truncate().px(2.0))
     };
     let frame = || col().h(80.0).w_full().radius(k.radius.lg).border(1.0, k.c.border_base).fill(k.c.bg_deep);
     // The pictures the message being edited already has, first, as their
@@ -583,11 +583,11 @@ pub fn mentions_key(pane: Pane) -> String {
 }
 
 /// The mention list over the box's left edge, into `floating`
-/// (`suggestions::list`, rune-kit's PopupList as drawn, with no backdrop):
+/// (`suggestions::list`, Kit PopupList, with no backdrop):
 /// the people matching what is typed, the chosen one lit, faces before
 /// names, the names blurred in streamer mode. It takes no keyboard (the
 /// box keeps Up, Down, Enter, Tab and Escape, `keys.rs`); a press on a row
-/// puts it in; the pointer over one chooses it. As the GPUI app's, a press
+/// puts it in; the pointer over one highlights it. As the GPUI app's, a press
 /// off it does what it does where it lands, and the list closes as the
 /// `@query` it is for does: Escape, a pick, the text no longer ending one
 /// at the caret, or the caret leaving it (not drawn once the caret has
@@ -601,7 +601,7 @@ fn mentions(s: &Teams, pane: Pane, c: &Composer, t: &Look, floating: &mut Vec<El
         .map(|item| match item {
             PickerItem::Person { id, name } => {
                 let picture = media.picture(&Pic::Avatar(id.clone()));
-                Suggestion::person(id.clone(), name, crate::avatar::person(name, id, picture.as_ref(), 18.0), None, t)
+                suggestions::person(id, name, crate::avatar::person(name, id, picture.as_ref(), 18.0), t)
             }
             PickerItem::Emoji { id, name } => {
                 let picture = media.picture(&crate::reactions::reaction_pic(id));
@@ -610,7 +610,7 @@ fn mentions(s: &Teams, pane: Pane, c: &Composer, t: &Look, floating: &mut Vec<El
                     None => text(s.m.read().emoji.glyph(id)).size(18.0, 18.0),
                 };
                 let label = format!(":{name}:");
-                Suggestion { id: id.clone(), label: label.clone(), face, name: text(label).font(t.kit.ty.ui).color(t.text), detail: None }
+                rune_kit::PopupItem::new(id, label).leading(face)
             }
         })
         .collect();
@@ -629,7 +629,7 @@ fn mentions(s: &Teams, pane: Pane, c: &Composer, t: &Look, floating: &mut Vec<El
     } else {
         ("People to mention", None)
     };
-    floating.push(crate::suggestions::list_headed(&mentions_key(pane), hang, label, heading, items, Some(picker.selected), choose, t));
+    floating.push(suggestions::list(&mentions_key(pane), hang, label, heading, items, Some(picker.selected), choose, t));
 }
 
 /// `pane`'s drop zone while files are dragged over it (the GPUI app's

@@ -123,8 +123,6 @@ pub(super) fn switch(label: &str, on: bool, act: fn(&mut NewEventDraft<String>))
 /// A button opening a picker under it: a kit button with its glyph
 /// and its label, a chevron after the label, or with its glyph alone
 /// (`label` none) named `name`; pressed in while its picker is open.
-/// The calendar's button draws its name and owner's address as words,
-/// in streamer mode too, as the GPUI app draws `calendar_name`.
 pub fn menu_button(s: &Teams, key: &str, glyph: Option<&'static rune::Icon>, label: Option<String>, name: &str, which: EventPicker, t: &Look) -> El {
     let open = s.new_event_draft().and_then(|d| d.picker.as_ref()).is_some_and(|(w, at)| *w == which && at == key);
     let built = match label {
@@ -327,7 +325,7 @@ fn details(s: &Teams, form: &NewEventForm, t: &Look) -> El {
         .gap(14.0)
         .items_center()
         .child(col().w(20.0).items_center().child(el().size(10.0, 10.0).radius(5.0).fill(t.accent)))
-        .child(menu_button(s, "ev-calendar", None, Some(calendar_name), "Calendar", EventPicker::Calendar, t));
+        .child(menu_button(s, "ev-calendar", None, Some(t.shown(&calendar_name).into_owned()), "Calendar", EventPicker::Calendar, t));
 
     // A focused Rune text field takes its keys before the dialog. Keep
     // this shortcut on the title so attendee and description edits are safe.

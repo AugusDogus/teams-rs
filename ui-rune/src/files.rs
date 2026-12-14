@@ -189,19 +189,10 @@ pub fn view(s: &Teams, t: &Look) -> El {
         }
         let key = format!("files-crumb-{depth}");
         crumbs = crumbs.child(if last {
-            // Where the tab is: words, not a button. The first is the
-            // channel, a title like any other in streamer mode.
-            let label = if depth == 0 { t.name(&folder.name) } else { text(&folder.name) };
-            row().key(key).px(6.0).child(label.font(k.ty.ui_medium).color(k.c.text_base))
+            row().key(key).px(6.0).child(t.name(&folder.name).font(k.ty.ui_medium).color(k.c.text_base))
         } else {
-            // The first is the channel, a title: blurred in streamer mode,
-            // drawn in the kit button's type and ink (`label_with`).
-            let button = if depth == 0 {
-                let (shown, blur) = (t.shown(&folder.name).into_owned(), t.name_blur());
-                Button::new(shown.clone()).label_with(move |font, ink| rune::text(shown).blur(blur).font(font).color(ink))
-            } else {
-                Button::new(folder.name.clone())
-            };
+            let name = t.name(&folder.name);
+            let button = Button::new(t.shown(&folder.name)).label_with(move |font, ink| name.font(font).color(ink));
             button.variant(ButtonVariant::GhostMuted).control_size(ControlSize::Regular).on_press(move |s: &mut Teams| s.open_files_folder(depth + 1, None)).build(k).key(key)
         });
     }
@@ -245,15 +236,15 @@ fn entry_row(entry: &DriveEntry, t: &Look) -> El {
     let (glyph, tint) = if entry.is_folder { (&icons::FOLDER, k.c.icon_accent) } else { (&icons::FILE, k.c.icon_muted) };
     let pressed = entry.clone();
     let meta = k.ty.small.features("'tnum' 1");
-    let mut label = format!("{}, {size}", entry.name);
+    let mut label = format!("{}, {size}", t.shown(&entry.name));
     if !when.is_empty() {
         label.push_str(&format!(", modified {when}"));
     }
-    let name = entry.name.clone();
+    let name = t.name(&entry.name);
     ListRow::new(label)
         .key(format!("file-{}", entry.id))
         .leading(icon(glyph, 16.0).color(tint))
-        .title_with(move |font, ink| text(name).font(font).color(ink).truncate().w_full())
+        .title_with(move |font, ink| name.font(font).color(ink).truncate().w_full())
         .trailing_accessory(col().w(90.0).child(text(size).font(meta).color(k.c.text_muted)))
         .trailing_accessory(col().w(130.0).child(text(when).font(meta).color(k.c.text_faint)))
         .on_press(move |s: &mut Teams, tx: &mut Tx| s.open_entry(&pressed, tx))
