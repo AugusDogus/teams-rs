@@ -19,7 +19,7 @@
 //! slots a test sees doesn't depend on a thread's timing.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
@@ -66,12 +66,52 @@ pub fn i420_to_nv12(width: u32, height: u32, y: &[u8], u: &[u8], v: &[u8]) -> Op
     if y.len() != w * h || u.len() != chroma || v.len() != chroma {
         return None;
     }
-    let mut uv = vec![0; chroma * 2];
-    for ((pair, u), v) in uv.chunks_exact_mut(2).zip(u).zip(v) {
-        pair[0] = *u;
-        pair[1] = *v;
+    let mut uv = vec![0u8; chroma * 2];
+    let (uv_pairs, _) = uv.as_chunks_mut::<2>();
+    let (uv_pairs, u, v) = (&mut uv_pairs[..chroma], &u[..chroma], &v[..chroma]);
+    for i in 0..chroma {
+        uv_pairs[i] = [u[i], v[i]];
     }
     Some([y.to_vec(), uv])
+}
+
+/// Strided I420 cropped to even `width` x `height` directly into NV12
+/// without allocating intermediate cropped planes.
+fn i420_to_nv12_strided(
+    width: u32,
+    height: u32,
+    y_stride: usize,
+    c_stride: usize,
+    y: &[u8],
+    u: &[u8],
+    v: &[u8],
+) -> Option<[Vec<u8>; 2]> {
+    let (w, h) = (width as usize, height as usize);
+    let (cw, ch) = (w / 2, h / 2);
+    if w == 0 || h == 0 || y_stride < w || c_stride < cw {
+        return None;
+    }
+    if y.len() < h.checked_mul(y_stride)? || u.len() < ch.checked_mul(c_stride)? || v.len() < ch.checked_mul(c_stride)? {
+        return None;
+    }
+    let mut y_out = vec![0u8; w.checked_mul(h)?];
+    for (src, dst) in y.chunks_exact(y_stride).take(h).zip(y_out.chunks_exact_mut(w)) {
+        dst.copy_from_slice(&src[..w]);
+    }
+    let mut uv_out = vec![0u8; cw.checked_mul(ch)?.checked_mul(2)?];
+    for ((src_u, src_v), dst_uv) in u
+        .chunks_exact(c_stride)
+        .take(ch)
+        .zip(v.chunks_exact(c_stride).take(ch))
+        .zip(uv_out.chunks_exact_mut(cw * 2))
+    {
+        let (pairs, _) = dst_uv.as_chunks_mut::<2>();
+        let (pairs, su, sv) = (&mut pairs[..cw], &src_u[..cw], &src_v[..cw]);
+        for i in 0..cw {
+            pairs[i] = [su[i], sv[i]];
+        }
+    }
+    Some([y_out, uv_out])
 }
 
 /// The matrix a picture `height` lines tall is coded in.
@@ -79,56 +119,149 @@ pub fn matrix_for(height: u32) -> Matrix {
     if height <= 576 { Matrix::Bt601 } else { Matrix::Bt709 }
 }
 
+/// Fixed-point (x65536) limited-range YCbCr coefficients for [`bgra_to_nv12`].
+#[derive(Clone, Copy)]
+struct YuvCoeffs {
+    yr: i32,
+    yg: i32,
+    yb: i32,
+    ur: i32,
+    ug: i32,
+    ub: i32,
+    vr: i32,
+    vg: i32,
+    vb: i32,
+}
+
+impl YuvCoeffs {
+    fn for_matrix(matrix: Matrix) -> Self {
+        // Fixed point (x65536) of the luma weights and the chroma scales,
+        // limited range: Y = 16 + 219 L, Cb/Cr = 128 + 224 (B-L)/(2(1-kb)) and
+        // (R-L)/(2(1-kr)).
+        let (kr, kb) = match matrix {
+            Matrix::Bt601 => (0.299f32, 0.114f32),
+            Matrix::Bt709 => (0.2126, 0.0722),
+            Matrix::Bt2020 => (0.2627, 0.0593),
+        };
+        let kg = 1. - kr - kb;
+        let fx = |x: f32| (x * 65536.).round() as i32;
+        let (yr, yg, yb) = (fx(kr * 219. / 255.), fx(kg * 219. / 255.), fx(kb * 219. / 255.));
+        let cb_scale = 224. / 255. / (2. * (1. - kb));
+        let cr_scale = 224. / 255. / (2. * (1. - kr));
+        let (ur, ug, ub) = (fx(-kr * cb_scale), fx(-kg * cb_scale), fx((1. - kb) * cb_scale));
+        let (vr, vg, vb) = (fx((1. - kr) * cr_scale), fx(-kg * cr_scale), fx(-kb * cr_scale));
+        Self { yr, yg, yb, ur, ug, ub, vr, vg, vb }
+    }
+
+    #[inline(always)]
+    fn luma(self, r: i32, g: i32, b: i32) -> u8 {
+        (16 + ((self.yr * r + self.yg * g + self.yb * b + 32768) >> 16)).clamp(0, 255) as u8
+    }
+
+    #[inline(always)]
+    fn chroma(self, r: i32, g: i32, b: i32) -> [u8; 2] {
+        let u = (128 + ((self.ur * r + self.ug * g + self.ub * b + 32768) >> 16)).clamp(0, 255) as u8;
+        let v = (128 + ((self.vr * r + self.vg * g + self.vb * b + 32768) >> 16)).clamp(0, 255) as u8;
+        [u, v]
+    }
+}
+
+/// Convert two adjacent BGRA rows into two luma rows and one interleaved UV
+/// row in a single pass, eliminating the second full-frame memory scan,
+/// per-pixel edge branches and runtime chroma divisions.
+#[inline(always)]
+fn bgra_row_pair(row0: &[u8], row1: &[u8], y0: &mut [u8], y1: &mut [u8], uv: &mut [u8], w: usize, c: YuvCoeffs) {
+    let pairs = w / 2;
+    let (s0, _) = row0[..pairs * 8].as_chunks::<8>();
+    let (s1, _) = row1[..pairs * 8].as_chunks::<8>();
+    let (dy0, _) = y0[..pairs * 2].as_chunks_mut::<2>();
+    let (dy1, _) = y1[..pairs * 2].as_chunks_mut::<2>();
+    let (duv, _) = uv[..pairs * 2].as_chunks_mut::<2>();
+    let (s0, s1) = (&s0[..pairs], &s1[..pairs]);
+    let (dy0, dy1, duv) = (&mut dy0[..pairs], &mut dy1[..pairs], &mut duv[..pairs]);
+    for i in 0..pairs {
+        let p0 = s0[i];
+        let p1 = s1[i];
+        let (b00, g00, r00) = (i32::from(p0[0]), i32::from(p0[1]), i32::from(p0[2]));
+        let (b01, g01, r01) = (i32::from(p0[4]), i32::from(p0[5]), i32::from(p0[6]));
+        let (b10, g10, r10) = (i32::from(p1[0]), i32::from(p1[1]), i32::from(p1[2]));
+        let (b11, g11, r11) = (i32::from(p1[4]), i32::from(p1[5]), i32::from(p1[6]));
+        dy0[i] = [c.luma(r00, g00, b00), c.luma(r01, g01, b01)];
+        dy1[i] = [c.luma(r10, g10, b10), c.luma(r11, g11, b11)];
+        let (r, g, b) = ((r00 + r01 + r10 + r11) >> 2, (g00 + g01 + g10 + g11) >> 2, (b00 + b01 + b10 + b11) >> 2);
+        duv[i] = c.chroma(r, g, b);
+    }
+    if w & 1 == 1 {
+        let off = pairs * 8;
+        let (b0, g0, r0) = (i32::from(row0[off]), i32::from(row0[off + 1]), i32::from(row0[off + 2]));
+        let (b1, g1, r1) = (i32::from(row1[off]), i32::from(row1[off + 1]), i32::from(row1[off + 2]));
+        y0[pairs * 2] = c.luma(r0, g0, b0);
+        y1[pairs * 2] = c.luma(r1, g1, b1);
+        let [u, v] = c.chroma((r0 + r1) >> 1, (g0 + g1) >> 1, (b0 + b1) >> 1);
+        uv[pairs * 2] = u;
+        uv[pairs * 2 + 1] = v;
+    }
+}
+
+/// Packed strided BGRA to NV12 in limited ("video") range, in `matrix`,
+/// each chroma sample the mean of its 2x2 block.
+fn bgra_to_nv12_strided(w: usize, h: usize, stride: usize, bgra: &[u8], matrix: Matrix) -> Option<[Vec<u8>; 2]> {
+    let row_bytes = w.checked_mul(4)?;
+    if w == 0 || h == 0 || stride < row_bytes || bgra.len() < h.checked_mul(stride)? {
+        return None;
+    }
+    let c = YuvCoeffs::for_matrix(matrix);
+    let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+    let mut y = vec![0u8; w.checked_mul(h)?];
+    let mut uv = vec![0u8; cw.checked_mul(ch)?.checked_mul(2)?];
+    for cy in 0..(h / 2) {
+        let r0 = cy * 2 * stride;
+        let r1 = r0 + stride;
+        let row0 = &bgra[r0..r0 + row_bytes];
+        let row1 = &bgra[r1..r1 + row_bytes];
+        let (y0, y1) = y[cy * 2 * w..(cy * 2 + 2) * w].split_at_mut(w);
+        let uv_row = &mut uv[cy * cw * 2..(cy + 1) * cw * 2];
+        bgra_row_pair(row0, row1, y0, y1, uv_row, w, c);
+    }
+    if h & 1 == 1 {
+        let r = (h - 1) * stride;
+        let row = &bgra[r..r + row_bytes];
+        let y_row = &mut y[(h - 1) * w..h * w];
+        let uv_row = &mut uv[(h / 2) * cw * 2..ch * cw * 2];
+        let pairs = w / 2;
+        let (s, _) = row[..pairs * 8].as_chunks::<8>();
+        let (dy, _) = y_row[..pairs * 2].as_chunks_mut::<2>();
+        let (duv, _) = uv_row[..pairs * 2].as_chunks_mut::<2>();
+        let (s, dy, duv) = (&s[..pairs], &mut dy[..pairs], &mut duv[..pairs]);
+        for i in 0..pairs {
+            let p = s[i];
+            let (b0, g0, r0) = (i32::from(p[0]), i32::from(p[1]), i32::from(p[2]));
+            let (b1, g1, r1) = (i32::from(p[4]), i32::from(p[5]), i32::from(p[6]));
+            dy[i] = [c.luma(r0, g0, b0), c.luma(r1, g1, b1)];
+            duv[i] = c.chroma((r0 + r1) >> 1, (g0 + g1) >> 1, (b0 + b1) >> 1);
+        }
+        if w & 1 == 1 {
+            let off = pairs * 8;
+            let (b, g, r) = (i32::from(row[off]), i32::from(row[off + 1]), i32::from(row[off + 2]));
+            y_row[pairs * 2] = c.luma(r, g, b);
+            let [u, v] = c.chroma(r, g, b);
+            uv_row[pairs * 2] = u;
+            uv_row[pairs * 2 + 1] = v;
+        }
+    }
+    Some([y, uv])
+}
+
 /// Packed BGRA to NV12 in limited ("video") range, in `matrix`, each
 /// chroma sample the mean of its 2x2 block. `None` when the bytes don't
 /// match the size.
 pub fn bgra_to_nv12(width: u32, height: u32, bgra: &[u8], matrix: Matrix) -> Option<[Vec<u8>; 2]> {
     let (w, h) = (width as usize, height as usize);
-    if bgra.len() != w * h * 4 || w == 0 || h == 0 {
+    let stride = w.checked_mul(4)?;
+    if w == 0 || h == 0 || bgra.len() != stride.checked_mul(h)? {
         return None;
     }
-    // Fixed point (x65536) of the luma weights and the chroma scales,
-    // limited range: Y = 16 + 219 L, Cb/Cr = 128 + 224 (B-L)/(2(1-kb)) and
-    // (R-L)/(2(1-kr)).
-    let (kr, kb) = match matrix {
-        Matrix::Bt601 => (0.299f32, 0.114f32),
-        Matrix::Bt709 => (0.2126, 0.0722),
-        Matrix::Bt2020 => (0.2627, 0.0593),
-    };
-    let kg = 1. - kr - kb;
-    let fx = |x: f32| (x * 65536.).round() as i32;
-    let (yr, yg, yb) = (fx(kr * 219. / 255.), fx(kg * 219. / 255.), fx(kb * 219. / 255.));
-    let cb_scale = 224. / 255. / (2. * (1. - kb));
-    let cr_scale = 224. / 255. / (2. * (1. - kr));
-    let (ur, ug, ub) = (fx(-kr * cb_scale), fx(-kg * cb_scale), fx((1. - kb) * cb_scale));
-    let (vr, vg, vb) = (fx((1. - kr) * cr_scale), fx(-kg * cr_scale), fx(-kb * cr_scale));
-    let mut y = vec![0u8; w * h];
-    for (src, dst) in bgra.chunks_exact(4).zip(y.iter_mut()) {
-        let (b, g, r) = (i32::from(src[0]), i32::from(src[1]), i32::from(src[2]));
-        *dst = (16 + ((yr * r + yg * g + yb * b + 32768) >> 16)).clamp(0, 255) as u8;
-    }
-    let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
-    let mut uv = vec![128u8; cw * ch * 2];
-    for cy in 0..ch {
-        for cx in 0..cw {
-            let (mut r, mut g, mut b, mut n) = (0, 0, 0, 0);
-            for (dy, dx) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
-                let (py, px) = (cy * 2 + dy, cx * 2 + dx);
-                if py < h && px < w {
-                    let i = (py * w + px) * 4;
-                    b += i32::from(bgra[i]);
-                    g += i32::from(bgra[i + 1]);
-                    r += i32::from(bgra[i + 2]);
-                    n += 1;
-                }
-            }
-            let (r, g, b) = (r / n, g / n, b / n);
-            let i = (cy * cw + cx) * 2;
-            uv[i] = (128 + ((ur * r + ug * g + ub * b + 32768) >> 16)).clamp(0, 255) as u8;
-            uv[i + 1] = (128 + ((vr * r + vg * g + vb * b + 32768) >> 16)).clamp(0, 255) as u8;
-        }
-    }
-    Some([y, uv])
+    bgra_to_nv12_strided(w, h, stride, bgra, matrix)
 }
 
 /// A frame as rune's surface takes it, NV12 in the matrix its size calls
@@ -141,18 +274,9 @@ pub fn to_byte_frame(frame: &Frame) -> Option<ByteFrame> {
     let matrix = matrix_for(h);
     let planes = match &frame.pixels {
         Pixels::I420 { y, u, v } if w == frame.width && h == frame.height => i420_to_nv12(w, h, y, u, v)?,
-        Pixels::I420 { y, u, v } => {
-            let (fw, cw) = (frame.width as usize, frame.width.div_ceil(2) as usize);
-            let y: Vec<u8> = y.chunks_exact(fw).take(h as usize).flat_map(|row| row[..w as usize].iter().copied()).collect();
-            let crop = |p: &[u8]| -> Vec<u8> { p.chunks_exact(cw).take(h as usize / 2).flat_map(|row| row[..w as usize / 2].iter().copied()).collect() };
-            i420_to_nv12(w, h, &y, &crop(u), &crop(v))?
-        }
+        Pixels::I420 { y, u, v } => i420_to_nv12_strided(w, h, frame.width as usize, frame.width.div_ceil(2) as usize, y, u, v)?,
         Pixels::Bgra(bytes) if w == frame.width && h == frame.height => bgra_to_nv12(w, h, bytes, matrix)?,
-        Pixels::Bgra(bytes) => {
-            let fw = frame.width as usize * 4;
-            let cropped: Vec<u8> = bytes.chunks_exact(fw).take(h as usize).flat_map(|row| row[..w as usize * 4].iter().copied()).collect();
-            bgra_to_nv12(w, h, &cropped, matrix)?
-        }
+        Pixels::Bgra(bytes) => bgra_to_nv12_strided(w as usize, h as usize, (frame.width as usize).checked_mul(4)?, bytes, matrix)?,
     };
     let transfer = if matrix == Matrix::Bt709 { Transfer::Bt709 } else { Transfer::Srgb };
     Some(ByteFrame { width: w, height: h, format: Format::Nv12Video, color: ColorInfo { matrix, transfer, gamut: rune::image::ColorGamut::Srgb }, planes })
@@ -177,10 +301,39 @@ pub struct Board {
 /// stop (the window minimised or hidden, the tile not drawn), as the video
 /// player's sink does (`video::player`).
 const UNSEEN: Duration = Duration::from_millis(250);
+/// Poll interval while frames are arriving or slots are changing.
+const ACTIVE_POLL: Duration = Duration::from_millis(4);
+/// Poll interval once no frames have been pushed for [`UNSEEN`] (audio-only
+/// call, minimised window, static screen), snapping back to [`ACTIVE_POLL`]
+/// on the first frame or board change.
+const IDLE_POLL: Duration = Duration::from_millis(32);
+
+fn poll_interval(last_active: Instant, now: Instant) -> Duration {
+    if now.saturating_duration_since(last_active) >= UNSEEN { IDLE_POLL } else { ACTIVE_POLL }
+}
+
+/// Whether `slot`'s surface has gone undrawn for [`UNSEEN`] while frames
+/// went to it; its draws noted as they move.
+fn is_unseen(drawn: &mut BTreeMap<usize, (u64, Instant)>, slot: usize, surface: &NativeSurface, now: Instant) -> bool {
+    let draws = surface.counts().0;
+    match drawn.get(&slot) {
+        Some(&(at, since)) if at == draws => now.saturating_duration_since(since) > UNSEEN,
+        _ => {
+            drawn.insert(slot, (draws, now));
+            false
+        }
+    }
+}
 
 /// Pushes a feed's new frames into one surface per slot.
 pub struct Pump {
     board: Arc<Mutex<Board>>,
+    /// Mirror of `board.rev` so [`Feed::step`] checks for layout changes
+    /// without locking `board`.
+    rev: Arc<AtomicU64>,
+    /// Pump-local mirror of `board.slots` (the pump is the sole writer),
+    /// avoiding mutex locks on unchanged and steady-state frame polls.
+    slots: BTreeMap<usize, SlotVideo>,
     seen: BTreeMap<usize, u64>,
     /// Each slot's surface's draws when they last moved, and when that
     /// was: a slot whose surface hasn't drawn for [`UNSEEN`] is pushed
@@ -194,7 +347,16 @@ pub struct Pump {
 
 impl Pump {
     pub fn new(wake: Option<rune::Waker>) -> Pump {
-        Pump { board: Arc::default(), seen: BTreeMap::new(), drawn: BTreeMap::new(), wake, spent: Duration::ZERO, pushed: 0 }
+        Pump {
+            board: Arc::default(),
+            rev: Arc::new(AtomicU64::new(0)),
+            slots: BTreeMap::new(),
+            seen: BTreeMap::new(),
+            drawn: BTreeMap::new(),
+            wake,
+            spent: Duration::ZERO,
+            pushed: 0,
+        }
     }
 
     /// The board the window copies.
@@ -202,31 +364,27 @@ impl Pump {
         self.board.clone()
     }
 
-    /// Whether `slot`'s surface has gone undrawn for [`UNSEEN`] while
-    /// frames went to it; its draws noted as they move.
-    fn unseen(&mut self, slot: usize, surface: &NativeSurface) -> bool {
-        let draws = surface.counts().0;
-        match self.drawn.get(&slot) {
-            Some(&(at, since)) if at == draws => since.elapsed() > UNSEEN,
-            _ => {
-                self.drawn.insert(slot, (draws, Instant::now()));
-                false
-            }
-        }
-    }
-
     /// Push what is new in `frames`; a slot that has none any more goes.
     /// Whether the board changed (a slot came or went, or resized). The
-    /// board is locked only to read and change its slots: frames are
-    /// converted and pushed outside it, so the window's copy of it never
-    /// waits on a conversion.
+    /// board is locked only when slots come, go or resize: unchanged polls
+    /// and steady-state frames convert and push without taking the lock.
     pub fn step(&mut self, frames: Vec<(usize, Frame)>) -> bool {
+        self.step_inner(frames).0
+    }
+
+    fn step_inner(&mut self, frames: Vec<(usize, Frame)>) -> (bool, bool) {
+        let any_gone = self.slots.keys().any(|slot| !frames.iter().any(|(s, _)| s == slot));
+        let any_fresh = frames.iter().any(|(slot, frame)| self.seen.get(slot) != Some(&frame.seq));
+        if !any_gone && !any_fresh {
+            return (false, false);
+        }
+
         let mut changed = false;
-        // The slots gone, and the surfaces of those with a new frame.
-        let fresh: Vec<(usize, Frame, Option<SlotVideo>)> = {
-            let Ok(mut board) = self.board.lock() else { return false };
-            let gone: Vec<usize> = board.slots.keys().copied().filter(|slot| !frames.iter().any(|(s, _)| s == slot)).collect();
+        if any_gone {
+            let Ok(mut board) = self.board.lock() else { return (false, false) };
+            let gone: Vec<usize> = self.slots.keys().copied().filter(|slot| !frames.iter().any(|(s, _)| s == slot)).collect();
             for slot in gone {
+                self.slots.remove(&slot);
                 board.slots.remove(&slot);
                 self.seen.remove(&slot);
                 self.drawn.remove(&slot);
@@ -234,19 +392,24 @@ impl Pump {
             }
             if changed {
                 board.rev += 1;
+                self.rev.store(board.rev, Ordering::Release);
             }
-            let seen = &self.seen;
-            frames.into_iter().filter(|(slot, frame)| seen.get(slot) != Some(&frame.seq)).map(|(slot, frame)| (slot, frame, board.slots.get(&slot).cloned())).collect()
-        };
+        }
+
         let before = self.pushed;
         let mut came: Vec<(usize, SlotVideo)> = Vec::new();
-        for (slot, frame, shown) in fresh {
+        let mut checked_at: Option<Instant> = None;
+        for (slot, frame) in frames {
+            if self.seen.get(&slot) == Some(&frame.seq) {
+                continue;
+            }
             // Nobody sees it: neither converted nor pushed (nor taken as
             // seen, so the latest goes once it is drawn again).
-            if let Some(shown) = &shown
-                && self.unseen(slot, &shown.surface)
-            {
-                continue;
+            if let Some(shown) = self.slots.get(&slot) {
+                let now = *checked_at.get_or_insert_with(Instant::now);
+                if is_unseen(&mut self.drawn, slot, &shown.surface, now) {
+                    continue;
+                }
             }
             self.seen.insert(slot, frame.seq);
             let started = Instant::now();
@@ -255,7 +418,13 @@ impl Pump {
                 continue;
             };
             let size = (bytes.width, bytes.height);
-            let surface = shown.as_ref().map_or_else(NativeSurface::new, |s| s.surface.clone());
+            let existing = self.slots.get(&slot);
+            let new_surface = existing.is_none().then(NativeSurface::new);
+            let surface = match (new_surface.as_ref(), existing) {
+                (Some(surface), _) => surface,
+                (None, Some(shown)) => &shown.surface,
+                (None, None) => continue,
+            };
             // A new slot's surface has its first frame before the board
             // has it, so no tile is drawn empty.
             if let Err(e) = surface.push_bytes(bytes, frame.seq) {
@@ -267,7 +436,14 @@ impl Pump {
             if self.pushed % 300 == 0 {
                 log::info!("video: {} frames converted and pushed, {:.2} ms each on average", self.pushed, self.spent.as_secs_f64() * 1000. / self.pushed as f64);
             }
-            if shown.as_ref().is_none_or(|s| s.size != size) {
+            if existing.is_none_or(|shown| shown.size != size) {
+                let surface = match new_surface {
+                    Some(surface) => surface,
+                    None => match existing {
+                        Some(shown) => shown.surface.clone(),
+                        None => continue,
+                    },
+                };
                 came.push((slot, SlotVideo { surface, size }));
             }
         }
@@ -275,6 +451,12 @@ impl Pump {
             && let Ok(mut board) = self.board.lock()
         {
             for (slot, video) in came {
+                match self.slots.get_mut(&slot) {
+                    Some(entry) => entry.size = video.size,
+                    None => {
+                        self.slots.insert(slot, video.clone());
+                    }
+                }
                 match board.slots.get_mut(&slot) {
                     Some(entry) => entry.size = video.size,
                     None => {
@@ -283,34 +465,45 @@ impl Pump {
                 }
             }
             board.rev += 1;
+            self.rev.store(board.rev, Ordering::Release);
             changed = true;
         }
+        let active = changed || self.pushed != before;
         // A surface waker would fire inside each push_bytes, before new
         // slots are visible. Wake once with the whole batch ready instead.
-        if (changed || self.pushed != before)
+        if active
             && let Some(wake) = &self.wake
         {
             wake();
         }
-        changed
+        (changed, active)
     }
 
     /// Run on a thread of its own, reading `feed` every few milliseconds
-    /// until it goes or `stop` is set.
+    /// while frames arrive (backing off while idle) until it goes or `stop`
+    /// is set.
     pub fn spawn(mut self, feed: Weak<dyn FrameFeed>, stop: Arc<AtomicBool>) -> Option<std::thread::JoinHandle<()>> {
         let spawned = std::thread::Builder::new().name("teams-rune-video".into()).spawn(move || {
-            while !stop.load(Ordering::Relaxed) {
+            let mut last_active = Instant::now();
+            while !stop.load(Ordering::Acquire) {
                 let Some(feed) = feed.upgrade() else { break };
                 let frames = feed.frames();
                 drop(feed);
-                self.step(frames);
-                std::thread::sleep(Duration::from_millis(4));
+                let (_, active) = self.step_inner(frames);
+                let now = Instant::now();
+                if active {
+                    last_active = now;
+                }
+                if stop.load(Ordering::Acquire) {
+                    break;
+                }
+                std::thread::park_timeout(poll_interval(last_active, now));
             }
         });
         match spawned {
             Ok(handle) => Some(handle),
             Err(e) => {
-                log::warn!("video: no thread to push frames on ({e}); the tiles show faces");
+                log::warn!("video: could not start a frame thread ({e}); pushing on window polls");
                 None
             }
         }
@@ -322,6 +515,7 @@ impl Pump {
 pub struct Feed {
     pub source: Arc<dyn FrameFeed>,
     pub board: Arc<Mutex<Board>>,
+    rev: Arc<AtomicU64>,
     run: Running,
     /// The board's rev when [`Feed::step`] last looked.
     looked: u64,
@@ -339,30 +533,37 @@ impl Feed {
     /// the window with.
     pub fn start(source: Arc<dyn FrameFeed>, wake: Option<rune::Waker>) -> Feed {
         crate::quit::note_video();
-        let pump = Pump::new(wake.clone());
-        let board = pump.board();
-        let run = match wake {
-            Some(_) => {
-                let stop = Arc::new(AtomicBool::new(false));
-                match pump.spawn(Arc::downgrade(&source), stop.clone()) {
-                    Some(thread) => Running::Thread { stop, thread: Some(thread) },
-                    None => Running::ByHand(Pump::new(None)),
-                }
-            }
-            None => Running::ByHand(pump),
+        let pump = Pump::new(None);
+        let mut feed = Feed {
+            source,
+            board: pump.board(),
+            rev: pump.rev.clone(),
+            run: Running::ByHand(pump),
+            looked: 0,
         };
-        Feed { source, board, run, looked: 0 }
+        if let Some(wake) = wake {
+            feed.go_threaded(wake);
+        }
+        feed
     }
 
     /// Go on on a thread of its own with `wake` (the window's, given once
     /// it has one), keeping the surfaces it has.
     pub fn go_threaded(&mut self, wake: rune::Waker) {
-        let Running::ByHand(pump) = &mut self.run else { return };
-        let mut pump = std::mem::replace(pump, Pump::new(None));
+        let Running::ByHand(fallback) = &mut self.run else { return };
+        let mut pump = std::mem::replace(fallback, Pump::new(None));
         pump.wake = Some(wake);
         let stop = Arc::new(AtomicBool::new(false));
         if let Some(thread) = pump.spawn(Arc::downgrade(&self.source), stop.clone()) {
             self.run = Running::Thread { stop, thread: Some(thread) };
+        } else {
+            // A failed spawn drops its closure. Reattach the manual pump to
+            // the same surfaces and revision that the window still reads.
+            fallback.board = self.board.clone();
+            fallback.rev = self.rev.clone();
+            if let Ok(board) = self.board.lock() {
+                fallback.slots.clone_from(&board.slots);
+            }
         }
     }
 
@@ -374,7 +575,7 @@ impl Feed {
         if let Running::ByHand(pump) = &mut self.run {
             pump.step(self.source.frames());
         }
-        let rev = self.board.lock().map(|b| b.rev).unwrap_or(self.looked);
+        let rev = self.rev.load(Ordering::Acquire);
         std::mem::replace(&mut self.looked, rev) != rev
     }
 
@@ -389,11 +590,12 @@ impl Feed {
     /// to the surfaces after (the app quitting, `quit.rs`).
     pub fn stop(mut self) {
         if let Running::Thread { stop, thread } = &mut self.run {
-            stop.store(true, Ordering::Relaxed);
-            if let Some(thread) = thread.take()
-                && thread.join().is_err()
-            {
-                log::warn!("video: the pump's thread panicked as it stopped");
+            stop.store(true, Ordering::Release);
+            if let Some(thread) = thread.take() {
+                thread.thread().unpark();
+                if thread.join().is_err() {
+                    log::warn!("video: the pump's thread panicked as it stopped");
+                }
             }
         }
     }
@@ -401,8 +603,11 @@ impl Feed {
 
 impl Drop for Feed {
     fn drop(&mut self) {
-        if let Running::Thread { stop, .. } = &self.run {
-            stop.store(true, Ordering::Relaxed);
+        if let Running::Thread { stop, thread } = &self.run {
+            stop.store(true, Ordering::Release);
+            if let Some(thread) = thread {
+                thread.thread().unpark();
+            }
         }
     }
 }
@@ -564,5 +769,123 @@ mod tests {
         assert!(!pump.step(vec![(3, frame(3))]));
         assert_eq!((pump.pushed, pump.seen.get(&3)), (2, Some(&2)), "frame 3 skipped, still to go once drawn");
         assert!(pump.board().lock().map(|b| b.slots.contains_key(&3)).unwrap_or(false));
+    }
+
+    #[test]
+    fn fused_bgra_to_nv12_is_bit_exact_with_reference_across_even_and_odd_sizes() {
+        fn reference(width: u32, height: u32, bgra: &[u8], matrix: Matrix) -> [Vec<u8>; 2] {
+            let (w, h) = (width as usize, height as usize);
+            let c = YuvCoeffs::for_matrix(matrix);
+            let mut y = vec![0u8; w * h];
+            for (src, dst) in bgra.chunks_exact(4).zip(y.iter_mut()) {
+                *dst = c.luma(i32::from(src[2]), i32::from(src[1]), i32::from(src[0]));
+            }
+            let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+            let mut uv = vec![128u8; cw * ch * 2];
+            for cy in 0..ch {
+                for cx in 0..cw {
+                    let (mut r, mut g, mut b, mut n) = (0, 0, 0, 0);
+                    for (dy, dx) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                        let (py, px) = (cy * 2 + dy, cx * 2 + dx);
+                        if py < h && px < w {
+                            let i = (py * w + px) * 4;
+                            b += i32::from(bgra[i]);
+                            g += i32::from(bgra[i + 1]);
+                            r += i32::from(bgra[i + 2]);
+                            n += 1;
+                        }
+                    }
+                    let [u, v] = c.chroma(r / n, g / n, b / n);
+                    let i = (cy * cw + cx) * 2;
+                    uv[i] = u;
+                    uv[i + 1] = v;
+                }
+            }
+            [y, uv]
+        }
+
+        for matrix in [Matrix::Bt601, Matrix::Bt709, Matrix::Bt2020] {
+            for (w, h) in [(1, 1), (1, 3), (3, 1), (2, 2), (5, 3), (7, 6), (16, 10), (17, 13)] {
+                let mut bgra = Vec::with_capacity((w * h * 4) as usize);
+                for py in 0..h {
+                    for px in 0..w {
+                        let k = py * 31 + px * 17;
+                        bgra.extend_from_slice(&[(k * 7) as u8, (k * 13 + 3) as u8, (k * 29 + 11) as u8, 255]);
+                    }
+                }
+                assert_eq!(bgra_to_nv12(w, h, &bgra, matrix), Some(reference(w, h, &bgra, matrix)), "{matrix:?} {w}x{h}");
+            }
+        }
+    }
+
+    #[test]
+    fn strided_odd_frame_cropping_matches_even_planes_for_bgra_and_i420() {
+        let (fw, fh) = (7u32, 5u32);
+        let mut bgra = Vec::with_capacity((fw * fh * 4) as usize);
+        for py in 0..fh {
+            for px in 0..fw {
+                bgra.extend_from_slice(&[(px * 37) as u8, (py * 53) as u8, ((px + py) * 29) as u8, 255]);
+            }
+        }
+        let cropped_bgra: Vec<u8> = bgra.chunks_exact(fw as usize * 4).take(4).flat_map(|row| row[..6 * 4].iter().copied()).collect();
+        let got = to_byte_frame(&Frame { width: fw, height: fh, seq: 1, pixels: Pixels::Bgra(Arc::new(bgra)) });
+        assert_eq!(got.as_ref().map(|b| &b.planes), bgra_to_nv12(6, 4, &cropped_bgra, Matrix::Bt601).as_ref());
+
+        let (cw, ch) = (fw.div_ceil(2) as usize, fh.div_ceil(2) as usize);
+        let y: Vec<u8> = (0..(fw * fh) as usize).map(|i| (i * 11) as u8).collect();
+        let u: Vec<u8> = (0..cw * ch).map(|i| (i * 17 + 5) as u8).collect();
+        let v: Vec<u8> = (0..cw * ch).map(|i| (i * 23 + 9) as u8).collect();
+        let cropped_y: Vec<u8> = y.chunks_exact(fw as usize).take(4).flat_map(|r| r[..6].iter().copied()).collect();
+        let cropped_u: Vec<u8> = u.chunks_exact(cw).take(2).flat_map(|r| r[..3].iter().copied()).collect();
+        let cropped_v: Vec<u8> = v.chunks_exact(cw).take(2).flat_map(|r| r[..3].iter().copied()).collect();
+        let got_i420 = to_byte_frame(&Frame {
+            width: fw,
+            height: fh,
+            seq: 1,
+            pixels: Pixels::I420 { y: Arc::new(y), u: Arc::new(u), v: Arc::new(v) },
+        });
+        assert_eq!(got_i420.as_ref().map(|b| &b.planes), i420_to_nv12(6, 4, &cropped_y, &cropped_u, &cropped_v).as_ref());
+    }
+
+    #[test]
+    fn steady_state_frames_do_not_lock_the_board() {
+        let mut pump = Pump::new(None);
+        let frame = |seq| Frame { width: 64, height: 36, seq, pixels: TestPattern::draw(0, seq, 64, 36) };
+        assert!(pump.step(vec![(3, frame(1))]));
+        let board = pump.board();
+        // Hold the board lock while unchanged and steady-state frames run:
+        // neither path needs the board mutex, so neither blocks or deadlocks.
+        let _guard = board.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(!pump.step(vec![(3, frame(1))]), "unchanged poll skips board lock");
+        assert!(!pump.step(vec![(3, frame(2))]), "same-size fresh frame skips board lock");
+        assert_eq!(pump.pushed, 2);
+    }
+
+    #[test]
+    fn idle_poll_backs_off_after_unseen_and_empty_feed_stops_cleanly() {
+        let now = Instant::now();
+        assert_eq!(poll_interval(now, now), ACTIVE_POLL);
+        assert_eq!(poll_interval(now, now + UNSEEN - Duration::from_millis(1)), ACTIVE_POLL);
+        assert_eq!(poll_interval(now, now + UNSEEN), IDLE_POLL);
+
+        struct EmptyFeed;
+        impl FrameFeed for EmptyFeed {
+            fn frames(&self) -> Vec<(usize, Frame)> {
+                Vec::new()
+            }
+        }
+        let wakes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let observed = wakes.clone();
+        let feed = Feed::start(
+            Arc::new(EmptyFeed),
+            Some(Arc::new(move || {
+                observed.fetch_add(1, Ordering::Relaxed);
+            })),
+        );
+        std::thread::sleep(UNSEEN + Duration::from_millis(20));
+        let stopping = Instant::now();
+        feed.stop();
+        assert!(stopping.elapsed() < Duration::from_secs(1), "stop unparks and joins promptly");
+        assert_eq!(wakes.load(Ordering::Relaxed), 0, "an empty feed never wakes the window");
     }
 }

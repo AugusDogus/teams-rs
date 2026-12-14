@@ -47,6 +47,10 @@ use crate::state::{Pane, Teams};
 
 /// How often the poll reads a playing video's clock, in seconds.
 pub const TICK: f64 = 0.1;
+/// How often the poll checks a playing video whose card is not drawn
+/// (another view, another chat, or scrolled off screen): enough to notice
+/// end or failure without waking the window ten times a second.
+const HIDDEN_TICK: f64 = 0.5;
 
 /// The kinds of file a card plays (the GPUI app's `PreviewKind::Video`).
 pub const VIDEO: &[&str] = &["mp4", "m4v", "mov", "webm", "mkv", "avi"];
@@ -416,9 +420,57 @@ impl Teams {
         }
     }
 
+    /// Whether the active video player is currently drawn in this window:
+    /// expanded over the window, an open recording in Recordings, or an
+    /// inline video whose message row is in view in a drawn transcript.
+    fn video_drawn(&self) -> bool {
+        let Some(v) = self.ui.layers.video_player.as_ref() else { return false };
+        if !v.inline {
+            return true;
+        }
+        match &v.source {
+            Source::Recording(_id) => {
+                #[cfg(feature = "calls")]
+                {
+                    !self.call_drawn_here()
+                        && self.ui.settings.page.is_none()
+                        && self.ui.shell.view == teams_model::AppView::Recordings
+                        && self.ui.recordings.open.as_deref() == Some(_id.as_str())
+                }
+                #[cfg(not(feature = "calls"))]
+                {
+                    false
+                }
+            }
+            Source::Share { pane, msg, .. } => {
+                if *pane != Pane::Meeting && self.call_drawn_here() {
+                    return false;
+                }
+                if !self.transcript_drawn(*pane) {
+                    return false;
+                }
+                let m = self.m.read();
+                let Some(conv) = m.panes[pane.ix()].conv.as_ref() else { return false };
+                let messages = conv.messages();
+                let rows = &self.ui.transcript.rows[pane.ix()];
+                // Before the list reports its visible rows, keep updating while
+                // the message belongs to the open conversation.
+                if rows.is_empty() {
+                    messages.iter().any(|m| m.id == *msg)
+                } else {
+                    let shown = rows.start.min(messages.len())..rows.end.min(messages.len());
+                    messages.get(shown).unwrap_or_default().iter().any(|m| m.id == *msg)
+                }
+            }
+        }
+    }
+
     /// The poll's part: what a video's controls draw follows its player,
     /// read ten times a second while it plays; a player that failed says
-    /// why. Whether the view changed.
+    /// why. When the video's card is not drawn (another view, another chat,
+    /// or scrolled off screen), playback state still updates without
+    /// triggering full-window redraws ten times a second. Whether the view
+    /// changed.
     pub fn video_poll(&mut self, tx: &mut Tx) -> bool {
         let Some(v) = self.ui.layers.video_player.as_mut() else { return false };
         let mut changed = false;
@@ -439,10 +491,11 @@ impl Teams {
             );
         }
         v.shown = now;
+        let drawn = self.video_drawn();
         if now.playing {
-            tx.wake_after(Duration::from_secs_f64(TICK));
+            tx.wake_after(Duration::from_secs_f64(if drawn { TICK } else { HIDDEN_TICK }));
         }
-        changed
+        changed && drawn
     }
 
 }
@@ -614,5 +667,49 @@ mod tests {
         assert_eq!(s.fraction(), 0.25);
         assert_eq!(Shown { ended: true, ..s }.fraction(), 1.0);
         assert_eq!(Shown::default().fraction(), 0.0);
+    }
+
+    #[test]
+    fn a_hidden_inline_video_updates_state_without_requesting_redraws() {
+        let (s, clock) = crate::rec_scenes::video_inline_fake(Duration::ZERO, true);
+        let mut rt = crate::testing::runtime(s);
+        rt.frame(0.1);
+        assert!(rt.state.video_drawn(), "visible inline video is drawn");
+
+        clock.set(|c| c.position = Duration::from_millis(200));
+        assert!(rt.update_if(|s, tx| s.video_poll(tx)), "visible playback requests redraw");
+        assert_eq!(rt.state.ui.layers.video_player.as_ref().map(|v| v.shown.position_ms), Some(200));
+
+        // Behind another view: playback state still tracks the clock without redrawing.
+        rt.update(|s, _| s.show_view(teams_model::AppView::Calendar));
+        assert!(!rt.state.video_drawn());
+        clock.set(|c| c.position = Duration::from_millis(400));
+        assert!(!rt.update_if(|s, tx| s.video_poll(tx)), "hidden behind another view skips redraw");
+        assert_eq!(rt.state.ui.layers.video_player.as_ref().map(|v| v.shown.position_ms), Some(400));
+
+        // Back in chat, but scrolled out of the visible rows: also skips redraws.
+        rt.update(|s, _| s.show_view(teams_model::AppView::Chat));
+        let at = rt
+            .state
+            .m
+            .read()
+            .panes[Pane::Main.ix()]
+            .conv
+            .as_ref()
+            .and_then(|c| c.messages().iter().position(|m| m.id == crate::rec_scenes::VIDEO_MSG))
+            .unwrap_or(0);
+        assert!(at > 0);
+        rt.update(|s, _| s.ui.transcript.rows[Pane::Main.ix()] = 0..at);
+        assert!(!rt.state.video_drawn());
+        clock.set(|c| c.position = Duration::from_millis(600));
+        assert!(!rt.update_if(|s, tx| s.video_poll(tx)), "scrolled off screen skips redraw");
+        assert_eq!(rt.state.ui.layers.video_player.as_ref().map(|v| v.shown.position_ms), Some(600));
+
+        // Expanded over the window: always drawn and redraws as time advances.
+        rt.update(|s, _| s.expand_video());
+        assert!(rt.state.video_drawn());
+        clock.set(|c| c.position = Duration::from_millis(800));
+        assert!(rt.update_if(|s, tx| s.video_poll(tx)), "expanded video always redraws");
+        assert_eq!(rt.state.ui.layers.video_player.as_ref().map(|v| v.shown.position_ms), Some(800));
     }
 }
