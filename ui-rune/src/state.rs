@@ -162,8 +162,7 @@ pub struct WinUi {
     /// while one runs.
     pub scrollbars: crate::scrollbar::Scrollbars,
     pub autoscroll: Option<crate::autoscroll::Session>,
-    /// The link of a message's text the pointer was last over, for a
-    /// middle click on it (`html_view::middle`).
+    /// The address to show beside the hovered link.
     pub link_under: Option<crate::html_view::LinkUnder>,
 }
 

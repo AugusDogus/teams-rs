@@ -475,6 +475,28 @@ fn every_page_draws_from_the_sidebars_gear_and_back_returns_to_the_chat() {
 }
 
 #[test]
+fn settings_navigation_stacks_without_losing_the_search_or_saved_width() {
+    let mut rt = review(fixtures());
+    tap(&mut rt, "open-settings");
+    tap(&mut rt, "settings-search");
+    press(&mut rt, Key::Text("mcp".into()), Mods::default());
+    let width = element(&rt, "settings-sidebar").rect[2];
+    rt.set_viewport((432.0, 600.0), 1.0);
+    settle(&mut rt);
+    let nav = element(&rt, "settings-sidebar").rect;
+    let detail = element(&rt, "settings-content").rect;
+    assert_eq!(nav[2], 432.0);
+    assert!(nav[3] > 0.0 && nav[3] <= 212.0 && detail[1] >= nav[1] + nav[3] && detail[3] > 300.0, "{nav:?} {detail:?}");
+    assert!(rt.find("sidebar-resize").is_none());
+    assert!(rt.state.ui.settings.search.focused);
+    rt.set_viewport((1100.0, 760.0), 1.0);
+    settle(&mut rt);
+    assert_eq!(element(&rt, "settings-sidebar").rect[2], width);
+    assert_eq!(rt.state.ui.settings.search.text, "mcp");
+    assert!(rt.state.ui.settings.search.focused);
+}
+
+#[test]
 fn the_search_field_leaves_the_pages_whose_words_it_names() {
     let mut rt = review(fixtures());
     tap(&mut rt, "open-settings");
@@ -556,7 +578,7 @@ fn an_observers_changes_apply_in_the_window_and_never_reach_prefs_json() {
     rt.update(|s, _| {
         s.set_ui_font(Some("Fixture Sans".into()));
         s.open_add_theme();
-        s.on_theme_file_picked(Ok(Some(theme_file.clone())));
+        s.on_theme_files_picked(Ok(Some(vec![theme_file.clone()])));
     });
     rt.frame(1.0 / 60.0);
     assert_eq!(rt.font_families().0, "\"Fixture Sans\", Inter, Noto Color Emoji", "the font chosen draws in the window at once");
@@ -749,7 +771,7 @@ fn the_add_theme_dialog_imports_a_file_lists_open_vsx_and_closes_on_escape() {
     // A file picked: its theme taken for the dark appearance, the dialog
     // gone, the window drawn in it at once.
     rt.update(|s, tx| {
-        s.on_theme_file_picked(Ok(Some(file.clone())));
+        s.on_theme_files_picked(Ok(Some(vec![file.clone()])));
         tx.instant();
     });
     rt.frame(1.0 / 60.0);
@@ -763,7 +785,7 @@ fn the_add_theme_dialog_imports_a_file_lists_open_vsx_and_closes_on_escape() {
 
     // One that doesn't read says why in the dialog; Escape closes it.
     tap(&mut rt, "add-theme");
-    rt.update(|s, _| s.on_theme_file_picked(Ok(Some(std::env::temp_dir().join("teams-rune-m11-no-such-theme.json")))));
+    rt.update(|s, _| s.on_theme_files_picked(Ok(Some(vec![std::env::temp_dir().join("teams-rune-m11-no-such-theme.json")]))));
     rt.frame(1.0 / 60.0);
     assert!(rt.find("add-theme-message").is_some());
     press(&mut rt, Key::Escape, Mods::default());

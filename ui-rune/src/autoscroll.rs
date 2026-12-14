@@ -22,13 +22,8 @@
 //! selection there (`runtime/input/pointer.rs` `pointer_down`); the
 //! column's press handler, which isn't a drag, is met first.
 //!
-//! A middle click on a message's link (`html_view::middle` says which the
-//! pointer is over) opens it, as the GPUI app's `on_link` takes a middle
-//! release: pressed on the link and released on it inside the dead zone,
-//! it opens the link and leaves no session. (The GPUI app's list starts
-//! its session on the press as well, so that click left it sticky after
-//! the link opened, taking the next press; a browser's middle click on a
-//! link starts none.)
+//! Rune routes a middle click on an inline link to `on_link` before
+//! checking the viewport's drag handler.
 
 use std::time::Duration;
 
@@ -86,13 +81,11 @@ pub struct Session {
     /// The poll clock at the last tick, and the typical frame's length.
     last_tick: Option<f64>,
     period: Option<f32>,
-    /// The message's link the press landed on, which a click opens.
-    link: Option<String>,
 }
 
 impl Session {
     fn new(surface: Surface, at: (f32, f32)) -> Session {
-        Session { surface, anchor: at, pointer: at, mode: Mode::Initial, exact: None, last_tick: None, period: None, link: None }
+        Session { surface, anchor: at, pointer: at, mode: Mode::Initial, exact: None, last_tick: None, period: None }
     }
 
     /// Points a second, positive moving the content up (the pointer under
@@ -188,7 +181,7 @@ pub fn on_middle(s: &Teams, surface: Surface, viewport: El) -> El {
         match d.phase {
             Phase::Down => s.start_autoscroll(surface, at),
             Phase::Move => s.autoscroll_moved(at, tx),
-            Phase::Up => s.autoscroll_released(at, tx),
+            Phase::Up => s.autoscroll_released(),
         }
     })
 }
@@ -219,13 +212,9 @@ pub fn overlay(s: &Teams) -> Option<El> {
 
 impl Teams {
     fn start_autoscroll(&mut self, surface: Surface, at: (f32, f32)) {
-        let link = match surface {
-            Surface::Transcript(pane) => self.link_under(pane, at),
-            _ => None,
-        };
         // It moves the list from here: a glide or fling on it stops.
         self.ui.scrollbars.stop(surface);
-        self.ui.autoscroll = Some(Session { link, ..Session::new(surface, at) });
+        self.ui.autoscroll = Some(Session::new(surface, at));
     }
 
     /// The pointer moved during a session: the view runs again only when
@@ -241,22 +230,9 @@ impl Teams {
         tx.wake_after(Duration::ZERO);
     }
 
-    /// The middle button came up at `at`: a drag is over, a click stays on,
-    /// unless it was a click on a message's link, which opens it instead.
-    fn autoscroll_released(&mut self, at: (f32, f32), tx: &mut Tx) {
-        let Some(session) = self.ui.autoscroll.as_mut() else { return };
-        let clicked = (session.mode == Mode::Initial).then(|| session.link.take()).flatten();
-        let surface = session.surface;
-        if session.released() {
+    fn autoscroll_released(&mut self) {
+        if self.ui.autoscroll.as_mut().is_some_and(Session::released) {
             self.ui.autoscroll = None;
-            return;
-        }
-        let Some(href) = clicked else { return };
-        if let Surface::Transcript(pane) = surface
-            && self.link_under(pane, at).as_deref() == Some(href.as_str())
-        {
-            self.ui.autoscroll = None;
-            self.open_link(&href, tx);
         }
     }
 

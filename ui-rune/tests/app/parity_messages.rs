@@ -376,6 +376,11 @@ fn a_links_address_is_shown_whole_by_it_while_the_pointer_is_on_it() {
     rt.pointer_move(x + 30.0, y);
     settle(&mut rt);
     assert_eq!(element(&rt, "link-tip").rect, tip.rect);
+    rt.update(|s, _| s.m.write().prefs.streamer_mode = true);
+    settle(&mut rt);
+    assert!(rt.find("link-tip").is_none(), "hide the address in streamer mode");
+    rt.update(|s, _| s.m.write().prefs.streamer_mode = false);
+    settle(&mut rt);
     // Off the text it goes.
     rt.pointer_move(5.0, 5.0);
     settle(&mut rt);

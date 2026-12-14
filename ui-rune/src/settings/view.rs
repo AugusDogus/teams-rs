@@ -10,7 +10,7 @@
 //! combobox, a kit button.
 
 use rune::{El, ScrollSpec, TextStyle, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, Callout, ControlSize, CopyButton, IconButton, IconButtonVariant, Keybind, Sidebar, SidebarRow, Slider, Switch, TextInput};
+use rune_kit::{Button, ButtonVariant, Callout, ControlSize, CopyButton, IconButton, IconButtonVariant, Keybind, MasterDetail, Sidebar, SidebarRow, Slider, Switch, TextInput};
 
 use super::{Agents, Dial, Keep, SettingsPage, Toggle, agents, visible_pages};
 use crate::icons;
@@ -30,9 +30,11 @@ fn title_font(t: &Look) -> TextStyle {
 /// The page beside its sidebar, and what floats over it (a select's open
 /// list), to be drawn over the window (`view::root`), whose status bar
 /// and layers stay over and under it as ever.
-pub fn page(s: &Teams, page: SettingsPage, width: f32, t: &Look) -> (El, Vec<El>) {
+pub fn page(s: &Teams, page: SettingsPage, [width, height]: [f32; 2], t: &Look) -> (El, Vec<El>) {
     let preferred_sidebar_w = s.ui.shell.sidebar_w();
-    let sidebar_w = preferred_sidebar_w.min((width - 344.0).max(136.0));
+    const DETAIL_MIN: f32 = 344.0;
+    const NAV_MIN: f32 = 136.0;
+    let sidebar_w = preferred_sidebar_w.min((width - DETAIL_MIN).max(NAV_MIN));
     let mut floating = Vec::new();
     let body = match page {
         SettingsPage::General => general(s, t),
@@ -41,11 +43,25 @@ pub fn page(s: &Teams, page: SettingsPage, width: f32, t: &Look) -> (El, Vec<El>
         SettingsPage::Calls => calls(s, t, &mut floating),
         SettingsPage::Agents => agents_page(s, t),
     };
-    let page_row = row()
+    // Keep the search field clear of the caption buttons when the navigation
+    // spans the window. MasterDetail keeps both slots mounted across resizes.
+    let nav = sidebar(s, page, sidebar_w, t);
+    let detail = content(s, page, t, body);
+    // Stacked slots measure their content. Bound both scrolling columns.
+    let (nav, detail) = if width < NAV_MIN + DETAIL_MIN {
+        let nav_h = (height * 0.4).clamp(172.0, 212.0);
+        (nav.h(nav_h).pt(32.0), detail.h((height - nav_h).max(0.0)))
+    } else {
+        (nav, detail)
+    };
+    let page_row = MasterDetail::new(nav, detail)
         .key("settings")
+        .master_width(sidebar_w)
+        .detail_min_width(DETAIL_MIN)
+        .stacked_master_max_height(212.0)
+        .gap(0.0)
+        .build(&t.kit)
         .fill(t.canvas)
-        .child(sidebar(s, page, sidebar_w, t))
-        .child(content(s, page, t, body))
         .children((sidebar_w == preferred_sidebar_w).then(|| crate::view::resize_handle(sidebar_w)));
     (page_row, floating)
 }
@@ -115,7 +131,6 @@ fn sidebar(s: &Teams, page: SettingsPage, width: f32, t: &Look) -> El {
         .self_start();
     col()
         .key("settings-sidebar")
-        .w(width)
         .h_full()
         .fill(t.sidebar)
         .clip_rounded(0.0)
@@ -159,7 +174,7 @@ fn content(s: &Teams, page: SettingsPage, t: &Look, body: El) -> El {
         .child(el().w_full().h(48.0).window_drag().children(crate::scrollbar::scrolled_edge(s, surface, t.border)))
         .child(scroll)
         .children(crate::notice::view(s, 12.0));
-    row().grow(1.0).min_w(0.0).h_full().child(el().w(1.0).h_full().fill(t.kit.c.border_muted)).child(column)
+    row().min_w(0.0).h_full().child(el().w(1.0).h_full().fill(t.kit.c.border_muted)).child(column)
 }
 
 /// Explain when settings apply only to this window.

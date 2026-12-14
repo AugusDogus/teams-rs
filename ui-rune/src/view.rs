@@ -57,7 +57,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     // whose element leaves the tree): the sidebar's chats too.
     // What kit overlays the views build (a Select's or a Combobox's list,
     // a PopupList) go into, mounted over everything else (`chrome`).
-    let settings = s.ui.settings.page.map(|page| crate::settings::page(s, page, width, &t));
+    let settings = s.ui.settings.page.map(|page| crate::settings::page(s, page, [width, height], &t));
     let (settings, mut floating) = match settings {
         Some((page, floating)) => (Some(page), floating),
         None => (None, Vec::new()),

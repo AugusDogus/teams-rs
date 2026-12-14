@@ -350,7 +350,7 @@ fn inline_el(inline: &Inline, style: TextStyle, color: Color, cx: &mut Ctx) -> E
 
 /// The text of `inline` within `window` (a byte range of it), its marks
 /// cut to it, selectable, keyed `key`; in a message, a middle click on a
-/// link opens it (`middle.rs`).
+/// link follows the same path as a primary click.
 fn marked(inline: &Inline, window: Range<usize>, style: TextStyle, color: Color, cx: &Ctx, key: &str) -> El {
     let look = cx.look;
     let accent = look.accent_text;
@@ -369,8 +369,6 @@ fn marked(inline: &Inline, window: Range<usize>, style: TextStyle, color: Color,
     let mut spans = Vec::with_capacity(inline.marks.len() + drawn.as_ref().map_or(0, |d| d.spans.len()));
     let mut strikes = Vec::new();
     let mut links = Vec::new();
-    // Each link's drawn bytes and target, for a middle click.
-    let mut targets: Vec<(Range<usize>, &str)> = Vec::new();
     let mut mention_tone: Option<Color> = None;
     for (range, mark) in &inline.marks {
         // Drawn by `emoji::draw`, whose spans go last.
@@ -401,7 +399,6 @@ fn marked(inline: &Inline, window: Range<usize>, style: TextStyle, color: Color,
             Mark::Code => span.color(look.code_text).bg(look.code_bg, 2.0),
             Mark::Link(href) => {
                 links.push(Link::new(start..end, href.clone()));
-                targets.push((start..end, href.as_str()));
                 span.color(accent).underline(accent)
             }
             // One of the reader keeps the text's own colour, on a box in
@@ -424,18 +421,7 @@ fn marked(inline: &Inline, window: Range<usize>, style: TextStyle, color: Color,
         None => (src.to_owned(), Vec::new(), Vec::new(), Vec::new()),
     };
     spans.extend(drawn_spans);
-    let middle_links = if let Some(LinkMenuOf::Message(..)) = &cx.menu
-        && has_links
-    {
-        Some(super::middle::link_targets(&drawn_text, &targets))
-    } else {
-        None
-    };
-    let text_len = drawn_text.len();
     let mut e = emoji::apply_parts(rich(drawn_text, spans).font(style).color(color).strikes(strikes), icons, uncopied).key(key.to_owned());
-    if let (Some(LinkMenuOf::Message(pane, id)), Some(middle_links)) = (&cx.menu, middle_links) {
-        e = super::middle::opens_on_middle_click(e, *pane, &format!("{}:{id}:{key}", pane.key()), text_len, &middle_links);
-    }
     for link in links {
         e = e.link(link);
     }
@@ -444,7 +430,10 @@ fn marked(inline: &Inline, window: Range<usize>, style: TextStyle, color: Color,
         // A secondary press on a link: the message's menu, as anywhere on
         // it, the link its Copy link's.
         match cx.menu.clone() {
-            Some(LinkMenuOf::Message(pane, id)) => e = e.on_link_secondary(move |s: &mut Teams, href: &str, p, tx| s.press_msg_menu(pane, &id, p, Some(href), tx)),
+            Some(LinkMenuOf::Message(pane, id)) => {
+                e = super::link_tip::preview(e, pane)
+                    .on_link_secondary(move |s: &mut Teams, href: &str, p, tx| s.press_msg_menu(pane, &id, p, Some(href), tx));
+            }
             Some(LinkMenuOf::Link) => e = e.on_link_secondary(|s: &mut Teams, href: &str, p: rune::PointerPress, _: &mut rune::Tx| s.open_link_menu(href, (p.x, p.y))),
             None => {}
         }

@@ -19,6 +19,8 @@ use crate::state::{Pane, Teams};
 // Shared with the kit style below so track clicks match the rendered thumb.
 const INSET: f32 = 2.0;
 const MIN_THUMB: f32 = 24.0;
+/// Keep the transcript date visible as long as the overlay thumb.
+const HOLD: Duration = Duration::from_millis(750);
 
 /// A list whose offset is watched: for its overlay scrollbar, its
 /// middle-click autoscroll and its wheel's glide.
@@ -336,7 +338,7 @@ pub fn watch(s: &Teams, surface: Surface, viewport: El) -> El {
         let before = seen.get();
         seen.set(Seen { pos: Some(at), ..glide_saw(before, at, by_hand) });
         if matches!(surface, Surface::Transcript(_)) && by_hand && !instant {
-            day.pulse(1.0, 0.0, Duration::from_millis(750));
+            day.pulse(1.0, 0.0, HOLD);
         }
         off_top.set(if at.offset[1] > 1.0 { 1.0 } else { 0.0 });
     })
@@ -395,7 +397,7 @@ fn glide_saw(before: Seen, at: ScrollPos, by_hand: bool) -> Seen {
 /// The kit pages on Linux and passes clicks through while fading in, so
 /// place a jump target behind the thumb using the kit's own geometry.
 pub fn framed(s: &Teams, surface: Surface, frame: El, viewport: El) -> El {
-    let style = ScrollBarStyle::from_kit(&Look::current().kit).track_inset(INSET).min_thumb(MIN_THUMB).thumb_only();
+    let style = ScrollBarStyle::from_kit(&Look::current().kit).track_inset(INSET).min_thumb(MIN_THUMB).hold(HOLD).thumb_only();
     let strip = style.strip();
     let hit = Live::new([0.0; 4]);
     let target = el().key("jump-track").absolute(0.0, 0.0).live_rect(&hit).a11y_hidden()
