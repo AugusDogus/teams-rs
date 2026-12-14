@@ -49,7 +49,7 @@ pub(crate) struct HeldLines {
 
 impl HeldLines {
     fn contains(&self, messages: &[MessageVm], id: &str) -> bool {
-        messages.last().is_some_and(|m| m.id == self.tail) && self.messages.iter().any(|held| held == id)
+        !self.messages.is_empty() && messages.last().is_some_and(|m| m.id == self.tail) && self.messages.iter().any(|held| held == id)
     }
 }
 
@@ -74,6 +74,45 @@ impl Receipt {
     }
 }
 
+/// Precomputed tail indices for [`receipt`]: our newest message and our newest
+/// message read by someone else. Computed once per `(messages, until)` in a
+/// single reverse scan so each row's receipt check is O(1).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct ReceiptIndex {
+    last_own: Option<usize>,
+    last_seen_own: Option<usize>,
+}
+
+impl ReceiptIndex {
+    pub(super) fn new(messages: &[MessageVm], until: Option<i64>) -> Self {
+        let Some(until) = until else { return Self::default() };
+        let mut index = Self::default();
+        for (i, m) in messages.iter().enumerate().rev().filter(|(_, m)| m.from_me) {
+            index.last_own.get_or_insert(i);
+            if m.id.parse::<i64>().is_ok_and(|id| until >= id) {
+                index.last_seen_own = Some(i);
+                break;
+            }
+        }
+        index
+    }
+
+    pub(super) fn receipt(&self, messages: &[MessageVm], i: usize, until: Option<i64>) -> Option<Receipt> {
+        let m = messages.get(i)?;
+        if m.pending {
+            return until.map(|_| Receipt::Sending);
+        }
+        if !m.from_me {
+            return None;
+        }
+        let _ = until?;
+        if self.last_own == Some(i) {
+            return Some(if self.last_seen_own == Some(i) { Receipt::Seen } else { Receipt::Sent });
+        }
+        (self.last_seen_own == Some(i)).then_some(Receipt::Seen)
+    }
+}
+
 /// The receipt under message `i` of `messages`, the others having read to
 /// `until` (the GPUI app's `is_last_own`, `is_last_seen_own` and
 /// `is_seen`): ours on its way is Sending; our newest is Seen or Sent; the
@@ -92,12 +131,7 @@ pub fn receipt(messages: &[MessageVm], i: usize, until: Option<i64>) -> Option<R
         return None;
     }
     let until = until?;
-    let seen = |m: &MessageVm| m.id.parse::<i64>().is_ok_and(|id| until >= id);
-    if messages.iter().rposition(|m| m.from_me) == Some(i) {
-        return Some(if seen(m) { Receipt::Seen } else { Receipt::Sent });
-    }
-    let newer_seen = messages[i + 1..].iter().any(|n| n.from_me && seen(n));
-    (seen(m) && !newer_seen).then_some(Receipt::Seen)
+    ReceiptIndex::new(messages, Some(until)).receipt(messages, i, Some(until))
 }
 
 impl Teams {
@@ -222,12 +256,12 @@ pub struct SeenHover {
 
 impl Teams {
     /// What message `i` of `pane`'s conversation shows of its receipt.
-    pub(super) fn receipt_shown(&self, pane: Pane, i: usize) -> Shown {
+    pub(super) fn receipt_shown(&self, pane: Pane, i: usize, index: ReceiptIndex) -> Shown {
         let model = self.m.read();
         let Some(conv) = model.panes[pane.ix()].conv.as_ref() else { return Shown::default() };
         let messages = conv.messages();
         let Some(m) = messages.get(i) else { return Shown::default() };
-        let mut receipt = receipt(messages, i, conv.reads.until);
+        let mut receipt = index.receipt(messages, i, conv.reads.until);
         // A pending row whose send failed and isn't being retried, whether
         // or not the chat has receipts.
         let c = self.composer(pane);
@@ -340,4 +374,79 @@ fn list(people: &[(String, String)], media: &Media, t: &Look) -> El {
         );
     }
     col().key("seen-by").pin(None, None, Some(0.0), Some(0.0)).pb(16.0).raise().child(list)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn msg(id: &str, from_me: bool, pending: bool) -> MessageVm {
+        serde_json::from_value(serde_json::json!({
+            "id": id,
+            "sender": if from_me { "Theo Hartley" } else { "Sloane Avery" },
+            "html": "<p>hi</p>",
+            "time": "10:00 AM",
+            "iso": "2026-10-28T15:00:00.000Z",
+            "from_me": from_me,
+            "reactions": [],
+            "images": [],
+            "pending": pending,
+        }))
+        .expect("fixture message")
+    }
+
+    fn reference_receipt(messages: &[MessageVm], i: usize, until: Option<i64>) -> Option<Receipt> {
+        let m = messages.get(i)?;
+        if m.pending {
+            return until.map(|_| Receipt::Sending);
+        }
+        if !m.from_me {
+            return None;
+        }
+        let until = until?;
+        let seen = |m: &MessageVm| m.id.parse::<i64>().is_ok_and(|id| until >= id);
+        if messages.iter().rposition(|m| m.from_me) == Some(i) {
+            return Some(if seen(m) { Receipt::Seen } else { Receipt::Sent });
+        }
+        let newer_seen = messages[i + 1..].iter().any(|n| n.from_me && seen(n));
+        (seen(m) && !newer_seen).then_some(Receipt::Seen)
+    }
+
+    #[test]
+    fn receipt_index_matches_reference_across_histories() {
+        let list = vec![
+            msg("10", true, false),
+            msg("20", false, false),
+            msg("30", true, false),
+            msg("40", true, false),
+            msg("pending-1", true, true),
+        ];
+        for slice in [&list[..], &list[..4], &list[..2], &[]] {
+            for until in [None, Some(5), Some(10), Some(25), Some(30), Some(35), Some(40), Some(99)] {
+                let index = ReceiptIndex::new(slice, until);
+                for i in 0..=slice.len() {
+                    let expected = reference_receipt(slice, i, until);
+                    assert_eq!(index.receipt(slice, i, until), expected, "len={} i={i} until={until:?}", slice.len());
+                    assert_eq!(receipt(slice, i, until), expected, "fn len={} i={i} until={until:?}", slice.len());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn receipt_index_handles_large_history_in_constant_time_per_row() {
+        let mut list = Vec::with_capacity(600);
+        for i in 0..600i64 {
+            let id = (1_000 + i * 10).to_string();
+            list.push(msg(&id, i % 3 == 0, false));
+        }
+        // Last own message is at index 597 (id = 6970); pick a horizon mid-history.
+        let until = Some(3_500);
+        let index = ReceiptIndex::new(&list, until);
+        for i in 0..list.len() {
+            assert_eq!(index.receipt(&list, i, until), reference_receipt(&list, i, until), "i={i}");
+        }
+        assert_eq!(index.receipt(&list, 597, until), Some(Receipt::Sent));
+        assert_eq!(index.receipt(&list, 249, until), Some(Receipt::Seen));
+    }
 }

@@ -61,8 +61,10 @@ pub struct TranscriptUi {
     /// By [`Pane`]: whether its animations play, as its transcript was
     /// last found drawn (`Teams::sync_transcript_animations`).
     pub playing: [bool; Pane::COUNT],
-    /// By [`Pane`]: what a copy reads, as of the messages' revision.
-    books: RefCell<[Option<(BookKey, Rc<CopyBook>)>; Pane::COUNT]>,
+    /// By [`Pane`]: what a copy reads, built lazily on copy as of the messages' revision.
+    books: Rc<RefCell<[Option<(BookKey, Rc<CopyBook>)>; Pane::COUNT]>>,
+    /// By [`Pane`]: cached per-conversation and per-row metadata derived from `messages`.
+    row_cache: RefCell<[row::PaneCache; Pane::COUNT]>,
     /// By [`Pane`]: where its transcript was last laid out in the window,
     /// for a file drag's hit test (`file_drop`).
     pub zones: [Option<[f32; 4]>; Pane::COUNT],
@@ -98,6 +100,75 @@ struct BookKey {
     streamer: Option<u64>,
 }
 
+impl BookKey {
+    fn matches(&self, model: &crate::state::Model, pane: Pane) -> bool {
+        let p = &model.panes[pane.ix()];
+        p.rev == self.rev
+            && p.conv.as_ref().is_some_and(|c| self.conv == c.id && matches!(c.history, History::Known(_)))
+            && self.names == model.sidebar.names.len()
+            && self.me == model.me.name
+            && self.streamer == model.prefs.streamer_mode.then_some(model.sidebar.rev)
+    }
+}
+
+impl TranscriptUi {
+    /// Closed panes no longer build a transcript. Drop their retained rows
+    /// and any obsolete plaintext copy book on the next window commit.
+    pub(crate) fn discard_stale(&self, model: &crate::state::Model) {
+        let mut books = self.books.borrow_mut();
+        let mut rows = self.row_cache.borrow_mut();
+        for pane in Pane::ALL {
+            let slot = &mut books[pane.ix()];
+            if slot.as_ref().is_some_and(|(k, _)| !k.matches(model, pane)) {
+                *slot = None;
+            }
+            rows[pane.ix()].discard_stale(&model.panes[pane.ix()]);
+        }
+    }
+}
+
+/// The copy book of `pane`'s conversation, built on demand and cached while
+/// its inputs match.
+fn copy_book_for(
+    shared: &crate::host::Shared,
+    books: &RefCell<[Option<(BookKey, Rc<CopyBook>)>; Pane::COUNT]>,
+    pane: Pane,
+) -> Rc<CopyBook> {
+    let model = shared.read();
+    let p = &model.panes[pane.ix()];
+    let conv = p.conv.as_ref();
+    let streamer = model.prefs.streamer_mode.then_some(model.sidebar.rev);
+    let conv_id = conv.map(|c| c.id.as_str()).unwrap_or("");
+    let me_name = model.me.name.as_str();
+    let names_len = model.sidebar.names.len();
+    {
+        let books = books.borrow();
+        if let Some((k, book)) = &books[pane.ix()]
+            && k.matches(&model, pane)
+        {
+            return book.clone();
+        }
+    }
+    let key = BookKey {
+        rev: p.rev,
+        conv: conv_id.to_owned(),
+        names: names_len,
+        me: me_name.to_owned(),
+        streamer,
+    };
+    let messages = conv.map(|c| c.messages()).unwrap_or(&[]);
+    let book = Rc::new(if streamer.is_some() {
+        let sidebar = &model.sidebar;
+        let chats = sidebar.folders.iter().flat_map(|f| f.chats.iter()).chain(sidebar.recent.iter());
+        let known = teams_model::streamer::known_names(me_name, messages, sidebar.names.values(), chats);
+        CopyBook::redacted(messages, me_name, &sidebar.names, &known)
+    } else {
+        CopyBook::new(messages, me_name, &model.sidebar.names)
+    });
+    books.borrow_mut()[pane.ix()] = Some((key, book.clone()));
+    book
+}
+
 impl Teams {
     /// What copying `sel` in `pane`'s transcript would put on the
     /// clipboard: the transcript's copy of it, or its text as drawn.
@@ -114,29 +185,7 @@ impl Teams {
     /// The copy book of `pane`'s conversation, made again when its
     /// messages changed.
     fn copy_book(&self, pane: Pane) -> Rc<CopyBook> {
-        let p = &self.m.read().panes[pane.ix()];
-        let conv = p.conv.as_ref();
-        let key = BookKey {
-            rev: p.rev,
-            conv: conv.map(|c| c.id.clone()).unwrap_or_default(),
-            names: self.m.read().sidebar.names.len(),
-            me: self.m.read().me.name.clone(),
-            streamer: self.m.read().prefs.streamer_mode.then_some(self.m.read().sidebar.rev),
-        };
-        let mut books = self.ui.transcript.books.borrow_mut();
-        if let Some((k, book)) = &books[pane.ix()]
-            && *k == key
-        {
-            return book.clone();
-        }
-        let messages = conv.map(|c| c.messages()).unwrap_or(&[]);
-        let book = Rc::new(if key.streamer.is_some() {
-            CopyBook::redacted(messages, &self.m.read().me.name, &self.m.read().sidebar.names, &self.known_names(pane))
-        } else {
-            CopyBook::new(messages, &self.m.read().me.name, &self.m.read().sidebar.names)
-        });
-        books[pane.ix()] = Some((key, book.clone()));
-        book
+        copy_book_for(&self.m, &self.ui.transcript.books, pane)
     }
 }
 
@@ -189,13 +238,17 @@ pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
                     move |s: &Teams, i| row::build(s, pane, i),
                 )
                 .virtual_rows_version(p.rev)
+                // Leave half a viewport ready for a wheel glide. Rune otherwise
+                // mounts up to 32 rows at the tail even in a short pane.
+                .virtual_overscan(1.0, 0.5)
                 .on_visible_rows(move |s: &mut Teams, rows| s.on_transcript_rows(pane, rows))
                 // Only the date ignores the strip covered by the pill.
                 // Keep asking for pictures even for partially visible rows.
                 .visible_rows_inset(30.0, 0.0)
                 .on_visible_rows_detail(move |s: &mut Teams, rows| s.note_top_day(pane, rows.overlapping));
             let rows = crate::autoscroll::text_column(rows);
-            let book = s.copy_book(pane);
+            let shared = s.m.for_window(s.m.win());
+            let books = s.ui.transcript.books.clone();
             let lit = s.ui.transcript.stand_ins[pane.ix()].clone();
             let copied = s.ui.transcript.copied.clone();
             let list = col()
@@ -207,6 +260,7 @@ pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
                 .on_at_bottom(move |s: &mut Teams, at| s.ui.at_bottom[pane.ix()] = at)
                 .selection_group(true)
                 .selection_copy(move |sel| {
+                    let book = copy_book_for(&shared, &books, pane);
                     let text = copy::copy(&book, &lit, sel);
                     *copied.borrow_mut() = Some(text.clone().unwrap_or_else(|| sel.text().to_owned()));
                     text
@@ -377,11 +431,17 @@ impl Teams {
     fn note_top_day(&mut self, pane: Pane, mut rows: std::ops::Range<usize>) -> bool {
         let day = rows.next().and_then(|top| {
             let model = self.m.read();
-            let messages = model.panes[pane.ix()].conv.as_ref()?.messages();
+            let p = &model.panes[pane.ix()];
+            let conv = p.conv.as_ref()?;
+            let messages = conv.messages();
             let first = messages.get(top)?;
-            let label = teams_model::vm::day_label(&first.iso)?;
-            let previous = top.checked_sub(1).and_then(|i| teams_model::vm::day_label(&messages[i].iso));
-            let divider = (previous.as_ref() != Some(&label)).then(|| format!("m-{}", first.id));
+            let mut caches = self.ui.transcript.row_cache.borrow_mut();
+            let cache = &mut caches[pane.ix()];
+            cache.ensure_conv(p.rev, conv);
+            let cur_date = cache.local_time(messages, top)?.date_naive();
+            let prev_date = top.checked_sub(1).and_then(|i| cache.local_time(messages, i)).map(|at| at.date_naive());
+            let label = cache.day_label(cur_date, self.ui.clock.now());
+            let divider = (prev_date != Some(cur_date)).then(|| format!("m-{}", first.id));
             Some(TopDay { label, divider })
         });
         let kept = &mut self.ui.transcript.top_day[pane.ix()];
@@ -393,7 +453,7 @@ impl Teams {
 
 #[derive(PartialEq)]
 struct TopDay {
-    label: String,
+    label: Rc<str>,
     /// Key of the row carrying the day's divider, if it is still first.
     divider: Option<String>,
 }
@@ -408,6 +468,60 @@ impl TopDay {
             }
         }
         Some(&self.label)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn view_defers_copy_book_until_needed_and_reuses_it_while_unchanged() {
+        let mut s = crate::testing::showcase();
+        let mut floating = Vec::new();
+        let _ = view(&s, Pane::Main, &mut floating);
+        assert!(s.ui.transcript.books.borrow()[Pane::Main.ix()].is_none(), "rendering must not eagerly clone CopyBook");
+
+        let first = s.copy_book(Pane::Main);
+        assert!(s.ui.transcript.books.borrow()[Pane::Main.ix()].is_some());
+        let second = s.copy_book(Pane::Main);
+        assert!(Rc::ptr_eq(&first, &second), "unchanged pane reuses cached CopyBook");
+
+        s.m.write().panes[Pane::Main.ix()].rev += 1;
+        let _ = view(&s, Pane::Main, &mut floating);
+        let after_rev = s.copy_book(Pane::Main);
+        assert!(!Rc::ptr_eq(&first, &after_rev), "rev bump refreshes CopyBook on next copy");
+        s.m.write().prefs.streamer_mode = true;
+        s.ui.transcript.discard_stale(&s.m.read());
+        assert!(s.ui.transcript.books.borrow()[Pane::Main.ix()].is_none());
+        let _ = s.copy_book(Pane::Main);
+        s.m.write().panes[Pane::Main.ix()].conv = None;
+        s.ui.transcript.discard_stale(&s.m.read());
+        assert!(s.ui.transcript.books.borrow()[Pane::Main.ix()].is_none());
+    }
+
+    #[test]
+    fn note_top_day_matches_day_label_and_sets_divider_only_on_day_start() {
+        let mut s = crate::testing::showcase();
+        let (count, first_iso, first_id, same_day_idx) = {
+            let model = s.m.read();
+            let messages = model.panes[Pane::Main.ix()].conv.as_ref().expect("conv").messages();
+            let same = (1..messages.len()).find(|&i| teams_model::vm::day_label(&messages[i].iso) == teams_model::vm::day_label(&messages[i - 1].iso));
+            (messages.len(), messages[0].iso.clone(), messages[0].id.clone(), same)
+        };
+        assert!(count >= 2);
+        assert!(s.note_top_day(Pane::Main, 0..count));
+        let top = s.ui.transcript.top_day[Pane::Main.ix()].as_ref().expect("top day");
+        assert_eq!(Some(top.label.as_ref()), teams_model::vm::day_label(&first_iso).as_deref());
+        assert_eq!(top.divider.as_deref(), Some(format!("m-{first_id}").as_str()));
+        assert!(!s.note_top_day(Pane::Main, 0..count), "unchanged top row reports no change");
+        if let Some(i) = same_day_idx {
+            let expected_label = teams_model::vm::day_label(&s.m.read().panes[Pane::Main.ix()].conv.as_ref().expect("conv").messages()[i].iso);
+            assert!(s.note_top_day(Pane::Main, i..count));
+            let top = s.ui.transcript.top_day[Pane::Main.ix()].as_ref().expect("top day");
+            assert_eq!(Some(top.label.as_ref()), expected_label.as_deref());
+            assert!(top.divider.is_none(), "second row of the same day has no divider key");
+        }
     }
 }
 

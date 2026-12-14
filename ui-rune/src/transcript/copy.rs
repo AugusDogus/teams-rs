@@ -31,22 +31,29 @@ pub struct CopyBook {
 
 impl CopyBook {
     pub fn new(messages: &[MessageVm], my_name: &str, names: &HashMap<String, String>) -> CopyBook {
-        let index = messages.iter().enumerate().map(|(i, m)| (m.id.clone(), i)).collect();
-        // Only the names a forwarded-from line needs.
-        let names = messages
-            .iter()
-            .filter_map(|m| m.forwarded.as_ref())
-            .filter_map(|f| names.get(&f.sender_id).map(|n| (f.sender_id.clone(), n.clone())))
-            .collect();
-        CopyBook { messages: messages.to_vec(), index, my_name: my_name.to_owned(), names }
+        CopyBook::from_owned(messages.to_vec(), my_name.to_owned(), names, false)
     }
 
     /// [`CopyBook::new`] for streamer mode: every name it copies
     /// scrambled, the `known` ones in quotes and subjects too.
     pub fn redacted(messages: &[MessageVm], my_name: &str, names: &HashMap<String, String>, known: &[String]) -> CopyBook {
         let messages: Vec<MessageVm> = messages.iter().map(|m| crate::streamer::redacted_message(m, known)).collect();
-        let names = names.iter().map(|(id, n)| (id.clone(), teams_model::streamer::scramble(n))).collect();
-        CopyBook::new(&messages, &teams_model::streamer::scramble(my_name), &names)
+        CopyBook::from_owned(messages, teams_model::streamer::scramble(my_name), names, true)
+    }
+
+    fn from_owned(messages: Vec<MessageVm>, my_name: String, names: &HashMap<String, String>, scramble_names: bool) -> CopyBook {
+        let index = messages.iter().enumerate().map(|(i, m)| (m.id.clone(), i)).collect();
+        // Only the names a forwarded-from line needs.
+        let mut forwarded_names = HashMap::new();
+        for f in messages.iter().filter_map(|m| m.forwarded.as_ref()) {
+            if !forwarded_names.contains_key(&f.sender_id)
+                && let Some(n) = names.get(&f.sender_id)
+            {
+                let shown = if scramble_names { teams_model::streamer::scramble(n) } else { n.clone() };
+                forwarded_names.insert(f.sender_id.clone(), shown);
+            }
+        }
+        CopyBook { messages, index, my_name, names: forwarded_names }
     }
 
     fn message(&self, id: &str) -> Option<&MessageVm> {
@@ -248,5 +255,31 @@ mod tests {
         let word = |text| Selected { text, row: None, word_of: Some(("m-1/#0", "q")) };
         let run = Run { at: None, selected: vec![word("ask "), word("Xyzw Qrs"), word(" today"), Selected { text: "next", row: None, word_of: None }], whole: true };
         assert_eq!(run.text(), "ask Xyzw Qrs today\nnext");
+    }
+
+    #[test]
+    fn redacted_copy_book_keeps_only_referenced_forwarded_names() {
+        let m: MessageVm = serde_json::from_value(serde_json::json!({
+            "id": "100",
+            "sender": "Clara Whitmore",
+            "sender_id": "fx-lena",
+            "html": "<p>Forwarded note</p>",
+            "time": "10:00 AM",
+            "iso": "2026-10-28T15:00:00.000Z",
+            "from_me": false,
+            "reactions": [],
+            "images": [],
+            "forwarded": { "sender_id": "fx-mira", "time": "2026-10-20T14:00:00.000Z" }
+        }))
+        .expect("fixture message");
+        let mut names = HashMap::new();
+        names.insert("fx-mira".to_owned(), "Sloane Avery".to_owned());
+        names.insert("fx-sam".to_owned(), "Felix Calder".to_owned());
+        let book = CopyBook::redacted(&[m], "Theo Hartley", &names, &["Sloane Avery".to_owned()]);
+        assert_eq!(book.my_name, teams_model::streamer::scramble("Theo Hartley"));
+        assert_eq!(book.names.len(), 1);
+        assert_eq!(book.names.get("fx-mira").map(String::as_str), Some(teams_model::streamer::scramble("Sloane Avery").as_str()));
+        assert!(!book.names.contains_key("fx-sam"));
+        assert_eq!(book.message("100").map(|m| m.sender.as_str()), Some(teams_model::streamer::scramble("Clara Whitmore").as_str()));
     }
 }

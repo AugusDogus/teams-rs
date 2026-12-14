@@ -94,6 +94,8 @@ pub struct EmojiBook {
     pub catalog_from: CatalogFrom,
     /// The tenant's custom emoji, deleted ones left out.
     pub custom: Vec<Emoticon>,
+    /// Picture lookups depend on both catalogs, but not on reaction usage.
+    pub(crate) catalog_rev: u64,
     /// The official client's most recently used reactions, newest first
     /// (the `recentReactions` user property).
     pub recent: Vec<String>,
@@ -125,6 +127,7 @@ impl EmojiBook {
             catalog: Vec::new(),
             catalog_from: CatalogFrom::Table,
             custom: Vec::new(),
+            catalog_rev: 0,
             recent: Vec::new(),
             usage: cache.load("reaction-usage.json").unwrap_or_default(),
             unicode: HashMap::new(),
@@ -146,11 +149,13 @@ impl EmojiBook {
         self.glyphs = crate::composer::EmojiGlyphs::new(&catalog.categories);
         self.catalog = catalog.categories;
         self.catalog_from = from;
+        self.catalog_rev += 1;
         self.rev += 1;
     }
 
     pub fn set_custom(&mut self, catalog: EmojiCatalog) {
         self.custom = catalog.categories.into_iter().flat_map(|c| c.emoticons).filter(|e| !e.is_deleted).collect();
+        self.catalog_rev += 1;
         self.rev += 1;
     }
 

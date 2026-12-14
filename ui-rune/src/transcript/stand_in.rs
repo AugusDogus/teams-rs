@@ -20,6 +20,7 @@
 //! the copy still agree.
 
 use std::collections::BTreeSet;
+use std::hash::{Hash, Hasher};
 
 use rune::{Color, El, SelectionChange, SelectedText, TextSelection, Tx, el};
 
@@ -183,13 +184,41 @@ impl Teams {
 
     /// The stand-ins of message `msg` in `pane` a selection reaches.
     pub fn lit_stand_ins(&self, pane: Pane, msg: &str) -> Vec<String> {
-        self.ui.transcript.stand_ins[pane.ix()].iter().filter(|(m, _)| m == msg).map(|(_, k)| k.clone()).collect()
+        let set = &self.ui.transcript.stand_ins[pane.ix()];
+        if set.is_empty() {
+            return Vec::new();
+        }
+        set.iter().filter(|(m, _)| m == msg).map(|(_, k)| k.clone()).collect()
     }
+
+    /// Hash of [`Self::lit_stand_ins`] for `msg` without allocating a `Vec`.
+    pub(super) fn lit_stand_ins_hash(&self, pane: Pane, msg: &str) -> u64 {
+        lit_hash(&self.ui.transcript.stand_ins[pane.ix()], msg)
+    }
+}
+
+fn lit_hash(set: &Lit, msg: &str) -> u64 {
+    if set.is_empty() {
+        return 0;
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let mut count = 0usize;
+    for (m, k) in set {
+        if m == msg {
+            count += 1;
+            k.hash(&mut h);
+        }
+    }
+    if count == 0 {
+        return 0;
+    }
+    count.hash(&mut h);
+    h.finish()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{piece_at, stand_in};
+    use super::{Lit, lit_hash, piece_at, stand_in};
 
     #[test]
     fn a_piece_is_known_by_the_path_of_what_is_drawn_in_it() {
@@ -213,5 +242,17 @@ mod tests {
         for not in ["i", "ix", "b0.0", "hdr", "q", "emoji-art"] {
             assert_eq!(stand_in(not), None, "{not}");
         }
+    }
+
+    #[test]
+    fn lit_hash_distinguishes_messages_and_keys() {
+        let mut set = Lit::new();
+        assert_eq!(lit_hash(&set, "17"), 0);
+        set.insert(("17".into(), "i0".into()));
+        assert_eq!(lit_hash(&set, "18"), 0);
+        let one = lit_hash(&set, "17");
+        assert_ne!(one, 0);
+        set.insert(("17".into(), "i1".into()));
+        assert_ne!(lit_hash(&set, "17"), one);
     }
 }

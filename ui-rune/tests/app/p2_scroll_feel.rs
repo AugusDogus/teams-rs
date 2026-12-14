@@ -359,6 +359,34 @@ fn a_glide_up_the_transcript_rides_rows_measured_above_it_without_a_jump() {
     assert!((total - 840.0).abs() < 1.0, "seven notches, 840 points: {total} over {steps:?}");
 }
 
+#[test]
+fn a_short_transcript_stays_filled_through_a_burst_of_notches() {
+    let mut rt = testing::runtime_sized(uneven_chat(120), (720.0, 480.0));
+    settle(&mut rt);
+    let at = over(&mut rt, "transcript");
+    let top = element(&rt, "transcript").rect[1];
+    let bottom = element(&rt, "composer").rect[1];
+    assert!(bottom > top);
+    let mut reached = std::collections::HashSet::new();
+    for frame in 0..60 {
+        if frame < 36 && frame % 2 == 0 {
+            notch(&mut rt, at, false);
+        }
+        rt.frame(FRAME);
+        let mut filled = false;
+        for row in rt.elements() {
+            let Some(key) = row.key.filter(|key| key.starts_with("m-1700000000")) else { continue };
+            let [_, y, _, h] = row.rect;
+            if y < bottom && y + h > top {
+                reached.insert(key);
+                filled = true;
+            }
+        }
+        assert!(filled, "no visible message at frame {frame}");
+    }
+    assert!(reached.len() > 6, "the glide should cross tall and short rows");
+}
+
 /// The settings title strip's edge as drawn: its rect and opacity, none
 /// while it isn't drawn.
 fn title_edge(rt: &Runtime<Teams>) -> Option<([f32; 4], f32)> {

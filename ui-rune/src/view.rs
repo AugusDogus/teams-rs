@@ -30,6 +30,7 @@ pub(crate) fn window_appearance(s: &Teams, cx: &mut Cx<Teams>) -> std::rc::Rc<Lo
     // `chrome::own_press`, and keeps the arrow.
     cx.press_cursor(Cursor::Pointer);
     let model = s.m.read();
+    s.ui.transcript.discard_stale(&model);
     let prefs = &model.prefs;
     let zoom = f32::from(prefs.interface_zoom()) / 100.0;
     #[cfg(target_arch = "wasm32")]
