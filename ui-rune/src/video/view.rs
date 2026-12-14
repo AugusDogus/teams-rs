@@ -40,7 +40,19 @@ pub fn card(s: &Teams, pane: Pane, msg: &str, n: usize, file: &FileCard, room: f
     let k = &t.kit;
     // Space after a download must still control playback.
     let download = chrome::keeps_focus(crate::viewers::card::download(file, msg, n, t));
-    let header = crate::viewers::card::header(file, kind, t).trailing(download).build(k);
+    let played = file.clone();
+    let msg_id = msg.to_owned();
+    let play = move |s: &mut Teams| {
+        if !s.ui.layers.video_player.as_ref().is_some_and(|v| v.plays(&played.url) && !matches!(v.phase, Phase::Failed(_))) {
+            s.open_video(pane, &msg_id, &played, true);
+        }
+    };
+    let header = crate::viewers::card::header(file, kind, t).key("file-header").trailing(download);
+    // Once playing, leave Space to the player and skip a redundant Tab stop.
+    let header = match state {
+        CardState::Tile | CardState::Failed(_) => header.on_press(play.clone()),
+        _ => header,
+    };
     let poster = s.m.read().media.picture(&Pic::VideoPoster(file.url.clone()));
     let preview = match &state {
         CardState::Fetching | CardState::Failed(_) | CardState::Playing(_) => {
@@ -49,17 +61,9 @@ pub fn card(s: &Teams, pane: Pane, msg: &str, n: usize, file: &FileCard, room: f
         CardState::Tile | CardState::Over => None,
     };
     let preview = preview.unwrap_or_else(|| tile(poster.as_ref().map(|p| p.pixels()), size));
-    let played = file.clone();
-    let msg_id = msg.to_owned();
-    // Lit under the pointer and pressed as the kit's rows are.
-    k.interactive(col().key(format!("file-{msg}-{n}")).mt(6.0).w(card_w).pb(8.0).radius(k.radius.lg).fill(t.raised).border(1.0, k.c.border_muted))
-        .child(header)
-        .child(col().px(CARD_PAD).child(preview))
-        .on_press(move |s: &mut Teams| {
-            if !s.ui.layers.video_player.as_ref().is_some_and(|v| v.plays(&played.url) && !matches!(v.phase, Phase::Failed(_))) {
-                s.open_video(pane, &msg_id, &played, true);
-            }
-        })
+    col().key(format!("file-{msg}-{n}")).mt(6.0).w(card_w).radius(k.radius.lg).fill(t.raised).border(1.0, k.c.border_muted)
+        .child(header.build(k))
+        .child(k.interactive(col().px(CARD_PAD).pb(8.0)).child(preview).on_press(play))
 }
 
 /// The tile of a video not playing: its poster when there is one, under a

@@ -8,7 +8,7 @@
 //! ([`Teams::open_file_card`]).
 
 use rune::{El, SurfaceFit, TextStyle, col, el, icon, text};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant, ListRow};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant, ListRow, Skeleton};
 use teams_core::util::FileCard;
 
 use super::{FilePreview, Previews};
@@ -64,7 +64,10 @@ pub fn card(s: &Teams, pane: Pane, file: &FileCard, n: usize, msg: &str, room: f
         _ => ext,
     };
     let k = &t.kit;
-    let header = header(file, kind, t).trailing(download(file, msg, n, t)).build(k);
+    let opened = file.clone();
+    let open = move |s: &mut Teams, tx: &mut rune::Tx| s.open_file_card(&opened, tx);
+    let header = header(file, kind, t).key("file-header")
+        .on_press(open.clone()).trailing(download(file, msg, n, t)).build(k);
     let picture = super::is_picture(file);
     // What the card's padding and edge leave a picture's box.
     let inner = (400.0f32.min(room) - 22.0).max(60.0);
@@ -72,27 +75,22 @@ pub fn card(s: &Teams, pane: Pane, file: &FileCard, n: usize, msg: &str, room: f
         FilePreview::Text { lines, .. } => text_lines(pane, file, &lines, n, t),
         FilePreview::Sheet(book) => super::sheet::card_grid(&book, t),
         FilePreview::Picture(p) => picture_box(inner, t).key(format!("file-picture-{msg}-{n}")).role("image").child(el().w_full().h_full().pixels_fit(p.pixels(), SurfaceFit::Fit)),
-        FilePreview::Unavailable(why) => skeleton(&why, picture, inner, t),
-        FilePreview::Loading => skeleton("Loading preview…", picture, inner, t),
+        FilePreview::Unavailable(why) => preview_box(picture, inner, t)
+            .center().child(text(why).font(NOTE).color(t.tertiary).wrap().px(12.0)),
+        FilePreview::Loading => preview_box(picture, inner, t)
+            .child(Skeleton::new().build(k).key("preview-loading").h_full()),
     });
-    let opened = file.clone();
-    // A card on the Kit's first layer, lit under the pointer and while
-    // pressed as the kit's rows are.
-    k.interactive(
-        col()
-            .key(format!("file-{msg}-{n}"))
-            .mt(6.0)
-            .w(if shown.is_some() { 400.0f32 } else { 300.0 }.min(room))
-            .shrink()
-            .min_w(0.0)
-            .pb(if shown.is_some() { 8.0 } else { 0.0 })
-            .radius(k.radius.lg)
-            .fill(k.c.layer_01)
-            .border(1.0, k.c.border_muted),
-    )
-    .child(header)
-    .children(shown.map(|content| col().w_full().px(10.0).child(content)))
-    .on_press(move |s: &mut Teams, tx: &mut rune::Tx| s.open_file_card(&opened, tx))
+    col()
+        .key(format!("file-{msg}-{n}"))
+        .mt(6.0)
+        .w(if shown.is_some() { 400.0f32 } else { 300.0 }.min(room))
+        .shrink()
+        .min_w(0.0)
+        .radius(k.radius.lg)
+        .fill(k.c.layer_01)
+        .border(1.0, k.c.border_muted)
+        .child(header)
+        .children(shown.map(|content| k.interactive(col().w_full().px(10.0).pb(8.0)).child(content).on_press(open)))
 }
 
 /// A picture's box, no wider than `room`, in proportion.
@@ -111,9 +109,7 @@ fn text_lines(pane: Pane, file: &FileCard, lines: &[String], n: usize, t: &Look)
     col().w_full().h(PREVIEW_H).clip_rounded(8.0).child(crate::html_view::code_block(language, &shown, t, format!("f{n}"), Some(crate::scrollbar::Surface::Transcript(pane))))
 }
 
-/// The preview's box (a `picture`'s, or a text file's and a workbook's)
-/// with `label` in it: while it loads, or why it can't show.
-fn skeleton(label: &str, picture: bool, room: f32, t: &Look) -> El {
-    let boxed = if picture { picture_box(room, t) } else { col().w_full().h(PREVIEW_H).radius(6.0).fill(t.inset) };
-    boxed.center().child(text(label).font(NOTE).color(t.tertiary).wrap().px(12.0))
+/// Keep the preview's footprint through loading and failure.
+fn preview_box(picture: bool, room: f32, t: &Look) -> El {
+    if picture { picture_box(room, t) } else { col().w_full().h(PREVIEW_H).radius(6.0).fill(t.inset) }
 }

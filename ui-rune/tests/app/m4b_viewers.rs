@@ -236,3 +236,29 @@ fn download_saves_the_file_where_this_copy_writes_files_and_is_held_elsewhere() 
     tap(&mut rt, "sheet-viewer-dl");
     assert!(rt.state.notice_text().is_some_and(|n| n.starts_with("capacity.xlsx wasn't saved")), "{:?}", rt.state.notice_text());
 }
+
+#[test]
+fn the_file_header_opens_from_the_keyboard_and_loading_reserves_the_preview_height() {
+    let mut s = shared();
+    s.m.write().previews.insert(PLAN_URL, FilePreview::Loading);
+    let mut rt = runtime(s);
+    settle(&mut rt);
+    let h = element(&rt, &card_key(0)).rect[3];
+    assert!(element(&rt, "preview-loading").rect[3] > 200.0);
+    assert!(texts_under(&rt, &card_key(0)).iter().any(|t| t == "Loading preview…"));
+    rt.update(|s, _| s.m.write().previews.insert(PLAN_URL, FilePreview::Unavailable("Too big".into())));
+    settle(&mut rt);
+    assert!(rt.find("preview-loading").is_none());
+    assert_eq!(element(&rt, &card_key(0)).rect[3], h);
+
+    let mut rt = shown();
+    rt.update(|_, tx| tx.scroll_into_view(card_key(0)));
+    settle(&mut rt);
+    rt.update(|_, tx| tx.focus_in(card_key(0), "trigger", true));
+    settle(&mut rt);
+    assert!(rt.elements().iter().any(|e| e.focused && e.label.as_deref() == Some("rollout-plan.md")));
+    rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+    settle(&mut rt);
+    assert!(rt.state.ui.layers.text_viewer.is_some());
+    assert!(rt.state.notice_text().is_none());
+}

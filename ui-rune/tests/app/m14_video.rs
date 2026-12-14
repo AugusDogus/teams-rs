@@ -267,3 +267,14 @@ fn download_is_held_where_this_copy_writes_no_files() {
     assert!(notice.starts_with("fixture-clip.mp4 wasn't saved") && notice.contains("offline"), "{notice}");
     assert!(rt.state.ui.layers.video_player.is_none(), "the press was the button's, not the card's");
 }
+
+#[test]
+fn enter_on_the_video_header_plays_in_the_card() {
+    let mut rt = shown(notes_with_media());
+    rt.update(|_, tx| tx.focus_in(CARD, "trigger", true));
+    settle(&mut rt);
+    press(&mut rt, Key::Enter, Mods::default());
+    settle(&mut rt);
+    assert!(rt.find("inline-video").is_some());
+    assert!(rt.state.notice_text().is_none());
+}
