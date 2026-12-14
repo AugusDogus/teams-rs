@@ -7632,7 +7632,7 @@ dependencies = [
 
 [[package]]
 name = "teams-rune"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anomaly-rune-ui",
  "anyhow",
