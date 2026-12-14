@@ -256,3 +256,95 @@ index 066ed12..58ba84d 100644
 -fn paints() -> [Paint; 2] {
 +fn paints() -> [Paint<'static>; 2] {
      [Paint::new(true, DensityProfile::Utility, 2.0), Paint::new(false, DensityProfile::Utility, 2.0)]
+diff --git a/Cargo.lock b/Cargo.lock
+index 6bf500f..f667a11 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -162,3 +162,3 @@ dependencies = [
+  "percent-encoding",
+- "windows-sys 0.61.2",
++ "windows-sys 0.59.0",
+  "x11rb",
+@@ -725,3 +725,3 @@ dependencies = [
+  "libc",
+- "windows-sys 0.61.2",
++ "windows-sys 0.59.0",
+ ]
+@@ -795,8 +795,2 @@ dependencies = [
+
+-[[package]]
+-name = "float-cmp"
+-version = "0.9.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "98de4bbd547a563b716d8dfa9aad1cb19bfab00f4fa09a6a4ed21dbcf44ce9c4"
+-
+ [[package]]
+@@ -2121,11 +2115,2 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
+
+-[[package]]
+-name = "rgb"
+-version = "0.8.53"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "47b34b781b31e5d73e9fbc8689c70551fd1ade9a19e3e28cfec8580a79290cc4"
+-dependencies = [
+- "bytemuck",
+-]
+-
+ [[package]]
+@@ -2496,3 +2481,2 @@ dependencies = [
+  "log",
+- "rgb",
+  "rune-usvg",
+@@ -2596,3 +2580,2 @@ dependencies = [
+  "bytemuck",
+- "strict-num",
+ ]
+@@ -2697,3 +2680,3 @@ dependencies = [
+  "linux-raw-sys 0.12.1",
+- "windows-sys 0.61.2",
++ "windows-sys 0.59.0",
+ ]
+@@ -2965,5 +2948,2 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "6637bab7722d379c8b41ba849228d680cc12d0a45ba1fa2b48f2a30577a06731"
+-dependencies = [
+- "float-cmp",
+-]
+
+@@ -3033,3 +3013,3 @@ dependencies = [
+  "rustix 1.1.6",
+- "windows-sys 0.61.2",
++ "windows-sys 0.59.0",
+ ]
+@@ -3461,5 +3441,4 @@ checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
+ name = "wgpu"
+-version = "30.0.2"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "146fc3d654250e6207921a66c87534c621bc886c70df83dcf466c1d66813810e"
++version = "30.0.1"
++source = "git+https://github.com/anomalyco/rune?rev=c32993719b769af859af569bf619a01e6c1896c2#c32993719b769af859af569bf619a01e6c1896c2"
+ dependencies = [
+@@ -3469,4 +3448,2 @@ dependencies = [
+  "cfg-if",
+- "cfg_aliases",
+- "document-features",
+  "hashbrown",
+@@ -3477,3 +3454,2 @@ dependencies = [
+  "portable-atomic",
+- "profiling",
+  "raw-window-handle",
+@@ -3637,3 +3613,3 @@ checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
+ dependencies = [
+- "windows-sys 0.61.2",
++ "windows-sys 0.59.0",
+ ]
+@@ -3870,3 +3846,2 @@ dependencies = [
+  "calloop",
+- "cfg_aliases",
+  "concurrent-queue",
+@@ -4281,6 +4256 @@ dependencies = [
+ ]
+-
+-[[patch.unused]]
+-name = "wgpu"
+-version = "30.0.1"
+-source = "git+https://github.com/anomalyco/rune?rev=c32993719b769af859af569bf619a01e6c1896c2#c32993719b769af859af569bf619a01e6c1896c2"

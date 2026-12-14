@@ -16,13 +16,13 @@ autotests = false
 [dependencies]
 anomaly-rune-ui = { path = "target/anomaly-rune-ui/crates/anomaly-rune-ui" }
 # Keep the app's snapshot and scene flags available in release builds.
-rune = { git = "https://github.com/anomalyco/rune", rev = "46722b5abed098f11a85efd972fd6cdd8a431f23", features = ["native-file-dialog", "tooling"] }
-rune-update = { git = "https://github.com/anomalyco/rune", rev = "46722b5abed098f11a85efd972fd6cdd8a431f23", optional = true }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "46722b5abed098f11a85efd972fd6cdd8a431f23", features = ["markdown"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "9dedebacefad9af1f7e57e785f51ef8d9f80c915", features = ["native-file-dialog", "tooling"] }
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "9dedebacefad9af1f7e57e785f51ef8d9f80c915", optional = true }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "9dedebacefad9af1f7e57e785f51ef8d9f80c915", features = ["markdown"] }
 # OpenCode's design language as a Kit (the default theme, and the type,
 # radii, glyphs and motion every other theme keeps), with its Inter and
 # IBM Plex Mono; at rune's rev, as hokum and deadbolt pin it.
-rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "46722b5abed098f11a85efd972fd6cdd8a431f23" }
+rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "9dedebacefad9af1f7e57e785f51ef8d9f80c915" }
 directories = "5"
 tempfile = "3"
 teams-core = { path = "../crates/core" }
@@ -60,7 +60,7 @@ uuid = { version = "1", features = ["v4"] }
 teams-call = { path = "../crates/call", optional = true }
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
-rune-notify = { git = "https://github.com/anomalyco/rune", rev = "46722b5abed098f11a85efd972fd6cdd8a431f23" }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "9dedebacefad9af1f7e57e785f51ef8d9f80c915" }
 fontique = "0.12"
 
 [target.'cfg(windows)'.dependencies]
@@ -112,12 +112,12 @@ exclude = ["target/anomaly-rune-ui"]
 
 # Rune requires these patches in the consuming workspace at the same revision.
 [patch.crates-io]
-wgpu = { git = "https://github.com/anomalyco/rune", rev = "46722b5abed098f11a85efd972fd6cdd8a431f23" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "46722b5abed098f11a85efd972fd6cdd8a431f23" }
-naga = { git = "https://github.com/anomalyco/rune", rev = "46722b5abed098f11a85efd972fd6cdd8a431f23" }
-winit = { git = "https://github.com/anomalyco/rune", rev = "46722b5abed098f11a85efd972fd6cdd8a431f23" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "46722b5abed098f11a85efd972fd6cdd8a431f23" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "46722b5abed098f11a85efd972fd6cdd8a431f23" }
+wgpu = { git = "https://github.com/anomalyco/rune", rev = "9dedebacefad9af1f7e57e785f51ef8d9f80c915" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "9dedebacefad9af1f7e57e785f51ef8d9f80c915" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "9dedebacefad9af1f7e57e785f51ef8d9f80c915" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "9dedebacefad9af1f7e57e785f51ef8d9f80c915" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "9dedebacefad9af1f7e57e785f51ef8d9f80c915" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "9dedebacefad9af1f7e57e785f51ef8d9f80c915" }
 
 # This workspace does not inherit the root profiles.
 [profile.dev]
