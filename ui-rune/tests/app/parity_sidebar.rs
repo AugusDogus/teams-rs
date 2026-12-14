@@ -101,6 +101,13 @@ fn the_open_channel_is_bright_under_its_team_and_names_share_a_column() {
     let channel = part(&rt, &format!("ch-{INCIDENTS}"), "channel-row");
     assert_eq!((team.role, team.expanded, team.focusable), ("listitem", Some(true), false));
     assert_eq!((channel.role, channel.item_selected, channel.focusable), ("listitem", true, false));
+    for (row, title) in [
+        (&team, part(&rt, &format!("t-{ENGINEERING}"), "row-title-current")),
+        (&channel, name(INCIDENTS)),
+    ] {
+        let middle = |e: &ElementInfo| e.rect[1] + e.rect[3] / 2.0;
+        assert!((middle(row) - middle(&title)).abs() < 0.5, "{:?} in {:?}", title.rect, row.rect);
+    }
     assert_eq!(channel.label.as_deref(), Some("Incidents"));
     assert_eq!(channel.description.as_deref(), Some("Muted"));
     assert!(!part(&rt, &format!("ch-{ENGINEERING}"), "channel-row").item_selected);
@@ -210,6 +217,7 @@ fn a_thread_row_has_its_line_and_its_hover_unread_and_open_states() {
     assert!(same(words, t.sidebar_text), "an unread thread's words are bright");
     let text = rt.elements().into_iter().find(|e| e.path.starts_with(&format!("{}/", plate.path)) && e.text.is_some()).expect("the thread's words");
     assert!((text.rect[0] - channel_name).abs() < 0.5, "its words at {} under the channel's name at {channel_name}", text.rect[0]);
+    assert!((text.rect[1] + text.rect[3] / 2.0 - plate.rect[1] - plate.rect[3] / 2.0).abs() < 0.5, "thread label centered");
     assert_eq!(plate.label.as_deref().map(|l| l.ends_with(", unread")), Some(true), "said as unread: {:?}", plate.label);
     assert!(same(plate.fill, Color::TRANSPARENT) || plate.fill.a == 0.0, "no ground at rest: {:?}", plate.fill);
     // Under the pointer its plate lights.

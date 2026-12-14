@@ -57,6 +57,12 @@ def check(tree, size, scale, theme):
                 or path.endswith("/video-panel/video-controls")):
             if not fits(rect, viewport):
                 raise ValueError(f"{path} {rect} is outside the window")
+        # A growing title in a Kit ListRow can collapse its text column
+        # and draw the name a half-line below the icons.
+        if e.get("key") == "content" and rect[3] == 0:
+            parent = by_path.get(path.rsplit("/", 1)[0])
+            if parent and parent["role"] == "listitem" and parent["rect"][3] > 0:
+                raise ValueError(f"{path} has a zero-height list row title")
         if e.get("key") == "composer":
             pane = by_path[path.rsplit("/", 1)[0]]["rect"]
             if not fits(rect, pane) or not fits(rect, viewport):

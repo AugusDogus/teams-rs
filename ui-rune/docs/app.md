@@ -222,6 +222,7 @@ after changing controls or updating Rune.
 
 At `fd70f13`, stash actions use kit buttons with `keeps_focus`. The composer still handles navigation, restore and deletion. The sidebar footer’s profile button holds the avatar, presence and masked identity. Activity, agenda, calendar search, chat members and call participants use `ListRow`. Names in the rosters use `title_with` for streamer mode. Call rows announce microphone state. Kit `Divider` separates sections and panes. Grid lines, connectors and scroll shadows belong to the content. Keep the following behaviors when updating Rune.
 
+- Give a single-line `ListRow::title_with` label the full width. Growing it vertically can collapse the text column and place the label below its icon. The sweep checks for collapsed titles.
 - Align the Activity avatar and unread dot with the first line as a preview wraps or reactions expand.
 - Keep Join independent of opening the agenda row. Preserve the conflict stripe and response.
 - Keep focus in the calendar search field. Enter opens the selected result and the series control expands recurrences independently.

@@ -376,7 +376,7 @@ fn build_row(s: &Teams, i: usize, ctx: &RowCtx) -> El {
             memo(key, (name.as_str(), expanded, unread, muted, current, letters, ctx.t.rev), || {
                 let t: &Look = &ctx.t;
                 // The team you are in, and one with something new, are firm.
-                let label = whole_when_cut(t, t.name(name).font(if current || unread { look::LABEL_STRONG } else { look::LABEL }).color(t.text).truncate().shrink().grow(1.0), name)
+                let label = whole_when_cut(t, t.name(name).font(if current || unread { look::LABEL_STRONG } else { look::LABEL }).color(t.text).truncate().w_full(), name)
                     .key(if current { "row-title-current" } else { "row-title" });
                 let (press_id, menu_id) = (id.clone(), id.clone());
                 let team = ListRow::new(t.shown(name)).key("team-row")
@@ -563,7 +563,7 @@ fn thread_row(t: &Look, thread: &ThreadRowVm, listed: bool, open: bool) -> El {
     let down = (!thread.last).then(|| el().w(1.0).fill(line).pin(Some(glyph_x), Some(0.0), None, Some(0.0)));
     let gutter = el().key("thread-line").w(plate_x).h_full().shrink_by(0.0).child(turn).children(down);
     let words = whole_when_cut(t, t.name(&thread.title).font(if lit { look::XSMALL_MEDIUM } else { look::XSMALL })
-        .color(if lit || open { t.sidebar_text } else { t.secondary }).truncate().shrink().grow(1.0), &thread.title);
+        .color(if lit || open { t.sidebar_text } else { t.secondary }).truncate().w_full(), &thread.title);
     let (channel, root) = (thread.channel_id.clone(), thread.root_id.clone());
     let said = if lit { format!("{}, unread", t.shown(&thread.title)) } else { t.shown(&thread.title).into_owned() };
     let mut plate = ListRow::new(said).key("thread-plate")
@@ -892,8 +892,7 @@ fn channel_row(t: &Look, chat: &ChatVm, chosen: bool, listed: bool, waiting: usi
             .font(if lit || chosen { look::LABEL_STRONG } else { look::LABEL })
             .color(if lit || chosen { t.sidebar_text } else { t.secondary })
             .truncate()
-            .shrink()
-            .grow(1.0),
+            .w_full(),
         &chat.title,
     )
     .key("row-title");
