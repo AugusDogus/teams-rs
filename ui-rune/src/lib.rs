@@ -378,7 +378,9 @@ fn app(cache: &Cache) -> rune::App<Teams> {
         .on_quit(quit::on_quit);
     #[cfg(target_os = "linux")]
     if window_frame::xwayland() {
-        app = app.vsync(false).on_frame_encoded(smooth::main_frame);
+        // Use Rune's accelerated presentation and refresh clock for chat.
+        // The detached meeting still uses shared buffers for VA-API video.
+        app = app.cpu_first(rune::CpuFirst::Auto).vsync(false).on_frame_encoded(smooth::main_frame);
     }
     let meeting = window_frame::configure(with_field_menu(rune::App::new(meeting_spec_with(&fonts))))
         .windowless()

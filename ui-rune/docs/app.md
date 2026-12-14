@@ -384,8 +384,10 @@ so input passes through the app’s wheel handler.
 
 On Linux the main window checks for the XWAYLAND extension when Rune
 uses X11. Under Xwayland the compositor already schedules presentation.
-The main window skips the extra FIFO queue and times wheel glides and
-trackpad momentum from the monitor refresh rate. The first wheel step
+The main window uses Rune's automatic renderer, skips the extra FIFO
+queue and times wheel glides and trackpad momentum from the monitor
+refresh rate. A slightly late frame keeps the next deadline. A delay of
+half an interval or more starts a new cadence. The first wheel step
 still draws immediately. Direct X11, Wayland and the separate meeting
 window keep Rune's default vsync. When measuring scrolling, check both
 input latency and CPU during a burst. Rune can redraw between glide steps.

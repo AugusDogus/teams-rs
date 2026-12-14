@@ -370,7 +370,11 @@ impl Teams {
         if self.m.win() == crate::host::Win::Main && !GLIDE_INTERVAL.get().is_zero() {
             let at = &mut self.ui.scrollbars.glide_at;
             if *at <= tx.clock() {
-                *at = tx.clock() + GLIDE_INTERVAL.get().as_secs_f64();
+                // Don't accumulate timer lateness on every frame. After a
+                // stall start a fresh interval instead of racing to catch up.
+                let interval = GLIDE_INTERVAL.get().as_secs_f64();
+                let now = tx.clock();
+                *at = if *at > 0.0 && now - *at < interval * 0.5 { *at + interval } else { now + interval };
                 tx.wake_at_key(rune::WakeKey::new(2), *at);
             }
             return;
@@ -466,8 +470,11 @@ mod tests {
         assert!(first > 0.0);
         rt.frame(at(10));
         assert_eq!(offset(&rt.state), first);
-        rt.frame(at(7));
+        rt.frame(at(10)); // Four milliseconds late.
         assert!(offset(&rt.state) > first);
+        let second = offset(&rt.state);
+        rt.frame(at(13)); // The next step is still due at the original cadence.
+        assert!(offset(&rt.state) > second);
         rt.frame(at(200));
         GLIDE_INTERVAL.set(Duration::ZERO);
         assert_eq!(offset(&rt.state), 120.0);
