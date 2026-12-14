@@ -6,7 +6,8 @@
 //! chart is a read (`org_chart`), asked for once per person.
 
 use rune::{El, ScrollSpec, TextStyle, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, ListRow, SegmentedControl};
+use anomaly_rune_ui::Segmented;
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, ListRow};
 use teams_core::api::{OrgChart, OrgPerson, PersonRef};
 
 use crate::chrome;
@@ -137,7 +138,7 @@ impl Teams {
 /// The view: a dialog over the window `height` points high, as the kit
 /// draws one (`chrome::Dialog`, its title "Organization" and its Close),
 /// the person over the Overview and Organization tabs (a kit
-/// `SegmentedControl`) and what they show, which scrolls (the kit's
+/// `Segmented`) and what they show, which scrolls (the kit's
 /// Dialog has no height cap: gap G14).
 pub fn view(s: &Teams, m: &OrgModal, height: f32) -> El {
     let model = s.m.read();
@@ -167,11 +168,11 @@ pub fn view(s: &Teams, m: &OrgModal, height: f32) -> El {
                 .child(row().key("org-actions").pt(6.0).gap(4.0).child(chat).child(org)),
         );
     let on = [OrgTab::Overview, OrgTab::Organization].iter().position(|&tab| tab == m.tab);
-    let tabs = SegmentedControl::new(&["Overview", "Organization"], on).fit().on_pick(|s: &mut Teams, i: usize, tx: &mut rune::Tx| {
+    let tabs = Segmented::new("org-tabs", &["Overview", "Organization"], on).label("Profile view").fit().on_pick(|s: &mut Teams, i: usize, tx: &mut rune::Tx| {
         tx.instant();
         set_tab(s, if i == 0 { OrgTab::Overview } else { OrgTab::Organization });
     });
-    let tabs = row().w_full().px(16.0).pt(16.0).pb(8.0).child(tabs.build(k).key("org-tabs"));
+    let tabs = row().w_full().px(16.0).pt(16.0).pb(8.0).child(tabs.build(t.paint()));
     let body = match (m.tab, card) {
         (OrgTab::Organization, _) => chart(s, m, &t),
         (OrgTab::Overview, Some(c)) => col().px(2.0).py(10.0).child(super::card_body(s, &uid, c, &t)),

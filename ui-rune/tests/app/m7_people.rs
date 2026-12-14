@@ -387,7 +387,7 @@ fn an_avatar_opens_its_persons_card_and_the_card_the_org_view() {
     tap_shown(&mut rt, "org-nav-home");
     assert_eq!(rt.state.ui.layers.org_modal.as_ref().map(|m| m.person.0.as_str()), Some("fx-lena"));
     // The kit's segments, keyed by place (gap G1).
-    tap_shown(&mut rt, "org-tabs/segment0");
+    tap_shown(&mut rt, "org-tabs-0");
     settle(&mut rt);
     assert_eq!(rt.state.ui.layers.org_modal.as_ref().map(|m| m.tab), Some(OrgTab::Overview));
     assert!(rt.find("profile-contact").is_some(), "the card's facts at full width");

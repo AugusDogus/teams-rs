@@ -67,7 +67,10 @@ pub fn view(s: &Teams, t: &Look, width: f32, cx: &Cx<Teams>, floating: &mut Vec<
     let bar = Toolbar::new().leading(toggle);
     let bar = match shell.view {
         #[cfg(feature = "calls")]
-        AppView::Recordings if s.ui.recordings.open.is_none() => bar.leading(title).trailing(crate::recordings::layout_switch(s, t)),
+        AppView::Recordings if s.ui.recordings.open.is_none() => {
+            let bar = bar.leading(title.truncate().shrink());
+            if width < crate::recordings::SWITCH_WIDTH { bar } else { bar.trailing(crate::recordings::layout_switch(s, t)) }
+        }
         // Keep the full date available even when the visible title is shortened.
         AppView::Calendar => {
             let date = s.ui.cal.view.title(s.ui.cal.anchor);

@@ -347,3 +347,20 @@ fn a_test_copys_server_signs_an_agent_in_through_the_card_and_answers_list_chats
     drop(server);
     let _cleanup = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn streamer_mode_hides_the_requester_and_prevents_blind_approval() {
+    let mut rt = testing::runtime(testing::notes());
+    let (request, mut answer) = asking("Larkspur assistant");
+    rt.update(move |s, _| {
+        s.m.write().prefs.streamer_mode = true;
+        s.on_mcp_approval(request);
+    });
+    settle(&mut rt);
+    assert!(texts_in(&rt, "mcp-approval").iter().all(|line| !line.contains("Larkspur assistant")));
+    assert!(rt.accessibility_tree().nodes.iter().all(|(_, n)| !n.label().unwrap_or_default().contains("Larkspur assistant")));
+    tap(&mut rt, "mcp-allow");
+    assert!(answer.try_recv().is_err());
+    tap(&mut rt, "mcp-deny");
+    assert_eq!(answer.try_recv(), Ok(false));
+}

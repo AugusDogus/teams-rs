@@ -13,7 +13,7 @@
 use std::borrow::Cow;
 
 use rune::{El, GrowthSpec, ScrollSpec, TextStyle, Tx, WheelEvent, col, el, icon, memo, row, text};
-use rune_kit::SegmentedControl;
+use anomaly_rune_ui::Segmented;
 use teams_core::util::FileCard;
 use teams_model::sheet::{ROW_CAP, Sheet, Workbook, column_letters};
 
@@ -132,7 +132,7 @@ pub fn view(s: &Teams, v: &SheetViewer, size: [f32; 2]) -> El {
     // one.
     let names: Vec<&str> = v.book.sheets.iter().map(|s| s.name.as_str()).collect();
     let tabs = (names.len() > 1).then(|| {
-        let picker = SegmentedControl::new(&names, Some(v.sheet_ix)).fit().on_pick(|s: &mut Teams, ix: usize, tx: &mut Tx| s.show_sheet(ix, tx)).build(k).key("sheet-tabs");
+        let picker = Segmented::new("sheet-tabs", &names, Some(v.sheet_ix)).label("Worksheet").fit().on_pick(|s: &mut Teams, ix: usize, tx: &mut Tx| s.show_sheet(ix, tx)).build(t.paint());
         row().w_full().px(16.0).pb(10.0).child(picker)
     });
     let note = if v.book.truncated() { format!("first {ROW_CAP} rows") } else { format!("{} rows · {} columns", sheet.rows.len(), sheet.width) };

@@ -3,7 +3,8 @@
 //! recording's stage, controls and transcript.
 
 use rune::{Color, El, ScrollSpec, SurfaceFit, TextStyle, col, el, icon, memo, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, ListRow, Progress as Bar, SegmentedControl};
+use anomaly_rune_ui::Segmented;
+use rune_kit::{Button, ButtonVariant, ControlSize, ListRow, Progress as Bar};
 use chrono::Datelike;
 use teams_call::call::record::Entry;
 use teams_call::transcribe::Progress;
@@ -24,6 +25,9 @@ const NOTE: TextStyle = crate::look::NOTE;
 const TILE_NAME: TextStyle = crate::look::LABEL;
 const TILE_NAME_SMALL: TextStyle = crate::look::META;
 
+/// Below this width, keep the layout switch under the window controls.
+pub(crate) const SWITCH_WIDTH: f32 = 400.0;
+
 /// The view, `width` points wide.
 pub fn view(s: &Teams, width: f32) -> El {
     let t = Look::current();
@@ -41,10 +45,10 @@ pub fn view(s: &Teams, width: f32) -> El {
             .description(note).build(t.paint()).grow(1.0).min_h(0.0).justify_center().px(8.0);
     }
     let (key, content) = match s.m.read().prefs.recordings_layout.unwrap_or_default() {
-        RecordingsLayout::List => ("recordings-list", list(s, &r.entries, &t)),
+        RecordingsLayout::List => ("recordings-list", list(s, &r.entries, &t, width)),
         RecordingsLayout::Grid => {
-            let area = (width - 44.0).max(260.0);
-            let columns = ((area + 16.0) / 276.0).floor();
+            let area = (width - 44.0).max(1.0);
+            let columns = ((area + 16.0) / 276.0).floor().max(1.0);
             let card_width = ((area - 16.0 * (columns - 1.0)) / columns).floor();
             let grid = row().key("recordings-cards").w_full().flex_wrap().gap(16.0).padding(22.0).children(r.entries.iter().map(|e| card(s, e, card_width, &t)));
             ("recordings-grid", grid)
@@ -53,22 +57,27 @@ pub fn view(s: &Teams, width: f32) -> El {
     let surface = crate::scrollbar::Surface::Plain(crate::scrollbar::Plain::Recordings);
     let list = col().key(surface.key()).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false })
         .child(content.key(key).role("list").label("Recordings"));
-    crate::scrollbar::watch(s, surface, list)
+    let list = crate::scrollbar::watch(s, surface, list);
+    if width < SWITCH_WIDTH {
+        col().w_full().grow(1.0).min_h(0.0).child(row().pt(8.0).px(16.0).child(layout_switch(s, &t))).child(list)
+    } else {
+        list
+    }
 }
 
 pub fn layout_switch(s: &Teams, t: &Look) -> El {
     let layout = s.m.read().prefs.recordings_layout.unwrap_or_default();
     let selected = usize::from(layout == RecordingsLayout::Grid);
-    SegmentedControl::new(&["List", "Grid"], Some(selected)).fit().on_pick(|s: &mut Teams, index, _| {
+    Segmented::new("recordings-layout", &["List", "Grid"], Some(selected)).label("Recordings layout").fit().on_pick(|s: &mut Teams, index, _| {
         let layout = if index == 0 { RecordingsLayout::List } else { RecordingsLayout::Grid };
         s.m.write().prefs.recordings_layout = Some(layout);
         s.prefs_changed();
-    }).build(&t.kit).key("recordings-layout")
+    }).build(t.paint())
 }
 
-fn list(s: &Teams, entries: &[Entry], t: &Look) -> El {
+fn list(s: &Teams, entries: &[Entry], t: &Look, width: f32) -> El {
     let today = chrono::Local::now().date_naive();
-    let mut list = col().w_full().px(22.0).py(16.0);
+    let mut list = col().w_full().px(if width < SWITCH_WIDTH { 6.0 } else { 22.0 }).py(16.0);
     let mut previous = String::new();
     for entry in entries {
         let at = chrono::DateTime::parse_from_rfc3339(&entry.started).ok().map(|date| date.with_timezone(&chrono::Local));
@@ -84,12 +93,12 @@ fn list(s: &Teams, entries: &[Entry], t: &Look) -> El {
             previous = group;
         }
         let date = at.map(|date| (date.format("%a, %b %-d").to_string(), date.format("%-I:%M %p").to_string())).unwrap_or_default();
-        list = list.child(list_row(s, entry, date, t));
+        list = list.child(list_row(s, entry, date, t, width));
     }
     list
 }
 
-fn list_row(s: &Teams, entry: &Entry, (date, time): (String, String), t: &Look) -> El {
+fn list_row(s: &Teams, entry: &Entry, (date, time): (String, String), t: &Look, width: f32) -> El {
     let model = s.m.read();
     let people: Vec<_> = entry.participants.iter().filter(|name| **name != entry.me).collect();
     let face = |name: &str, size| {
@@ -119,6 +128,15 @@ fn list_row(s: &Teams, entry: &Entry, (date, time): (String, String), t: &Look) 
     let id = entry.id.clone();
     let title = t.name(&entry.title);
     let status = transcript_status(s, entry, t).map(|status| status.max_w(220.0).truncate());
+    if width < 600.0 {
+        let mut item = ListRow::new(label).key(card_key(&id))
+            .title_with(move |font, ink| col().w_full().child(title.font(font).color(ink).truncate().w_full()).children(status))
+            .description(format!("{date} {time}\n{details}"));
+        if width >= 340.0 {
+            item = item.leading(thumb);
+        }
+        return item.on_press(move |s: &mut Teams| s.open_recording(&id)).build(&t.kit);
+    }
     let mut item = ListRow::new(label).key(card_key(&id))
         .leading(thumb)
         .leading(col().w(92.0).child(text(date).font(crate::look::LABEL).color(t.text)).child(text(time).font(CARD_LINE).color(t.tertiary)))

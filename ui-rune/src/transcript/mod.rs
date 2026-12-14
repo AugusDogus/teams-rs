@@ -196,6 +196,15 @@ pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
     let p = &s.m.read().panes[pane.ix()];
     let column = col().key(pane.key()).w_full().grow(1.0).min_h(0.0);
     let Some(conv) = &p.conv else {
+        if pane == Pane::Main {
+            let shortcut = s.shortcut_caps(teams_model::keymap::Command::ChatNew);
+            let new_chat = anomaly_rune_ui::Button::new("New chat").key("empty-new-chat")
+                .icon(&crate::icons::SQUARE_PEN).on_press(Teams::open_new_chat).build(t.paint());
+            let empty = anomaly_rune_ui::EmptyState::new("empty-chat", &crate::icons::MESSAGE_SQUARE, "Select a chat")
+                .description("Choose a conversation from the sidebar or start a new one.")
+                .action(new_chat).hint(&shortcut.iter().map(String::as_str).collect::<Vec<_>>()).build(t.paint());
+            return column.center().child(empty);
+        }
         return column;
     };
     // The composer's height, a frame behind (settled in the same commit),
@@ -204,12 +213,13 @@ pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
     let typing = s.m.read().typing.line(&conv.id, s.ui.clock.now());
     let body = match &conv.history {
         History::NotCached => {
-            let note = match (&conv.net.failed, s.svc.online()) {
-                (Some(failed), _) => format!("This chat's messages didn't load: {failed}"),
-                (None, true) => "Loading messages…".to_owned(),
-                (None, false) => "No messages cached for this chat. Open it in the live app to load messages.".to_owned(),
+            let note = |words: String| text(words).font(look::NOTE).color(t.tertiary).wrap().selectable(true).selection_color(t.selection);
+            let words = match (&conv.net.failed, s.svc.online()) {
+                (Some(failed), _) => note(format!("This chat's messages didn't load: {failed}")),
+                (None, true) => note("Loading messages…".into()),
+                (None, false) => anomaly_rune_ui::EmptyState::new("uncached-chat", &crate::icons::MESSAGE_SQUARE, "No messages cached for this chat.")
+                    .description("Open it in the live app to load messages.").build(t.paint()),
             };
-            let words = text(note).font(look::NOTE).color(t.tertiary).wrap().selectable(true).selection_color(t.selection);
             col().key("transcript-note").w_full().grow(1.0).min_h(0.0).px(crate::composer::SIDE_PAD).pb(composer_h)
                 .center().child(col().key("transcript-note-scroll").min_h(0.0).shrink().scroll(ScrollSpec { stick_bottom: false }).child(words))
         }
@@ -515,4 +525,3 @@ mod tests {
         }
     }
 }
-

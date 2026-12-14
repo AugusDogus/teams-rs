@@ -577,3 +577,13 @@ fn reminders_switched_back_on_in_the_settings_ring_again() {
     wait(&mut rt, 31);
     assert_eq!(keys(&rt, "activity-card-meeting:").len(), 2, "on: the two due ring");
 }
+
+#[test]
+fn an_empty_conversation_offers_the_same_people_search_as_new_chat() {
+    let mut rt = testing::runtime(testing::fixtures());
+    testing::settle(&mut rt);
+    testing::tap(&mut rt, "empty-new-chat");
+    testing::settle(&mut rt);
+    assert!(rt.state.ui.palette.open);
+    assert_eq!(rt.state.ui.palette.mode, teams_rune::SearchMode::People);
+}

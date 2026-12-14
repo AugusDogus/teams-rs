@@ -356,3 +356,19 @@ fn grid_tiles_announce_their_details_and_open_on_enter() {
     settle(&mut rt);
     assert_eq!(rt.state.ui.recordings.open.as_deref(), Some(STANDUP));
 }
+
+#[test]
+fn narrow_recordings_keep_titles_and_the_layout_switch_inside_the_pane() {
+    let mut rt = shown(recordings());
+    rt.set_viewport((520.0, 660.0), 1.0);
+    settle(&mut rt);
+    let switch = element(&rt, "recordings-layout");
+    assert!((switch.visible[2] - switch.rect[2]).abs() < 0.5);
+    let title = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("Design sync")).unwrap();
+    assert!(title.visible[2] > 70.0 && title.visible[3] > 10.0, "{:?}", title.visible);
+    assert_eq!(status(&rt, STANDUP), "No transcript");
+    tap_label(&mut rt, "radio", "Grid");
+    settle(&mut rt);
+    let card = element(&rt, &card_key(DESIGN));
+    assert!((card.visible[2] - card.rect[2]).abs() < 0.5);
+}

@@ -9,7 +9,8 @@
 
 use chrono::{Datelike, NaiveDate};
 use rune::{El, Tx, col, row, text};
-use rune_kit::{Badge, BadgeVariant, Button, ButtonMetrics, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, SegmentedControl, SegmentedMetrics};
+use anomaly_rune_ui::Segmented;
+use rune_kit::{Badge, BadgeVariant, Button, ButtonMetrics, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 use teams_model::calendar::{self as cal, CalView, WEEKDAY_LETTERS};
 
 use crate::icons;
@@ -29,8 +30,6 @@ fn toolbar_kit(t: &Look) -> Kit {
     let mut buttons = kit.metrics.button.unwrap_or_else(|| ButtonMetrics::kit(&kit));
     buttons.regular = ButtonMetrics { height: 26.0, padding_x: 7.0, radius: 7.0, icon: 13.0 };
     kit.metrics.button = Some(buttons);
-    kit.metrics.segmented = Some(SegmentedMetrics { height: 26.0, padding_x: 6.0, radius: 8.0, inset: 2.0, gap: 2.0 });
-    kit.segments_fit_labels = true;
     kit
 }
 
@@ -70,7 +69,7 @@ pub fn trail(s: &Teams, t: &Look, width: f32, _floating: &mut Vec<El>) -> El {
     let show_views = width >= 800.0 && (choices.len() == 4 || width >= 860.0);
     let labels: Vec<&str> = choices.iter().map(|v| v.label()).collect();
     let shown = choices.iter().position(|v| *v == c.view);
-    let views = SegmentedControl::new(&labels, shown)
+    let views = Segmented::new("cal-views", &labels, shown).label("Calendar view").compact(true)
         .width(Some(if choices.len() == 5 { 280.0 } else { 224.0 }))
         .on_pick(move |s: &mut Teams, i: usize, tx: &mut Tx| {
             // A view is the hand's choice: drawn at once.
@@ -79,8 +78,7 @@ pub fn trail(s: &Teams, t: &Look, width: f32, _floating: &mut Vec<El>) -> El {
                 s.set_cal_view(*view);
             }
         })
-        .build(k)
-        .key("cal-views");
+        .build(t.paint());
     let new = Button::new(if width >= 720.0 { "New" } else { "" })
         .icon(&icons::PLUS)
         .variant(ButtonVariant::GhostMuted)
