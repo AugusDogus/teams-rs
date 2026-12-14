@@ -72,6 +72,11 @@ Rust crates, probes and NVIDIA helper.
   reply targets, suggestion state and the stash in data. Only the locked
   live copy imports legacy cache files. Preserve the import marker and
   never copy stale cache files back over the durable profile.
+- Use an absolute `RUNE_DIRS_ROOT` for an isolated development profile.
+  It has its own account, cookies, feed files, lock, settings and media.
+  The normal feed environment overrides do not apply there. Keep all
+  fixture runs offline and non-persistent. For a packaged Linux window
+  use `TEAMS_VERIFY_FRAME=1 RUNE_BIN=/absolute/path/to/teams scripts/rune-xshot.sh --`.
 - Only the live copy holds `~/.cache/teams-client/live.lock` and writes
   shared drafts, preferences and the rotated session. Never restore stale
   copies of `drafts.json` or `prefs.json` over live ones. A stale test copy
@@ -643,7 +648,7 @@ the same request, are both unknown.
 ### Teams links from outside the app
 
 A Teams link clicked elsewhere opens in the app (`TeamsLink` in
-`crates/model/src/link.rs`, `crates/core/src/link_handoff.rs`,
+`crates/model/src/link.rs`, `ui-rune/src/desktop.rs`,
 `ui-rune/src/transcript/links.rs`): a
 chat or a channel (`/l/chat/<id>/...`, `/l/channel/<id>/...`), a message
 (`/l/message/<id>/<message id>`, the post it is under in a channel) and
