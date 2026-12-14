@@ -1,12 +1,6 @@
-//! Where rune 07c369b keeps an emoji picture in text from behaving as the
-//! GPUI app's does, and the ways round it tried here, each failing. They
-//! assert what rune does now, so a bump that changes it fails here and the
-//! gap may be closed (`docs/app.md`, Rune gaps). A picture in text is an
-//! `El::inline_icon`: an inline box of room before a byte, at least as wide
-//! as the picture (`text.rs` 520: room = size + gap; `el/pills.rs` 100-108:
-//! neither below zero), the picture drawn at the box's start
-//! (`text/pill_chips.rs` 29-33).
-//!
+//! Regression probes for the legacy inline_icon workarounds. Rune renders
+//! message emoji through inline_image now. These tests describe why the
+//! older API was unsuitable for selection, links and editable fields.
 //! - A drag ending inside the room: a press anywhere in an inline box is
 //!   the box's byte (`text/cursor.rs` 139-148), so the whole room is one
 //!   side of the picture. The GPUI app takes a picture when the band
@@ -18,10 +12,8 @@
 //! - The pointer over a picture: selectable text is the I-beam over its
 //!   whole box (`runtime/input/pointer.rs` 368-381); only a link's range has
 //!   a cursor of its own. The GPUI app's picture is the arrow.
-//! - The composer: a field ignores `inline_icon` (`el/pills.rs` 57-60) and
-//!   its pills are chips with glyph icons (`el/text.rs` 172-180, `bare:
-//!   None`); a view can read only a field's caret rect (`runtime/cx.rs`
-//!   249), not where each emoji is, to lay pictures over it.
+//! - The composer: a field ignores inline_icon. Rune's pill_inline_image
+//!   requires an atomic pill, while ordinary emoji remain editable text.
 
 use std::cell::Cell;
 
