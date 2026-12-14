@@ -19,19 +19,21 @@ On desktop, a browser window opens for Microsoft sign-in. The native app then co
 
 ## Download
 
-[v0.1.0 prerelease](https://github.com/AugusDogus/teams-rs/releases/tag/v0.1.0) · [SHA-256 checksums](https://github.com/AugusDogus/teams-rs/releases/download/v0.1.0/SHA256SUMS)
+[v0.1.1 prerelease](https://github.com/AugusDogus/teams-rs/releases/tag/v0.1.1) · [SHA-256 checksums](https://github.com/AugusDogus/teams-rs/releases/download/v0.1.1/SHA256SUMS)
 
 | Platform | Download | First launch |
 | --- | --- | --- |
-| Linux x64 | [tar.zst](https://github.com/AugusDogus/teams-rs/releases/download/v0.1.0/Teams-Rune-0.1.0-linux-x64.tar.zst) | Extract the archive and run `teams-rune/bin/teams-rune`. |
-| macOS 14+ | [Apple silicon DMG](https://github.com/AugusDogus/teams-rs/releases/download/v0.1.0/Teams-Rune-0.1.0-macos-arm64.dmg) · [Intel DMG](https://github.com/AugusDogus/teams-rs/releases/download/v0.1.0/Teams-Rune-0.1.0-macos-x64.dmg) | Open the disk image and copy **Teams Rune** to Applications. |
-| Windows 11 x64 | [ZIP](https://github.com/AugusDogus/teams-rs/releases/download/v0.1.0/Teams-Rune-0.1.0-windows-x64.zip) | Extract the entire ZIP and open `teams-rune.exe` in the `Teams Rune` folder. |
+| Linux x64 | [AppImage](https://github.com/AugusDogus/teams-rs/releases/download/v0.1.1/teams.AppImage) | Run `chmod +x teams.AppImage`, then `./teams.AppImage`. |
+| macOS 14+ | [Apple silicon DMG](https://github.com/AugusDogus/teams-rs/releases/download/v0.1.1/Teams-0.1.1-macos-arm64.dmg) · [Intel DMG](https://github.com/AugusDogus/teams-rs/releases/download/v0.1.1/Teams-0.1.1-macos-x64.dmg) | Open the disk image and copy **Teams** to Applications. |
+| Windows 11 x64 | [ZIP](https://github.com/AugusDogus/teams-rs/releases/download/v0.1.1/Teams-0.1.1-windows-x64.zip) | Extract the entire ZIP and open `Teams/teams.exe`. |
 
-The Linux build requires **glibc 2.44 or newer**, GTK 3, WebKitGTK 4.1, PipeWire, ALSA, the Vulkan loader, Opus and `libdav1d.so.7`. It targets recent Arch Linux systems.
+**Linux.** Without FUSE, run `./teams.AppImage --appimage-extract-and-run`. You can also extract the [tar.zst archive](https://github.com/AugusDogus/teams-rs/releases/download/v0.1.1/Teams-0.1.1-linux-x64.tar.zst) and run `teams/bin/teams`. Both packages require glibc 2.39+, libstdc++ with `GLIBCXX_3.4.32`, GTK 3, WebKitGTK 4.1, D-Bus, PipeWire, ALSA, the Vulkan loader, Opus and `libdav1d.so.7`.
 
-Both Mac apps are signed ad hoc and lack Apple notarization. The [Windows preview](ui-rune/docs/platforms.md#windows-x64) is unsigned and has only been tested under Wine. Your operating system may block these builds.
+Both Mac apps are signed ad hoc and lack Apple notarization. The [Windows preview](ui-rune/docs/platforms.md#windows-x64) is unsigned. Your operating system may block these builds.
 
-**Automatic updates.** The app downloads signed beta updates in the background and installs them when you quit. Keep the app in a writable location. Updates replace the entire app folder, so keep its original name and store your own files elsewhere. To disable updates, launch with `TEAMS_NO_UPDATE=1`.
+**Upgrading from v0.1.0?** Download the new version once. The old updater expects the previous app name.
+
+Teams installs signed beta updates on quit. Keep the AppImage or app folder writable. Updates replace that file or the entire folder, so keep personal files elsewhere. To disable updates, launch with `TEAMS_NO_UPDATE=1`.
 
 ## A few things to try
 
@@ -48,8 +50,6 @@ Use <kbd>⌘</kbd> in place of <kbd>Ctrl</kbd> on macOS. You can change shortcut
 </p>
 
 ## Build & run
-
-Current builds use `teams/bin/teams` on Linux, `Teams.app` on macOS and `Teams/teams.exe` on Windows. The v0.1.0 downloads above retain their original names.
 
 Install [rustup](https://rustup.rs/) and the dependencies for your platform. The repository pins the [Rust nightly toolchain](rust-toolchain.toml). Clone it once, then run the commands below from the repository root.
 
