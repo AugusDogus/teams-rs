@@ -190,14 +190,22 @@ pub fn menu_heading(t: &Look, label: impl Into<String>) -> El {
 /// A short form shares Anomaly's scrollable body, fixed footer and focus shield.
 /// Keep calls and permission requests outside the modal interaction scope.
 pub(crate) fn form(t: &Look, key: &str, panel: anomaly_rune_ui::ModalPanel) -> El {
+    form_with(t, key, panel, Teams::dismiss_top_layer)
+}
+
+pub(crate) fn form_with(t: &Look, key: &str, panel: anomaly_rune_ui::ModalPanel, close: fn(&mut Teams)) -> El {
+    sheet(t, key, panel.close_button(close).build(t.paint()), close)
+}
+
+pub(crate) fn sheet(t: &Look, key: &str, panel: El, close: fn(&mut Teams)) -> El {
     use anomaly_rune_ui::{ModalSheet, ScrimBounds};
     let p = t.paint();
     let mut layers = Vec::new();
-    let content = overlay(t, panel.close_button(Teams::dismiss_top_layer).build(p));
+    let content = overlay(t, panel);
     ModalSheet::new(key, content)
         .bounds(ScrimBounds::Window)
         .scope("interaction-scope")
-        .on_close(Teams::dismiss_top_layer)
+        .on_close(close)
         .mount(p, &mut layers);
     el().absolute(0.0, 0.0).w_full().h_full().children(layers)
 }

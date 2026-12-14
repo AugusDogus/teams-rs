@@ -910,3 +910,14 @@ fn k17_the_top_bar_counts_the_conflicts_in_the_days_shown_and_opens_the_agenda()
     assert!(quiet.find("cal-conflicts").is_none() && quiet.find("cal-agenda-conflicts").is_none());
     assert_eq!(element(&quiet, "cal-agenda-toggle").help.as_deref(), Some("Show agenda (A)"));
 }
+
+#[test]
+fn narrow_shortcut_sheets_stack_the_groups_so_the_labels_fit() {
+    let mut state = fx::shown(CalView::WorkWeek);
+    state.open_calendar_help();
+    let mut rt = testing::runtime_sized(state, (520.0, 660.0));
+    settle(&mut rt);
+    let [x, y, width, height] = rect(&rt, "cal-help-events");
+    let [next_x, next_y, ..] = rect(&rt, "cal-help-change-event-times");
+    assert!(width > 350.0 && x == next_x && next_y >= y + height);
+}

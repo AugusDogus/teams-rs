@@ -10,7 +10,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, ListRow, TextInput};
 use teams_model::{AppView, EventVm, calendar::find::{parse_day, parse_quick_add}, vm::build_event_from_graph};
 
 use super::card::shown_subject;
-use crate::{chrome::Dialog, icons, look::Look, state::Teams, timers::Timer};
+use crate::{chrome, icons, look::Look, state::Teams, timers::Timer};
 
 type Series = (String, Option<u32>);
 
@@ -324,7 +324,7 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
                 .child(hit.min_w(0.0).shrink()).children(unfold)
         }));
     let note = |key: &str, words: &str| text(words.to_owned()).key(key).font(k.ty.small).color(t.tertiary).wrap().w_full();
-    let mut body = col().gap(8.0).w_full().px(16.0).pb(16.0).child(field);
+    let mut body = col().gap(8.0).w_full().child(field);
     if !asked {
         body = body.child(note("calendar-find-scope", "Type a date to go to it (nov 20, 11/20, friday, tomorrow), or part of a meeting's name to find it in your calendar, from three months back to a year on."));
     } else if nothing {
@@ -337,5 +337,6 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
     if searched {
         body = body.child(rune_kit::Divider::horizontal().build(&t.kit)).child(text(scope).key("calendar-find-scope").font(k.ty.text_xsmall).color(t.tertiary).wrap().w_full());
     }
-    Some(Dialog::new("calendar-find", "Find in calendar", |s: &mut Teams| s.ui.cal.find.open = false).width(525.0).child(body).build(t))
+    let panel = anomaly_rune_ui::ModalPanel::new("calendar-find-dialog", "Find in calendar", anomaly_rune_ui::ModalWidth::Medium).body(body);
+    Some(chrome::form_with(t, "calendar-find", panel, |s| s.ui.cal.find.open = false))
 }

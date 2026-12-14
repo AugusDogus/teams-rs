@@ -16,7 +16,8 @@
 use std::path::{Path, PathBuf};
 
 use rune::{El, FileDialogOptions, FileDialogResult, SurfaceFit, TextEdit, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Field, TextInput};
+use anomaly_rune_ui::{Button, ButtonTone, ModalPanel, ModalWidth};
+use rune_kit::{Field, TextInput};
 use teams_core::api::Change;
 use teams_core::api::models::EmojiCatalog;
 
@@ -178,7 +179,7 @@ impl Teams {
     }
 }
 
-/// The dialog, while a custom emoji is being made (`chrome::Dialog`, as the
+/// The dialog, while a custom emoji is being made (`ModalPanel`, as the
 /// kit draws one): its picture beside its name, who gets it, what went
 /// wrong, Cancel and Add. It closes by its own close: Escape, its Close
 /// and a press off it cancel, which leaves it open while its emoji is on
@@ -211,23 +212,18 @@ pub fn view(s: &Teams) -> Option<El> {
         Some(EmojiError::Upload(why)) => Some(crate::notice::dialog_error(why, "description", &t).build(k).key("new-emoji-error")),
         _ => None,
     };
-    let cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).control_size(ControlSize::Large).on_press(|s: &mut Teams| s.cancel_new_custom_emoji()).build(k);
+    let cancel = Button::new("Cancel").tone(ButtonTone::Ghost).on_press(Teams::cancel_new_custom_emoji).build(t.paint());
     let add = Button::new(if new.busy { "Adding…" } else { "Add" })
-        .variant(ButtonVariant::Submit)
-        .control_size(ControlSize::Large)
-        .disabled(new.busy)
-        .on_press(|s: &mut Teams| s.add_custom_emoji())
-        .build(k);
-    let body = col()
-        .w_full()
-        .px(16.0)
-        .pb(16.0)
+        .tone(ButtonTone::Primary).disabled(new.busy)
+        .on_press(|s: &mut Teams| s.add_custom_emoji()).build(t.paint());
+    let body = col().w_full()
         .gap(12.0)
         .child(row().gap(14.0).items_center().child(picture).child(name))
         .child(text(if cfg!(target_arch = "wasm32") { "Available in this demo until you exit." } else { "Everyone in the organization gets it, in their picker and reactions." }).font(k.ty.text_xsmall).color(t.tertiary).wrap().w_full())
-        .children(failure)
-        .child(row().w_full().justify_end().gap(8.0).child(cancel.key("new-emoji-cancel")).child(add.key("new-emoji-add")));
-    Some(chrome::Dialog::new("new-emoji", "New custom emoji", Teams::cancel_new_custom_emoji).width(360.0).child(body).build(&t))
+        .children(failure);
+    let panel = ModalPanel::new("new-emoji-dialog", "New custom emoji", ModalWidth::Narrow)
+        .body(body).button(cancel.key("new-emoji-cancel")).button(add.key("new-emoji-add"));
+    Some(chrome::form_with(&t, "new-emoji", panel, Teams::cancel_new_custom_emoji))
 }
 
 #[cfg(test)]

@@ -8,7 +8,8 @@
 //! copy's alone ([`SignOut`]).
 
 use rune::{Align, El, Side, Tx, col, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, RadioGroup, RadioItem, TextInput};
+use anomaly_rune_ui::{Button, ButtonTone, ModalPanel, ModalWidth};
+use rune_kit::{RadioGroup, RadioItem, TextInput};
 use teams_core::api::Change;
 
 use crate::chrome;
@@ -477,13 +478,15 @@ pub fn duration_view(draft: &DurationDraft) -> El {
         }));
     }
     let draft = *draft;
-    let cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).control_size(ControlSize::Large).on_press(|s: &mut Teams| s.close_layer(Layer::DurationDialog)).build(k).key("duration-cancel");
-    let done = Button::new("Done").variant(ButtonVariant::Submit).control_size(ControlSize::Large).on_press(move |s: &mut Teams| s.set_my_availability(draft.availability, draft.reset_after)).build(k).key("duration-done");
-    chrome::Dialog::new("duration", "Set status duration", Teams::dismiss_top_layer)
-        .width(440.0)
-        .child(row().w_full().px(16.0).gap(72.0).items_start()
-            .child(statuses.build(k).key("duration-status").grow(1.0).children(dots))
-            .child(durations.build(k).key("duration-for").grow(1.0)))
-        .child(super::dialogs::actions(vec![cancel, done]))
-        .build(&t)
+    let cancel = Button::new("Cancel").tone(ButtonTone::Ghost).on_press(|s: &mut Teams| s.close_layer(Layer::DurationDialog))
+        .build(t.paint()).key("duration-cancel");
+    let done = Button::new("Done").tone(ButtonTone::Primary)
+        .on_press(move |s: &mut Teams| s.set_my_availability(draft.availability, draft.reset_after))
+        .build(t.paint()).key("duration-done");
+    let body = row().w_full().gap(48.0).items_start()
+        .child(statuses.build(k).key("duration-status").grow(1.0).children(dots))
+        .child(durations.build(k).key("duration-for").grow(1.0));
+    let panel = ModalPanel::new("duration-dialog", "Set status duration", ModalWidth::Narrow)
+        .body(body).button(cancel).button(done);
+    chrome::form(&t, "duration", panel)
 }

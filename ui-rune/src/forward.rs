@@ -12,7 +12,8 @@
 //! message typed still in its box, so Forward tries them again.
 
 use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, icon, row, text};
-use rune_kit::{Button, ButtonVariant, Callout, ControlSize, CopyButton, Field, PopupItem, PopupList, PopupRowMetrics, TextInput};
+use anomaly_rune_ui::{Button, ButtonTone};
+use rune_kit::{ButtonVariant, Callout, ControlSize, CopyButton, Field, PopupItem, PopupList, PopupRowMetrics, TextInput};
 use teams_core::api::Change;
 use teams_model::{ChatVm, MessageVm};
 
@@ -379,16 +380,16 @@ pub fn view(s: &Teams, t: &Look, height: f32) -> Option<El> {
     });
 
     let submit = Button::new(if state.sending { "Forwarding…" } else { "Forward" })
-        .variant(ButtonVariant::Submit)
+        .tone(ButtonTone::Primary)
         .disabled(state.sending || !ready)
         .on_press(|s: &mut Teams, tx: &mut rune::Tx| s.submit_forward(tx))
-        .build(k)
+        .build(t.paint())
         .key("forward-send");
     let cancel = Button::new("Cancel")
-        .variant(ButtonVariant::GhostMuted)
+        .tone(ButtonTone::GhostMuted)
         .disabled(state.sending)
         .on_press(Teams::close_forward)
-        .build(k)
+        .build(t.paint())
         .key("forward-cancel");
     // What the keys do here, at the foot's left.
     let hint = if ready { "Enter forwards, Shift+Enter breaks a line" } else { "Pick who to forward to" };

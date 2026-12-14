@@ -150,18 +150,10 @@ fn field(edit: &rune::TextEdit, key: &str, placeholder: &str, lens: fn(&mut Team
     col().w_full().px(16.0).child(input)
 }
 
-/// A dialog's buttons, at its foot on the right: the kit's, the primary
-/// one last (rune-kit's Dialog has no footer slot: gap G14).
-pub(crate) fn actions(buttons: Vec<El>) -> El {
-    row().w_full().justify_end().gap(8.0).px(16.0).pt(16.0).pb(16.0).children(buttons)
-}
-
-/// A dialog's Cancel, and its primary button `label`: the kit's ghost and
-/// submit buttons, keyed `KEY-cancel` and `KEY-PRIMARY`.
 fn cancel_and(panel: ModalPanel, t: &Look, key: &str, primary: &str, label: &str, act: fn(&mut Teams)) -> ModalPanel {
-    let k = &t.kit;
-    let cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).control_size(ControlSize::Large).on_press(Teams::dismiss_top_layer).build(k).key(format!("{key}-cancel"));
-    let go = Button::new(label).variant(ButtonVariant::Submit).control_size(ControlSize::Large).on_press(act).build(k).key(format!("{key}-{primary}"));
+    use anomaly_rune_ui::{Button, ButtonTone};
+    let cancel = Button::new("Cancel").tone(ButtonTone::Ghost).on_press(Teams::dismiss_top_layer).build(t.paint()).key(format!("{key}-cancel"));
+    let go = Button::new(label).tone(ButtonTone::Primary).on_press(act).build(t.paint()).key(format!("{key}-{primary}"));
     panel.button(cancel).button(go)
 }
 

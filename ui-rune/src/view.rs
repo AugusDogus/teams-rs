@@ -213,7 +213,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .children(call)
         .children(crate::palette::view(s))
         .children(crate::calendar::find::view(s, &t))
-        .children(crate::calendar::help::view(s, &t))
+        .children(crate::calendar::help::view(s, &t, width))
         .children(crate::forward::view(s, &t, height))
         .children(crate::layers::view(s, [width, height], call_menus, cx))
         .children(crate::menus::field::view(s, [width, height]))

@@ -4,12 +4,12 @@
 //! columns, the legend of a card's looks drawn as the cards draw them,
 //! and under them when the keys work.
 
-use rune::{El, ScrollSpec, col, el, icon, row, text};
+use rune::{El, col, el, icon, row, text};
 use rune_kit::{ControlSize, ListRow};
 use teams_model::keymap::Command;
 
 use super::ts;
-use crate::chrome::Dialog;
+use anomaly_rune_ui::{ModalPanel, ModalWidth};
 use crate::icons;
 use crate::look::Look;
 use crate::state::Teams;
@@ -33,19 +33,22 @@ const GO: [(&str, &[&str]); 9] = [
 ];
 
 /// What the keys do to events.
-const EVENTS: [(&str, &[&str]); 12] = [
+const EVENTS: [(&str, &[&str]); 9] = [
     ("Walk between events", &["↑", "↓", "←", "→"]),
     ("Open the focused event", &["Enter"]),
     ("Clear event focus", &["Esc"]),
-    ("Move it 15 minutes, or a day", &[OPTION, "arrows"]),
-    ("Change its end", &[OPTION, SHIFT, "↑↓"]),
-    ("Change its start", &[OPTION, SHIFT, if MAC { "⌃" } else { "Ctrl" }, "↑↓"]),
     ("New event at the next hour", &["C"]),
     ("New event, the whole dialog", &["N"]),
     ("Save from title, sheet or dialog", &["Enter", if MAC { "⌘Enter" } else { "Ctrl+Enter" }]),
     ("Delete or cancel it (asks again)", &["Del"]),
     ("Make another like it", &[PRIMARY, "D"]),
     ("Undo, redo a move", if MAC { &["⌘Z", "⇧⌘Z"] } else { &["Ctrl+Z", "Ctrl+Shift+Z"] }),
+];
+
+const ADJUST: [(&str, &[&str]); 3] = [
+    ("Move it 15 minutes, or a day", &[OPTION, "arrows"]),
+    ("Change its end", &[OPTION, SHIFT, "↑↓"]),
+    ("Change its start", &[OPTION, SHIFT, if MAC { "⌃" } else { "Ctrl" }, "↑↓"]),
 ];
 
 /// What the pointer does.
@@ -97,7 +100,7 @@ fn look(mark: El, label: &str, t: &Look) -> El {
         .build(&t.kit)
 }
 
-pub fn view(s: &Teams, t: &Look) -> Option<El> {
+pub fn view(s: &Teams, t: &Look, width: f32) -> Option<El> {
     if !s.ui.cal.help || s.ui.shell.view != teams_model::AppView::Calendar {
         return None;
     }
@@ -123,15 +126,12 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
         .child(look(text("Abc").font(ts(11.0, 400.0)).color(t.tertiary).strike(0, 3, None), "Struck through: canceled", t))
         .child(look(join, "Join: on now, or starts within 5 minutes", t))
         .child(look(amber, "Amber (a dot on a month's day): shared time", t));
-    let right = col().grow(1.0).min_w(0.0).gap(12.0).child(group("With the pointer", &POINTER, None, t)).child(legend);
-    // (Clear of the window's edges: the two columns scroll in what is left.)
-    let window_h = rune::memo::layout_size("root").map_or(760.0, |[_, h]| h);
-    let body = col()
-        .key("cal-help-body")
-        .w_full()
-        .max_h((window_h - 48.0 - 50.0 - 58.0).max(160.0))
-        .scroll(ScrollSpec { stick_bottom: false })
-        .child(row().w_full().items_start().gap(32.0).px(20.0).pt(4.0).pb(6.0).child(left).child(right));
+    let right = col().grow(1.0).min_w(0.0).gap(12.0).child(group("Change event times", &ADJUST, None, t)).child(group("With the pointer", &POINTER, None, t)).child(legend);
+    let body = if width < 688.0 {
+        col().child(left.w_full()).child(right.w_full())
+    } else {
+        row().items_start().child(left).child(right)
+    }.key("cal-help-body").w_full().gap(20.0);
     let opens = s.shortcut_label(Command::ViewCalendar).unwrap_or_default();
     let note = text(format!(
         "The keys work while the calendar has the keyboard: it has it when opened ({opens} from anywhere), and after a click on the grid or an event. Only meetings you organize, or on a calendar you can edit, can be moved."
@@ -141,11 +141,7 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
     .color(t.tertiary)
     .wrap()
     .w_full();
-    Some(
-        Dialog::new("cal-help", "Calendar shortcuts", |s: &mut Teams| s.ui.cal.help = false)
-            .width(720.0)
-            .child(body)
-            .child(col().w_full().px(20.0).pt(8.0).pb(14.0).child(note))
-            .build(t),
-    )
+    let panel = ModalPanel::new("cal-help-dialog", "Calendar shortcuts", ModalWidth::Wide)
+        .body(body).footer_lead(note);
+    Some(crate::chrome::form_with(t, "cal-help", panel, |s| s.ui.cal.help = false))
 }

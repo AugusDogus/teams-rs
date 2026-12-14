@@ -19,7 +19,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rune::{El, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Link, ListRow, Progress};
+use anomaly_rune_ui::{Button, ButtonTone};
+use rune_kit::{ControlSize, Link, ListRow, Progress};
 use teams_model::call::Background;
 
 use crate::chrome::Dialog;
@@ -220,7 +221,7 @@ fn pack_row(pack: &PackOffer, t: &Look) -> El {
 /// A dialog button, kit Large: `submit` for the one that goes ahead, the
 /// others ghosts as every dialog's Cancel (`menus::dialogs`).
 fn button(label: String, submit: bool) -> Button {
-    Button::new(label).variant(if submit { ButtonVariant::Submit } else { ButtonVariant::Ghost }).control_size(ControlSize::Large)
+    Button::new(label).tone(if submit { ButtonTone::Primary } else { ButtonTone::Ghost })
 }
 
 /// The dialog (the GPUI app's `render_matting_setup`), as `chrome::Dialog`
@@ -234,8 +235,8 @@ pub fn view(m: &MattingSetup, camera_overlays: Vec<El>) -> El {
     for pack in &m.plan.packs {
         list = list.child(pack_row(pack, &t)).child(rune_kit::Divider::horizontal().build(k));
     }
-    let close = |key: &str, label: &str| button(label.to_owned(), false).on_press(|s: &mut Teams| s.close_layer(Layer::MattingSetup)).build(k).key(key);
-    let ahead = |key: &str, label: String| button(label, true).on_press(|s: &mut Teams| s.start_matting_download()).build(k).key(key);
+    let close = |key: &str, label: &str| button(label.to_owned(), false).on_press(|s: &mut Teams| s.close_layer(Layer::MattingSetup)).build(t.paint()).key(key);
+    let ahead = |key: &str, label: String| button(label, true).on_press(|s: &mut Teams| s.start_matting_download()).build(t.paint()).key(key);
     let footer = match &m.phase {
         SetupPhase::Offer => row().w_full().justify_end().gap(8.0).child(close("matting-cancel", "Not now")).child(ahead("matting-accept", format!("Accept and download {}", megabytes(m.plan.bytes())))),
         SetupPhase::Downloading => {

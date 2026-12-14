@@ -1,7 +1,7 @@
-use rune::{El, Key, col, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize};
+use rune::{El, Key, col, text};
+use anomaly_rune_ui::{Button, ButtonTone, ModalPanel, ModalWidth};
 
-use crate::chrome::{self, Dialog, Tone};
+use crate::chrome;
 use crate::layers::Layer;
 use crate::look::{self, Look};
 use crate::state::{Pane, Teams};
@@ -40,21 +40,20 @@ pub(crate) fn view(s: &Teams) -> Option<El> {
     let confirmation = s.ui.layers.delete_confirm.as_ref()?;
     let t = Look::current();
     let preview = if t.streamer { crate::streamer::scramble_names(&confirmation.preview, &s.known_names(confirmation.pane)) } else { confirmation.preview.clone() };
-    let cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).control_size(ControlSize::Large)
-        .on_press(|s: &mut Teams| s.close_layer(Layer::DeleteConfirm)).build(&t.kit).key("delete-confirm-cancel");
-    let delete = chrome::filled(&t.kit, "Delete", None, Tone::Danger).key("delete-confirm-delete").h(30.0)
-        .on_press(|s: &mut Teams| s.confirm_message_delete());
-    Some(Dialog::new("delete-confirm", "Delete message", |s: &mut Teams| s.close_layer(Layer::DeleteConfirm))
+    let close = |s: &mut Teams| s.close_layer(Layer::DeleteConfirm);
+    let cancel = Button::new("Cancel").tone(ButtonTone::Ghost).on_press(close).build(t.paint()).key("delete-confirm-cancel");
+    let delete = Button::new("Delete").tone(ButtonTone::Danger).on_press(Teams::confirm_message_delete)
+        .build(t.paint()).key("delete-confirm-delete");
+    let body = col().w_full().gap(8.0)
+        .children((!preview.trim().is_empty()).then(|| text(preview).font(look::BODY).color(t.text).max_lines(3).padding(8.0).fill(t.inset)))
+        .child(text("Hold Shift while choosing Delete message to skip this step.").font(look::SMALL).color(t.secondary).wrap());
+    let panel = ModalPanel::alert("delete-confirm-dialog", "Delete message", ModalWidth::Narrow)
         .description("Are you sure you want to delete this message?")
-        .width(420.0)
-        .keys(|s, event| {
+        .body(body).button(cancel).button(delete).close_button(close).build(t.paint())
+        .on_key(|s: &mut Teams, event, _| {
             if event.key != Key::Enter { return false; }
             s.confirm_message_delete();
             true
-        })
-        .child(col().w_full().px(16.0).pb(16.0).gap(8.0)
-            .children((!preview.trim().is_empty()).then(|| text(preview).font(look::BODY).color(t.text).max_lines(3).padding(8.0).fill(t.inset)))
-            .child(text("Hold Shift while choosing Delete message to skip this step.").font(look::SMALL).color(t.secondary).wrap())
-            .child(row().gap(6.0).justify_end().child(cancel).child(delete)))
-        .build(&t))
+        });
+    Some(chrome::sheet(&t, "delete-confirm", panel, close))
 }
