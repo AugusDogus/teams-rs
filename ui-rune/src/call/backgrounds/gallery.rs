@@ -31,6 +31,7 @@ pub(crate) fn keep_picture(source: &Path, dir: &Path) -> anyhow::Result<PathBuf>
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&target) {
             Ok(mut file) => {
                 if let Err(error) = file.write_all(&bytes) {
+                    #[cfg(not(target_arch = "wasm32"))]
                     drop(file);
                     if let Err(cleanup) = std::fs::remove_file(&target) {
                         log::warn!("Could not remove partial background picture: {cleanup}");

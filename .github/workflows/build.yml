@@ -33,6 +33,7 @@ jobs:
         include:
           - {target: linux-x64, runner: ubuntu-24.04}
           - {target: rune-tests, runner: ubuntu-24.04}
+          - {target: anomaly-tests, runner: ubuntu-24.04}
           - {target: macos-arm64, runner: macos-15}
           - {target: macos-x64, runner: macos-15}
           - {target: windows-x64, runner: windows-2025}
@@ -47,22 +48,37 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: ${{ matrix.target == 'rune-tests' && github.event_name == 'push' && '0' || '1' }}
+
+      - name: Check new Rune modules against Anomaly's 600-line limit
+        if: matrix.target == 'rune-tests' && github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000'
+        env:
+          BEFORE: ${{ github.event.before }}
+        shell: bash
+        run: |
+          git diff --check "$BEFORE" HEAD -- ui-rune
+          git diff --numstat --diff-filter=A "$BEFORE" HEAD -- 'ui-rune/*.rs' |
+            awk -F '\t' '$1 >= 600 { print $3 " has " $1 " lines. Split the module before merging."; failed = 1 } END { exit failed }'
 
       # Follow anomalyco/opencode-rune's per-target caches. Never reuse
       # compiled dependencies for a build that will be sent for signing.
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
+      - name: Prepare the pinned Anomaly UI sources
+        shell: bash
+        run: scripts/prepare-anomaly.sh
+
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: github.ref_type != 'tag' && !inputs.sign_windows
         with:
           key: ${{ matrix.target }}
-          workspaces: ${{ matrix.target == 'web' && 'ui-rune/web' || 'ui-rune' }}
+          workspaces: ${{ matrix.target == 'web' && 'ui-rune/web' || matrix.target == 'anomaly-tests' && 'ui-rune/target/anomaly-rune-ui' || 'ui-rune' }}
           cache-directories: .ort
           cache-bin: false
           cache-on-failure: true
 
       - name: Prepare Linux dependencies
-        if: matrix.target == 'linux-x64' || matrix.target == 'rune-tests'
+        if: matrix.target == 'linux-x64' || matrix.target == 'rune-tests' || matrix.target == 'anomaly-tests'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -75,6 +91,14 @@ jobs:
           # Always reconstruct these two crates from the locked Git revision in CI.
           rm -rf ui-rune/target/linux
 
+      - name: Verify the patched Anomaly library and showcase
+        if: matrix.target == 'anomaly-tests'
+        working-directory: ui-rune/target/anomaly-rune-ui
+        run: |
+          rustup component add clippy
+          cargo test --workspace --locked
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+
       - name: Test Rune fixtures and lint all targets
         if: matrix.target == 'rune-tests'
         run: |
@@ -82,6 +106,7 @@ jobs:
           rustup component add clippy
           python3 scripts/rune-linux.py test --manifest-path ui-rune/Cargo.toml --workspace --locked
           python3 scripts/rune-linux.py clippy --manifest-path ui-rune/Cargo.toml --workspace --all-targets --locked -- -D warnings
+          python3 scripts/rune-linux.py clippy --manifest-path ui-rune/Cargo.toml --workspace --all-targets --locked --features desktop-launch -- -D warnings
           python3 scripts/rune-linux.py test --manifest-path ui-rune/Cargo.toml --workspace --locked --no-default-features
           python3 scripts/rune-linux.py clippy --manifest-path ui-rune/Cargo.toml --workspace --all-targets --locked --no-default-features -- -D warnings
 
@@ -179,6 +204,8 @@ jobs:
         if: matrix.target == 'web'
         run: |
           rustup target add wasm32-unknown-unknown
+          rustup component add clippy
+          cargo clippy --manifest-path ui-rune/web/Cargo.toml --target wasm32-unknown-unknown --locked -- -D warnings
           version=$(grep -A1 '^name = "wasm-bindgen"$' ui-rune/web/Cargo.lock | cut -s -d '"' -f 2 | tail -1)
           curl --fail --location --retry 3 "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/wasm-bindgen-$version-x86_64-unknown-linux-musl.tar.gz" -o bindgen.tar.gz
           echo '82d12bb940e2d4e72e0d5605387fc1b8ca179044e012b620f0ce4e7440e8320e  bindgen.tar.gz' | sha256sum -c -
@@ -190,14 +217,14 @@ jobs:
           cp site/teams-demo.js dist/
 
       - name: Record package checksums
-        if: matrix.target != 'rune-tests'
+        if: matrix.target != 'rune-tests' && matrix.target != 'anomaly-tests'
         shell: bash
         working-directory: dist
         run: |
           if command -v sha256sum; then sha256sum * > SHA256SUMS; else shasum -a 256 * > SHA256SUMS; fi
           cat SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: matrix.target != 'rune-tests'
+        if: matrix.target != 'rune-tests' && matrix.target != 'anomaly-tests'
         with:
           name: teams-${{ matrix.target }}
           path: dist/

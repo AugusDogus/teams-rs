@@ -49,14 +49,18 @@ pub fn scale(width: f32) -> f32 {
 }
 
 pub fn boot() -> Teams {
+    try_boot().unwrap_or_else(|message| wasm_bindgen::throw_str(&message))
+}
+
+fn try_boot() -> Result<Teams, String> {
     let mut s = cal_scenes::shown(CalView::Week);
     // As in the app's call fixtures, permit local changes. The backend
     // remains Offline and has no client, account, runtime or disk cache.
     s.svc.offline_mode = teams_core::api::Mode::Live;
-    workspace::seed(&mut s);
+    workspace::seed(&mut s)?;
     // Load examples once. Dock navigation never replaces a visitor's changes.
-    s.receive_draft_feed(teams_model::suggested::Feed::parse(include_str!("feed.json")).expect("demo draft feed"));
-    s.m.write().compose.message_stash.entries = serde_json::from_str(include_str!("../../tests/fixtures/drafts/stash.json")).expect("stash fixture");
+    s.receive_draft_feed(teams_model::suggested::Feed::parse(include_str!("feed.json")).map_err(|e| format!("Invalid demo draft feed: {e:?}"))?);
+    s.m.write().compose.message_stash.entries = serde_json::from_str(include_str!("../../tests/fixtures/drafts/stash.json")).map_err(|e| format!("Invalid stash fixture: {e}"))?;
     let mut devices = call::scenes::fixture_devices();
     devices.cameras = vec![call::link::Device { id: "default".into(), name: "Browser camera".into() }];
     let mut roster = call::scenes::roster(&s, 6);
@@ -75,7 +79,7 @@ pub fn boot() -> Teams {
     s.m.write().prefs.glass_opacity = 100;
     s.show_view(AppView::Chat);
     s.open(Pane::Main, scenes::DESIGN_REVIEW, None);
-    s
+    Ok(s)
 }
 
 impl Teams {
@@ -269,6 +273,7 @@ impl Demo {
 
 #[wasm_bindgen]
 pub fn mount(present: js_sys::Function, page: String, theme: String, dark: bool, width: f32) -> Result<Demo, JsValue> {
+    let mut initial = try_boot()?;
     let mut spec = crate::spec();
     spec.min_size = None;
     // An offscreen portrait can finish last. Rune skips identical frames,
@@ -284,7 +289,7 @@ pub fn mount(present: js_sys::Function, page: String, theme: String, dark: bool,
     let app = app
         .canvas_id("demo")
         .init(move || {
-            let mut s = boot();
+            let s = &mut initial;
             s.ui.web.app = Some(handle.clone());
             s.ui.web.camera = camera_pixels;
             let wake = std::sync::Arc::new(move || handle.update_if(|s, _| s.publish_pictures()));
@@ -296,7 +301,7 @@ pub fn mount(present: js_sys::Function, page: String, theme: String, dark: bool,
             s.resize_demo(width);
             s.appearance(&theme, dark);
             s.navigate(&page);
-            s
+            initial
         })
         .on_frame_drawn(move |runtime| {
             camera::sync(&runtime.state, &camera, &mut last_camera);
@@ -305,8 +310,10 @@ pub fn mount(present: js_sys::Function, page: String, theme: String, dark: bool,
             }
             let scene = runtime.state.current_scene();
             if shown != Some(scene) {
-                shown = Some(scene);
-                present.call1(&JsValue::NULL, &scene.into()).expect("demo presentation callback");
+                match present.call1(&JsValue::NULL, &scene.into()) {
+                    Ok(_) => shown = Some(scene),
+                    Err(error) => log::error!("Could not present the demo scene: {error:?}"),
+                }
             }
         });
     app.try_run()?;

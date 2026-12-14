@@ -32,7 +32,7 @@ fn conversations(sidebar: &Sidebar) -> impl Iterator<Item = &ChatVm> {
 
 // The standalone channel scene uses a different name for one of the chat
 // users. Match the directory in both the thread and its inline reply list.
-fn channel_names(cache: &mut Cache, names: &HashMap<String, String>) {
+fn channel_names(cache: &mut Cache, names: &HashMap<String, String>) -> Result<(), String> {
     let rename = |row: &mut MessageVm| {
         if let Some(name) = row.sender_id.as_ref().and_then(|id| names.get(id)) {
             row.sender.clone_from(name);
@@ -40,13 +40,14 @@ fn channel_names(cache: &mut Cache, names: &HashMap<String, String>) {
     };
     let channel = panel_scenes::INCIDENTS;
     let path = Cache::messages_file(channel);
-    let mut rows = cache.load::<Vec<MessageVm>>(&path).expect("channel fixture");
+    let mut rows = cache.load::<Vec<MessageVm>>(&path).ok_or("Missing channel fixture")?;
     rows.iter_mut().for_each(rename);
-    cache.save(&path, &rows).expect("serialize channel messages");
+    cache.save(&path, &rows).map_err(|e| format!("Could not save channel messages: {e}"))?;
     let path = Cache::threads_file(channel);
-    let mut replies = cache.load::<HashMap<String, Vec<MessageVm>>>(&path).expect("channel replies fixture");
+    let mut replies = cache.load::<HashMap<String, Vec<MessageVm>>>(&path).ok_or("Missing channel replies fixture")?;
     replies.values_mut().flatten().for_each(rename);
-    cache.save(&path, &replies).expect("serialize channel replies");
+    cache.save(&path, &replies).map_err(|e| format!("Could not save channel replies: {e}"))?;
+    Ok(())
 }
 
 fn prompt(title: &str) -> &'static str {
@@ -78,7 +79,7 @@ fn prompt(title: &str) -> &'static str {
     }
 }
 
-pub fn seed(s: &mut Teams) {
+pub fn seed(s: &mut Teams) -> Result<(), String> {
     let mut model = s.m.write();
     let m = &mut *model;
     let names = &mut m.sidebar.names;
@@ -89,7 +90,7 @@ pub fn seed(s: &mut Teams) {
     }
     names.insert("fx-lena".into(), "Clara Whitmore".into());
     m.people.mine = Some("Available".into());
-    channel_names(&mut s.svc.cache, names);
+    channel_names(&mut s.svc.cache, names)?;
     for (id, name) in names.iter() {
         let email = format!("{}@example.com", name.to_lowercase().replace(' ', "."));
         m.cards.cards.insert(id.clone(), PeopleCard { name: name.clone(), email, ..Default::default() });
@@ -129,10 +130,11 @@ pub fn seed(s: &mut Teams) {
         // Give the dock's stand-up a transcript before anyone joins it.
         if chat.id == STANDUP {
             let meeting = Cache::messages_file(crate::call::scenes::MEETING_THREAD);
-            s.svc.cache.save(&meeting, &rows).expect("serialize stand-up messages");
+            s.svc.cache.save(&meeting, &rows).map_err(|e| format!("Could not save stand-up messages: {e}"))?;
         }
-        s.svc.cache.save(&path, &rows).expect("serialize sample messages");
+        s.svc.cache.save(&path, &rows).map_err(|e| format!("Could not save sample messages: {e}"))?;
     }
+    Ok(())
 }
 
 impl Teams {

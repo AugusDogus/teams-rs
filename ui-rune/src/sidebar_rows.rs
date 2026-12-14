@@ -670,7 +670,7 @@ impl RelAge {
 
 /// Borrowed avatar inputs hashed by `memo`; converted into `Face` only on miss.
 #[derive(Hash)]
-#[expect(clippy::large_enum_variant, reason = "Hash borrowed avatar inputs on the stack without allocating per visible group on every render.")]
+#[cfg_attr(not(target_arch = "wasm32"), expect(clippy::large_enum_variant, reason = "Hash borrowed avatar inputs on the stack without allocating per visible group on every render."))]
 enum FaceState<'a> {
     Meeting,
     Group {
