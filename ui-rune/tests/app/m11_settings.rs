@@ -796,6 +796,10 @@ fn streamer_mode_applies_here_and_the_mcp_server_stays_as_it_was_with_a_notice()
     tap(&mut rt, Toggle::McpServer.key());
     assert!(rt.state.m.read().prefs.mcp_server, "the server is teams-client's");
     assert!(rt.state.notice_text().is_some_and(|n| n.starts_with("The live app controls the MCP server")));
+    settle(&mut rt);
+    assert_eq!(rt.elements().iter().filter(|e| e.key.as_deref() == Some("notice-row")).count(), 1);
+    tap(&mut rt, "notice-close");
+    assert!(rt.state.notice_text().is_none() && rt.state.settings_open());
 }
 
 #[test]

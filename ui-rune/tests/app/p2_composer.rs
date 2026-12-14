@@ -222,6 +222,21 @@ fn hint_keys(rt: &Runtime<Teams>, hint: &ElementInfo) -> Vec<String> {
 }
 
 #[test]
+fn dropping_files_on_settings_leaves_the_chat_alone() {
+    let mut rt = composing();
+    tap(&mut rt, "open-settings");
+    settle(&mut rt);
+    let notes = file("settings-notes.txt", b"some notes");
+    let at = rt.find("settings-search").unwrap_or_else(|| panic!("no Settings search field"));
+    rt.drag_files(vec![notes.clone()], Some(at));
+    settle(&mut rt);
+    assert!(rt.find("drop-zone").is_none());
+    rt.drop_files(vec![notes], Some(at));
+    settle(&mut rt);
+    assert!(rt.state.composer(Pane::Main).staged.files.is_empty());
+}
+
+#[test]
 fn files_dragged_onto_a_pane_light_its_drop_zone_and_stage_where_they_land() {
     let mut rt = composing();
     let picture = file("shot.png", &art::landscape("fx-drop", 40, 20));

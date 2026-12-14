@@ -53,10 +53,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     let shell = &s.ui.shell;
     // The window's size, for what is laid out against it.
     let [width, height] = cx.layout_size("root").or_else(|| cx.layout_size("settings")).unwrap_or([1100.0, 760.0]);
-    // The settings page is drawn over the window, as the GPUI app's page
-    // takes its place; the window stays laid out under it, out of reach,
-    // so its lists keep their places (rune forgets a scroll position
-    // whose element leaves the tree): the sidebar's chats too.
+    // Keep the window laid out behind Settings so Rune retains each list's scroll position.
     // What kit overlays the views build (a Select's or a Combobox's list,
     // a PopupList) go into, mounted over everything else (`chrome`).
     let settings = s.ui.settings.page.map(|page| crate::settings::page(s, page, [width, height], &t));
@@ -99,7 +96,8 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     // page or a call's surface.
     let mut chat_floating = Vec::new();
     let chat = crate::threads::chat_area(s, main_w, &mut chat_floating);
-    if over.is_none() && settings.is_none() && !covered {
+    let chat_visible = over.is_none() && settings.is_none() && !covered && s.ui.files.is_none();
+    if chat_visible {
         floating.extend(chat_floating);
     }
     let chat = if over.is_some() { chat.opacity(0.0).inert() } else { chat };
@@ -121,7 +119,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .h_full()
         .child(rune_kit::Divider::horizontal().build(&t.kit))
         .child(body)
-        .children((s.ui.layers.lightbox.is_none() && !notice_over_window).then(|| crate::notice::view(s, notice_foot(s, cx))).flatten());
+        .children((settings.is_none() && s.ui.layers.lightbox.is_none() && !notice_over_window).then(|| crate::notice::view(s, notice_foot(s, cx))).flatten());
     let mut bar_floating = Vec::new();
     let inset = (cx.chrome_insets().leading - rail).max(0.0);
     // The kit reserves a drag band above the sidebar's content. On Linux
@@ -180,12 +178,12 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .w_full()
         .fill(t.sidebar)
         .child(split)
-        .children(settings.map(|page| page.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))))
-        // Files dropped off every pane (the sidebar, a pane's margin) stage
-        // on the main chat, whose drop zone shows meanwhile (the GPUI
-        // app's root `on_drop` and `on_drag_move`).
-        .on_drop_files(|s: &mut Teams, files, _| s.drop_files(Pane::Main, files))
-        .on_drop_hover(|s: &mut Teams, over, _| s.light_drop_zone(Pane::Main, over));
+        .children(settings.map(|page| page.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))));
+    // A drop on the sidebar or a margin belongs to the chat only while it is visible.
+    let window = if chat_visible && !s.modal_open() && s.ui.forward.is_none() {
+        window.on_drop_files(|s: &mut Teams, files, _| s.drop_files(Pane::Main, files))
+            .on_drop_hover(|s: &mut Teams, over, _| s.light_drop_zone(Pane::Main, over))
+    } else { window };
     // An observer says so along the bottom; offline (scenes, snaps) there
     // is no bar.
     let whole = match status::view(&s.m.read().status) {
