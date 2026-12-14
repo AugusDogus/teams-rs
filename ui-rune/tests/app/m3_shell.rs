@@ -72,6 +72,19 @@ fn ctrl_e_focuses_the_filter_and_typing_lists_only_the_matches() {
 }
 
 #[test]
+fn the_filter_selects_a_channel_without_moving_focus_from_the_field() {
+    let mut rt = testing::runtime(fixtures());
+    press(&mut rt, Key::Command('e'), CTRL);
+    typed(&mut rt, "Builds");
+    settle(&mut rt);
+    let channel = element(&rt, "channel-row");
+    assert!(filter_focused(&rt) && channel.item_selected);
+    assert_eq!(channel.fill, Look::current().row_active);
+    press(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(open_id(&rt).as_deref(), Some(BUILDS));
+}
+
+#[test]
 fn up_down_enter_and_escape_in_the_filter() {
     let mut rt = testing::runtime(fixtures());
     press(&mut rt, Key::Command('e'), CTRL);

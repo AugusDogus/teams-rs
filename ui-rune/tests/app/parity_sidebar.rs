@@ -97,6 +97,13 @@ fn the_open_channel_is_bright_under_its_team_and_names_share_a_column() {
     let rt = shown(teams_in_view(channel()));
     let t = Look::current();
     let name = |id: &str| part(&rt, &format!("ch-{id}"), "row-title");
+    let team = part(&rt, &format!("t-{ENGINEERING}"), "team-row");
+    let channel = part(&rt, &format!("ch-{INCIDENTS}"), "channel-row");
+    assert_eq!((team.role, team.expanded, team.focusable), ("listitem", Some(true), false));
+    assert_eq!((channel.role, channel.item_selected, channel.focusable), ("listitem", true, false));
+    assert_eq!(channel.label.as_deref(), Some("Incidents"));
+    assert_eq!(channel.description.as_deref(), Some("Muted"));
+    assert!(!part(&rt, &format!("ch-{ENGINEERING}"), "channel-row").item_selected);
     // Incidents is open (and muted, with nothing unread): bright all the same.
     assert!(same(ink(&rt, &name(INCIDENTS)), t.sidebar_text), "the open channel's name");
     assert!(same(ink(&rt, &name(ENGINEERING)), t.secondary), "another channel's stands back");
@@ -119,6 +126,20 @@ fn the_open_channel_is_bright_under_its_team_and_names_share_a_column() {
     // Both kinds of row leave two points between 32 pt targets.
     for row in [format!("t-{ENGINEERING}"), format!("ch-{ENGINEERING}")] {
         assert_eq!(testing::element(&rt, &row).rect[3], 34.0, "{row}");
+    }
+}
+
+#[test]
+fn streamer_mode_masks_the_team_and_channel_targets_when_the_list_is_already_open() {
+    let mut rt = shown(teams_in_view(channel()));
+    let keys = [(format!("t-{ENGINEERING}"), "team-row"), (format!("ch-{INCIDENTS}"), "channel-row")];
+    let before = keys.each_ref().map(|(row, key)| part(&rt, row, key).label.expect("row label"));
+    rt.update(|s, _| s.m.write().prefs.streamer_mode = true);
+    settle(&mut rt);
+    for ((row, key), name) in keys.iter().zip(before) {
+        let entry = part(&rt, row, key);
+        assert_eq!(entry.label, Some(teams_model::streamer::scramble(&name)));
+        assert_eq!(entry.help, None);
     }
 }
 

@@ -29,10 +29,6 @@ the smallest supported layout before replacing a target.
 
 ## Candidates for a trial
 
-- **Team and channel rows.** Test `ListRow` with the secondary menu on the
-  outer slot. Preserve expansion, channel indentation, waiting counts,
-  muted and unread indicators, truncated-name help and search selection.
-  Section and chat drag targets are separate decisions.
 - **Rich link cards.** Try `Button::label_with` for the open action only.
   Keep the hover-only Remove action a sibling, check long text and masked
   thumbnails, and verify that removing a preview never opens the link.
@@ -323,12 +319,12 @@ implementation and reason for each retained interaction follow.
 | `sidebar::nav_button` | on_press | Kit Activity and Calendar icon buttons. |
 | `sidebar::footer` | Button focusable help label_with on_press×3 | Kit masked profile button and navigation icons. |
 | `sidebar_rows::list` | cursor on_press on_scroll_offset on_visible_rows scroll virtual_rows | Keep virtual row versions and visible-range callbacks, scroll tracking and the pinned heading press shield. |
-| `sidebar_rows::build_row` | Button button interactive on_drag×2 on_press×5 on_secondary_press×3 | Keep full section and chat drag targets, insertion edges, menus and avatars. Kit Show more. Trial ListRow for team expansion and channel opening with separate secondary actions. |
+| `sidebar_rows::build_row` | Button ListRow button on_drag×2 on_press×4 on_secondary_press×3 title_with | Kit team disclosure and Show more. Keep secondary menus on the outer slots and full section and chat drag targets with insertion edges. |
 | `sidebar_rows::draft_row` | ListRow on_press title_with | Kit draft row with a leading face or tile, masked title, preview icon and count. |
 | `sidebar_rows::thread_row` | ListRow on_press selected title_with | Kit mini thread row with selection and unread dot. Keep the branch connector outside the target. |
 | `sidebar_rows::whole_when_cut` | help_when_truncated | Rune truncation help only for unmasked titles. |
-| `sidebar_rows::conv_row` | help on_hover_change×2 | Keep avatar hover independent of chat activation and dragging. Suppress full-name help while masked. |
-| `sidebar_rows::lit` | interactive | Keep row highlight shared by chat and channel until the ListRow trial. |
+| `sidebar_rows::conv_row` | help interactive on_hover_change×2 | Keep the chat highlight inside the drag target and avatar hover independent. Suppress full-name help while masked. |
+| `sidebar_rows::channel_row` | ListRow on_press selected title_with | Kit channel row with masked title, filter selection and aligned public and private glyphs. Team and channel accessories share the row target and announce mute, waiting or unread state. |
 | `spaces::view` | on_press×2 on_secondary_press scroll | Kit home and team tiles. Secondary click opens the team menu. |
 | `spaces::tile` | Button help label_with press_on_return pressed | Kit button for each rail tile with separate unread decoration. |
 | `threads::panel` | Button IconButton help on_press×2 | Kit follow and close controls. |

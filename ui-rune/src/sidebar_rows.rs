@@ -379,19 +379,17 @@ fn build_row(s: &Teams, i: usize, ctx: &RowCtx) -> El {
                 let label = whole_when_cut(t, t.name(name).font(if current || unread { look::LABEL_STRONG } else { look::LABEL }).color(t.text).truncate().shrink().grow(1.0), name)
                     .key(if current { "row-title-current" } else { "row-title" });
                 let (press_id, menu_id) = (id.clone(), id.clone());
-                let team = t
-                    .kit
-                    .interactive(row().w_full().h(32.0).px(6.0).gap(6.0).items_center().radius(t.kit.radius.md))
-                    .child(chevron(t, expanded))
-                    .child(avatar::team_square(letters, id))
-                    .child(label)
-                    .children(muted.then(|| icon(&icons::BELL_OFF, 12.0).color(t.ghost)))
-                    .children(unread.then(|| dot(t)))
+                let team = ListRow::new(t.shown(name)).key("team-row")
+                    .control_size(ControlSize::Mini)
+                    .leading(chevron(t, expanded))
+                    .leading(avatar::team_square(letters, id))
+                    .title_with(move |_, _| label)
                     // Teams are closed unless opened.
                     .on_press(move |s: &mut Teams, tx: &mut Tx| {
                         s.toggle(&press_id, false);
                         tx.instant();
                     });
+                let team = navigation_row(team, muted, unread, 0, t).expanded(expanded);
                 slot(34.0, team).on_secondary_press(move |s: &mut Teams, p, tx| row_menu(s, &menu_id, MenuTarget::Team, unread, p, tx))
             })
         }
@@ -466,9 +464,8 @@ fn build_row(s: &Teams, i: usize, ctx: &RowCtx) -> El {
             );
             memo(key, version, || {
                 let t: &Look = &ctx.t;
-                let (id, menu_id, unread) = (chat.id.clone(), chat.id.clone(), chat.unread);
-                let channel = channel_row(t, chat, chosen, ctx.listed, waiting)
-                    .on_press(move |s: &mut Teams, tx: &mut Tx| s.open_from_sidebar(&id, tx));
+                let (menu_id, unread) = (chat.id.clone(), chat.unread);
+                let channel = channel_row(t, chat, chosen, ctx.listed, waiting);
                 slot(34.0, channel)
                     .on_secondary_press(move |s: &mut Teams, p, tx| row_menu(s, &menu_id, MenuTarget::Channel, unread, p, tx))
             })
@@ -872,7 +869,8 @@ fn conv_row(t: &Look, chat: &ChatVm, line: &ConvVersion<'_>, preview: &str) -> E
         .child(avatar)
         .child(col().grow(1.0).min_w(0.0).gap(1.0).child(title).child(preview))
         .child(side);
-    lit(t, row, line.chosen)
+    let row = t.kit.interactive(row);
+    if line.chosen { row.fill(t.row_active) } else { row }
 }
 
 /// A channel under its team: `#` (or a lock), its name, and its mute and
@@ -899,30 +897,33 @@ fn channel_row(t: &Look, chat: &ChatVm, chosen: bool, listed: bool, waiting: usi
         &chat.title,
     )
     .key("row-title");
-    let row = row()
-        .w_full()
-        .h(32.0)
-        .pl(if listed { 22.0 } else { 10.0 })
-        .pr(10.0)
-        .gap(8.0)
-        .items_center()
-        .radius(t.kit.radius.md)
-        .child(mark)
-        .child(name)
-        .children(chat.muted.then(|| icon(&icons::BELL_OFF, 12.0).color(t.ghost)))
-        // The number as the tile has it; with none, the dot of something
-        // unread.
-        .children((waiting > 0).then(|| crate::activity::waiting_count(waiting, t).key("channel-waiting")))
-        .children((waiting == 0 && lit).then(|| dot(t)));
-    self::lit(t, row, chosen)
+    let id = chat.id.clone();
+    let channel = ListRow::new(t.shown(&chat.title)).key("channel-row")
+        .control_size(ControlSize::Small)
+        .leading(mark)
+        .title_with(move |_, _| name)
+        .selected(chosen)
+        .on_press(move |s: &mut Teams, tx: &mut Tx| s.open_from_sidebar(&id, tx));
+    navigation_row(channel, chat.muted, lit, waiting, t).pl(if listed { 22.0 } else { 10.0 }).pr(10.0)
 }
 
-/// A chat's or channel's row under the kit's washes (a `SidebarRow`'s):
-/// the open one, or the one the filter's keyboard is on, on the pressed
-/// fill.
-fn lit(t: &Look, row: El, chosen: bool) -> El {
-    let row = t.kit.interactive(row);
-    if chosen { row.fill(t.row_active) } else { row }
+/// Team and channel indicators share the row's target. Kit hides decorative
+/// accessories, so announce the same state on the row itself.
+fn navigation_row(mut item: ListRow, muted: bool, unread: bool, waiting: usize, t: &Look) -> El {
+    let mut status = Vec::new();
+    if muted {
+        item = item.trailing_accessory(icon(&icons::BELL_OFF, 12.0).color(t.ghost));
+        status.push("Muted".to_owned());
+    }
+    if waiting > 0 {
+        item = item.trailing_accessory(crate::activity::waiting_count(waiting, t).key("channel-waiting"));
+        status.push(format!("{waiting} waiting on you"));
+    } else if unread {
+        item = item.trailing_accessory(dot(t));
+        status.push("Unread".to_owned());
+    }
+    let row = crate::chrome::keeps_focus(item.build(&t.kit)).h(32.0);
+    if status.is_empty() { row } else { row.description(status.join(", ")) }
 }
 
 /// The open-or-closed chevron of a section or team.
