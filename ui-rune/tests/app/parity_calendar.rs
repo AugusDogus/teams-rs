@@ -468,6 +468,9 @@ fn a_question_mark_opens_the_sheet_of_keys_and_what_a_cards_look_means() {
     testing::press(&mut rt, Key::Text("?".to_owned()), Mods { shift: true, ..Mods::default() });
     settle(&mut rt);
     assert_eq!(label_of(&rt, "cal-help-dialog"), "Calendar shortcuts");
+    let last = rt.elements().into_iter().find(|e| e.label.as_deref().is_some_and(|l| l.starts_with("Undo, redo a move,"))).unwrap();
+    assert!(last.label.as_deref().unwrap().contains(super::shortcut("Ctrl+Shift+Z", "⇧⌘Z")));
+    assert!((last.visible[3] - last.rect[3]).abs() < 0.5, "all shortcuts fit at the default window size");
     let said = texts(&rt);
     for words in [
         "Open the calendar, from anywhere",

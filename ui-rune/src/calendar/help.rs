@@ -5,7 +5,7 @@
 //! and under them when the keys work.
 
 use rune::{El, ScrollSpec, col, el, icon, row, text};
-use rune_kit::Keybind;
+use rune_kit::{ControlSize, Keybind, ListRow};
 use teams_model::keymap::Command;
 
 use super::ts;
@@ -74,23 +74,27 @@ fn heading(title: &str, t: &Look) -> El {
 
 /// A group of rows: what each does, then its keys.
 fn group(title: &str, rows: &[(&str, &[&str])], lead: Option<(&str, Vec<String>)>, t: &Look) -> El {
-    let line = |what: &str, keys: El| {
-        row().h(23.0).gap(12.0).items_center().child(text(what.to_owned()).font(t.kit.ty.ui).color(t.text).truncate().grow(1.0).shrink().min_w(0.0)).child(keys)
+    let line = |what: &str, keys: &[&str]| {
+        ListRow::new(what).control_size(ControlSize::Mini)
+            .trailing_accessory(Keybind::new(keys).build(&t.kit))
+            .build(&t.kit).label(format!("{what}, {}", keys.join(" ")))
     };
-    let mut group = col().key(format!("cal-help-{}", title.to_lowercase().replace(' ', "-"))).gap(1.0).child(heading(title, t));
+    let mut group = col().key(format!("cal-help-{}", title.to_lowercase().replace(' ', "-"))).child(heading(title, t));
     if let Some((what, keys)) = lead {
         let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
-        group = group.child(line(what, Keybind::new(&keys).build(&t.kit)));
+        group = group.child(line(what, &keys));
     }
     for (what, keys) in rows {
-        group = group.child(line(what, Keybind::new(keys).build(&t.kit)));
+        group = group.child(line(what, keys));
     }
     group
 }
 
 /// A row of the legend: a card's look, drawn small, and what it means.
 fn look(mark: El, label: &str, t: &Look) -> El {
-    row().h(23.0).gap(10.0).items_center().child(row().w(22.0).justify_center().items_center().child(mark)).child(text(label.to_owned()).font(t.kit.ty.ui).color(t.text).truncate().shrink().min_w(0.0))
+    ListRow::new(label).control_size(ControlSize::Mini)
+        .leading(row().w(22.0).justify_center().items_center().child(mark))
+        .build(&t.kit)
 }
 
 pub fn view(s: &Teams, t: &Look) -> Option<El> {
@@ -100,7 +104,7 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
     let left = col()
         .grow(1.0)
         .min_w(0.0)
-        .gap(18.0)
+        .gap(12.0)
         .child(group("Go", &GO, Some(("Open the calendar, from anywhere", s.shortcut_caps(Command::ViewCalendar))), t))
         .child(group("Events", &EVENTS, None, t));
     // What a card's look means, each drawn as the cards draw it.
@@ -110,7 +114,6 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
     let amber = row().gap(4.0).items_center().child(el().size(10.0, 2.0).fill(t.warning)).child(el().size(6.0, 6.0).radius(3.0).fill(t.warning));
     let legend = col()
         .key("cal-help-on-a-card")
-        .gap(1.0)
         .child(heading("On a card", t))
         .child(look(filled, "Filled: you accepted, or it is yours", t))
         .child(look(hollow, "Outlined with a ring: not answered", t))
@@ -120,15 +123,15 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
         .child(look(text("Abc").font(ts(11.0, 400.0)).color(t.tertiary).strike(0, 3, None), "Struck through: canceled", t))
         .child(look(join, "Join: on now, or starts within 5 minutes", t))
         .child(look(amber, "Amber (a dot on a month's day): shared time", t));
-    let right = col().grow(1.0).min_w(0.0).gap(18.0).child(group("With the pointer", &POINTER, None, t)).child(legend);
+    let right = col().grow(1.0).min_w(0.0).gap(12.0).child(group("With the pointer", &POINTER, None, t)).child(legend);
     // (Clear of the window's edges: the two columns scroll in what is left.)
     let window_h = rune::memo::layout_size("root").map_or(760.0, |[_, h]| h);
     let body = col()
         .key("cal-help-body")
         .w_full()
-        .max_h((window_h - 48.0 - 50.0 - 72.0).max(160.0))
+        .max_h((window_h - 48.0 - 50.0 - 58.0).max(160.0))
         .scroll(ScrollSpec { stick_bottom: false })
-        .child(row().w_full().items_start().gap(32.0).px(20.0).pt(4.0).pb(14.0).child(left).child(right));
+        .child(row().w_full().items_start().gap(32.0).px(20.0).pt(4.0).pb(6.0).child(left).child(right));
     let opens = s.shortcut_label(Command::ViewCalendar).unwrap_or_default();
     let note = text(format!(
         "The keys work while the calendar has the keyboard: it has it when opened ({opens} from anywhere), and after a click on the grid or an event. Only meetings you organize, or on a calendar you can edit, can be moved."

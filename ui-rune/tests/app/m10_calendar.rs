@@ -201,6 +201,9 @@ fn the_month_lists_what_a_day_has_lines_for_then_how_many_more() {
     settle(&mut rt);
     let rows: Vec<String> = keys(&rt, "evm-").into_iter().filter(|k| k.ends_with("2026-10-28")).collect();
     assert_eq!(rows.len(), 2, "{rows:?}");
+    let date = testing::element(&rt, "cal-mday-2026-10-28");
+    assert_eq!(date.label.as_deref(), Some("Wednesday, October 28, 2026"));
+    assert!(!date.focusable, "month dates stay out of the Tab order");
     let button = testing::element(&rt, "cal-mmore-2026-10-28");
     assert_eq!(button.role, "button");
     assert_eq!(button.label.as_deref(), Some("+3 more"));

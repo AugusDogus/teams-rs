@@ -109,13 +109,19 @@ impl Teams {
 /// name.
 #[allow(clippy::too_many_arguments)]
 fn cell(s: &Teams, day: NaiveDate, dow: i64, width: f32, room: usize, month: u32, today: NaiveDate, t: &Look) -> El {
-    let label = day.format("%A, %B %-d").to_string();
-    let date = col().key(format!("cal-mday-{day}")).role("button").label(label).size(22.0, 22.0).radius(11.0).center().on_press(move |s: &mut Teams| s.open_calendar_day(day));
+    let number = day.day().to_string();
+    let date = Button::new(day.format("%A, %B %-d, %Y").to_string())
+        .variant(ButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .label_with(move |font, ink| text(number).font(font).color(ink))
+        .on_press(move |s: &mut Teams| s.open_calendar_day(day));
     let date = if day == today {
-        date.fill(t.accent).child(text(day.format("%-d").to_string()).font(ts(12.0, 600.0)).color(t.on_accent))
+        date.skin(crate::chrome::filled_skin(&t.kit, t.accent).ink(t.on_accent))
     } else {
-        date.hover(t.overlay).child(text(day.format("%-d").to_string()).font(ts(12.0, 400.0)).color(t.secondary))
+        date
     };
+    let date = date.build(&t.kit).key(format!("cal-mday-{day}")).size(22.0, 22.0).px(0.0).radius(11.0);
+    let date = crate::chrome::keeps_focus(date);
     let mut cell = col().key(format!("cal-cell-{day}")).h_full().py(4.0).px(2.0).gap(2.0).border(1.0, t.border).clip_rounded(0.0);
     let m = s.m.read();
     let events = cal::month_cell_events(&m.calendar.events, day);
