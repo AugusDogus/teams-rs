@@ -68,7 +68,7 @@ pub fn view(s: &Teams, form: &NewEventForm, t: &Look) -> El {
     }
     controls = controls
         .child(col().padding(6.0).child(icon(&icons::GLOBE, 14.0).color(k.c.icon_muted)))
-        .child(row().ml(8.0).gap(8.0).items_center().child(text("All day").font(k.ty.ui).color(k.c.text_base)).child(switch(t, "ev-s-allday", "All day", draft.all_day, |d| d.all_day = !d.all_day)));
+        .child(switch("All day", draft.all_day, |d| d.all_day = !d.all_day).build(k).key("ev-s-allday").ml(8.0));
 
     let grid = col().key("ev-sched-scroll").w_full().grow(1.0).min_h(0.0).scroll_xy().child(sheet(s, draft, t));
 

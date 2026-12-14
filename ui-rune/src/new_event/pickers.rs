@@ -42,7 +42,7 @@ fn toggle(key: &str, label: &str, on: bool, t: &Look, act: fn(&mut NewEventDraft
         .label(label.to_owned())
         .h(32.0)
         .child(text(label.to_owned()).font(k.ty.ui_compact).color(k.c.text_base).grow(1.0).shrink())
-        .child(switch(t, &format!("{key}-switch"), label, on, act).focusable(false))
+        .child(switch(label, on, act).hide_label().build(k).key(format!("{key}-switch")).focusable(false))
         .on_press(move |s: &mut Teams| s.edit_draft(act))
 }
 

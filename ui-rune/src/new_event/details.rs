@@ -38,11 +38,8 @@ pub fn compact(s: &Teams, form: &NewEventForm, width: f32, anchor: &str, side: r
         .child(quick_picker("quick-start", draft.start.format("%-I:%M %p").to_string(), EventPicker::StartTime, k))
         .child(text("to").font(k.ty.ui_compact).color(t.tertiary))
         .child(quick_picker("quick-end", draft.end.format("%-I:%M %p").to_string(), EventPicker::EndTime, k));
-    let toggle = |s: &mut Teams| s.edit_draft(|d| d.online = !d.online);
-    let online = Switch::new(draft.online).label("Teams meeting").hide_label().flat()
-        .disabled(form.sending).on_toggle(toggle).build(k).key("quick-online");
-    let online_text = text("Teams meeting").font(k.ty.ui).color(t.text).a11y_hidden();
-    let online_text = if form.sending { online_text } else { online_text.on_press(toggle).cursor(Cursor::Pointer) };
+    let online = switch("Teams meeting", draft.online, |d| d.online = !d.online)
+        .disabled(form.sending).build(k).key("quick-online");
     let options = Button::new("More options").variant(ButtonVariant::GhostMuted)
         .disabled(form.sending).on_press(|s: &mut Teams| s.expand_event_form())
         .build(k).key("ev-expand");
@@ -57,7 +54,7 @@ pub fn compact(s: &Teams, form: &NewEventForm, width: f32, anchor: &str, side: r
         .child(col().w_full().px(8.0).pt(12.0).pb(4.0).child(title))
         .child(times)
         .children(quick_overlap(s, draft, &t))
-        .child(row().w_full().px(14.0).h(36.0).gap(10.0).items_center().child(online).child(online_text))
+        .child(row().w_full().px(14.0).h(36.0).items_center().child(online))
         .child(rune_kit::Divider::horizontal().build(k))
         .child(actions);
     let panel = col().key("new-event-dialog").role("dialog").label("New event")
@@ -119,10 +116,8 @@ pub fn form(s: &Teams, form: &NewEventForm, size: [f32; 2]) -> El {
 /// a title row as tall as its Close button).
 const DIALOG_HEADER: f32 = 16.0 + 18.0 + 16.0;
 
-/// A kit switch keyed `key` for one of the draft's choices, `act`
-/// flipping it.
-pub fn switch(t: &Look, key: &str, label: &str, on: bool, act: fn(&mut NewEventDraft<String>)) -> El {
-    Switch::new(on).label(label).hide_label().on_toggle(move |s: &mut Teams| s.edit_draft(act)).build(&t.kit).key(key.to_owned())
+pub(super) fn switch(label: &str, on: bool, act: fn(&mut NewEventDraft<String>)) -> Switch {
+    Switch::new(on).label(label).on_toggle(move |s: &mut Teams| s.edit_draft(act))
 }
 
 /// A button opening a picker under it: a kit button with its glyph
@@ -372,7 +367,7 @@ fn details(s: &Teams, form: &NewEventForm, t: &Look) -> El {
     let location = line(&icons::MAP_PIN, field(&s.ui.new_event.location, "Add a room or location", |s| &mut s.ui.new_event.location, t).build(k).key("ev-location"), None);
     let teams = line(
         &icons::VIDEO,
-        row().gap(10.0).items_center().child(switch(t, "ev-online", "Teams meeting", draft.online, |d| d.online = !d.online)).child(text("Teams meeting").font(k.ty.ui).color(k.c.text_base)),
+        switch("Teams meeting", draft.online, |d| d.online = !d.online).build(k).key("ev-online").self_start(),
         None,
     );
     let card = |e: El| e.radius(k.radius.lg).fill(k.c.bg_base).border(1.0, k.c.border_muted);

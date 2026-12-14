@@ -278,3 +278,17 @@ fn the_views_green_is_the_kits_one_success() {
         assert_eq!(preview.fill, want.alpha(0.85), "{case}: the preview in it");
     }
 }
+
+#[test]
+fn pressing_the_switch_labels_updates_the_event() {
+    let mut rt = opened();
+    tap(&mut rt, "ev-online/label");
+    settle(&mut rt);
+    assert!(!rt.state.new_event_draft().unwrap().online);
+    tap(&mut rt, "ev-scheduler");
+    settle(&mut rt);
+    tap(&mut rt, "ev-s-allday/label");
+    settle(&mut rt);
+    assert!(rt.state.new_event_draft().unwrap().all_day);
+    assert!(rt.find("ev-s-time").is_none());
+}
