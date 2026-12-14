@@ -207,7 +207,7 @@ fn seen_by_waits_for_the_pointer_to_rest_and_outlasts_it_by_the_grace() {
     rt.pointer_move(name[0] + 2.0, name[1] + name[3] / 2.0);
     wait(&mut rt, 0.3);
     assert!(rt.find("seen-by").is_some(), "held open over the list");
-    assert!(drag_select(&mut rt, "seen-name-fx-lena").is_some_and(|t| t.contains("Clara")), "a name selected");
+    assert_eq!(drag_select(&mut rt, "seen-name-fx-lena").as_deref(), Some("Clara Whitmore"));
 }
 
 #[test]
@@ -220,7 +220,7 @@ fn the_names_of_who_reacted_can_be_selected() {
     wait(&mut rt, 0.45);
     assert!(rt.find("reaction-people").is_some());
     settle(&mut rt);
-    assert!(drag_select(&mut rt, "reacted-name").is_some(), "a name selected");
+    assert_eq!(drag_select(&mut rt, "reacted-name").as_deref(), Some("You"));
 }
 
 #[test]

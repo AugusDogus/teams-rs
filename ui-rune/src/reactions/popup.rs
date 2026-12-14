@@ -25,8 +25,10 @@ pub fn person_row(id: &str, name: &str, name_key: &str, media: &Media, t: &Look)
         .key(format!("person-{id}"))
         .control_size(ControlSize::Mini)
         .leading(crate::avatar::person(name, id, picture.as_ref(), 18.0))
-        .title_with(move |font, ink| title.font(font).color(ink))
+        .title_with(move |font, ink| title.font(font).color(ink).wrap().wrap_anywhere())
         .build(&t.kit)
+        // The popup sizes to its rows. A full-width row collapses to the header width.
+        .w(196.0)
 }
 
 /// `e`, `radius` round, on what a picker or a hover list floats on: the
