@@ -104,6 +104,10 @@ fn the_arrows_and_today_walk_the_days_shown() {
     tap(&mut rt, "mini-next");
     settle(&mut rt);
     assert_eq!(testing::element(&rt, "mini-title").text.as_deref(), Some("December 2026"));
+    let day = testing::element(&rt, "mini-2026-12-09");
+    assert_eq!(day.role, "button");
+    assert_eq!(day.label.as_deref(), Some("Wednesday, December 9, 2026"));
+    assert!(!day.focusable, "the mini month adds no Tab stops");
     tap(&mut rt, "mini-2026-12-09");
     settle(&mut rt);
     assert_eq!(title(&rt), "December");

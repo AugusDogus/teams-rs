@@ -363,6 +363,11 @@ fn team_tiles_switch_the_sidebar_between_channels_and_chats() {
     settle(&mut rt);
     assert!(rt.find(&format!("c-{MIRA}")).is_some());
     assert!(rt.find(channel).is_none());
+    rt.update(|_, tx| tx.focus(team, true));
+    settle(&mut rt);
+    press(&mut rt, Key::Enter, Mods::default());
+    settle(&mut rt);
+    assert!(rt.find(channel).is_some());
 }
 
 #[test]

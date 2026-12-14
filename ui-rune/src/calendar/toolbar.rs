@@ -148,9 +148,8 @@ pub fn trail(s: &Teams, t: &Look, width: f32, _floating: &mut Vec<El>) -> El {
         .child(find).child(agenda).child(new).child(list)
 }
 
-/// The sidebar's month, while the calendar shows: its arrows kit icon
-/// buttons, its days ours (rune-kit has no date picker, G12) on the Kit's
-/// tokens and type.
+/// The grid follows the sidebar width. Its highlighted range follows
+/// the main calendar independently of the day chosen for navigation.
 pub fn mini_month(s: &Teams, t: &Look) -> Option<El> {
     if s.ui.shell.view != teams_model::AppView::Calendar {
         return None;
@@ -190,13 +189,20 @@ pub fn mini_month(s: &Teams, t: &Look) -> Option<El> {
             } else {
                 k.c.text_faint
             };
-            let mut disc = col().size(22.0, 22.0).radius(11.0).center().child(text(day.day().to_string()).font(day_font).color(color));
-            disc = if is_today { disc.fill(t.accent) } else { disc.hover(k.c.hover) };
-            let mut cell = col().key(format!("mini-{day}")).w(cell_w).h(24.0).center().child(disc).on_press(move |s: &mut Teams| s.cal_go_to(day));
-            if shown {
-                cell = cell.fill(k.c.pressed);
-            }
-            line = line.child(cell);
+            let number = text(day.day().to_string()).font(day_font).color(color);
+            let disc = if is_today {
+                col().size(22.0, 22.0).radius(11.0).center().fill(t.accent).child(number)
+            } else {
+                number
+            };
+            let cell = Button::new(day.format("%A, %B %-d, %Y").to_string())
+                .variant(ButtonVariant::GhostMuted)
+                .control_size(ControlSize::Small)
+                .label_with(move |_, _| disc)
+                .on_press(move |s: &mut Teams| s.cal_go_to(day))
+                .build(k).key(format!("mini-{day}")).size(cell_w, 24.0).px(0.0).radius(0.0);
+            let cell = if shown { cell.fill(k.c.pressed) } else { cell };
+            line = line.child(crate::chrome::keeps_focus(cell));
         }
         grid = grid.child(line);
     }

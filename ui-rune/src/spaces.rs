@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use rune::{Color, El, ScrollSpec, Tx, col, el, icon, text};
+use rune_kit::{Button, ButtonVariant};
 use teams_model::AppView;
 
 use crate::{icons, look::Look, menus::MenuTarget, state::Teams};
@@ -39,7 +40,7 @@ pub fn view(s: &Teams, t: &Look) -> El {
     // beside the tile saying it: one count, not two side by side.
     let waiting = if s.waiting_listed() { 0 } else { model.waiting_on_you().count() };
     let home = tile("space-home", "Your chats", active && current.is_none(),
-        unread.iter().any(|chat| !teams_model::is_channel(&chat.id)), t,
+        unread.iter().any(|chat| !teams_model::is_channel(&chat.id)), waiting, t,
         el().size(38.0, 38.0).center().radius(if active && current.is_none() { 12.0 } else { 19.0 })
             .fill(t.sidebar.mix(t.text, if active && current.is_none() { 0.2 } else { 0.12 }))
             .child(icon(&icons::MESSAGE_SQUARE, 18.0).color(t.text))
@@ -65,7 +66,7 @@ pub fn view(s: &Teams, t: &Look) -> El {
         let face = el().size(38.0, 38.0).center().radius(if lit { 12.0 } else { 19.0 }).fill(fill)
             .child(text(label).font(t.kit.ty.ui_medium).color(crate::chrome::ink_on(&t.kit, fill)))
             .children((count > 0).then(|| count_pill(count, ground, t)));
-        tile(&format!("space-{id}"), &shown, lit, unread, t, face)
+        tile(&format!("space-{id}"), &shown, lit, unread, count, t, face)
             .on_press(move |s: &mut Teams, tx: &mut Tx| s.show_space(Some(id.clone()), tx))
             .on_secondary_press(move |s: &mut Teams, p, tx| {
                 s.open_sidebar_menu(&menu_id, MenuTarget::Team, unread, (p.x, p.y));
@@ -80,14 +81,17 @@ pub fn view(s: &Teams, t: &Look) -> El {
             .scroll(ScrollSpec { stick_bottom: false }).children(teams))
 }
 
-fn tile(key: &str, label: &str, lit: bool, unread: bool, t: &Look, face: El) -> El {
-    t.kit.interactive(el().key(key).role("button").label(label).help(label).focusable(true)
-        .focus_ring(1.0, -1.0, t.kit.c.border_focus)
-        .size(WIDTH, 46.0).center().child(face)
+fn tile(key: &str, label: &str, lit: bool, unread: bool, waiting: usize, t: &Look, face: El) -> El {
+    let mut name = label.to_owned();
+    if unread { name.push_str(", unread"); }
+    if waiting > 0 { name.push_str(&format!(", {waiting} waiting on you")); }
+    Button::new(name).variant(ButtonVariant::Ghost).pressed(lit).help(label).press_on_return(true)
+        .label_with(move |_, _| face)
+        .build(&t.kit).key(key).size(WIDTH, 46.0).px(0.0)
         .children((lit || unread).then(|| {
             el().size(4.0, if lit { 28.0 } else { 10.0 }).radius(2.0).fill(t.text)
                 .pin(Some(0.0), Some(if lit { 9.0 } else { 18.0 }), None, None)
-        })))
+        }))
 }
 
 /// What is waiting on you in a space, on its tile's corner: the number in

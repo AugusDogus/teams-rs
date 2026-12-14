@@ -290,6 +290,7 @@ fn rail_tiles_show_different_letters_and_a_count_over_the_corner() {
     let (tile, count) = (testing::element(&rt, &format!("space-{ENGINEERING}")), part(&rt, &format!("space-{ENGINEERING}"), "space-count"));
     assert_eq!(texts_in(&rt, &format!("space-{ENGINEERING}")).last().map(String::as_str), Some("1"));
     assert_eq!(count.rect[3], 18.0, "the pill with its ring");
+    assert!(tile.label.as_deref().is_some_and(|label| label.contains("1 waiting on you")));
     assert!(part_of(&rt, &format!("space-{OPERATIONS}"), "space-count").is_none(), "nothing waits in the other team");
     assert!(count.rect[0] + count.rect[2] <= tile.rect[0] + tile.rect[2], "the pill stays on its tile");
 }
