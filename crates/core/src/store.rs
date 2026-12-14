@@ -44,6 +44,7 @@ pub fn persists() -> bool {
 pub struct Dirs {
     pub cache: PathBuf,
     pub data: PathBuf,
+    config: Option<PathBuf>,
 }
 
 static DIRS: OnceLock<Dirs> = OnceLock::new();
@@ -71,7 +72,20 @@ impl std::error::Error for DirsAlreadySet {}
 /// otherwise have to change `HOME` under each other. Set once, before
 /// anything reads them; a second call naming others changes nothing.
 pub fn set_dirs(cache: PathBuf, data: PathBuf) -> Result<(), DirsAlreadySet> {
-    let wanted = Dirs { cache, data };
+    install_dirs(Dirs { cache, data, config: None })
+}
+
+/// Override the entire account, including credentials, before logging or sign-in.
+/// A canary uses set_dirs instead so it still shares the live session and lock.
+pub fn set_profile(cache: PathBuf, data: PathBuf, config: PathBuf) -> Result<(), DirsAlreadySet> {
+    install_dirs(Dirs { cache, data, config: Some(config) })
+}
+
+pub fn profile_config() -> Option<&'static Path> {
+    DIRS.get()?.config.as_deref()
+}
+
+fn install_dirs(wanted: Dirs) -> Result<(), DirsAlreadySet> {
     let set = DIRS.get_or_init(|| wanted.clone());
     if *set == wanted {
         Ok(())
@@ -452,7 +466,7 @@ mod tests {
         assert!(root.join("data").is_dir());
         assert!(set_dirs(root.join("cache"), root.join("data")).is_ok(), "the same dirs again");
         let refused = set_dirs(root.join("elsewhere"), root.join("data"));
-        assert_eq!(refused, Err(DirsAlreadySet(Dirs { cache: root.join("cache"), data: root.join("data") })));
+        assert_eq!(refused, Err(DirsAlreadySet(Dirs { cache: root.join("cache"), data: root.join("data"), config: None })));
         assert_eq!(cache_root(), root.join("cache"));
     }
 

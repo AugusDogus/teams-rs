@@ -36,8 +36,11 @@ fn main() {
             startup_error(std::io::Error::last_os_error());
         }
     }
+    if let Err(error) = teams_rune::mode::prepare_profile() {
+        startup_error(error);
+    }
     #[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
-    if teams_rune::updates::early() {
+    if teams_core::store::profile_config().is_none() && teams_rune::updates::early() {
         return;
     }
     // `TEAMS_RUNE_X11=1` opens the window on X11 (XWayland on a Wayland
@@ -66,22 +69,8 @@ fn main() {
     }
     // Hand links to the running copy before opening the cache. Only the
     // live lock holder can write the cache, drafts and session.
-    #[cfg(windows)]
     if teams_rune::mode::handed_to_running_copy() {
         return;
-    }
-    #[cfg(unix)]
-    if let Some(link) = std::env::args().nth(1).filter(|argument| {
-        teams_model::link::TeamsLink::parse(argument).is_some()
-            && std::env::var_os("TEAMS_NO_PERSIST").is_none() && std::env::var_os("TEAMS_RUNE_LIVE_ONLY").is_none()
-            && !cfg!(feature = "canary") && !teams_rune::mode::offline_launch()
-    }) {
-        if !std::env::var_os("TEAMS_OBSERVER").is_some_and(|value| value == "1")
-            && teams_core::link_handoff::send(&link).is_ok()
-        {
-            return;
-        }
-        teams_core::link_handoff::open_at_launch(link);
     }
     teams_core::store::set_read_only(true);
     // Keep headless snapshots and test observers out of the user's log.

@@ -41,7 +41,7 @@ pub fn read(cache: &Cache) -> Agents {
     let bytes = match cache {
         Cache::Fixtures(files) => Ok(files.get(FILE).map(|text| text.clone().into_bytes())),
         Cache::Disk(_) => {
-            let path = std::env::var_os("TEAMS_MCP_STORE").map(std::path::PathBuf::from).unwrap_or_else(|| teams_core::store::data_root().join(FILE));
+            let path = std::env::var_os("TEAMS_MCP_STORE").filter(|_| teams_core::store::profile_config().is_none()).map(std::path::PathBuf::from).unwrap_or_else(|| teams_core::store::data_root().join(FILE));
             match std::fs::read(&path) {
                 Ok(bytes) => Ok(Some(bytes)),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),

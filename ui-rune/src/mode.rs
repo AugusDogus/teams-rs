@@ -197,6 +197,19 @@ impl std::fmt::Display for ModeError {
 
 impl std::error::Error for ModeError {}
 
+/// Root credentials and shared services before even the first log write.
+pub fn prepare_profile() -> Result<(), String> {
+    let Some(root) = std::env::var_os(rune::dirs::ROOT_ENV).map(PathBuf::from) else { return Ok(()) };
+    if !root.is_absolute() {
+        return Err("RUNE_DIRS_ROOT must be an absolute directory. No profile was opened.".into());
+    }
+    if std::env::var_os("TEAMS_RUNE_LIVE_ONLY").is_some() {
+        return Err("A canary shares the account lock. Use TEAMS_RUNE_CANARY_STATE without RUNE_DIRS_ROOT.".into());
+    }
+    let dirs = rune::dirs::AppDirs::rooted(root, "teams-client");
+    store::set_profile(dirs.cache().to_owned(), dirs.data().to_owned(), dirs.config().to_owned()).map_err(|e| e.to_string())
+}
+
 fn launch_mode() -> Asked {
     let args = rune::tooling::Args::parse();
     let headless = args.headless() || args.script.is_some() || args.scene.is_some();
@@ -205,7 +218,7 @@ fn launch_mode() -> Asked {
 
 fn launch_policy(headless: bool, packaged: bool, var: impl Fn(&str) -> Option<OsString>) -> Asked {
     let mut asked = Asked::read(headless, &var);
-    if packaged && !asked.offline && !asked.no_persist && var("TEAMS_RUNE_LIVE").is_none() && var("TEAMS_RUNE_LIVE_ONLY").is_none() {
+    if packaged && var(rune::dirs::ROOT_ENV).is_none() && !asked.offline && !asked.no_persist && var("TEAMS_RUNE_LIVE").is_none() && var("TEAMS_RUNE_LIVE_ONLY").is_none() {
         asked.live = true;
     }
     if var("TEAMS_OBSERVER").is_some_and(|v| v == "1") {
@@ -218,14 +231,20 @@ pub fn offline_launch() -> bool {
     launch_mode().offline
 }
 
-#[cfg(windows)]
 pub fn handed_to_running_copy() -> bool {
     let asked = launch_mode();
     if asked.offline || !asked.live || asked.no_persist || cfg!(feature = "canary") || std::env::var_os("TEAMS_RUNE_LIVE_ONLY").is_some() {
         return false;
     }
-    rune::url_schemes(["msteams"]);
-    !rune::single_instance(crate::desktop::APP_ID)
+    rune::url_schemes(["msteams", "https"]);
+    let mut id = crate::desktop::APP_ID.to_owned();
+    if let Some(profile) = store::profile_config() {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hash = DefaultHasher::new();
+        profile.hash(&mut hash);
+        id.push_str(&format!(".profile{:016x}", hash.finish()));
+    }
+    !rune::single_instance(&id)
 }
 
 /// Offline when rune renders headless or from a scene or a script, or
@@ -332,11 +351,38 @@ mod tests {
         };
         assert!(packaged(false, &[]).live);
         assert!(packaged(true, &[]).offline);
-        for env in [("TEAMS_OFFLINE", "1"), ("TEAMS_OBSERVER", "1"), ("TEAMS_NO_PERSIST", "1"), ("TEAMS_RUNE_LIVE", "0"), ("TEAMS_RUNE_LIVE_ONLY", "48:notes")] {
+        for env in [("RUNE_DIRS_ROOT", "/tmp/test"), ("TEAMS_OFFLINE", "1"), ("TEAMS_OBSERVER", "1"), ("TEAMS_NO_PERSIST", "1"), ("TEAMS_RUNE_LIVE", "0"), ("TEAMS_RUNE_LIVE_ONLY", "48:notes")] {
             assert!(!packaged(false, &[env]).live);
         }
         assert!(!packaged(false, &[("TEAMS_OBSERVER", "1"), ("TEAMS_RUNE_LIVE", "1")]).live);
         assert!(!launch_policy(false, false, |_| None).live);
+    }
+
+    #[test]
+    fn isolated_profile_moves_the_account_and_all_service_paths() {
+        const CHILD: &str = "TEAMS_TEST_ROOT_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let root = tempfile::tempdir().expect("temporary profile");
+            let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+                .args(["--exact", std::thread::current().name().expect("test name")])
+                .env(CHILD, "1").env("RUNE_DIRS_ROOT", root.path())
+                .env("TEAMS_NO_PERSIST", "1").env("TEAMS_OFFLINE", "1")
+                .env_remove("TEAMS_DRAFT_FEED_TOKEN").env_remove("TEAMS_DRAFT_FEED_URL")
+                .env_remove("TEAMS_RUNE_LIVE_ONLY").output().expect("profile test");
+            assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"), "{output:?}");
+            return;
+        }
+        prepare_profile().expect("isolate");
+        let dirs = rune::dirs::AppDirs::new("teams-client").expect("profile");
+        assert!(dirs.is_rooted());
+        assert_eq!(store::data_root(), dirs.data());
+        assert_eq!(store::cache_root(), dirs.cache());
+        assert_eq!(Session::cookie_path(), Some(dirs.config().join("cookies.txt")));
+        std::fs::create_dir_all(dirs.config()).expect("config");
+        std::fs::write(dirs.config().join("session.json"), b"{}").expect("malformed session");
+        assert!(Session::load().is_err());
+        std::fs::write(dirs.config().join("draft-feed.url"), "https://larkspur.example/feed").expect("feed");
+        assert_eq!(teams_core::draft_feed::Source::load().expect("isolated feed").url, "https://larkspur.example/feed");
     }
 
     #[test]

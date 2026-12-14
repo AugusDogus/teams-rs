@@ -120,6 +120,9 @@ const URL_FILE: &str = "draft-feed.url";
 const TOKEN_FILE: &str = "draft-feed.token";
 
 fn config_dir() -> Option<PathBuf> {
+    if let Some(config) = crate::store::profile_config() {
+        return Some(config.to_owned());
+    }
     Some(directories::ProjectDirs::from("gg", "augie", "teams-client")?.config_dir().to_path_buf())
 }
 

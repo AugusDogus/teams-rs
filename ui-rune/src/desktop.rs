@@ -75,7 +75,6 @@ pub(crate) fn desktop_id() -> &'static str {
 }
 
 /// The name notifications go out under.
-#[cfg(any(windows, target_os = "macos"))]
 pub(crate) const APP_ID: &str = "gg.augie.teams-rune";
 
 #[cfg(target_os = "linux")]
@@ -114,6 +113,13 @@ impl NotifyLevel {
 }
 
 impl Teams {
+    pub(crate) fn reopen_main(&mut self) {
+        self.m.write().windows.main_closed = false;
+        if let Backend::Online(online) = &self.svc.backend {
+            online.app.open();
+        }
+    }
+
     /// Whether this window acts on the desktop: the live copy (and, in a
     /// test, an offline window judged as the live one).
     pub fn desktop_live(&self) -> bool {
@@ -128,7 +134,7 @@ impl Teams {
     /// Teams' sound, and what the session's idle time says.
     pub fn start_desktop(&mut self) {
         let Backend::Online(online) = &self.svc.backend else { return };
-        if online.role != Role::Live {
+        if online.role != Role::Live || teams_core::store::profile_config().is_some() {
             return;
         }
         #[cfg(target_os = "linux")]
@@ -290,6 +296,7 @@ impl Teams {
     /// meeting reminder's, from an older build, opens its event), and the
     /// window comes up, with the shell's activation token when it sent one.
     pub fn notification_clicked(&mut self, clicked: Clicked, tx: &mut Tx) {
+        self.m.write().windows.main_closed = false;
         if let Some(event) = clicked.tag.strip_prefix("reminder:") {
             self.open_meeting_alert(event);
         } else {
@@ -321,7 +328,7 @@ impl Teams {
     /// The launcher badge shows the unread count (the GPUI app's), sent
     /// when it changes. Only the live copy.
     pub fn update_badge(&mut self) {
-        if !self.desktop_live() {
+        if teams_core::store::profile_config().is_some() || !self.desktop_live() {
             return;
         }
         let Backend::Online(online) = &self.svc.backend else { return };
@@ -471,6 +478,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn raw_links_only_handle_the_form_rune_does_not_dispatch() {
+        let link = "msteams:/l/chat/19:demo@thread.v2/0";
+        assert_eq!(single_slash_link(link.into()).as_deref(), Some(link));
+        for other in ["msteams://teams.microsoft.com/l/chat/19:demo@thread.v2/0",
+            "https://teams.microsoft.com/meet/123456", "msteams:/invalid", "https://example.org"] {
+            assert!(single_slash_link(other.into()).is_none());
+        }
+    }
+
+    #[test]
+    fn reopening_during_a_meeting_cancels_quit_after_the_call() {
+        let mut state = crate::testing::notes();
+        state.m.write().windows.main_closed = true;
+        state.reopen_main();
+        assert!(!state.m.read().windows.main_closed);
+    }
+
+    #[test]
     fn a_channels_level_is_its_own_else_its_teams() {
         let mut prefs = Prefs::default();
         assert_eq!(channel_level(&prefs, "19:fx-chan@thread.tacv2", Some("fx-team")), None);
@@ -499,44 +524,42 @@ impl Notifier for NativeNotifier {
     }
 }
 
-#[cfg(any(windows, target_os = "macos"))]
 pub(crate) fn native_app(app: rune::App<Teams>) -> rune::App<Teams> {
-    #[cfg(windows)]
-    if let Err(error) = rune_notify::register(&rune_notify::Identity::new(APP_ID, "Teams")) {
-        log::warn!("Windows notification registration failed: {error}");
-    }
-    let handle = app.handle();
-    rune_notify::on_click(move |click| {
-        handle.update(move |s, tx| s.notification_clicked(Clicked { tag: click.id, token: None }, tx));
-    });
-    // Rune classifies only scheme:// links as URLs. Teams also emits
-    // msteams:/l/... with a single slash, delivered as a launch argument.
-    #[cfg(windows)]
-    let app = {
-        let handle = app.handle();
-        if let Some(link) = std::env::args_os().nth(1).and_then(single_slash_link) {
-            handle.update(move |s, tx| s.open_link(&link, tx));
+    #[cfg(any(windows, target_os = "macos"))]
+    if store::profile_config().is_none() {
+        #[cfg(windows)]
+        if let Err(error) = rune_notify::register(&rune_notify::Identity::new(APP_ID, "Teams")) {
+            log::warn!("Windows notification registration failed: {error}");
         }
-        app.on_open_args(move |s, launch, tx| {
-            handle.open();
-            if let Some(link) = launch.args.into_iter().next().and_then(single_slash_link) {
-                s.open_link(&link, tx);
-            }
-        })
-    };
-    app.on_open_url(|s, url, tx| {
+        let handle = app.handle();
+        rune_notify::on_click(move |click| {
+            handle.update(move |s, tx| s.notification_clicked(Clicked { tag: click.id, token: None }, tx));
+        });
+    }
+
+    // Rune delivers scheme:// links separately, including at first launch.
+    // Only single-slash Teams links require the raw argument hook.
+    if let Some(link) = std::env::args_os().nth(1).and_then(single_slash_link) {
+        app.handle().update(move |s, tx| s.open_link(&link, tx));
+    }
+    app.on_open_args(|s, launch, tx| {
+        s.reopen_main();
+        if let Some(link) = launch.args.into_iter().next().and_then(single_slash_link) {
+            s.open_link(&link, tx);
+        }
+    }).on_reopen(|s, _, _| {
+        s.reopen_main();
+        true
+    }).on_open_url(|s, url, tx| {
         if teams_model::link::TeamsLink::parse(url).is_some() {
-            if let Backend::Online(online) = &s.svc.backend {
-                online.app.open();
-            }
+            s.reopen_main();
             s.open_link(url, tx);
         }
     })
 }
 
-#[cfg(windows)]
 fn single_slash_link(arg: std::ffi::OsString) -> Option<String> {
     let link = arg.into_string().ok()?;
-    let rest = link.strip_prefix("msteams:/")?;
-    (!rest.starts_with('/') && teams_model::link::TeamsLink::parse(&link).is_some()).then_some(link)
+    let (scheme, rest) = link.split_once(":/")?;
+    (scheme.eq_ignore_ascii_case("msteams") && !rest.starts_with('/') && teams_model::link::TeamsLink::parse(&link).is_some()).then_some(link)
 }

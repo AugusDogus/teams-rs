@@ -23,6 +23,9 @@ impl Session {
     }
 
     fn config_dir() -> Result<PathBuf> {
+        if let Some(config) = crate::store::profile_config() {
+            return Ok(config.to_owned());
+        }
         let dirs = directories::ProjectDirs::from("gg", "augie", "teams-client")
             .context("could not determine a config directory for this platform")?;
         // Windows' roaming profile must not carry the session to another machine.

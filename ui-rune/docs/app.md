@@ -13,7 +13,7 @@ The app ID stays `teams-client`. See [profile paths](../src/services/paths.rs).
 
 - Preferences use config. Unsent messages, reply targets, suggestion bookkeeping, the stash and its attachments use data. On Linux these default to `~/.config/teams-client` and `~/.local/share/teams-client`.
 - The live lock owner imports each old file once without replacing newer data. It copies the attachments before their index, then writes `.cache-import-v1`. Keep the marker even after sending or discarding every draft. The old files remain available for rollback and can contain private data.
-- Observer windows can read the old location before import. Offline scenes use memory. `RUNE_DIRS_ROOT` relocates this UI profile. Use the existing canary and test guards for the account, media and other core services, which have separate paths.
+- Observer windows can read the old location before import. Offline scenes use memory. An absolute `RUNE_DIRS_ROOT` relocates the account, login browser, feed files, lock, UI state, logs, downloads, media and recordings together. A rooted package needs an explicit `TEAMS_RUNE_LIVE=1` for Live. It skips the production desktop entry, notifications, updater, badge and MCP server. The supervised canary still shares the real session and lock and uses its own scratch setting instead.
 
 Teams keeps its typed JSON document and ordered writer. Rune's key store moves malformed files aside and starts empty. Teams preserves an unreadable file in place and warns before accepting temporary changes.
 

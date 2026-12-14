@@ -408,7 +408,6 @@ pub fn run(mode: Mode) -> Result<(), String> {
         Mode::Live { session, lock, canary } => {
             let (me, tenant) = (me_of(&session), session.tenant_id.clone());
             // A rotated refresh token is saved to session.json.
-            #[cfg(any(windows, target_os = "macos"))]
             let app = if canary.is_none() { desktop::native_app(app) } else { app };
             #[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
             let updater = if canary.is_none() { updates::Updates::start(app.handle()) } else { None };
@@ -450,7 +449,6 @@ pub fn after_window(signed_out: &AtomicBool, release: impl FnOnce(), relaunch: i
 /// Restart with the same arguments to sign in after signing out.
 #[cfg(not(target_arch = "wasm32"))]
 fn relaunch_for_sign_in() {
-    #[cfg(windows)]
     rune::release_instance();
     match std::env::current_exe().and_then(|exe| std::process::Command::new(exe).args(std::env::args_os().skip(1)).spawn()) {
         Ok(_) => log::info!("signed out; started again for sign-in"),
@@ -526,19 +524,17 @@ fn run_online(
 fn open_desktop_links(handle: &rune::AppHandle<Teams>) {
     use teams_core::link_handoff;
 
-    if let Some(link) = link_handoff::launch_link() {
-        handle.update(move |s, tx| s.open_link(link, tx));
-    }
-    // The live lock is already held here. An observer may listen only on a
-    // socket explicitly assigned to its own session.
-    if !teams_core::store::persists() && std::env::var_os("TEAMS_OPEN_SOCKET").is_none() {
+    // Only an explicitly configured harness socket uses the old transport.
+    if std::env::var_os("TEAMS_OPEN_SOCKET").is_none() || teams_core::store::profile_config().is_some() {
         return;
     }
     let handle = handle.clone();
     if let Err(error) = link_handoff::listen(move |link| {
         if teams_model::link::TeamsLink::parse(&link).is_some() {
-            handle.open();
-            handle.update(move |s, tx| s.open_link(&link, tx));
+            handle.update(move |s, tx| {
+                s.reopen_main();
+                s.open_link(&link, tx);
+            });
         }
     }) {
         log::warn!("could not listen for Teams links ({error})");

@@ -655,17 +655,13 @@ so what to write in a page is `msteams:/l/chat/<conversation id>/0` or
 (`TeamsLink::msteams`). An `https` Teams link stays in the browser it is
 clicked in: a desktop gives a browser's own scheme to nothing else.
 
-On Linux the desktop starts the binary with the link and that copy hands it to the
-one running over a socket (`$XDG_RUNTIME_DIR/teams-client-open.sock`) and
-ends, and the running one comes forward and opens it, as a notification's
-click does. With none running it starts and opens the link once the
-sidebar has loaded. A test copy uses no socket unless given its own
-(`TEAMS_OPEN_SOCKET`), so it never opens a chat in the user's app.
-Checked 2026-12-02 in an observer copy on its own socket: the chat, a
-message of it, the notes chat, a start with a link, and `xdg-open` through
-the launcher entry. Not yet: a click in a browser on the desktop itself,
-and whether the window comes forward on GNOME (Wayland lets an app raise
-itself only with a token from the click, which is not passed on).
+Rune's single-instance service forwards launches and activation tokens to
+the running live profile. The URL hook handles double-slash links. The raw
+argument hook accepts single-slash Teams links. Observer, offline and
+canary launches stay separate. Only an explicitly supplied
+`TEAMS_OPEN_SOCKET` uses the Unix test listener. An absolute
+`RUNE_DIRS_ROOT` also isolates the session, lock, feed, logs and media.
+Never combine it with a supervised canary.
 
 ### Profile cards
 
