@@ -65,7 +65,12 @@ jobs:
           MACOSX_DEPLOYMENT_TARGET: "14.0"
           HOMEBREW_NO_AUTO_UPDATE: "1"
         run: |
-          brew install meson ninja nasm pkgconf
+          # Both Mac images include Ninja and pkg-config. Homebrew's Meson
+          # pulls in a second Python that conflicts with the Intel image.
+          brew install nasm
+          python3 -m venv "$RUNNER_TEMP/meson"
+          source "$RUNNER_TEMP/meson/bin/activate"
+          python -m pip install meson==1.12.1
           meson setup dav-build dav1d --prefix="$PWD/deps" --libdir=lib --buildtype=release -Denable_tests=false -Denable_tools=false
           ninja -C dav-build install
           export PKG_CONFIG_PATH="$PWD/deps/lib/pkgconfig"
