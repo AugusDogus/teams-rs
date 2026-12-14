@@ -3,6 +3,9 @@
 pub mod edits;
 #[cfg(test)]
 mod hint_tests;
+mod submission;
+#[cfg(test)]
+mod submission_tests;
 mod view;
 
 use std::collections::{HashMap, HashSet};
@@ -18,6 +21,7 @@ use super::{Context, Staged};
 use crate::services::Cache;
 use crate::state::{Pane, Teams};
 
+pub use submission::Submission;
 pub use view::{card, hint, settings};
 
 const IN_BOX: &str = "suggested-in-box.json";
@@ -923,27 +927,11 @@ impl Teams {
         }
     }
 
-    pub(crate) fn suggested_sent(&mut self, pane: Pane, conversation: &str, message: Option<String>) {
-        self.m.write().compose.suggested.staged_files.remove(conversation);
-        let Some(id) = self.m.write().compose.suggested.in_box.remove(conversation) else {
-            return;
-        };
-        self.close_suggestion(
-            pane,
-            id,
-            Outcome::Done,
-            Told {
-                sent_message: message,
-                feedback: None,
-            },
-        );
-    }
-
     fn dismiss_suggestion(&mut self, pane: Pane, id: String) {
-        self.close_suggestion(pane, id, Outcome::Dismissed, Told::default());
+        self.close_suggestion(pane, id, Outcome::Dismissed, Told::default(), true);
     }
 
-    fn close_suggestion(&mut self, pane: Pane, id: String, outcome: Outcome, told: Told) {
+    fn close_suggestion(&mut self, pane: Pane, id: String, outcome: Outcome, told: Told, offer_feedback: bool) {
         {
             let mut model = self.m.write();
             let inbox = &mut model.compose.suggested;
@@ -954,6 +942,9 @@ impl Teams {
         self.refresh_sidebar();
         if self.svc.live() {
             self.report_suggestion(id.clone(), outcome, told.clone(), false, pane);
+            if !offer_feedback {
+                return;
+            }
             let now = self.ui.clock.now();
             let composer = self.composer_mut(pane);
             if composer
@@ -990,7 +981,16 @@ impl Teams {
         let request_id = id.clone();
         let name = self.m.read().compose.suggested.feed.as_ref().map_or_else(|| "the draft feed".to_owned(), |feed| feed.source.clone());
         self.svc.spawn(
-            move |_| async move { source.report(&request_id, outcome, &told).await },
+            move |_| async move {
+                let result = source.report(&request_id, outcome, &told).await;
+                // Transport errors can contain the private feed URL.
+                match &result {
+                    Ok(()) => log::info!("draft feed accepted {outcome:?}"),
+                    Err(Failure::Refused(code) | Failure::Status(code)) => log::warn!("draft feed rejected {outcome:?} (HTTP {code})"),
+                    Err(_) => log::warn!("could not deliver {outcome:?} to the draft feed"),
+                }
+                result
+            },
             move |s, result, _| {
                 // A note on a draft: said either way, as the GPUI app's
                 // (`send_suggested_note`).

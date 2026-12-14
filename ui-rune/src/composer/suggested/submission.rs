@@ -1,0 +1,69 @@
+//! Tie a draft to the message being delivered, including retries.
+
+use teams_core::draft_feed::{Outcome, Source, Told};
+
+use super::Suggested;
+use crate::composer::{Context, Unsent};
+use crate::{Pane, Teams};
+
+#[derive(Clone)]
+pub struct Submission {
+    id: String,
+    source: Option<Source>,
+}
+
+impl Suggested {
+    pub(in crate::composer) fn submission(&self, conversation: &str, unsent: &Unsent) -> Option<Submission> {
+        let id = match self.in_box.get(conversation) {
+            Some(id) => id.clone(),
+            None => self.recovered_id(conversation, unsent)?,
+        };
+        Some(Submission { id, source: self.source.clone() })
+    }
+
+    // Clearing the box detaches an inserted draft. After a feed revision
+    // the new wording won't match the old words used to detect undo.
+    // Only recover an exact, unique match with a record of insertion.
+    fn recovered_id(&self, conversation: &str, unsent: &Unsent) -> Option<String> {
+        let words = unsent.text.trim();
+        if self.placed.is_empty() || words.is_empty() || !unsent.staged.is_empty() {
+            return None;
+        }
+        let reply = match &unsent.context {
+            Context::New => None,
+            Context::Reply(reply) => Some(reply.id.as_str()),
+            Context::Edit(_) => return None,
+        };
+        let mut matches = self.waiting(conversation).filter(|draft| {
+            draft.reply_to.as_deref() == reply && draft.attachments.is_empty() && draft.text.trim() == words
+        });
+        let draft = matches.next()?;
+        (matches.next().is_none() && self.placed.contains_key(&draft.id)).then(|| draft.id.clone())
+    }
+}
+
+impl Teams {
+    pub(in crate::composer) fn suggested_sent(&mut self, pane: Pane, conversation: &str, draft: Submission, message: Option<String>) {
+        let Submission { id, source } = draft;
+        let mut model = self.m.write();
+        let still_open = model.open_id(pane) == Some(conversation);
+        let inbox = &mut model.compose.suggested;
+        if inbox.source != source || inbox.settled.contains(&id) {
+            return;
+        }
+        // A different draft may already own the box when a retry lands.
+        if inbox.in_box.get(conversation) == Some(&id) {
+            inbox.in_box.remove(conversation);
+            inbox.changes.remove(conversation);
+        }
+        if inbox.displaced.get(conversation) == Some(&id) {
+            inbox.displaced.remove(conversation);
+            inbox.changes.remove(conversation);
+        }
+        if inbox.staged_files.get(conversation).is_some_and(|(held, _)| held == &id) {
+            inbox.staged_files.remove(conversation);
+        }
+        drop(model);
+        self.close_suggestion(pane, id, Outcome::Done, Told { sent_message: message, feedback: None }, still_open);
+    }
+}

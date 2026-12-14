@@ -22,7 +22,7 @@ use teams_core::api::{Change, Refused};
 use teams_core::util::{compose_html_mentions, message_markdown};
 use teams_model::composer::{ReplyTo, image_tokens_to_slots, pictures_in_their_own_paragraphs};
 use teams_model::html::{custom_emoji_to_teams_markup, mark_emoticons, emoji_to_teams_markup, lift_pictures};
-use teams_model::send::{Outgoing, OutgoingImage, deliver, deliver_edit, draft_members, pending_id, pending_image_id, pending_message};
+use teams_model::send::{Delivered, Outgoing, OutgoingImage, deliver, deliver_edit, draft_members, pending_id, pending_image_id, pending_message};
 
 use super::{Context, Editing, FailedSend, Note, Staged, TOAST_FOR, Toast, Unsent};
 use crate::media::Pic;
@@ -33,7 +33,7 @@ use crate::timers::Timer;
 #[derive(Clone)]
 pub enum Sending {
     /// What went, and what the box held in case we quit before confirmation.
-    Message { outgoing: Outgoing, unsent: Unsent },
+    Message { outgoing: Outgoing, unsent: Unsent, suggestion: Option<super::suggested::Submission> },
     /// An edit of our message `id` in `conv`, and what the box held.
     Edit { conv: String, id: String, unsent: Unsent },
 }
@@ -209,7 +209,8 @@ impl Teams {
         let files: Vec<(Vec<u8>, String)> = std::mem::take(&mut c.staged.files).iter().map(|f| (f.bytes.to_vec(), f.name.upload().to_owned())).collect();
         let pending = self.show_pending(pane, &html, &images, &files);
         let outgoing = Outgoing { conv_id: conv.clone(), html, images, files, mentions, pending_id: pending };
-        self.composer_mut(pane).sending = Some(Sending::Message { outgoing: outgoing.clone(), unsent });
+        let suggestion = self.m.read().compose.suggested.submission(&conv, &unsent);
+        self.composer_mut(pane).sending = Some(Sending::Message { outgoing: outgoing.clone(), unsent, suggestion });
         {
             let mut model = self.m.write();
             model.compose.drafts.forget(&conv);
@@ -226,7 +227,7 @@ impl Teams {
     }
 
     /// Hand `outgoing` to the client; its answer comes to
-    /// [`Teams::on_sent`]. Offline nothing goes, and the row stays pending.
+    /// [`Teams::on_delivery`]. Offline nothing goes, and the row stays pending.
     fn deliver(&mut self, pane: Pane, outgoing: Outgoing) {
         let my_id = self.m.read().me.id.clone();
         let pending = outgoing.pending_id.clone();
@@ -243,21 +244,7 @@ impl Teams {
             .collect();
         self.svc.spawn(
             move |client| async move { deliver(&client, &my_id, conv_id, html, images, files, mentions).await },
-            move |s: &mut Teams, result, _| {
-                let result = result.map(|sent| {
-                    if let Some(Sending::Message { outgoing, .. }) = &s.composer(pane).sending
-                        && outgoing.pending_id == pending
-                    {
-                        let conversation = outgoing.conv_id.clone();
-                        s.suggested_sent(pane, &conversation, sent.message.clone());
-                    }
-                    if let Some(id) = &sent.message {
-                        s.settle_sent(pane, &pending, id);
-                    }
-                    sent.conversation
-                });
-                s.on_sent(pane, &pending, result)
-            },
+            move |s, result, _| s.on_delivery(pane, &pending, result),
         );
     }
 
@@ -289,13 +276,18 @@ impl Teams {
         id
     }
 
+    /// A simulated send without a server-assigned message id.
+    pub fn on_sent(&mut self, pane: Pane, pending: &str, result: anyhow::Result<String>) -> bool {
+        self.on_delivery(pane, pending, result.map(|conversation| Delivered { conversation, message: None }))
+    }
+
     /// The client's answer to the message shown as `pending`: the
     /// conversation it went to, or why not. Gone, the page is asked for
     /// again (its copy replaces the pending row); refused, the box gets its
     /// text back and says why; failed, the toast offers Retry.
-    pub fn on_sent(&mut self, pane: Pane, pending: &str, result: anyhow::Result<String>) -> bool {
+    fn on_delivery(&mut self, pane: Pane, pending: &str, result: anyhow::Result<Delivered>) -> bool {
         let c = self.composer_mut(pane);
-        let Some(Sending::Message { outgoing, unsent }) = c.sending.take_if(|s| matches!(s, Sending::Message { outgoing, .. } if outgoing.pending_id == pending)) else {
+        let Some(Sending::Message { outgoing, unsent, suggestion }) = c.sending.take_if(|s| matches!(s, Sending::Message { outgoing, .. } if outgoing.pending_id == pending)) else {
             return false;
         };
         let prefix = upload_key(pending, "");
@@ -304,7 +296,13 @@ impl Teams {
         match result {
             // A send that failed before stays offered for Retry: this one
             // isn't it (a retry takes it), so it is still unsent.
-            Ok(sent_to) => {
+            Ok(Delivered { conversation: sent_to, message }) => {
+                if let Some(id) = &message {
+                    self.settle_sent(pane, pending, id);
+                }
+                if let Some(draft) = suggestion {
+                    self.suggested_sent(pane, &outgoing.conv_id, draft, message);
+                }
                 log::info!("composer: message sent to {sent_to} (shown as {pending} until the next page)");
                 // A draft group's first message made its thread, which
                 // takes the draft's place.
@@ -327,7 +325,7 @@ impl Teams {
                 log::warn!("send to {} failed: {e:#}", outgoing.conv_id);
                 let text = format!("Send failed: {}", crate::status::whole(&e));
                 let c = self.composer_mut(pane);
-                c.failed = Some(FailedSend { outgoing, unsent });
+                c.failed = Some(FailedSend { outgoing, unsent, suggestion });
                 self.show_toast(pane, text);
             }
         }
@@ -383,10 +381,10 @@ impl Teams {
         if c.sending.is_some() {
             return;
         }
-        let Some(FailedSend { outgoing, unsent }) = c.failed.take() else { return };
+        let Some(FailedSend { outgoing, unsent, suggestion }) = c.failed.take() else { return };
         c.toast = None;
         c.clear_wait_note();
-        c.sending = Some(Sending::Message { outgoing: outgoing.clone(), unsent });
+        c.sending = Some(Sending::Message { outgoing: outgoing.clone(), unsent, suggestion });
         // Its copy is a message of ours later than any the service has
         // given by now (one sent from elsewhere since it failed is not it).
         if let Some(conv) = self.m.write().conv_mut(pane)
@@ -456,9 +454,9 @@ impl Teams {
         for pane in Pane::ALL {
             let c = self.composer_mut(pane);
             let (outgoing, unsent) = match c.sending.take_if(|s| matches!(s, Sending::Message { .. })) {
-                Some(Sending::Message { outgoing, unsent }) => (outgoing, unsent),
+                Some(Sending::Message { outgoing, unsent, .. }) => (outgoing, unsent),
                 _ => {
-                    let Some(FailedSend { outgoing, unsent }) = c.failed.take() else { continue };
+                    let Some(FailedSend { outgoing, unsent, .. }) = c.failed.take() else { continue };
                     (outgoing, unsent)
                 }
             };

@@ -211,6 +211,50 @@ async fn wait_for(rt: &mut rune::Runtime<Teams>, what: &str, done: impl Fn(&rune
 }
 
 #[tokio::test]
+async fn sending_a_revised_draft_reports_the_original_id_after_switching_chats() {
+    use teams_core::draft_feed::Source;
+    use teams_model::suggested::Feed;
+
+    const FINAL: &str = "Can we review the updated layout on Friday?";
+    fn revised() -> Teams {
+        let mut s = testing::fixtures();
+        s.open(Pane::Main, DESIGN_REVIEW, None);
+        let mut feed = Feed::parse(include_str!("../fixtures/drafts/design-review.json")).expect("draft");
+        s.receive_draft_feed(feed.clone());
+        s.insert_suggestion(Pane::Main, &feed.drafts[0].id);
+        s.stash_shortcut(Pane::Main);
+        assert!(s.composer(Pane::Main).text().is_empty());
+        for words in ["Can we review on Friday?", FINAL] {
+            feed.drafts[0].text = words.into();
+            s.receive_draft_feed(feed.clone());
+        }
+        assert!(s.paste_plain(Pane::Main, &rune::ClipboardContent::new(FINAL)));
+        s
+    }
+
+    let (service, client) = Service::start(Mode::Live).await;
+    let feed = TcpListener::bind(("127.0.0.1", 0)).await.expect("loopback feed");
+    let url = format!("http://{}/drafts", feed.local_addr().unwrap());
+    let (mut rt, _) = headless_online("Draft send", revised, client, Role::Live);
+    rt.update(move |s, _| {
+        s.m.write().compose.suggested.source = Some(Source { url, token: "fixture".into() });
+        assert!(s.send_now(Pane::Main));
+        s.open(Pane::Main, "48:notes", None);
+    });
+    let sent = service.answer("POST", MESSAGES, "201 Created", r#"{"OriginalArrivalTime":1764771234567}"#).await;
+    assert_eq!(sent["content"], format!("<p>{FINAL}</p>"));
+    wait_for(&mut rt, "delivery", |rt| rt.state.composer(Pane::Main).sending.is_none()).await;
+    let (mut stream, _) = timeout(WAIT, feed.accept()).await.expect("missing draft report").unwrap();
+    let request = super::notes_stub::read_request(&mut stream).await.expect("report");
+    assert_eq!(request.method, "POST");
+    assert_eq!(request.target, "/drafts/design-review-next-steps");
+    assert_eq!(request.header("authorization"), Some("Bearer fixture"));
+    assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(), json!({"status":"done","sent_message_id":"1764771234567"}));
+    stream.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n").await.unwrap();
+    assert!(rt.state.composer(Pane::Main).draft_feedback.is_none(), "feedback belongs to the original chat");
+}
+
+#[tokio::test]
 async fn a_direct_chat_page_for_a_previous_visit_cannot_replace_the_current_one() {
     let (service, client) = Service::start(Mode::Observer).await;
     let size = (640.0, 480.0);

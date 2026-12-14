@@ -142,6 +142,7 @@ pub struct Unsent {
 pub struct FailedSend {
     outgoing: Outgoing,
     unsent: Unsent,
+    suggestion: Option<suggested::Submission>,
 }
 
 /// The line under the box, when it says more than its hint.

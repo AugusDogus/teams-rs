@@ -229,7 +229,6 @@ impl Teams {
         }
         self.persist_sample(pane, &id);
         self.refresh_chat_preview(pane, &conv);
-        self.suggested_sent(pane, &conv, Some(id));
         self.on_sent(pane, pending, Ok(conv));
     }
 
