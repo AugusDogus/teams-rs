@@ -7,7 +7,7 @@
 //! carrying the call), through the write gate, then the add on the call.
 
 use rune::{El, col, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize};
+use rune_kit::{Button, ButtonVariant, ControlSize, ListRow};
 use teams_core::api::{Change, Refused};
 use teams_core::api::models::Person;
 
@@ -26,21 +26,21 @@ pub fn view(s: &Teams, call: &ActiveCall, t: &Look) -> El {
     let person = |id: &str, name: &str, is_me: bool, muted: bool| {
         let user = id.strip_prefix("8:orgid:").unwrap_or(id).to_owned();
         let picture = s.m.read().media.picture(&Pic::Avatar(user.clone()));
-        let mut label = row().grow(1.0).min_w(0.0).gap(4.0).items_center().child(t.name(name).font(look::LABEL).color(t.text).truncate().shrink());
-        if is_me {
-            label = label.child(text("(You)").font(look::LABEL).color(t.secondary));
-        }
-        row()
+        let label = format!("{}{}, {}", t.shown(name), if is_me { " (You)" } else { "" }, if muted { "muted" } else { "unmuted" });
+        let title = t.name(name);
+        let secondary = t.secondary;
+        ListRow::new(label)
             .key(format!("call-person-{id}"))
-            .px(14.0)
-            .py(6.0)
-            .gap(10.0)
-            .items_center()
-            .child(crate::avatar::person(name, &user, picture.as_ref(), 32.0))
-            .child(label)
-            .child(icon(if muted { &icons::MIC_OFF } else { &icons::MIC }, 14.0).color(if muted { t.kit.c.danger.icon } else { t.kit.c.icon_faint }))
+            .leading(crate::avatar::person(name, &user, picture.as_ref(), 32.0))
+            .title_with(move |font, color| {
+                row().w_full().gap(4.0).items_center()
+                    .child(title.font(font).color(color).truncate().shrink().min_w(0.0))
+                    .children(is_me.then(|| text("(You)").font(font).color(secondary)))
+            })
+            .trailing_accessory(icon(if muted { &icons::MIC_OFF } else { &icons::MIC }, 14.0).color(if muted { t.kit.c.danger.icon } else { t.kit.c.icon_faint }))
+            .build(&t.kit)
     };
-    let mut list = col().key("call-people").w_full().py(6.0);
+    let mut list = col().key("call-people").role("list").label("Participants").w_full().py(6.0);
     // Bring someone in (a direct call: it moves onto a group chat).
     if call.chat_direct.is_some() {
         let add = Button::new("Add people").icon(&icons::CIRCLE_PLUS)

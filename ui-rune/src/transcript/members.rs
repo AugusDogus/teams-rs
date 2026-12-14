@@ -9,6 +9,7 @@
 //! (`members_panel` in the prefs.json the two share).
 
 use rune::{El, ScrollSpec, TextStyle, col, el, row, text};
+use rune_kit::ListRow;
 
 use crate::look::Look;
 use crate::media::Pic;
@@ -21,7 +22,6 @@ pub const PANEL_W: f32 = 240.0;
 const PREF: &str = "members_panel";
 /// A section's name over its people, as the sidebar's sections are named.
 const SECTION: TextStyle = TextStyle::new(11.0, 600.0).tracking(0.7);
-const NAME: TextStyle = crate::look::ROW_TITLE;
 const STATUS: TextStyle = crate::look::CAPTION;
 
 /// Whether someone with this `availability` is around.
@@ -137,25 +137,27 @@ pub fn panel(s: &Teams, width: f32, t: &Look) -> Option<El> {
         if availability.is_some() {
             face = face.child(crate::people::badge(availability.as_deref(), 11.0, t.sidebar, t).pin(None, None, Some(-1.0), Some(-1.0)));
         }
-        let mut name_line = row().min_w(0.0).gap(6.0).items_center().child(t.name(name).font(NAME).color(if present { t.sidebar_text } else { t.tertiary }).truncate().min_w(0.0).shrink());
-        if ours {
-            name_line = name_line.child(text("you").font(STATUS).color(t.tertiary).shrink_by(0.0));
-        }
-        let words = col().grow(1.0).min_w(0.0).gap(1.0).child(name_line).children(status.map(|label| text(label).font(STATUS).color(t.tertiary).truncate()));
-        // A person's card under the pointer, as their avatar gives it in
-        // the transcript. A cut name is whole in the row's tooltip.
+        let shown = t.shown(name);
+        let title = t.name(name);
+        let muted = t.tertiary;
+        let ink = if present { t.sidebar_text } else { muted };
+        // A cut name is whole in the tooltip. Keep the profile anchor on the row.
         let anchor = format!("person-anchor-panel-{id}");
         let (who, card_name, under) = (id.clone(), name.clone(), anchor.clone());
-        let line = row()
+        let line = ListRow::new(if ours { format!("{shown} (you)") } else { shown.to_string() })
             .key(anchor)
-            .role("listitem")
-            .label(t.shown(name).into_owned())
-            .help(t.shown(name).into_owned())
-            .h(42.0)
-            .px(8.0)
-            .gap(10.0)
-            .items_center()
-            .radius(t.kit.radius.md)
+            .leading(face)
+            .title_with(move |font, _| {
+                row().w_full().gap(6.0).items_center()
+                    .child(title.font(font).color(ink).truncate().min_w(0.0).shrink())
+                    .children(ours.then(|| text("you").font(STATUS).color(muted).shrink_by(0.0)))
+            });
+        let line = match status {
+            Some(label) => line.description(label),
+            None => line,
+        };
+        let line = line.build(&t.kit)
+            .help(shown.into_owned())
             .hover(t.kit.c.hover)
             .on_hover_change(move |s: &mut Teams, inside, tx| {
                 if inside && who != s.m.read().me.id {
@@ -163,9 +165,7 @@ pub fn panel(s: &Teams, width: f32, t: &Look) -> Option<El> {
                 }
                 s.note_avatar_hover(&who, &card_name, &under, inside);
                 s.wake_for_timers(tx);
-            })
-            .child(face)
-            .child(words);
+            });
         col().px(8.0).py(1.0).child(line)
     };
     let surface = crate::scrollbar::Surface::MembersPanel;
@@ -190,7 +190,7 @@ pub fn panel(s: &Teams, width: f32, t: &Look) -> Option<El> {
             .w(PANEL_W)
             .shrink_by(0.0)
             .h_full()
-            .child(el().w(1.0).h_full().fill(t.border))
+            .child(rune_kit::Divider::vertical().build(&t.kit))
             .child(panel.child(crate::chrome::keeps_focus(manage))),
     )
 }

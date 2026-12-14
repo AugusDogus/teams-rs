@@ -41,6 +41,11 @@ fn a_call_draws_its_people_scrambled_and_blurred() {
     assert!(scrambled_and_blurred(&rt, "call-tile-8:orgid:fx-me", "Theo Hartley") > 0, "ours");
     let rt = streaming("call-people");
     assert!(scrambled_and_blurred(&rt, "call-person-8:orgid:fx-lena", "Clara Whitmore") > 0, "the people panel");
+    let person = testing::element(&rt, "call-person-8:orgid:fx-lena");
+    assert_eq!(person.role, "listitem");
+    let name = scramble("Clara Whitmore");
+    let label = person.label.unwrap_or_default();
+    assert!(label == format!("{name}, muted") || label == format!("{name}, unmuted"));
     let rt = streaming("call-incoming");
     assert!(scrambled_and_blurred(&rt, "incoming-call", "Sloane Avery") > 0, "the ring's caller");
     let rt = streaming("call-share");
