@@ -4,7 +4,7 @@
 
 use chrono::Duration;
 use rune::{Color, Cursor, El, Key, ScrollSpec, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Placement, Switch, TextArea, TextInput};
+use rune_kit::{Button, ButtonVariant, Callout, ControlSize, IconButton, IconButtonVariant, Kit, Placement, Switch, TextArea, TextInput};
 use teams_core::api::models::Person;
 use teams_model::calendar::{format_hour, minutes_into};
 use teams_model::new_event::{EventPicker, EventView, NewEventDraft, PREVIEW_SLOT_H, Repeat, Standing};
@@ -91,10 +91,11 @@ fn quick_overlap(s: &Teams, draft: &NewEventDraft<String>, t: &Look) -> Option<E
     let when = format!("{} – {}", start.format("%-I:%M"), end.format("%-I:%M %p"));
     let more = overlapping.count();
     let when = if more == 0 { when } else { format!("{when}, and {more} more") };
-    let warning = |words: String| text(words).font(t.kit.ty.small.lh(16.0)).color(t.warning);
-    Some(row().w_full().px(14.0).pb(4.0).gap(6.0).items_start()
-        .child(icon(&icons::INFO, 13.0).mt(1.0).color(t.warning))
-        .child(col().min_w(0.0).child(warning(format!("Overlaps {subject}")).truncate()).child(warning(when))))
+    let title = format!("Overlaps {}", t.shown(subject));
+    // Keep the compact form bounded even for a long meeting subject.
+    let subject = text(title.clone()).font(t.kit.ty.ui_medium).color(t.kit.c.warning.fg).truncate().w_full();
+    Some(Callout::warning().label(title).child(subject).child(text(when).font(t.kit.ty.ui).color(t.text).wrap())
+        .build(&t.kit).key("quick-overlap"))
 }
 
 /// The dialog, as `chrome::Dialog` draws one: "New event - Calendar" and

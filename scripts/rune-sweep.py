@@ -80,7 +80,9 @@ def inspect(case):
     window, scene, size, scale, theme = case
     args = [*window, "--scene", scene, "--size", f"{size[0]}x{size[1]}",
             "--scale", str(scale), "--theme", theme]
-    if scene in {"showcase-unread", "showcase-top", "reactions"}:
+    # Match rune-snap-all. The compact form needs a layout pass for its
+    # calendar slot before the fixture's already-open menu can anchor to it.
+    if scene in {"showcase-unread", "showcase-top", "reactions", "new-event-times"}:
         args.extend(["--at", "1"])
     with tempfile.TemporaryDirectory() as home:
         tree = Path(home) / "tree.json"

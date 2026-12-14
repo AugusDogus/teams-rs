@@ -839,6 +839,7 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
     ("new-event", crate::cal_scenes::new_event),
     ("new-event-scheduler", crate::cal_scenes::new_event_scheduler),
     ("new-event-picker", crate::cal_scenes::new_event_picker),
+    ("new-event-times", crate::cal_scenes::new_event_times),
     ("new-event-showas", crate::cal_scenes::new_event_showas),
     ("new-event-calendars", crate::cal_scenes::new_event_calendars),
     ("new-event-suggest", crate::cal_scenes::new_event_suggest),

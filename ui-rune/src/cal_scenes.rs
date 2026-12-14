@@ -329,6 +329,13 @@ pub fn new_event_picker(s: &mut Teams) {
     s.open_event_picker(EventPicker::StartDate, "ev-preview-day");
 }
 
+/// A conflict in the compact form with the end-time menu open.
+pub fn new_event_times(s: &mut Teams) {
+    *s = shown(CalView::WorkWeek);
+    s.open_compact_event(at(today(), 10, 0), at(today(), 10, 30));
+    s.open_event_picker(EventPicker::EndTime, "quick-end");
+}
+
 /// New event's Show as list, one of its lists that are rune_kit's Menu.
 pub fn new_event_showas(s: &mut Teams) {
     *s = shown(CalView::WorkWeek);

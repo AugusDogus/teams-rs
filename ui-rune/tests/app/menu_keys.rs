@@ -333,6 +333,29 @@ fn new_events_lists_open_on_the_choice_in_force() {
 }
 
 #[test]
+fn compact_end_times_show_the_conflict_without_overprinting_the_meeting() {
+    let mut rt = testing::runtime_sized(fx::shown(CalView::WorkWeek), (720.0, 562.0));
+    settle(&mut rt);
+    let start = fx::today().and_hms_opt(10, 0, 0).expect("10 AM");
+    rt.update(|s, _| s.open_compact_event(start, start + chrono::Duration::minutes(30)));
+    settle(&mut rt);
+    rt.update(|s, _| s.open_event_picker(EventPicker::EndTime, "quick-end"));
+    rt.frame(1.0 / 60.0);
+    let [_, y, _, h] = element(&rt, "event-picker-menu").rect;
+    assert!(y >= 0.0 && y + h <= 562.0, "menu at {y} with height {h}");
+    settle(&mut rt);
+    let slot = element(&rt, "cal-draft-slot");
+    assert!(!rt.elements().iter().any(|e| e.path.starts_with(&slot.path) && e.text.is_some()));
+    assert_eq!(element(&rt, "quick-overlap").label.as_deref(), Some("Overlaps Pairing"));
+    assert_eq!(focused_label(&rt).as_deref(), Some("10:30 AM  30 min"));
+    key(&mut rt, Key::Down);
+    key(&mut rt, Key::Down);
+    key(&mut rt, Key::Enter);
+    assert_eq!(element(&rt, "quick-end").label.as_deref(), Some("11:00 AM"));
+    assert!(rt.find("event-picker-menu").is_none());
+}
+
+#[test]
 fn new_events_times_switches_and_days_take_the_keyboard() {
     let mut rt = shown(fx::shown(CalView::WorkWeek));
     rt.update(|s, _| s.open_new_event());
@@ -341,6 +364,11 @@ fn new_events_times_switches_and_days_take_the_keyboard() {
     let start = rt.state.new_event_draft().map(|d| d.start).expect("the form");
     rt.update(|s, _| s.open_event_picker(EventPicker::StartTime, "ev-when"));
     settle(&mut rt);
+    let menu = element(&rt, "event-picker-menu");
+    assert_eq!(menu.role, "menu");
+    let times = element(&rt, "ev-time-scroll");
+    assert!(times.path.starts_with(&menu.path));
+    assert_eq!(times.rect[3], 280.0);
     let on = focused(&rt).and_then(|e| e.key).expect("a time has the keyboard");
     assert_eq!(on, format!("ev-time-{}", start.format("%H%M")), "the start's own");
     key(&mut rt, Key::Down);

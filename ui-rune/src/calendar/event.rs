@@ -12,7 +12,7 @@
 //! handed to the browser.
 
 use rune::{Align, Drag, El, Phase, ScrollSpec, Side, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, Collapsible, ControlSize, CopyButton, DescriptionList, IconButton, IconButtonVariant, ListRow, MenuItem};
+use rune_kit::{Button, ButtonVariant, Callout, Collapsible, ControlSize, CopyButton, DescriptionList, IconButton, IconButtonVariant, ListRow, MenuItem};
 use teams_core::api::Change;
 use teams_core::api::models::{GraphAttendee, GraphEvent};
 use teams_model::EventVm;
@@ -585,18 +585,8 @@ pub fn modal_view(s: &Teams, m: &EventModal, size: [f32; 2]) -> El {
     // at its time: each a way to that meeting.
     let (overlaps, called_off) = sharing_its_time(e, &model.calendar.events);
     let conflict = (!overlaps.is_empty()).then(|| {
-        let mut block = col()
-            .key("ev-dlg-conflict").role("list").label("Conflicting meetings")
-            .w_full()
-            .pl(12.0)
-            .pr(10.0)
-            .py(8.0)
-            .gap(2.0)
-            .radius(8.0)
-            .clip_rounded(8.0)
-            .fill(t.warning.alpha(0.10))
-            .child(el().pin(Some(0.0), Some(0.0), None, Some(0.0)).w(3.0).fill(t.warning).inert())
-            .child(text(if overlaps.len() == 1 { "Conflicts with another meeting" } else { "Conflicts with other meetings" }).font(k.ty.text_xsmall_medium).color(t.warning));
+        let heading = if overlaps.len() == 1 { "Conflicts with another meeting" } else { "Conflicts with other meetings" };
+        let mut block = col().role("list").label("Conflicting meetings").w_full().gap(2.0);
         for (n, other) in overlaps.into_iter().enumerate() {
             let range = other.start.zip(other.end).map(|(from, to)| format!("{} – {}", from.format("%-I:%M"), to.format("%-I:%M %p")));
             let open = other.clone();
@@ -611,7 +601,7 @@ pub fn modal_view(s: &Teams, m: &EventModal, size: [f32; 2]) -> El {
             }
             block = block.child(meeting.build(k));
         }
-        block
+        Callout::warning().title(heading).child(block).build(k).key("ev-dlg-conflict")
     });
     let called_off = (!called_off.is_empty()).then(|| {
         col().role("list").label("Canceled meetings").w_full().gap(2.0).children(called_off.into_iter().enumerate().map(|(n, other)| {

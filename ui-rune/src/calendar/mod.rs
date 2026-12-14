@@ -54,8 +54,7 @@ pub(crate) const fn ts(size: f32, weight: f32) -> rune::TextStyle {
     rune::TextStyle::new(size, weight).lh(size * 1.618_034)
 }
 
-/// New event's date and time pickers use the calendar grid or a scrolling
-/// list. The other menus use `menus::kit_menu`.
+/// New event's date picker uses a calendar grid. The other pickers use `menus::kit_menu`.
 pub(crate) fn menu_layer(key: &str, place: crate::menus::Place, panel: El, close: fn(&mut Teams)) -> El {
     // A press on the panel itself (its padding) is its own.
     crate::menus::popover(key, place, panel.on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default), None, close)

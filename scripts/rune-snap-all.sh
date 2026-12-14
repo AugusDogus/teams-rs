@@ -101,8 +101,8 @@ if [ -n "$PREFS" ]; then
 fi
 
 # One container for the whole set: a scene's start is the binary's, not
-# docker's. The jump scenes are taken a second in, when the glide to the
-# message has landed.
+# docker's. Let the jump scenes land and the compact form measure its
+# slot before capturing the menu anchored to that form.
 LOOP='
 set -u
 B=ui-rune/target/release/teams
@@ -119,7 +119,7 @@ for theme in $THEMES; do
   mkdir -p "$OUT/$theme"
   for s in $main; do
     at=""
-    case "$s" in showcase-unread|showcase-top|reactions) at="--at 1" ;; esac
+    case "$s" in showcase-unread|showcase-top|reactions|new-event-times) at="--at 1" ;; esac
     "$B" --snap "$OUT/$theme/$s.png" --tree "$OUT/$theme/$s.json" --size 1100x760 --scale 1 --theme "$theme" --scene "$s" $at 2>"$OUT/$theme/$s.err" \
       || echo "$theme/$s failed (see $s.err)"
   done

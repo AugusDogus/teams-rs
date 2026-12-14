@@ -340,21 +340,21 @@ fn columns(s: &Teams, start: NaiveDate, layout: Columns, t: &Look) -> El {
                     .child(text(label).font(ts(11.0, 600.0)).color(t.text).truncate()),
             );
         }
-    }
-    if let Some((from, to)) = s.ui.layers.new_event_form.as_ref().and_then(|form| form.compact_at) {
-        let day = from.date();
-        let column = (day - start).num_days();
-        if (0..days).contains(&column) {
+        if let Some((from, to)) = s.ui.layers.new_event_form.as_ref().and_then(|form| form.compact_at)
+            && from.date() == day
+        {
             let top = cal::hour_of(from.time()) * hour_h;
             let hours = (to - from).num_minutes() as f32 / 60.0;
             let height = (hours * hour_h).clamp(0.0, 24.0 * hour_h - top);
             let label = format!("{} – {}", from.format("%-I:%M %p"), to.format("%-I:%M %p"));
+            // The form already shows the range. Don't print it over an existing meeting.
+            let occupied = timed.iter().any(|(a, b, _)| *a * hour_h < top + height && *b * hour_h > top);
             cols = cols.child(
                 col().key(DRAFT_SLOT)
-                    .pin(Some(layout.left(column) + 2.0), Some(top), None, None)
-                    .size((layout.share(column) * cols_w - 4.0).max(0.0), height)
+                    .pin(Some(layout.left(i) + 2.0), Some(top), None, None)
+                    .size((colw - 4.0).max(0.0), height)
                     .radius(5.0).fill(t.accent.alpha(0.22)).border(1.0, t.accent).px(4.0).py(1.0).inert()
-                    .child(text(label).font(ts(11.0, 600.0)).color(t.text).truncate()),
+                    .children((!occupied).then(|| text(label).font(ts(11.0, 600.0)).color(t.text).truncate())),
             );
         }
     }
