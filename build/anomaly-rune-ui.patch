@@ -257,20 +257,78 @@ index 066ed12..58ba84d 100644
 +fn paints() -> [Paint<'static>; 2] {
      [Paint::new(true, DensityProfile::Utility, 2.0), Paint::new(false, DensityProfile::Utility, 2.0)]
 diff --git a/Cargo.lock b/Cargo.lock
-index 6bf500f..f667a11 100644
+index 6bf500f..a3a6802 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
-@@ -162,3 +162,3 @@ dependencies = [
+@@ -140,11 +140,2 @@ dependencies = [
+
+-[[package]]
+-name = "ar_archive_writer"
+-version = "0.5.5"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "523e5e187fff36fcb8d1d19ccf0ca4ca43ec3d158316057f66dc6f72716bc5ec"
+-dependencies = [
+- "object",
+-]
+-
+ [[package]]
+@@ -162,3 +153,3 @@ dependencies = [
   "percent-encoding",
 - "windows-sys 0.61.2",
 + "windows-sys 0.59.0",
   "x11rb",
-@@ -725,3 +725,3 @@ dependencies = [
+@@ -394,15 +385,2 @@ checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
+
+-[[package]]
+-name = "blake3"
+-version = "1.8.9"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "68fe79e887dd9b3d00ffb29973ff39df3d99b81e6fefbde49636989bd56264d6"
+-dependencies = [
+- "arrayvec",
+- "cc",
+- "cfg-if",
+- "constant_time_eq",
+- "cpufeatures",
+-]
+-
+ [[package]]
+@@ -582,20 +560,2 @@ dependencies = [
+
+-[[package]]
+-name = "constant_time_eq"
+-version = "0.6.2"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
+-dependencies = [
+- "rustversion",
+-]
+-
+-[[package]]
+-name = "cpufeatures"
+-version = "0.3.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "5ca28b0ae3115b884660db4118d803791fd6756b6e88f39c0f3f7859060d7566"
+-dependencies = [
+- "libc",
+-]
+-
+ [[package]]
+@@ -615,8 +575,2 @@ checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
+
+-[[package]]
+-name = "crunchy"
+-version = "0.2.4"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
+-
+ [[package]]
+@@ -725,3 +679,3 @@ dependencies = [
   "libc",
 - "windows-sys 0.61.2",
 + "windows-sys 0.59.0",
  ]
-@@ -795,8 +795,2 @@ dependencies = [
+@@ -795,8 +749,2 @@ dependencies = [
 
 -[[package]]
 -name = "float-cmp"
@@ -279,7 +337,62 @@ index 6bf500f..f667a11 100644
 -checksum = "98de4bbd547a563b716d8dfa9aad1cb19bfab00f4fa09a6a4ed21dbcf44ce9c4"
 -
  [[package]]
-@@ -2121,11 +2115,2 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
+@@ -971,14 +919,2 @@ dependencies = [
+
+-[[package]]
+-name = "half"
+-version = "2.7.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "6ea2d84b969582b4b1864a92dc5d27cd2b77b622a8d79306834f1be5ba20d84b"
+-dependencies = [
+- "cfg-if",
+- "crunchy",
+- "num-traits",
+- "zerocopy",
+-]
+-
+ [[package]]
+@@ -1415,5 +1351,3 @@ dependencies = [
+  "cfg-if",
+- "cfg_aliases",
+  "codespan-reporting",
+- "half",
+  "hashbrown",
+@@ -1700,11 +1634,2 @@ dependencies = [
+
+-[[package]]
+-name = "object"
+-version = "0.39.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "2e5a6c098c7a3b6547378093f5cc30bc54fd361ce711e05293a5cc589562739b"
+-dependencies = [
+- "memchr",
+-]
+-
+ [[package]]
+@@ -1946,8 +1871,2 @@ dependencies = [
+
+-[[package]]
+-name = "pollster"
+-version = "1.0.3"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "7e9b9cf600136f5b976fbc5727d58c26e1ecab8ee23088d44ef1c7af793550ab"
+-
+ [[package]]
+@@ -2025,12 +1944,2 @@ checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
+
+-[[package]]
+-name = "psm"
+-version = "0.1.32"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "4dcd034599e63b970727f70d79e02d62390a4a84f7c6b827c27c46d5ac3fa622"
+-dependencies = [
+- "ar_archive_writer",
+- "cc",
+-]
+-
+ [[package]]
+@@ -2121,11 +2030,2 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 -[[package]]
 -name = "rgb"
@@ -291,31 +404,98 @@ index 6bf500f..f667a11 100644
 -]
 -
  [[package]]
-@@ -2496,3 +2481,2 @@ dependencies = [
+@@ -2149,3 +2049,2 @@ dependencies = [
+  "async-io",
+- "blake3",
+  "block2",
+@@ -2168,3 +2067,2 @@ dependencies = [
+  "png",
+- "pollster",
+  "procwatch",
+@@ -2307,3 +2205,2 @@ source = "git+https://github.com/anomalyco/rune?rev=c32993719b769af859af569bf619
+ dependencies = [
+- "blake3",
+  "bytemuck",
+@@ -2317,4 +2214,2 @@ dependencies = [
+  "objc2-quartz-core",
+- "parking_lot",
+- "pollster",
+  "procwatch",
+@@ -2345,3 +2240,2 @@ source = "git+https://github.com/anomalyco/rune?rev=c32993719b769af859af569bf619
+ dependencies = [
+- "blake3",
+  "gif",
+@@ -2394,3 +2288,2 @@ dependencies = [
+  "ash",
+- "blake3",
+  "block2",
+@@ -2409,3 +2302,2 @@ dependencies = [
+  "objc2-metal",
+- "pollster",
+  "rune-core",
+@@ -2456,3 +2348,2 @@ source = "git+https://github.com/anomalyco/rune?rev=c32993719b769af859af569bf619
+ dependencies = [
+- "blake3",
+  "libc",
+@@ -2466,3 +2357,2 @@ source = "git+https://github.com/anomalyco/rune?rev=c32993719b769af859af569bf619
+ dependencies = [
+- "blake3",
+  "bytemuck",
+@@ -2470,3 +2360,2 @@ dependencies = [
+  "objc2",
+- "pollster",
+  "procwatch",
+@@ -2496,3 +2385,2 @@ dependencies = [
   "log",
 - "rgb",
   "rune-usvg",
-@@ -2596,3 +2580,2 @@ dependencies = [
+@@ -2539,4 +2427,4 @@ source = "git+https://github.com/anomalyco/rune?rev=c32993719b769af859af569bf619
+ dependencies = [
++ "libc",
+  "procwatch",
+- "stacker",
+  "taffy",
+@@ -2556,3 +2444,2 @@ dependencies = [
+  "libc",
+- "miniz_oxide 0.9.1",
+  "objc2-core-foundation",
+@@ -2596,3 +2483,2 @@ dependencies = [
   "bytemuck",
 - "strict-num",
  ]
-@@ -2697,3 +2680,3 @@ dependencies = [
+@@ -2697,3 +2583,3 @@ dependencies = [
   "linux-raw-sys 0.12.1",
 - "windows-sys 0.61.2",
 + "windows-sys 0.59.0",
  ]
-@@ -2965,5 +2948,2 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -2941,15 +2827,2 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
+
+-[[package]]
+-name = "stacker"
+-version = "0.1.25"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "707f49d46706bacf8a2b00d51dace3f9de527c13eec3778f570c411f89e69967"
+-dependencies = [
+- "cc",
+- "cfg-if",
+- "libc",
+- "psm",
+- "windows-sys 0.61.2",
+-]
+-
+ [[package]]
+@@ -2965,5 +2838,2 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "6637bab7722d379c8b41ba849228d680cc12d0a45ba1fa2b48f2a30577a06731"
 -dependencies = [
 - "float-cmp",
 -]
 
-@@ -3033,3 +3013,3 @@ dependencies = [
+@@ -3033,3 +2903,3 @@ dependencies = [
   "rustix 1.1.6",
 - "windows-sys 0.61.2",
 + "windows-sys 0.59.0",
  ]
-@@ -3461,5 +3441,4 @@ checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
+@@ -3461,5 +3331,4 @@ checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
  name = "wgpu"
 -version = "30.0.2"
 -source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -323,25 +503,31 @@ index 6bf500f..f667a11 100644
 +version = "30.0.1"
 +source = "git+https://github.com/anomalyco/rune?rev=c32993719b769af859af569bf619a01e6c1896c2#c32993719b769af859af569bf619a01e6c1896c2"
  dependencies = [
-@@ -3469,4 +3448,2 @@ dependencies = [
+@@ -3469,4 +3338,2 @@ dependencies = [
   "cfg-if",
 - "cfg_aliases",
 - "document-features",
   "hashbrown",
-@@ -3477,3 +3454,2 @@ dependencies = [
+@@ -3475,5 +3342,3 @@ dependencies = [
+  "naga",
+- "parking_lot",
   "portable-atomic",
 - "profiling",
   "raw-window-handle",
-@@ -3637,3 +3613,3 @@ checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
+@@ -3563,3 +3428,2 @@ dependencies = [
+  "cfg-if",
+- "cfg_aliases",
+  "glow",
+@@ -3637,3 +3501,3 @@ checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
  dependencies = [
 - "windows-sys 0.61.2",
 + "windows-sys 0.59.0",
  ]
-@@ -3870,3 +3846,2 @@ dependencies = [
+@@ -3870,3 +3734,2 @@ dependencies = [
   "calloop",
 - "cfg_aliases",
   "concurrent-queue",
-@@ -4281,6 +4256 @@ dependencies = [
+@@ -4281,6 +4144 @@ dependencies = [
  ]
 -
 -[[patch.unused]]

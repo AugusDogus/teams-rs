@@ -126,12 +126,12 @@ pub fn tap(rt: &mut Runtime<Teams>, key: &str) {
     rt.frame(1.0 / 60.0);
 }
 
-/// Frames until nothing moves and nothing waits to be heard (a report
-/// queued for the next frame, as `on_at_bottom`'s), as the window's host
-/// draws them.
+/// Drain motion, queued reports and wakes already due. A message jump
+/// requests its placement frame with a zero delay even if nothing moved.
+/// Leave future timers to `at_rest`.
 pub fn settle(rt: &mut Runtime<Teams>) {
     for _ in 0..300 {
-        if !rt.frame(1.0 / 60.0) && !rt.has_pending_input() {
+        if !rt.frame(1.0 / 60.0) && !rt.has_pending_input() && rt.next_wake().is_none_or(|delay| !delay.is_zero()) {
             return;
         }
     }

@@ -8,7 +8,7 @@ the original source, use `git show 5c42e3d5:src/ui/app.rs`.
 
 ## Desktop profile
 
-Resolve the profile once with Rune [AppDirs](https://github.com/anomalyco/rune/blob/9dedebacefad9af1f7e57e785f51ef8d9f80c915/crates/rune-core/src/dirs.rs), before reading fonts or starting the window.
+Resolve the profile once with Rune [AppDirs](https://github.com/anomalyco/rune/blob/e816bf7bfdcb1a16505135e74d04fac05caf8c3e/crates/rune-core/src/dirs.rs), before reading fonts or starting the window.
 The app ID stays `teams-client`. See [profile paths](../src/services/paths.rs).
 
 - Preferences use config. Unsent messages, reply targets, suggestion bookkeeping, the stash and its attachments use data. On Linux these default to `~/.config/teams-client` and `~/.local/share/teams-client`.
@@ -424,7 +424,7 @@ work and video memory.
 
 ## Desktop updates
 
-Desktop packages use [Rune’s updater](https://github.com/anomalyco/rune/tree/9dedebacefad9af1f7e57e785f51ef8d9f80c915/crates/rune-update) at the same revision as the UI. The live window checks the [beta feed](https://teams.rs/updates/teams-beta.json) after ten seconds and normally every ten minutes. Rune verifies each newer release against the embedded Ed25519 public key, stores the highest accepted sequence and verifies the download size and digest. The app stages updates in the background and installs on normal quit, without a forced restart. Sign-out and failed window exits skip installation.
+Desktop packages use [Rune’s updater](https://github.com/anomalyco/rune/tree/e816bf7bfdcb1a16505135e74d04fac05caf8c3e/crates/rune-update) at the same revision as the UI. The live window checks the [beta feed](https://teams.rs/updates/teams-beta.json) after ten seconds and normally every ten minutes. Rune verifies each newer release against the embedded Ed25519 public key, stores the highest accepted sequence and verifies the download size and digest. The app stages updates in the background and installs on normal quit, without a forced restart. Sign-out and failed window exits skip installation.
 
 Set `TEAMS_NO_UPDATE=1` to opt out. Observers, fixtures, isolated Rune roots and canary sessions skip update checks. The helper runs before sign-in and live-lock acquisition. On Linux, Rune replaces the running AppImage in place or swaps a recognized archive installation. A loose development binary lacks the install receipt. Version 0.1.0 uses a separate feed because the executable and folder names changed. Upgrade it manually once. See [desktop packages](platforms.md#beta-releases) for supported layouts and signing.
 
@@ -438,6 +438,31 @@ after extracting the package. It uses a separate display, profile and
 non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
+
+### e816bf7, 2026-12-14
+
+[Rune dev](https://github.com/anomalyco/rune/compare/9dedeba...e816bf7)
+advanced 92 commits. Desktop and web share the new Rune, Kit, OpenCode
+theme and graphics patches. The updater and notifications use the same
+revision. Anomaly UI stays at `e4dfc3c` with its showcase lockfile updated.
+Both Linux window patches still apply without fuzz.
+
+The update changes text reflow, caret movement, wheel anchoring in nested
+lists and how Rune draws shadows inside scroll fades. The X11 changes
+address resizing across displays. Keep the local window state cache and
+transparent CPU window support. Rune now skips Metal binary archives on
+Intel and paravirtualized GPUs. Keep wgpu Metal on Intel until the native
+backend passes both Mac startup checks.
+
+Headless tests drain immediate wakes as well as motion and pending input.
+When the first chat page arrives, the target message can already be visible
+while its jump still needs a placement frame. Keep future timers separate.
+
+Compared all 175 scenes in both themes with `desktop-launch` enabled on
+both revisions. Of 350 images, 242 matched pixel for pixel. The largest
+changes were moving video fixtures and the blur under Add theme. Rune
+now reports the list containers in mention, forward and event suggestions
+as groups instead of extra buttons. Their bounds stayed the same.
 
 ### 9dedeba, 2026-12-14
 
