@@ -392,11 +392,48 @@ fn a_staged_attachments_mask_says_which_name_it_goes_under() {
 fn a_channels_roster_is_asked_for_as_it_opens() {
     let mut s = fixtures();
     s.m.write().me = fixture_me();
+    let team = s.m.read().sidebar.team_of(BUILDS).unwrap().to_owned();
     s.open(Pane::Main, BUILDS, None);
-    assert!(s.m.read().compose.members_asked.contains(BUILDS), "asked before any @ is typed");
+    assert!(s.m.read().compose.members_asked.contains(&team), "standard channels inherit the team roster before any @ is typed");
+    s.on_channel_members(&team, Ok(vec!["fx-team".into()]));
+    s.learn_names([("fx-team".into(), "Clara Whitmore".into())]);
+    assert_eq!(s.mention_candidates(Pane::Main).len(), 1);
     // A chat has its members already: nothing to ask.
     s.open(Pane::Main, DESIGN_REVIEW, None);
     assert!(!s.m.read().compose.members_asked.contains(DESIGN_REVIEW));
+    for channel in s.m.write().sidebar.rows_of_mut(BUILDS) {
+        channel.private_channel = true;
+    }
+    s.open(Pane::Main, BUILDS, None);
+    assert!(s.m.read().compose.members_asked.contains(BUILDS), "restricted channels have their own membership");
+    assert!(s.mention_candidates(Pane::Main).is_empty());
+    s.m.write().sidebar.teams.clear();
+    assert!(s.mention_candidates(Pane::Main).is_empty(), "a missing sidebar cannot widen the roster");
+}
+
+#[test]
+fn thread_mentions_use_the_parent_roster_even_when_names_arrive_late() {
+    let mut rt = shown(testing::thread());
+    let team = rt.state.m.read().sidebar.team_of(testing::INCIDENTS).unwrap().to_owned();
+    typed(&mut rt, "@no");
+    rt.update(|s, _| {
+        s.on_channel_members(&team, Ok(vec!["fx-nora".into(), "fx-me".into()]));
+    });
+    assert!(rt.state.composer(Pane::Thread).picker.is_none());
+    rt.update(|s, _| {
+        let profile = teams_core::api::models::Profile { name: "Nora Ellison".into(), ..Default::default() };
+        s.on_profiles(Ok([("8:orgid:fx-nora".into(), profile)].into()));
+    });
+    settle(&mut rt);
+    assert!(rt.find("pane-thread-mentions-content").is_some());
+    press(&mut rt, Key::Tab, Mods::default());
+    let reply = rt.state.composer(Pane::Thread);
+    assert_eq!(reply.edit.text, "@Nora Ellison ");
+    assert_eq!(reply.mentions[0].mri, "8:orgid:fx-nora");
+    assert!(text(&rt).is_empty());
+    rt.update(|s, _| {
+        assert_eq!(s.mention_candidates(Pane::Main), [("fx-nora".to_owned(), "Nora Ellison".to_owned())]);
+    });
 }
 
 #[test]

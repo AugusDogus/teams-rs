@@ -43,17 +43,17 @@ impl Teams {
     }
 
     fn people_for_mention(&mut self, pane: Pane, query: Option<&str>) -> Vec<(String, String)> {
-        let channel = self.open_channel(pane);
-        if let Some(channel) = &channel {
-            self.ensure_channel_members(channel);
+        let roster = self.channel_roster(pane);
+        if let Some(id) = &roster {
+            self.ensure_channel_members(id);
         }
         let model = self.m.read();
         let Some(id) = model.open_id(pane) else { return Vec::new() };
         let me = model.me.id.as_str();
-        if let Some(channel) = channel {
-            let Some(members) = model.compose.channel_members.get(&channel) else { return Vec::new() };
-            let roster = members.iter().filter(|(id, _)| id != me).map(|(id, name)| (id.as_str(), name.as_str()));
-            return mention_people(roster, query);
+        if let Some(roster) = roster {
+            let Some(members) = model.compose.channel_members.get(&roster) else { return Vec::new() };
+            let people = members.iter().filter(|id| *id != me).filter_map(|id| Some((id.as_str(), model.sidebar.names.get(id)?.as_str())));
+            return mention_people(people, query);
         }
         let names = &model.sidebar.names;
         let resolve = |uid: &String| {
@@ -70,70 +70,71 @@ impl Teams {
         mention_people(everyone, query)
     }
 
-    /// The channel open in `pane` (a thread's too), when it is one.
-    fn open_channel(&self, pane: Pane) -> Option<String> {
-        let id = self.open_id(pane)?;
-        let channel = id.split(";messageid=").next().unwrap_or(&id);
-        self.m.read().sidebar.team_of(channel).is_some().then(|| channel.to_owned())
+    /// A reply inherits the channel's membership. Standard channels share
+    /// the team thread's roster. Private and shared channels have their own.
+    fn channel_roster(&self, pane: Pane) -> Option<String> {
+        let m = self.m.read();
+        let id = m.open_id(pane)?;
+        let channel = id.split_once(";messageid=").map_or(id, |(parent, _)| parent);
+        for team in &m.sidebar.teams {
+            if let Some(row) = team.channels.iter().find(|row| row.id == channel) {
+                return Some(if row.private_channel { row.id.clone() } else { team.id.clone() });
+            }
+        }
+        // A deep link can open before the sidebar is ready. Never fall
+        // through to every known contact while membership is unknown.
+        teams_model::is_channel(channel).then(|| channel.to_owned())
     }
 
-    /// A conversation opened in `pane`: a channel's roster is asked for
-    /// now (the GPUI app's `select_conversation`), so its first `@` has
-    /// the people to offer.
     pub(super) fn channel_opened(&mut self, pane: Pane) {
-        if let Some(channel) = self.open_channel(pane) {
-            self.ensure_channel_members(&channel);
+        if let Some(roster) = self.channel_roster(pane) {
+            self.ensure_channel_members(&roster);
         }
     }
 
-    /// Ask for `channel`'s members once, for its picker, as the web
-    /// client's picker reads them: the chat service's thread members (a
-    /// read), named through the profile lookup (a read sent as a POST).
-    fn ensure_channel_members(&mut self, channel: &str) {
-        if self.m.read().compose.channel_members.contains_key(channel) || !self.m.write().compose.members_asked.insert(channel.to_owned()) {
+    fn ensure_channel_members(&mut self, roster: &str) {
+        if self.m.read().compose.channel_members.contains_key(roster) || !self.m.write().compose.members_asked.insert(roster.to_owned()) {
             return;
         }
-        let (c, done) = (channel.to_owned(), channel.to_owned());
+        let id = roster.to_owned();
+        let done = id.clone();
         self.svc.spawn(
-            move |client| async move {
-                let ids = client.thread_members(&c).await?;
-                let mris: Vec<String> = ids.iter().map(|id| format!("8:orgid:{id}")).collect();
-                let names = client.fetch_profiles(&mris).await.unwrap_or_default();
-                anyhow::Ok(ids.into_iter().map(|id| (names.get(&format!("8:orgid:{id}")).cloned().unwrap_or_default(), id)).collect::<Vec<_>>())
-            },
+            move |client| async move { client.thread_members(&id).await },
             move |s: &mut Teams, result, _| s.on_channel_members(&done, result),
         );
     }
 
-    /// A channel's members, `(name, object id)`: those without a name
-    /// take the one the sidebar knows, those with none at all are left
-    /// out, and a picker open on the channel fills in.
-    pub fn on_channel_members(&mut self, channel: &str, result: anyhow::Result<Vec<(String, String)>>) -> bool {
-        self.m.write().compose.members_asked.remove(channel);
-        let people = match result {
-            Ok(people) => people,
+    pub fn on_channel_members(&mut self, roster: &str, result: anyhow::Result<Vec<String>>) -> bool {
+        self.m.write().compose.members_asked.remove(roster);
+        let ids = match result {
+            Ok(ids) => ids,
             Err(e) => {
-                log::warn!("channel members for {channel}: {e:#}");
+                log::warn!("channel members for {roster}: {e:#}");
                 return false;
             }
         };
-        let people: Vec<(String, String)> = {
-            let m = self.m.read();
-            let names = &m.sidebar.names;
-            people
-                .into_iter()
-                .filter_map(|(name, id)| {
-                    let name = if name.is_empty() { names.get(&id).cloned().unwrap_or_default() } else { name };
-                    (!name.is_empty()).then_some((id, name))
-                })
-                .collect()
-        };
-        self.learn_names(people.clone());
-        self.m.write().compose.channel_members.insert(channel.to_owned(), people);
+        self.ask_names(ids.clone());
+        self.m.write().compose.channel_members.insert(roster.to_owned(), ids);
         for pane in Pane::ALL {
-            self.update_picker(pane);
+            if self.channel_roster(pane).as_deref() == Some(roster) {
+                self.update_picker(pane);
+            }
         }
         true
+    }
+
+    /// A profile can land after the roster, while the user waits at @.
+    pub(crate) fn refresh_channel_mentions(&mut self, names: &std::collections::HashSet<String>) {
+        for pane in Pane::ALL {
+            let edit = &self.composer(pane).edit;
+            if !edit.focused || mention_query(&edit.text, edit.focus).is_none() {
+                continue;
+            }
+            let Some(roster) = self.channel_roster(pane) else { continue };
+            if self.m.read().compose.channel_members.get(&roster).is_some_and(|ids| ids.iter().any(|id| names.contains(id))) {
+                self.update_picker(pane);
+            }
+        }
     }
 
     /// Recognize the names that are pasted or inserted into the composer.

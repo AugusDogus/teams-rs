@@ -183,9 +183,9 @@ pub struct ComposeModel {
     pub stashed: HashMap<String, Stash>,
     pub message_stash: MessageStash,
     pub suggested: suggested::Suggested,
-    /// A channel's members, for its mention picker: `(object id, name)`.
-    pub channel_members: HashMap<String, Vec<(String, String)>>,
-    /// Channels whose members are being asked for.
+    /// Member ids by roster thread. Names resolve independently in the sidebar.
+    pub channel_members: HashMap<String, Vec<String>>,
+    /// Rosters whose members are being asked for.
     pub members_asked: HashSet<String>,
     /// The tenant's custom emoji, whose `:name:` the send makes their
     /// pictures.

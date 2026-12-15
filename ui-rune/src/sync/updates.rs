@@ -419,13 +419,16 @@ impl Teams {
                 return false;
             }
         };
+        let mut resolved = HashSet::new();
         for (mri, profile) in profiles {
             if let Some(id) = mri.strip_prefix("8:orgid:") {
                 let mut m = self.m.write();
+                resolved.insert(id.to_owned());
                 m.sidebar.names.insert(id.to_owned(), profile.name.clone());
                 m.cards.note_profile(id, profile);
             }
         }
+        self.refresh_channel_mentions(&resolved);
         self.retitle_chats();
         self.retitle_panes();
         self.refresh_sidebar();
