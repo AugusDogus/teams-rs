@@ -216,6 +216,7 @@ impl Teams {
             model.compose.drafts.forget(&conv);
             model.compose.note_reply(&conv, None);
         }
+        self.refresh_team_drafts();
         self.restyle_composer(pane);
         #[cfg(target_arch = "wasm32")]
         if !self.svc.online() {
@@ -486,6 +487,8 @@ impl Teams {
         let mut model = self.m.write();
         model.compose.drafts.note(conv, &unsent.text);
         model.compose.note_reply(conv, reply);
+        drop(model);
+        self.refresh_team_drafts();
     }
 
     /// What the box held before a send the client refused, or an edit

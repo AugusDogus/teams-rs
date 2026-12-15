@@ -821,6 +821,14 @@ pub const SCENES: &[crate::testing::Scene] = &[
     // A channel's thread, its Files tab, the Activity view, a drag in the
     // sidebar (`panel_scenes`).
     ("thread", crate::panel_scenes::scene_thread),
+    ("team-drafts", |s| {
+        *s = crate::panel_scenes::thread();
+        s.m.write().prefs.teams_in_sidebar = Some(false);
+        s.composer_mut(Pane::Thread).set_text("I’ll check the logs and update the runbook.");
+        s.composer_changed(Pane::Thread);
+        let feed = r#"{"version":1,"drafts":[{"id":"build","conversation":"19:fx-eng-builds@thread.tacv2","text":"The build is ready for review."}]}"#;
+        s.receive_draft_feed(teams_model::suggested::Feed::parse(feed).unwrap_or_else(|error| panic!("draft fixture: {error}")));
+    }),
     ("files", crate::panel_scenes::scene_files),
     ("files-folder", crate::panel_scenes::scene_files_folder),
     ("activity", crate::panel_scenes::scene_activity),

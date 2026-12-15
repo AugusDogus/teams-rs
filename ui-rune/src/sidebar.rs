@@ -67,7 +67,8 @@ pub fn view(s: &Teams, t: &Look) -> El {
                 .child(t.name(&team.name).font(TextStyle::new(14.0, 600.0)).color(t.text).truncate())
         }))
         .child(filter_row(s, t, first_loading))
-        .children(team.map(|_| caption("sidebar-channels", "CHANNELS", t)))
+        .children(team.filter(|_| !matches!(model.sidebar.rows.first(), Some(teams_model::SideRow::Section { key, .. }) if key == "__drafts"))
+            .map(|_| caption("sidebar-channels", "CHANNELS", t)))
         .children(home.then(|| crate::calendar::toolbar::mini_month(s, t)).flatten())
         // What is waiting on you, while something is, over your own list.
         .children(crate::activity::waiting(s, t))
@@ -84,7 +85,7 @@ pub fn view(s: &Teams, t: &Look) -> El {
 
 /// A caption over the list (a team's "CHANNELS", "UNREAD" beside the
 /// feed): a section heading's capitals at the rows' text edge.
-fn caption(key: &'static str, label: &'static str, t: &Look) -> El {
+pub(crate) fn caption(key: &'static str, label: &'static str, t: &Look) -> El {
     text(label).key(key).font(TextStyle::new(11.0, 600.0).tracking(0.7)).color(t.sidebar_muted).px(PANE_PAD + 8.0).pt(6.0).pb(4.0)
 }
 

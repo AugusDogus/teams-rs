@@ -297,14 +297,16 @@ pub enum SideRow {
     ShowMore { remaining: usize },
     /// A thread of the channel above it that is still going.
     Thread(ThreadRowVm),
-    /// A chat with drafts a feed suggests for it, under "Drafts".
+    /// An unsent message or a chat with suggestions, under "Drafts".
     Draft(DraftRowVm),
 }
 
-/// A chat with drafts suggested for it, as the sidebar lists it.
+/// A draft as the sidebar lists it.
 #[derive(Clone, PartialEq)]
 pub struct DraftRowVm {
     pub conversation: String,
+    /// Open the exact composer and read its current preview from the drafts.
+    pub unsent: bool,
     /// The chat, where the sidebar knows it.
     pub chat: Option<ChatVm>,
     /// Its first draft's title or first words.

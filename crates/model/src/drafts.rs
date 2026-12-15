@@ -30,6 +30,11 @@ impl Drafts {
         self.texts.get(conv).map(String::as_str)
     }
 
+    /// Conversations with unsent text, including channel threads.
+    pub fn conversations(&self) -> impl Iterator<Item = &str> {
+        self.texts.keys().map(String::as_str)
+    }
+
     /// The text in `conv`'s box now (the caller leaves an edit's text out:
     /// the chat's draft from before the edit is the one kept): kept, or
     /// forgotten once it is blank. Whether the draft changed.

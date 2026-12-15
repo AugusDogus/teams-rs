@@ -492,9 +492,15 @@ impl Teams {
                 _ => None,
             };
             let mut model = self.m.write();
+            let had_draft = model.compose.drafts.get(&conv).is_some();
             model.compose.drafts.note(&conv, &c.edit.text);
             if model.compose.draft_replies.get(&conv) != reply {
                 model.compose.note_reply(&conv, reply.cloned());
+            }
+            // Visible rows read the current words. Only membership changes the list.
+            if had_draft != model.compose.drafts.get(&conv).is_some() {
+                drop(model);
+                self.refresh_team_drafts();
             }
         }
     }

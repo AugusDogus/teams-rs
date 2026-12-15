@@ -510,13 +510,22 @@ impl Teams {
         } else {
             crate::threads::with_followed_rows(std::mem::take(&mut m.sidebar.rows), follows, open.as_deref(), now)
         };
-        // Drafts head your own list and the unread one. A filter lists
-        // matching conversations without a second row for their drafts.
-        if listed.1.is_empty() && m.sidebar.shown_team(&m.prefs).is_none() {
-            let drafts = m.compose.suggested.sidebar_rows(&m.sidebar);
+        // A filter lists matching conversations without a second row for their drafts.
+        if listed.1.is_empty() {
+            let drafts = m.compose.suggested.sidebar_rows(m);
             m.sidebar.rows.splice(0..0, drafts);
         }
         m.sidebar.listed = listed;
+    }
+
+    pub(crate) fn refresh_team_drafts(&mut self) {
+        let visible = {
+            let m = self.m.read();
+            m.sidebar.listed.1.is_empty() && m.sidebar.shown_team(&m.prefs).is_some()
+        };
+        if visible {
+            self.refresh_sidebar();
+        }
     }
 
     /// The window gained or lost the keyboard focus: the live copy tells

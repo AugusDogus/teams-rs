@@ -26,7 +26,7 @@ use teams_model::{DraftRowVm, SideRow};
 use super::{Context, Staged};
 use attachments::with_picture_tokens;
 use crate::services::Cache;
-use crate::state::{Pane, Teams};
+use crate::state::{Model, Pane, Teams};
 
 pub use submission::Submission;
 pub use view::{card, hint, settings};
@@ -129,15 +129,67 @@ impl Suggested {
         })
     }
 
-    pub fn sidebar_rows(&self, sidebar: &crate::state::Sidebar) -> Vec<SideRow> {
-        let Some(feed) = &self.feed else { return Vec::new() };
+    /// In a team's list an inserted suggestion has its own composer row.
+    /// Home and Activity keep the full feed, grouped by conversation.
+    fn listed_drafts<'a>(&'a self, feed: &'a Feed, model: &'a Model) -> impl Iterator<Item = &'a SuggestedDraft> {
+        let team = model.sidebar.shown_team(&model.prefs).is_some();
+        feed.drafts.iter().filter(|draft| !self.settled.contains(&draft.id)).filter(move |draft| {
+            !team || !self.in_box.iter().any(|(conv, id)| {
+                *id == draft.id && draft.is_for(conv) && model.compose.drafts.get(conv).is_some()
+            })
+        })
+    }
+
+    pub(crate) fn sidebar_rows(&self, model: &Model) -> Vec<SideRow> {
+        let sidebar = &model.sidebar;
+        let team = sidebar.shown_team(&model.prefs);
         let mut rows: Vec<DraftRowVm> = Vec::new();
+        if let Some(team) = team {
+            for conversation in model.compose.drafts.conversations() {
+                let thread = conversation.split_once(";messageid=");
+                let parent = thread.map_or(conversation, |(channel, _)| channel);
+                let Some(channel) = team.channels.iter().find(|c| c.id == parent) else { continue };
+                rows.push(DraftRowVm {
+                    conversation: conversation.to_owned(),
+                    unsent: true,
+                    chat: Some(channel.clone()),
+                    line: if thread.is_some() { "Unsent reply" } else { "Unsent post" }.into(),
+                    reply: thread.is_some(),
+                    count: 1,
+                });
+            }
+            rows.sort_by(|a, b| a.conversation.cmp(&b.conversation));
+        }
+        if let Some(feed) = &self.feed {
+            self.add_suggestions(feed, model, &mut rows);
+        }
+        if rows.is_empty() {
+            return Vec::new();
+        }
+        let expanded = sidebar.expanded.get("__drafts").copied().unwrap_or(true);
+        let mut items = vec![SideRow::Section { key: "__drafts".into(), label: "Drafts".into(), expanded }];
+        if expanded {
+            items.extend(rows.into_iter().map(SideRow::Draft));
+        }
+        if team.is_some() {
+            items.push(SideRow::Section { key: "__channels".into(), label: "Channels".into(), expanded: true });
+        }
+        items
+    }
+
+    fn add_suggestions(&self, feed: &Feed, model: &Model, rows: &mut Vec<DraftRowVm>) {
+        let sidebar = &model.sidebar;
+        let team = sidebar.shown_team(&model.prefs);
         let mut add = |conversation: &str, line: String, reply| {
-            if let Some(row) = rows.iter_mut().find(|row| row.conversation == conversation) {
+            if team.is_some_and(|team| !team.channels.iter().any(|c| c.id == conversation)) {
+                return;
+            }
+            if let Some(row) = rows.iter_mut().find(|row| !row.unsent && row.conversation == conversation) {
                 row.count += 1;
             } else {
                 rows.push(DraftRowVm {
                     conversation: conversation.to_owned(),
+                    unsent: false,
                     chat: sidebar.find(conversation).cloned(),
                     line,
                     reply,
@@ -145,7 +197,7 @@ impl Suggested {
                 });
             }
         };
-        for draft in feed.drafts.iter().filter(|draft| !self.settled.contains(&draft.id)) {
+        for draft in self.listed_drafts(feed, model) {
             add(&draft.conversation, if self.hidden { "Suggested message".into() } else { draft.summary() }, draft.reply_to.is_some());
         }
         for edit in feed.edits.iter().filter(|edit| !self.settled.contains(&edit.id)) {
@@ -155,20 +207,6 @@ impl Suggested {
             let line = if self.hidden { "Suggested reaction".to_owned() } else { reactions::sidebar_line(item) };
             add(&item.conversation, line, false);
         }
-        if rows.is_empty() {
-            return Vec::new();
-        }
-        let expanded = sidebar.expanded.get("__drafts").copied().unwrap_or(true);
-        let header = SideRow::Section {
-            key: "__drafts".into(),
-            label: "Drafts".into(),
-            expanded,
-        };
-        let mut items = vec![header];
-        if expanded {
-            items.extend(rows.into_iter().map(SideRow::Draft));
-        }
-        items
     }
 }
 
@@ -780,9 +818,15 @@ impl Teams {
             inbox.staged_files.insert(conversation.clone(), (draft.id.clone(), given));
             inbox.files_refused.remove(&conversation);
         }
+        let already_listed = self.m.read().compose.drafts.get(&conversation).is_some();
         self.note_named_mentions(pane, &draft.text);
         self.focus_composer(pane);
         self.composer_changed(pane);
+        // A new composer row already refreshed the list. Appending or
+        // swapping a suggestion also changes which feed items remain.
+        if already_listed {
+            self.refresh_team_drafts();
+        }
         self.show_staged(pane);
         self.persist_suggested();
     }
@@ -875,20 +919,30 @@ impl Teams {
         }
     }
 
+    pub(crate) fn open_unsent(&mut self, conversation: &str, tx: &mut Tx) {
+        self.ui.files = None;
+        if let Some((channel, root)) = conversation.split_once(";messageid=") {
+            self.open_from_sidebar(channel, tx);
+            self.open_thread_from_pill(root, tx);
+            self.jump_to_message(Pane::Main, root);
+        } else {
+            self.open_from_sidebar(conversation, tx);
+            self.close_thread();
+        }
+    }
+
     pub fn open_draft_chat(&mut self, conversation: &str, tx: &mut Tx) {
         enum Target {
             ReplyTo(String),
             Message { thread: Option<String>, id: String },
         }
-        self.open_from_sidebar(conversation, tx);
+        // Resolve the row in the list that was clicked, before selecting a
+        // channel changes the list from Home or Activity to that team.
         let target = {
             let model = self.m.read();
             let inbox = &model.compose.suggested;
             let Some(feed) = &inbox.feed else { return };
-            let mut drafts = feed
-                .drafts
-                .iter()
-                .filter(|draft| draft.conversation == conversation && !inbox.settled.contains(&draft.id));
+            let mut drafts = inbox.listed_drafts(feed, &model).filter(|draft| draft.conversation == conversation);
             match (drafts.next(), drafts.next()) {
                 (Some(draft), None) => draft.reply_to.clone().map(Target::ReplyTo),
                 (None, None) => feed.edits.iter()
@@ -900,6 +954,8 @@ impl Teams {
                 _ => None,
             }
         };
+        self.open_from_sidebar(conversation, tx);
+        self.ui.files = None;
         match target {
             Some(Target::ReplyTo(id)) => self.show_suggestion_target(Pane::Main, &id),
             Some(Target::Message { thread: Some(root), id }) => {
@@ -912,7 +968,7 @@ impl Teams {
                 self.close_thread();
                 self.jump_to_message(Pane::Main, &id);
             }
-            None => {}
+            None => self.close_thread(),
         }
     }
 

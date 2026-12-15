@@ -400,8 +400,7 @@ fn beside_the_feed_the_list_is_captioned_unread_and_says_when_caught_up() {
 }
 
 // S6: a team's name and "CHANNELS" head that team's list alone: not what
-// is unread beside the feed; and the drafts head your own list, never a
-// team's channels.
+// is unread beside the feed. Direct chat drafts stay in the home list.
 #[test]
 fn a_team_s_name_heads_only_its_own_list() {
     let feed = serde_json::json!({ "version": 1, "source": "Fixture feed", "drafts": [{ "id": "d-chat", "conversation": DESIGN_REVIEW, "text": "Thursday works for me." }] });
@@ -415,13 +414,13 @@ fn a_team_s_name_heads_only_its_own_list() {
     settle(&mut rt);
     assert!(rt.find("sidebar-team").is_none() && rt.find("sidebar-channels").is_none());
     assert!(rt.find(&draft).is_some(), "the drafts head your own list");
-    // A team's: its name, CHANNELS, its channels, and no drafts.
+    // A team with no drafts of its own.
     tap(&mut rt, &format!("space-{ENGINEERING}"));
     settle(&mut rt);
     assert_eq!(texts_in(&rt, "sidebar-team"), ["Engineering"]);
     assert_eq!(testing::element(&rt, "sidebar-channels").text.as_deref(), Some("CHANNELS"));
     assert!(rt.find(&format!("ch-{BUILDS}")).is_some());
-    assert!(rt.find(&draft).is_none(), "no drafts over a team's channels");
+    assert!(rt.find(&draft).is_none(), "direct chat drafts stay out of team spaces");
     // Beside the feed the list is what is unread of every space.
     rt.update(|s, _| s.show_view(AppView::Activity));
     settle(&mut rt);
@@ -438,6 +437,89 @@ fn a_team_s_name_heads_only_its_own_list() {
     rt.update(|s, _| s.show_view(AppView::Calendar));
     settle(&mut rt);
     assert!(rt.find("sidebar-team").is_none() && rt.find("mini-month").is_some(), "the month is under your own space");
+}
+
+#[test]
+fn team_drafts_include_only_its_channels_and_reopen_the_exact_unsent_reply() {
+    let mut s = with_rail(testing::thread());
+    let feed = serde_json::json!({ "version": 1, "drafts": [
+        { "id": "build", "conversation": BUILDS, "text": "Build is ready." },
+        { "id": "rota", "conversation": ROTA, "text": "On call." },
+        { "id": "chat", "conversation": DESIGN_REVIEW, "text": "Thursday works." }
+    ]});
+    s.receive_draft_feed(teams_model::suggested::Feed::parse(&feed.to_string()).unwrap());
+    let mut rt = shown(s);
+    let reply = format!("unsent-{INCIDENTS};messageid={INCIDENT_POST}");
+    let post = format!("draft-{BUILDS}");
+    assert!(rt.find(&post).is_some());
+    for id in [ROTA, DESIGN_REVIEW] {
+        assert!(rt.find(&format!("draft-{id}")).is_none());
+    }
+    testing::press(&mut rt, rune::Key::Text("Follow up".into()), rune::Mods::default());
+    settle(&mut rt);
+    assert!(texts_in(&rt, &reply).iter().any(|line| line == "Follow up"));
+    tap(&mut rt, "h-__drafts");
+    settle(&mut rt);
+    assert!(rt.find(&reply).is_none() && rt.find(&post).is_none());
+    tap(&mut rt, "h-__drafts");
+    settle(&mut rt);
+    tap(&mut rt, &post);
+    settle(&mut rt);
+    assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some(BUILDS));
+    assert!(rt.state.composer(Pane::Main).text().is_empty());
+    rt.update(|s, _| s.insert_suggestion(Pane::Main, "build"));
+    settle(&mut rt);
+    let inserted = format!("unsent-{BUILDS}");
+    assert!(rt.find(&inserted).is_some() && rt.find(&post).is_none());
+    tap(&mut rt, &reply);
+    settle(&mut rt);
+    assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some(INCIDENTS));
+    assert_eq!(rt.state.thread_root().as_deref(), Some(INCIDENT_POST));
+    assert_eq!(rt.state.composer(Pane::Thread).text(), "Follow up");
+    testing::press(&mut rt, rune::Key::Command('a'), super::PRIMARY);
+    testing::press(&mut rt, rune::Key::Backspace, rune::Mods::default());
+    settle(&mut rt);
+    assert!(rt.find(&reply).is_none() && rt.find(&inserted).is_some());
+}
+
+#[test]
+fn team_drafts_track_local_posts_without_a_feed_and_hide_private_words() {
+    use rune::{Key, Mods};
+    let mut s = with_rail(channel());
+    s.svc.offline_mode = teams_core::api::Mode::Live;
+    s.focus_composer(Pane::Main);
+    let mut rt = shown(s);
+    let post = format!("unsent-{INCIDENTS}");
+    assert!(rt.find("h-__drafts").is_none());
+    for part in ["Roll", "back plan"] {
+        testing::press(&mut rt, Key::Text(part.into()), Mods::default());
+    }
+    settle(&mut rt);
+    assert!(texts_in(&rt, &post).iter().any(|line| line == "Rollback plan"));
+    assert!(testing::element(&rt, &post).rect[1] < testing::element(&rt, "sidebar-channels").rect[1]);
+    rt.update(|s, _| s.m.write().prefs.streamer_mode = true);
+    settle(&mut rt);
+    assert!(texts_in(&rt, &post).iter().any(|line| line == "Unsent post"));
+    assert!(!texts_in(&rt, &post).join(" ").contains("Rollback"));
+    let row = testing::element(&rt, &post);
+    for e in rt.elements().into_iter().filter(|e| e.path.starts_with(&row.path)) {
+        for words in [e.label, e.help].into_iter().flatten() {
+            assert!(!words.contains("Rollback") && !words.contains("Incidents"));
+        }
+    }
+    rt.update(|s, _| {
+        s.m.write().prefs.streamer_mode = false;
+        s.open_thread(INCIDENT_POST);
+    });
+    settle(&mut rt);
+    tap(&mut rt, &post);
+    settle(&mut rt);
+    assert!(!rt.state.thread_open());
+    assert_eq!(rt.state.composer(Pane::Main).text(), "Rollback plan");
+    testing::press(&mut rt, Key::Enter, Mods::default());
+    settle(&mut rt);
+    assert!(rt.state.composer(Pane::Main).sending.is_some());
+    assert!(rt.find("h-__drafts").is_none() && rt.find("sidebar-channels").is_some());
 }
 
 #[test]

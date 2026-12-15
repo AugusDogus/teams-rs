@@ -286,7 +286,7 @@ pub(crate) fn side_row_key(r: &SideRow) -> String {
         SideRow::Team { id, .. } => prefixed("t-", id),
         SideRow::Channel(c) => prefixed("ch-", &c.id),
         SideRow::ShowMore { .. } => "more".to_owned(),
-        SideRow::Draft(draft) => prefixed("draft-", &draft.conversation),
+        SideRow::Draft(draft) => prefixed(if draft.unsent { "unsent-" } else { "draft-" }, &draft.conversation),
         SideRow::Thread(thread) => {
             let mut s = String::with_capacity(8 + thread.channel_id.len() + thread.root_id.len());
             s.push_str("thread-");
@@ -321,6 +321,9 @@ fn build_row(s: &Teams, i: usize, ctx: &RowCtx) -> El {
     };
     let key = side_row_key(side_row);
     match side_row {
+        SideRow::Section { key: section, .. } if section == "__channels" => {
+            col().key(key).child(crate::sidebar::caption("sidebar-channels", "CHANNELS", &ctx.t))
+        }
         SideRow::Section { key: section, label, expanded } => {
             let expanded = *expanded;
             let mark = ctx.drop_mark(&key);
@@ -469,10 +472,17 @@ fn build_row(s: &Teams, i: usize, ctx: &RowCtx) -> El {
                 .as_ref()
                 .filter(|chat| !teams_model::is_channel(&chat.id))
                 .map(|chat| FaceState::of(chat, &model.media));
-            let version = (draft.reply, draft.line.as_str(), draft.count, draft.chat.is_some(), title, &face, ctx.t.rev);
+            let preview = if draft.unsent && !ctx.t.streamer {
+                model.compose.drafts.get(&draft.conversation).and_then(|words| words.trim_start().lines().next())
+                    .map(|line| line.chars().take(160).collect::<String>())
+            } else {
+                None
+            };
+            let line = preview.as_deref().unwrap_or(&draft.line);
+            let version = (draft.reply, line, draft.count, draft.chat.is_some(), title, &face, ctx.t.rev);
             memo(key, version, || {
                 let face = face.as_ref().zip(draft.chat.as_ref()).map(|(state, chat)| state.to_face(chat));
-                draft_row(&ctx.t, draft, title, face)
+                draft_row(&ctx.t, draft, title, line, face)
             })
         }
         SideRow::Thread(thread) => {
@@ -501,12 +511,12 @@ fn build_row(s: &Teams, i: usize, ctx: &RowCtx) -> El {
     }
 }
 
-/// A chat with drafts suggested for it, as the GPUI app's
+/// A channel composer or a chat with drafts suggested for it, as the GPUI app's
 /// `render_draft_row`: a chat's row, its own face (`face`), a channel's
 /// `#` on a tile, and the notebook's tile only for a chat the sidebar
 /// doesn't list; its first draft's words where the last message's would
 /// be, and how many more it has.
-fn draft_row(t: &Look, draft: &DraftRowVm, title: &str, face: Option<Face>) -> El {
+fn draft_row(t: &Look, draft: &DraftRowVm, title: &str, line: &str, face: Option<Face>) -> El {
     let glyph = if draft.reply { &icons::REPLY } else { &icons::NOTEBOOK_PEN };
     let tile = |inside: El| el().key("draft-tile").size(32.0, 32.0).shrink_by(0.0).center().radius(t.kit.radius.md).fill(t.sidebar_item).child(inside);
     let picture = match (face, &draft.chat) {
@@ -516,19 +526,28 @@ fn draft_row(t: &Look, draft: &DraftRowVm, title: &str, face: Option<Face>) -> E
     };
     let preview = row().min_w(0.0).gap(4.0).items_center()
         .child(icon(glyph, 12.0).color(t.tertiary))
-        .child(text(&draft.line).font(look::ROW_PREVIEW).color(t.tertiary).grow(1.0).min_w(0.0).truncate())
+        .child(whole_when_cut(t, text(line).font(look::ROW_PREVIEW).color(t.tertiary).grow(1.0).min_w(0.0).truncate(), line))
         .children((draft.count > 1).then(|| text(format!("+{}", draft.count - 1)).font(look::AGE).color(t.tertiary)));
     let name = match &draft.chat {
         Some(_) => whole_when_cut(t, t.name(title).font(look::ROW_TITLE).color(t.sidebar_text).truncate(), title),
         None => text(title).font(look::ROW_TITLE).color(t.sidebar_text).truncate(),
     };
     let body = col().w_full().gap(1.0).child(name).child(preview);
-    let said = format!("{} for {}", if draft.reply { "Reply drafted" } else { "Draft" }, t.shown(title));
+    let said = if draft.unsent && t.streamer {
+        format!("{} in {}", draft.line, t.shown(title))
+    } else if draft.unsent {
+        format!("{} in {}, {line}", draft.line, t.shown(title))
+    } else {
+        format!("{} for {}", if draft.reply { "Reply drafted" } else { "Draft" }, t.shown(title))
+    };
     let id = draft.conversation.clone();
+    let unsent = draft.unsent;
     let item = ListRow::new(said)
         .leading(picture)
         .title_with(move |_, _| body)
-        .on_press(move |s: &mut Teams, tx: &mut Tx| s.open_draft_chat(&id, tx))
+        .on_press(move |s: &mut Teams, tx: &mut Tx| {
+            if unsent { s.open_unsent(&id, tx) } else { s.open_draft_chat(&id, tx) }
+        })
         .build(&t.kit);
     // The full virtual slot is clickable. Align its face with the chats below.
     let inset = crate::view::PANE_PAD + 8.0;
