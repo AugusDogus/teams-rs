@@ -289,7 +289,7 @@ fn keyboard_context_menus_target_the_focused_chat_message_and_image() {
 
     let mut rt = shown(testing::pictures());
     reveal(&mut rt, "1761664800000");
-    rt.update(|_, tx| tx.focus_in("m-1761664800000", "pic0", true));
+    rt.update(|_, tx| tx.focus_in("m-1761664800000", "picture-action-0", true));
     settle(&mut rt);
     testing::press(&mut rt, Key::ContextMenu, Mods::default());
     settle(&mut rt);

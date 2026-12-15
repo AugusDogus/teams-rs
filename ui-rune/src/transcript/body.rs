@@ -243,12 +243,12 @@ fn picture(im: &MsgImage, k: usize, count: usize, media: &Media, look: &Look, li
                         .center()
                         .group_opacity(0.0, 1.0)
                         .child(icon(&crate::icons::MAXIMIZE_2, 12.0).color(Color::WHITE));
-                    shown
+                    // Preserve the image and its selectable placeholder inside the action.
+                    col().key(format!("picture-action-{k}")).mt(4.0)
+                        .child(shown.mt(0.0).hover_group().child(opens))
                         .role("button").label(format!("Open image {} of {count}", k + 1))
                         .description("Use Shift+F10 for Copy image")
                         .focusable(true).keyboard_focus_only().press_on_return()
-                        .hover_group()
-                        .child(opens)
                         .cursor(Cursor::Pointer)
                         .on_press(move |s: &mut Teams| s.open_lightbox(&oid))
                         .on_secondary_press(move |s: &mut Teams, p: rune::PointerPress, _| s.open_image_menu(&menu, (p.x, p.y)))

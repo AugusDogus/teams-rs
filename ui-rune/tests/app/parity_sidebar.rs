@@ -99,8 +99,8 @@ fn the_open_channel_is_bright_under_its_team_and_names_share_a_column() {
     let name = |id: &str| part(&rt, &format!("ch-{id}"), "row-title");
     let team = part(&rt, &format!("t-{ENGINEERING}"), "team-row");
     let channel = part(&rt, &format!("ch-{INCIDENTS}"), "channel-row");
-    assert_eq!((team.role, team.expanded, team.focusable), ("listitem", Some(true), false));
-    assert_eq!((channel.role, channel.item_selected, channel.focusable), ("listitem", true, false));
+    assert_eq!((team.role, team.expanded, team.focusable), ("listitem", Some(true), true));
+    assert_eq!((channel.role, channel.item_selected, channel.focusable), ("listitem", true, true));
     for (row, title) in [
         (&team, part(&rt, &format!("t-{ENGINEERING}"), "row-title-current")),
         (&channel, name(INCIDENTS)),
@@ -133,6 +133,23 @@ fn the_open_channel_is_bright_under_its_team_and_names_share_a_column() {
     // Both kinds of row leave two points between 32 pt targets.
     for row in [format!("t-{ENGINEERING}"), format!("ch-{ENGINEERING}")] {
         assert_eq!(testing::element(&rt, &row).rect[3], 34.0, "{row}");
+    }
+}
+
+#[test]
+fn keyboard_menus_resolve_the_focused_team_or_channel_in_the_virtual_list() {
+    for (prefix, id, key, target) in [
+        ("t", ENGINEERING, "team-row", teams_rune::MenuTarget::Team),
+        ("ch", INCIDENTS, "channel-row", teams_rune::MenuTarget::Channel),
+    ] {
+        let mut rt = shown(teams_in_view(channel()));
+        let row = format!("{prefix}-{id}");
+        rt.update(|_, tx| tx.focus_in(row.clone(), key, true));
+        settle(&mut rt);
+        assert!(part(&rt, &row, key).focused);
+        testing::press(&mut rt, rune::Key::ContextMenu, rune::Mods::default());
+        let menu = rt.state.ui.layers.sidebar_menu.as_ref().expect("focused row menu");
+        assert_eq!((menu.id.as_str(), menu.target), (id, target));
     }
 }
 
