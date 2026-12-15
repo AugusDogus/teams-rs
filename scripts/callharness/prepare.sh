@@ -9,7 +9,7 @@
 #                                  with that person (ring-owner.sh)
 set -uo pipefail
 KIND="$1"; CALLEE="${2:-coderabbit}"; CALLEE_PORT="${3:-9313}"; CALLER="${4:-ask}"; CALLER_PORT="${5:-9311}"
-if [ "$KIND" = owner ]; then TARGET="${2:?an address}"; CALLER=ask; CALLER_PORT=9311; else TARGET="$CALLEE@${HARNESS_DOMAIN:?the test accounts' domain: set HARNESS_DOMAIN in .remote-build.env}"; fi
+if [ "$KIND" = owner ]; then TARGET="${2:?an address}"; CALLER=ask; CALLER_PORT=9311; else TARGET="$CALLEE@${HARNESS_DOMAIN:?set HARNESS_DOMAIN in .remote-build.env}"; fi
 GROUP="${HARNESS_GROUP:-call harness}"
 cd /harness
 up() {  # <account> <port>: its browser, without the recorder
