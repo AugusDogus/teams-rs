@@ -1,12 +1,16 @@
 name: Release Teams beta
 
 on:
-  push:
-    tags: ['v*.*.*']
   workflow_dispatch:
     inputs:
+      mode:
+        description: Publish requires a protected version tag. Check uses a disposable key.
+        type: choice
+        options: [check, publish]
+        default: check
+        required: true
       build_run:
-        description: Rehearse with a successful Build Teams run ID. Never publishes.
+        description: Successful Build Teams push run on main for exactly this commit
         required: true
         type: string
 
@@ -15,13 +19,13 @@ permissions:
   actions: read
 
 concurrency:
-  group: teams-beta-${{ github.event_name }}
+  group: teams-beta-${{ inputs.mode }}
   cancel-in-progress: false
 
 jobs:
   check:
     runs-on: ubuntu-24.04
-    if: github.repository == 'AugusDogus/teams-rs' && !github.event.deleted
+    if: github.repository == 'AugusDogus/teams-rs'
     outputs:
       sequence: ${{ steps.version.outputs.sequence }}
     steps:
@@ -30,49 +34,44 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - id: version
-        name: Check release source and update sequence
+        name: Require a successful main build of this exact revision
         env:
           BUILD_RUN: ${{ inputs.build_run }}
+          MODE: ${{ inputs.mode }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            [[ "$BUILD_RUN" =~ ^[0-9]+$ ]]
-            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" |
-              jq -e '.path == ".github/workflows/build.yml" and .head_branch == "main" and
-                     .event == "push" and .conclusion == "success"'
+          set -euo pipefail
+          [[ "$BUILD_RUN" =~ ^[0-9]+$ ]]
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" |
+            jq -e '.path == ".github/workflows/build.yml" and .head_branch == "main" and
+                   .head_repository.full_name == env.GITHUB_REPOSITORY and .head_sha == env.GITHUB_SHA and
+                   .event == "push" and .conclusion == "success"'
+          if [[ "$MODE" == check ]]; then
             echo "sequence=1" >> "$GITHUB_OUTPUT"
           else
-            git merge-base --is-ancestor "$GITHUB_SHA" origin/main
-            sequence=$(python3 scripts/beta.py sequence --tag "$GITHUB_REF_NAME")
+            [[ "$MODE" == publish && "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_PROTECTED" == true ]]
+            sequence=$(python3 -B scripts/beta.py sequence --tag "$GITHUB_REF_NAME")
             echo "sequence=$sequence" >> "$GITHUB_OUTPUT"
           fi
 
-  build:
-    needs: check
-    if: github.event_name == 'push'
-    uses: ./.github/workflows/build.yml
-
   package:
-    needs: [check, build]
-    if: >-
-      !cancelled() && needs.check.result == 'success' &&
-      (needs.build.result == 'success' || github.event_name == 'workflow_dispatch')
+    needs: check
     runs-on: ubuntu-24.04
-    environment: ${{ github.event_name == 'push' && 'beta-release' || 'beta-rehearsal' }}
+    environment: ${{ inputs.mode == 'publish' && 'beta-release' || 'beta-rehearsal' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Test packaging before retrieving installers
+      - name: Install packaging tools
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libarchive-tools python3-cryptography zstd
-          /usr/bin/python3 -B -m unittest discover scripts/tests
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ inputs.build_run || github.run_id }}
+          run-id: ${{ inputs.build_run }}
           pattern: teams-*
           digest-mismatch: error
           path: ${{ runner.temp }}/installers
@@ -80,12 +79,12 @@ jobs:
         env:
           SEQUENCE: ${{ needs.check.outputs.sequence }}
           BETA_SIGNING_KEY: ${{ secrets.BETA_SIGNING_KEY }}
+          MODE: ${{ inputs.mode }}
         run: |
           set -euo pipefail
           key=$(mktemp)
           trap 'rm -f "$key"' EXIT
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            # Only this disposable runner sees the rehearsal trust root.
+          if [[ "$MODE" == check ]]; then
             openssl genpkey -algorithm ed25519 -out "$key"
             openssl pkey -in "$key" -pubout -outform DER | tail -c 32 > ui-rune/src/updates/beta.pub
           else
@@ -94,7 +93,7 @@ jobs:
           unset BETA_SIGNING_KEY
           PATH=/usr/bin:$PATH scripts/prepare-beta.sh "$RUNNER_TEMP/installers" "$RUNNER_TEMP/beta" "$key" "$SEQUENCE"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name == 'push'
+        if: inputs.mode == 'publish'
         with:
           name: signed-beta
           path: ${{ runner.temp }}/beta/
@@ -105,17 +104,17 @@ jobs:
 
   publish:
     needs: package
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    if: inputs.mode == 'publish' && github.ref_type == 'tag'
     permissions:
       actions: read
       contents: write
     runs-on: ubuntu-24.04
-    environment: beta-release
     timeout-minutes: 20
+    outputs:
+      site: ${{ steps.promote.outputs.site }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -123,16 +122,21 @@ jobs:
           name: signed-beta
           digest-mismatch: error
           path: ${{ runner.temp }}/beta
-      - name: Install the signature verifier and deployment CLI
+      - name: Install signature verifier
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends python3-cryptography
-          npm install --prefix "$RUNNER_TEMP/deploy" --no-audit --no-fund vercel@68.6.0
-      - name: Verify, publish the prerelease and update the install links
+      - id: promote
+        name: Publish verified downloads and advance the signed feed
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          /usr/bin/python3 -B scripts/beta.py publish --directory "$RUNNER_TEMP/beta" --tag "$GITHUB_REF_NAME" --sha "$GITHUB_SHA"
+          set -euo pipefail
+          # Run only the publisher from the protected tag, even on a retry after main advanced.
+          cp scripts/beta.py "$RUNNER_TEMP/beta.py"
+          git diff --exit-code "$GITHUB_SHA" origin/main -- ui-rune/src/updates/beta.pub
+          git switch --detach origin/main
+          /usr/bin/python3 -B "$RUNNER_TEMP/beta.py" publish --directory "$RUNNER_TEMP/beta" --tag "$GITHUB_REF_NAME" --sha "$GITHUB_SHA"
           git add README.md site/index.html site/updates/teams-beta.json site/teams-demo.js
           if ! git diff --cached --quiet; then
             git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
@@ -140,16 +144,36 @@ jobs:
             gh auth setup-git
             git push origin HEAD:main
           fi
-          mkdir "$RUNNER_TEMP/site"
-          git archive HEAD:site | tar xf - -C "$RUNNER_TEMP/site"
-      - name: Deploy only the tracked site
+          echo "site=$(git rev-parse HEAD:site)" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: publish
+    runs-on: ubuntu-24.04
+    environment: beta-release
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Stage only the published site and reject superseded deployments
+        env:
+          SITE_TREE: ${{ needs.publish.outputs.site }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse origin/main:site)" == "$SITE_TREE" ]]
+          mkdir -p "$RUNNER_TEMP/deploy/site"
+          git archive "$SITE_TREE" | tar xf - -C "$RUNNER_TEMP/deploy/site"
+          npm install --prefix "$RUNNER_TEMP/cli" --no-audit --no-fund vercel@68.6.0
+      - name: Deploy to Vercel
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: team_chGtHrLCr1eN8bDITt196H6s
           VERCEL_PROJECT_ID: prj_6w64koue3ifWn22EXeXHClKpweL9
         run: |
-          cd "$RUNNER_TEMP/site"
+          cd "$RUNNER_TEMP/deploy/site"
           # --scope looks up the user, which project-only tokens cannot read.
-          "$RUNNER_TEMP/deploy/node_modules/.bin/vercel" deploy --prod --yes --token "${VERCEL_TOKEN:?Missing project token}"
+          "$RUNNER_TEMP/cli/node_modules/.bin/vercel" deploy --prod --yes --token "${VERCEL_TOKEN:?Missing project token}"
       - name: Check the live page, demo and both feeds
-        run: /usr/bin/python3 -B scripts/beta.py live
+        working-directory: ${{ runner.temp }}/deploy
+        run: /usr/bin/python3 -B "$GITHUB_WORKSPACE/scripts/beta.py" live

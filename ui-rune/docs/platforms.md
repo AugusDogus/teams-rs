@@ -225,32 +225,48 @@ On macOS copy the app from its disk image to a writable Applications folder. On 
 
 Bump the numeric version in `ui-rune/Cargo.toml`, regenerate the lockfile with
 `scripts/remote-build.sh --rune update -p teams-rune`, and run the locked tests.
-Land both files on `main`. Tag that commit and push the tag. For example, for
-version 0.1.3 at the tip of main, run `git tag v0.1.3 origin/main` after fetching,
-then `git push origin refs/tags/v0.1.3`.
+Push the reviewed commit to `main`. [Build Teams](../../.github/workflows/build.yml)
+skips the compiled dependency cache when the app version advances. Wait for
+the push run at that exact commit, including the tests and both Mac checks.
+Keep its numeric run ID. The five package artifacts expire after seven days.
 
-[Release Teams beta](../../.github/workflows/release.yml) checks the tag against
-the app version and the previous feed. It runs the five builds and both Mac
-checks, verifies the artifacts, and signs nine update targets. Only the
-publish job can write to GitHub. It checks the draft's eleven files, publishes
-the prerelease, downloads and verifies the public assets, then updates the
-README, site links, WebAssembly demo and signed feed on main. It deploys only
-the tracked site to Vercel and checks the live page, demo and both feeds.
+For a rehearsal, run `gh workflow run release.yml --ref main -f mode=check -f build_run="$RUN_ID"`
+while main still points at the tested commit. This signs with a disposable
+key and stops before publication.
 
-Only admins can push release tags. The `beta-release` environment accepts
-`v*.*.*` tags only. It holds `BETA_SIGNING_KEY` (the Ed25519 PEM matching
-`beta.pub`) and `VERCEL_TOKEN` (scoped to the teams-rs project). Keep a private
-backup of the key. Ordinary builds have read access and no release secrets.
+To publish, set `VERSION` to the numeric app version and `SHA` to the full
+tested commit. Check that no release or pending run already owns this version.
+Only admins can push release tags. A tag alone starts no jobs.
 
-Use **Run workflow** with a successful main **Build Teams** run ID to rehearse
-the current version while its artifacts are available. This uses a temporary
-key and skips publication and deployment.
+```sh
+git tag "v$VERSION" "$SHA"
+git push origin "refs/tags/v$VERSION"
+gh workflow run release.yml --ref "v$VERSION" -f mode=publish -f build_run="$RUN_ID"
+```
 
-If an upload, main push or deployment fails, rerun **failed jobs** within
-seven days to reuse the verified packages. Matching uploads are reused.
-A conflicting asset, a moved tag or a different feed stops publication.
-Inspect the draft and both feeds before retrying. Never reuse a published
-sequence or replace the legacy `site/updates/beta.json`.
+[Release Teams beta](../../.github/workflows/release.yml) requires a successful
+main push build whose commit matches the protected tag. It checks the version
+and sequence, verifies the five Actions artifacts, signs nine targets and
+stages the result as `signed-beta` for seven days. Only the publish job can
+write to GitHub. It uses the GitHub draft ID to upload missing files, checks
+all eleven digests, makes the prerelease public in one request and downloads
+every file to verify it. GitHub Releases serves the public downloads.
+The publish job then advances the README, site links, demo and signed feed
+together on main. A separate job deploys that exact site tree to Vercel and
+waits for the live page, demo and both feeds to match.
+
+The `beta-release` environment accepts `v*.*.*` tags only. It holds
+`BETA_SIGNING_KEY` (the Ed25519 PEM matching `beta.pub`) and `VERCEL_TOKEN`
+(scoped to the teams-rs project). Keep a private backup of the key.
+Ordinary builds have read access and no release secrets.
+
+If dispatch failed after the tag was pushed, verify the tag and build SHA,
+then rerun only the dispatch command. For a failed workflow, rerun **failed
+jobs** within seven days. A deploy retry skips signing and publication.
+A conflicting asset, moved tag, changed feed or superseded site stops the
+affected job. Inspect the draft, main and both live feeds before recovery.
+Never move a tag, reuse a published sequence or replace the legacy
+`site/updates/beta.json`.
 
 ### Manual recovery
 

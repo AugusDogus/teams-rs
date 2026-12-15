@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -63,9 +64,10 @@ class Beta(unittest.TestCase):
                 file.write_text(name)
             assets = [{"name": name, "state": "uploaded", "digest": "sha256:" + beta.digest(file),
                        "size": file.stat().st_size} for name, file in files.items()]
-            partial = dict(id=13, draft=True, assets=assets[:1])
+            partial = dict(id=13, tag_name="v1.2.3", prerelease=True, draft=True, assets=assets[:1])
             complete = dict(partial, assets=assets)
-            with patch.object(beta, "github_release", side_effect=[partial, complete]), \
+            with patch.object(beta, "github_release", return_value=partial), \
+                 patch.object(beta.subprocess, "check_output", return_value=json.dumps(complete)), \
                  patch.object(beta.subprocess, "run") as run, \
                  patch.object(beta, "download", side_effect=[p.read_bytes() for p in files.values()]):
                 beta.publish("v1.2.3", "abc", files)
@@ -74,13 +76,48 @@ class Beta(unittest.TestCase):
                 self.assertNotIn(files["beta.json"], upload.args[0])
                 self.assertIn("draft=false", publish.args[0])
             with patch.object(beta, "github_release", return_value=partial), \
-                 patch.object(beta.subprocess, "run") as run:
+                 patch.object(beta.subprocess, "check_output", return_value=json.dumps(partial)), \
+                 patch.object(beta.time, "sleep"), patch.object(beta.subprocess, "run") as run:
                 with self.assertRaisesRegex(ValueError, "Incomplete draft"):
                     beta.publish("v1.2.3", "abc", files)
                 self.assertEqual(run.call_count, 1)
-                self.assertEqual(run.call_args.args[0][2], "upload")
+                self.assertIn("/13/assets?name=teams.AppImage", run.call_args.args[0][2])
             with patch.object(beta, "github_release", return_value=dict(complete, draft=False)), \
                  patch.object(beta.subprocess, "run") as run, patch.object(beta, "download", return_value=b"wrong"):
                 with self.assertRaisesRegex(ValueError, "public download"):
                     beta.publish("v1.2.3", "abc", files)
                 run.assert_not_called()
+
+    def test_publish_uses_creation_id_even_while_github_reads_are_stale(self):
+        with tempfile.TemporaryDirectory() as directory:
+            file = Path(directory) / "beta.json"
+            file.write_bytes(b"feed")
+            draft = dict(id=42, tag_name="v1.2.3", prerelease=True, draft=True, assets=[])
+            asset = dict(name=file.name, state="uploaded", size=4, digest="sha256:" + beta.digest(file))
+            replies = [json.dumps(item) for item in [[[]], draft, draft, dict(draft, assets=[asset])]]
+            with patch.object(beta.subprocess, "check_output", side_effect=replies) as api, \
+                 patch.object(beta.subprocess, "run") as run, patch.object(beta.time, "sleep") as sleep, \
+                 patch.object(beta, "download", return_value=b"feed"):
+                beta.publish("v1.2.3", "abc", {file.name: file})
+            listing, create, stale, ready = api.call_args_list
+            self.assertIn("--paginate", listing.args[0])
+            self.assertIn("POST", create.args[0])
+            self.assertEqual(stale.args[0][2], beta.API + "/42")
+            self.assertEqual(stale, ready)
+            sleep.assert_called_once_with(2)
+            upload, publish = run.call_args_list
+            self.assertIn("/42/assets?name=beta.json", upload.args[0][2])
+            self.assertIn(beta.API + "/42", publish.args[0])
+            self.assertIn("draft=false", publish.args[0])
+
+    def test_live_check_waits_for_a_consistent_deployment_and_stops_on_persistent_drift(self):
+        with patch.object(Path, "read_bytes", return_value=b"new"), patch.object(beta.time, "sleep") as sleep, \
+             patch.object(beta, "download", side_effect=[b"new", b"old"] + [b"new"] * 4) as fetch:
+            beta.check_live()
+            sleep.assert_called_once_with(2)
+            self.assertEqual(fetch.call_args_list[0], fetch.call_args_list[2])
+            self.assertEqual(fetch.call_args.args[0], beta.SITE + "/updates/beta.json")
+        with patch.object(Path, "read_bytes", return_value=b"new"), patch.object(beta.time, "sleep"), \
+             patch.object(beta, "download", return_value=b"old"):
+            with self.assertRaisesRegex(ValueError, "index.html still differs"):
+                beta.check_live()

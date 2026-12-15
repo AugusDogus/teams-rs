@@ -7,6 +7,8 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tempfile
+import time
 import tomllib
 
 REPOSITORY = "AugusDogus/teams-rs"
@@ -55,7 +57,12 @@ def digest(path):
 
 
 def download(url):
-    return subprocess.check_output(["curl", "--proto", "=https", "-fsSL", "--retry", "4", "--max-time", "180", url])
+    # curl can discard a partial attempt when writing to a file instead of a pipe.
+    with tempfile.TemporaryDirectory() as tmp:
+        dest = Path(tmp) / "download"
+        subprocess.run(["curl", "--proto", "=https", "-fsSL", "--retry", "5", "--retry-all-errors",
+                        "--retry-max-time", "120", "--max-time", "180", "--output", dest, url], check=True)
+        return dest.read_bytes()
 
 
 def verify(directory, version, sequence):
@@ -105,32 +112,79 @@ def github_release(tag):
     return matches[0] if matches else None
 
 
+def create_draft(tag, sha):
+    notes = (f"[Downloads and installation]({REPO}#download) · "
+             f"[Checksums]({REPO}/releases/download/{tag}/SHA256SUMS)\n\n"
+             "The macOS builds are signed ad hoc and lack notarization. The Windows preview is unsigned.")
+    # The releases list can lag creation. Use the POST response for all uploads.
+    return json.loads(subprocess.check_output([
+        "gh", "api", API, "-X", "POST", "-f", f"tag_name={tag}", "-f", f"target_commitish={sha}",
+        "-f", f"name=Teams {tag}", "-f", f"body={notes}", "-F", "prerelease=true", "-F", "draft=true",
+    ]))
+
+
+def upload(release_id, file):
+    url = f"https://uploads.github.com/{API}/{release_id}/assets?name={file.name}"
+    subprocess.run(["gh", "api", url, "-X", "POST", "-H", "Content-Type: application/octet-stream",
+                    "--silent", "--input", file], check=True)
+
+
+def wait_for_draft(release_id, tag, files):
+    delays = (0, 2, 4, 8, 16, 30)
+    for delay in delays:
+        if delay:
+            time.sleep(delay)
+        try:
+            item = json.loads(subprocess.check_output(["gh", "api", f"{API}/{release_id}"]))
+        except subprocess.CalledProcessError:
+            if delay == delays[-1]:
+                raise
+            continue
+        if item["tag_name"] != tag or not item["prerelease"] or not item["draft"]:
+            raise ValueError(f"Unexpected change to the draft for {tag}")
+        if not missing_assets(item["assets"], files):
+            return
+    raise ValueError(f"Incomplete draft for {tag}. Check uploads and rerun the publish job.")
+
+
 def publish(tag, sha, files):
-    item = github_release(tag)
-    if item is None:
-        notes = (f"[Downloads and installation]({REPO}#download) · "
-                 f"[Checksums]({REPO}/releases/download/{tag}/SHA256SUMS)\n\n"
-                 "The macOS builds are signed ad hoc and lack notarization. The Windows preview is unsigned.")
-        subprocess.run(["gh", "release", "create", tag, "--repo", REPOSITORY, "--verify-tag", "--target", sha, "--prerelease",
-                        "--draft", "--title", f"Teams {tag}", "--notes", notes], check=True)
-        item = github_release(tag)
-    if not item:
-        raise ValueError(f"GitHub did not return the new draft for {tag}")
+    item = github_release(tag) or create_draft(tag, sha)
+    if item["tag_name"] != tag or not item["prerelease"]:
+        raise ValueError(f"Unexpected release for {tag}")
     missing = missing_assets(item["assets"], files)
     if item["draft"]:
-        if missing:
-            subprocess.run(["gh", "release", "upload", tag, "--repo", REPOSITORY, *missing], check=True)
-        item = github_release(tag)
-        if not item or not item["draft"] or missing_assets(item["assets"], files):
-            raise ValueError(f"Incomplete draft for {tag}. Check uploads and rerun the publish job.")
+        for file in missing:
+            upload(item["id"], file)
+        wait_for_draft(item["id"], tag, files)
         subprocess.run(["gh", "api", "-X", "PATCH", f"{API}/{item['id']}", "-F", "draft=false",
                         "-F", "prerelease=true", "-f", "make_latest=false", "--silent"], check=True)
     elif missing:
         raise ValueError(f"Published release {tag} is incomplete. Refusing to modify it.")
+    verify_downloads(tag, files)
+
+
+def verify_downloads(tag, files):
     for name, file in files.items():
         data = download(f"{REPO}/releases/download/{tag}/{name}")
         if hashlib.sha256(data).hexdigest() != digest(file):
             raise ValueError(f"The public download for {name} differs from the verified package")
+
+
+def check_live():
+    # A new alias may briefly return the previous deployment with HTTP 200.
+    # Recheck the whole set together, including the legacy updater.
+    paths = ["index.html", "teams-demo.js", "updates/teams-beta.json", "updates/beta.json"]
+    expected = {name: (Path("site") / name).read_bytes() for name in paths}
+    for delay in (0, 2, 4, 8, 16, 30, 60):
+        if delay:
+            time.sleep(delay)
+        for name, content in expected.items():
+            if download(SITE + "/" + ("" if name == "index.html" else name)) != content:
+                print(f"Waiting for the live {name} to match the release", flush=True)
+                break
+        else:
+            return
+    raise ValueError(f"The live {name} still differs from the release. Check the Vercel production alias.")
 
 
 def links(text, old, new):
@@ -144,6 +198,10 @@ def promote(directory, tag, sha):
     version_tuple(version)
     if subprocess.check_output(["git", "rev-parse", f"refs/tags/{tag}^{{commit}}"], text=True).strip() != sha:
         raise ValueError("The tag no longer points to the tested commit")
+    # GitHub can implicitly create a missing tag on publication. Require the admin's tag.
+    remote = subprocess.check_output(["gh", "api", f"repos/{REPOSITORY}/commits/refs/tags/{tag}", "--jq", ".sha"], text=True)
+    if remote.strip() != sha:
+        raise ValueError("The protected GitHub tag no longer points to the tested commit")
     subprocess.run(["git", "merge-base", "--is-ancestor", sha, "HEAD"], check=True)
     previous = json.loads(subprocess.check_output(["git", "show", f"{sha}:{FEED}"]))
     sequence = next_sequence(previous, version, tag)
@@ -180,7 +238,8 @@ if __name__ == "__main__":
     ship.add_argument("--sha", required=True)
     commands.add_parser("live")
     args = parser.parse_args()
-    version = tomllib.loads(Path("ui-rune/Cargo.toml").read_text())["package"]["version"]
+    if args.operation in ("sequence", "verify"):
+        version = tomllib.loads(Path("ui-rune/Cargo.toml").read_text())["package"]["version"]
     if args.operation == "sequence":
         print(next_sequence(json.loads(FEED.read_bytes()), version, args.tag))
     elif args.operation == "verify":
@@ -188,6 +247,4 @@ if __name__ == "__main__":
     elif args.operation == "publish":
         promote(args.directory, args.tag, args.sha)
     else:
-        for name in ["index.html", "teams-demo.js", "updates/teams-beta.json", "updates/beta.json"]:
-            if download(SITE + "/" + ("" if name == "index.html" else name)) != (Path("site") / name).read_bytes():
-                raise ValueError(f"The live {name} differs from the release")
+        check_live()

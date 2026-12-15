@@ -1,7 +1,6 @@
 name: Build Teams
 
 on:
-  workflow_call:
   push:
     branches: [main, ci/desktop-builds]
     paths-ignore: ['site/**', '**/*.md']
@@ -21,10 +20,33 @@ env:
   TEAMS_OBSERVER: "1"
 
 jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      candidate: ${{ steps.version.outputs.candidate }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: version
+        name: Identify clean builds for the next beta
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("ui-rune/Cargo.toml", "rb"))["package"]["version"])')
+          if [[ "$version" != "$(jq -er .release.version site/updates/teams-beta.json)" ]]; then
+            python3 -B scripts/beta.py sequence --tag "v$version"
+            echo "candidate=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Test packaging before building
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-cryptography zstd
+          /usr/bin/python3 -B -m unittest discover scripts/tests
+
   build:
+    needs: plan
     name: ${{ matrix.target }}
     concurrency:
-      group: build-${{ github.ref }}-${{ matrix.target }}
+      group: build-${{ needs.plan.outputs.candidate == 'true' && github.sha || github.ref }}-${{ matrix.target }}
       cancel-in-progress: true
     timeout-minutes: 120
     strategy:
@@ -69,7 +91,7 @@ jobs:
         run: scripts/prepare-anomaly.sh
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: github.ref_type != 'tag' && !inputs.sign_windows
+        if: needs.plan.outputs.candidate != 'true' && !inputs.sign_windows
         with:
           key: ${{ matrix.target }}
           workspaces: ${{ matrix.target == 'web' && 'ui-rune/web' || matrix.target == 'anomaly-tests' && 'ui-rune/target/anomaly-rune-ui' || 'ui-rune' }}
