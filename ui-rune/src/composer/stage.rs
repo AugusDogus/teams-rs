@@ -32,13 +32,26 @@ pub struct Staged {
 }
 
 impl Staged {
-    pub(super) fn push_named(&mut self, bytes: Vec<u8>, name: String, anonymise: bool, picture: bool) {
+    pub(super) fn push_named(&mut self, bytes: Vec<u8>, name: String, anonymise: bool, picture: bool, draft: Option<&str>) {
         let name = StagedName::new(name, anonymise);
+        let draft = draft.map(str::to_owned);
         if picture {
             let dims = dimensions(&bytes);
-            self.images.push(StagedImage { id: String::new(), bytes: bytes.into(), dims, name });
+            self.images.push(StagedImage { id: String::new(), bytes: bytes.into(), dims, name, draft });
         } else {
-            self.files.push(StagedFile { bytes: bytes.into(), name });
+            self.files.push(StagedFile { bytes: bytes.into(), name, draft });
+        }
+    }
+
+    /// Ownership follows the item through renames, removals and chat switches.
+    /// Remove pictures from the end so each token still has its original number.
+    pub(super) fn remove_draft(&mut self, id: &str, text: &mut String) {
+        self.files.retain(|file| file.draft.as_deref() != Some(id));
+        for ix in (0..self.images.len()).rev() {
+            if self.images[ix].draft.as_deref() == Some(id) {
+                self.images.remove(ix);
+                *text = renumber_image_tokens(text, ix + 1);
+            }
         }
     }
 
@@ -50,6 +63,7 @@ impl Staged {
 /// A picture staged to send.
 #[derive(Clone, Debug)]
 pub struct StagedImage {
+    pub(crate) draft: Option<String>,
     /// Its thumbnail's key in the image loader.
     pub id: String,
     pub bytes: Arc<[u8]>,
@@ -61,6 +75,7 @@ pub struct StagedImage {
 /// message as a file card.
 #[derive(Clone, Debug)]
 pub struct StagedFile {
+    pub(crate) draft: Option<String>,
     pub bytes: Arc<[u8]>,
     pub name: StagedName,
 }
@@ -104,7 +119,7 @@ impl Teams {
         let c = self.composer_mut(pane);
         c.staged_seq += 1;
         let id = format!("staged-{}-{}", pane.ix(), c.staged_seq);
-        c.staged.images.push(StagedImage { id, bytes: bytes.into(), dims, name: StagedName::new(name, anonymise) });
+        c.staged.images.push(StagedImage { id, bytes: bytes.into(), dims, name: StagedName::new(name, anonymise), draft: None });
     }
 
     /// Stage the files at `paths`: pictures (by their extension) and other
@@ -134,7 +149,7 @@ impl Teams {
                 self.stage_image(pane, bytes, name);
             } else {
                 let anonymise = self.m.read().prefs.anonymise_file_names;
-                self.composer_mut(pane).staged.files.push(StagedFile { bytes: bytes.into(), name: StagedName::new(name, anonymise) });
+                self.composer_mut(pane).staged.files.push(StagedFile { bytes: bytes.into(), name: StagedName::new(name, anonymise), draft: None });
             }
         }
         self.insert_image_tokens(pane, first);

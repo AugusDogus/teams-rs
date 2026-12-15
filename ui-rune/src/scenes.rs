@@ -364,7 +364,7 @@ pub fn upload(s: &mut Teams) {
     *s = compose();
     let name = crate::composer::StagedName { own: "deck.pdf".to_owned(), anon: "file.pdf".to_owned(), anonymise: false };
     let c = s.composer_mut(Pane::Main);
-    c.staged.files.push(crate::composer::StagedFile { bytes: vec![0; 1000].into(), name });
+    c.staged.files.push(crate::composer::StagedFile { bytes: vec![0; 1000].into(), name, draft: None });
     c.set_text("The deck from this morning");
     s.focus_composer(Pane::Main);
     s.send_now(Pane::Main);

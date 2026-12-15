@@ -54,6 +54,7 @@ enum Action {
     Resize { width: u32, height: u32 },
     /// The feed's draft goes into the box with its five pictures.
     InsertDraft,
+    WithdrawDraft,
     /// The app is started again: the box keeps its words, its pictures are gone.
     Restart,
     /// The feed answers with the files the box is owed.
@@ -172,6 +173,11 @@ fn apply(window: &mut Option<Runtime<Teams>>, size: &mut (u32, u32), action: Act
                 s.composer_mut(Pane::Main).staged.images.pop();
             }
         }),
+        Action::WithdrawDraft => rt.update(|s, _| {
+            let mut empty = feed();
+            empty.drafts.clear();
+            s.receive_draft_feed(empty);
+        }),
         Action::Restart => rt.update(|s, _| s.forget_staged_as_a_restart_does(Pane::Main)),
         Action::FilesArrive => rt.update(|s, _| s.give_suggestion_files(Pane::Main, pictures())),
         Action::Paste { text } => rt.paste(text),
@@ -289,6 +295,7 @@ fn paste_gen() -> GenDesc {
 #[derive(Clone, Debug, Default, Serialize)]
 struct Told {
     inserted: bool,
+    withdrawn: bool,
 }
 
 struct DraftBox;
@@ -330,6 +337,9 @@ impl Test for DraftBox {
             Choice::exact(Action::CaretToEnd),
             Choice::exact(Action::CaretToStart),
         ];
+        if snap.pictures > 0 {
+            choices.push(Choice::exact(Action::WithdrawDraft).weight(2));
+        }
         if w.state.inserted {
             choices.push(Choice::exact(Action::Restart).weight(2));
         } else {
@@ -345,6 +355,9 @@ impl Test for DraftBox {
         if action == Action::InsertDraft {
             w.state.inserted = true;
         }
+        if action == Action::WithdrawDraft {
+            w.state.withdrawn = true;
+        }
         w.send(HOST, action);
         Ok(())
     }
@@ -354,6 +367,9 @@ impl Test for DraftBox {
         // The box is where it can be typed in, whatever stands over it.
         if !snap.started {
             return Ok(());
+        }
+        if w.state.withdrawn && (snap.pictures != 0 || snap.files_owed) {
+            return Err(Failure::assert("withdrawn-files", "a withdrawn draft still has pictures staged or pending"));
         }
         let (Some(pane), Some(field)) = (snap.pane, snap.field) else {
             return Err(Failure::assert("box-in-pane", format!("missing pane or composer in a window of {:?}", snap.size)));

@@ -299,7 +299,7 @@ impl Teams {
                 .and_then(|root| file_path(root, &entry.id, index, &file.name))
                 .and_then(|path| std::fs::read(path).ok());
             if let Some(bytes) = bytes {
-                staged.push_named(bytes, file.name.clone(), file.anonymise, picture);
+                staged.push_named(bytes, file.name.clone(), file.anonymise, picture, None);
             } else {
                 if picture {
                     *words = teams_core::util::renumber_image_tokens(words, staged.images.len() + 1);

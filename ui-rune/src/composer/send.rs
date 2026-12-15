@@ -128,7 +128,7 @@ impl Teams {
         }
         // A draft's files on their way in are waited for: sent now, the
         // message would go with its `[image N]` words and no pictures.
-        if c.fetching_suggestion.is_some() {
+        if c.fetching_suggestion.is_some() || self.suggestion_files_owed(pane).is_some() {
             self.composer_mut(pane).note = Some(Note::Problem(WAIT_FOR_FILES.to_owned()));
             return false;
         }
