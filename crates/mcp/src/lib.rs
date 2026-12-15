@@ -849,6 +849,7 @@ fn plain(status: StatusCode, text: &'static str) -> Response<BoxBody<Bytes, Infa
 /// and its task. Dropping it stops the server: the listener closes and
 /// every open connection with it, so the port is free again at once.
 pub struct McpServer {
+    pub port: u16,
     pub store: Arc<Mutex<AuthStore>>,
     task: tokio::task::JoinHandle<()>,
 }
@@ -877,15 +878,23 @@ impl Place {
 }
 
 /// Start serving on the runtime: a listener on loopback, the sign-in
-/// routes open to all, `/mcp` to a signed-in agent. Logs and gives up
-/// when the port is taken (another copy of the app has it).
-pub fn serve(rt: &tokio::runtime::Handle, client: Arc<TeamsClient>, app: mpsc::UnboundedSender<AppQuery>, approvals: mpsc::UnboundedSender<ApprovalRequest>, share_frame: Option<ShareFrame>) -> McpServer {
+/// routes open to all, `/mcp` to a signed-in agent. Only return a
+/// server after its listener owns the port advertised to agents.
+pub fn serve(rt: &tokio::runtime::Handle, client: Arc<TeamsClient>, app: mpsc::UnboundedSender<AppQuery>, approvals: mpsc::UnboundedSender<ApprovalRequest>, share_frame: Option<ShareFrame>) -> std::io::Result<McpServer> {
     serve_at(Place::from_env(), rt, client, app, approvals, share_frame)
 }
 
 /// [`serve`] at `place`.
-pub fn serve_at(place: Place, rt: &tokio::runtime::Handle, client: Arc<TeamsClient>, app: mpsc::UnboundedSender<AppQuery>, approvals: mpsc::UnboundedSender<ApprovalRequest>, share_frame: Option<ShareFrame>) -> McpServer {
-    let port = place.port;
+pub fn serve_at(place: Place, rt: &tokio::runtime::Handle, client: Arc<TeamsClient>, app: mpsc::UnboundedSender<AppQuery>, approvals: mpsc::UnboundedSender<ApprovalRequest>, share_frame: Option<ShareFrame>) -> std::io::Result<McpServer> {
+    let listener = {
+        let _runtime = rt.enter();
+        let socket = tokio::net::TcpSocket::new_v4()?;
+        #[cfg(unix)]
+        socket.set_reuseaddr(true)?;
+        socket.bind((std::net::Ipv4Addr::LOCALHOST, place.port).into())?;
+        socket.listen(1024)?
+    };
+    let port = listener.local_addr()?.port();
     let store = Arc::new(Mutex::new(AuthStore::load_from(place.store)));
     let base: Arc<str> = format!("http://127.0.0.1:{port}").into();
     let service = Arc::new(StreamableHttpService::new(
@@ -898,13 +907,6 @@ pub fn serve_at(place: Place, rt: &tokio::runtime::Handle, client: Arc<TeamsClie
         // Connections live in a set the accept loop owns, so ending the
         // loop ends them too.
         let mut connections = tokio::task::JoinSet::new();
-        let listener = match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
-            Ok(l) => l,
-            Err(e) => {
-                log::warn!("mcp: not serving, port {port} unavailable: {e}");
-                return;
-            }
-        };
         log::info!("mcp: serving at {base}/mcp");
         loop {
             let (stream, _) = match listener.accept().await {
@@ -940,7 +942,7 @@ pub fn serve_at(place: Place, rt: &tokio::runtime::Handle, client: Arc<TeamsClie
             });
         }
     });
-    McpServer { store, task }
+    Ok(McpServer { port, store, task })
 }
 
 #[cfg(test)]

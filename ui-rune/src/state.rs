@@ -529,6 +529,11 @@ impl Teams {
         if win != crate::host::Win::Main {
             return self.in_main(|s, _| s.report_activity(false));
         }
+        // A click that brings this window back must never approve a request.
+        #[cfg(not(target_arch = "wasm32"))]
+        if !focused {
+            self.svc.mcp.guard.reset();
+        }
         self.report_activity(false);
         if focused && !was && let Some(open) = self.open_id(Pane::Main) {
             self.dismiss_notification(&open);

@@ -36,12 +36,36 @@ fn asking(name: &str) -> (ApprovalRequest, oneshot::Receiver<bool>) {
 }
 
 #[test]
+fn approval_needs_a_fresh_delay_after_focus_returns() {
+    let mut rt = testing::runtime(testing::notes());
+    let (request, mut answer) = asking("Larkspur assistant");
+    rt.update(move |s, _| {
+        s.on_mcp_approval(request);
+    });
+    testing::at_rest(&mut rt, 0.6);
+    rt.update(|s, _| s.on_focus(true));
+    tap(&mut rt, "mcp-allow");
+    assert!(answer.try_recv().is_err());
+    testing::at_rest(&mut rt, 0.6);
+    rt.update(|s, _| {
+        s.on_focus(false);
+        s.on_focus(true);
+    });
+    tap(&mut rt, "mcp-allow");
+    assert!(answer.try_recv().is_err());
+    testing::at_rest(&mut rt, 0.6);
+    tap(&mut rt, "mcp-allow");
+    assert_eq!(answer.try_recv(), Ok(true));
+}
+
+#[test]
 fn the_card_asks_of_the_first_agent_waiting_and_its_buttons_answer() {
     let mut rt = testing::runtime(testing::notes());
     assert!(rt.find("mcp-approval").is_none());
     let (first, mut first_answer) = asking("Fixture Agent");
     let (second, mut second_answer) = asking("Second Fixture Agent");
     rt.update(move |s, _| {
+        s.on_focus(true);
         s.on_mcp_approval(first);
         s.on_mcp_approval(second);
     });
@@ -83,6 +107,7 @@ fn the_card_asks_of_the_first_agent_waiting_and_its_buttons_answer() {
 #[test]
 fn allow_takes_a_press_of_the_pointer_and_never_the_keyboard() {
     let mut rt = testing::runtime(testing::notes());
+    rt.update(|s, _| s.on_focus(true));
     let (request, mut answer) = asking("Fixture Agent");
     rt.update(move |s, _| {
         s.on_mcp_approval(request);
@@ -177,15 +202,7 @@ impl Reply {
 /// One request to the server on `port`. A streamed (chunked) body is read
 /// until `done` says it holds what was waited for, or it ends.
 fn request(port: u16, head: &str, headers: &[(&str, &str)], body: &str, done: impl Fn(&str) -> bool) -> Reply {
-    let started = Instant::now();
-    let mut stream = loop {
-        match TcpStream::connect(("127.0.0.1", port)) {
-            Ok(s) => break s,
-            // The listener binds on the server's own task.
-            Err(_) if started.elapsed() < Duration::from_secs(5) => std::thread::sleep(Duration::from_millis(20)),
-            Err(e) => panic!("connecting to the test copy's server: {e}"),
-        }
-    };
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("the server owns its port before returning");
     stream.set_read_timeout(Some(Duration::from_secs(20))).expect("a timeout");
     let mut out = format!("{head} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nContent-Length: {}\r\n", body.len());
     for (k, v) in headers {
@@ -309,7 +326,6 @@ fn a_test_copys_server_signs_an_agent_in_through_the_card_and_answers_list_chats
     let dir = std::env::temp_dir().join(format!("teams-rune-mcp-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a scratch directory");
     let store = dir.join("mcp-auth.json");
-    let port = std::net::TcpListener::bind(("127.0.0.1", 0)).and_then(|l| l.local_addr()).expect("a free port").port();
 
     let tokio = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("a runtime");
     // A client that is never asked anything here: list_chats is the
@@ -318,9 +334,13 @@ fn a_test_copys_server_signs_an_agent_in_through_the_card_and_answers_list_chats
     let client = Arc::new(TeamsClient::new_observer(Arc::new(TokenManager::ephemeral(session))));
     let (queries, mut asked) = tokio::sync::mpsc::unbounded_channel::<AppQuery>();
     let (approvals, mut waiting) = tokio::sync::mpsc::unbounded_channel::<ApprovalRequest>();
-    let server = teams_mcp::serve_at(Place { port, store: store.clone() }, tokio.handle(), client, queries, approvals, None);
+    let serve = |port| teams_mcp::serve_at(Place { port, store: store.clone() }, tokio.handle(), client.clone(), queries.clone(), approvals.clone(), None);
+    let server = serve(0).expect("listen on an ephemeral loopback port");
+    let port = server.port;
+    assert!(matches!(serve(port), Err(e) if e.kind() == std::io::ErrorKind::AddrInUse));
 
     let mut rt = testing::runtime(testing::notes());
+    rt.update(|s, _| s.on_focus(true));
     let agent = std::thread::spawn(move || agent(port));
     let started = Instant::now();
     let mut card_answered = false;
@@ -354,7 +374,25 @@ fn a_test_copys_server_signs_an_agent_in_through_the_card_and_answers_list_chats
     // The agent is kept in the test copy's own store, by its token's hash.
     let kept = std::fs::read_to_string(&store).expect("the test copy's store");
     assert!(kept.contains("Fixture Agent") && kept.contains("token_hash"));
-    drop(server);
+    drop(model);
+    rt.state.svc.mcp.server = Some(Ok(server));
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    rt.update(|s, _| {
+        s.open_settings_at(teams_rune::SettingsPage::Agents);
+        s.ui.settings.agents = teams_rune::Agents::Listed(Vec::new());
+    });
+    settle(&mut rt);
+    let address = format!("http://127.0.0.1:{port}/mcp");
+    assert!(texts_in(&rt, "row-mcp-address").contains(&address));
+    assert_eq!(element(&rt, "mcp-listening").role, "status");
+    assert_eq!(texts_in(&rt, "mcp-listening"), ["Listening"]);
+    tap(&mut rt, "mcp-address-copy");
+    assert_eq!(clipboard.text().as_deref(), Some(&address));
+    assert!(rt.state.m.read().prefs.mcp_server, "Copy isn't the row's switch");
+    let steps = texts_in(&rt, "agents-none").join("\n");
+    assert!(steps.contains("1. Add the address") && steps.contains("\n2. Connect from the agent"), "{steps}");
+    rt.state.stop_mcp();
     let _cleanup = std::fs::remove_dir_all(&dir);
 }
 
@@ -363,6 +401,7 @@ fn streamer_mode_hides_the_requester_and_prevents_blind_approval() {
     let mut rt = testing::runtime(testing::notes());
     let (request, mut answer) = asking("Larkspur assistant");
     rt.update(move |s, _| {
+        s.on_focus(true);
         s.m.write().prefs.streamer_mode = true;
         s.on_mcp_approval(request);
     });

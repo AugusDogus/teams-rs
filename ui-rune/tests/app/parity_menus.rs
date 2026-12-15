@@ -384,8 +384,7 @@ fn m12_the_agents_page_gives_the_address_and_says_whether_it_listens() {
     let at = |words: &str| page.iter().position(|t| t == words).unwrap_or_else(|| panic!("{words:?} on the page: {page:?}"));
     assert!(at("Server") < at("MCP server") && at("MCP server") < at("Connected agents") && at("Connected agents") < at("Draft feed"));
 
-    // The copy that serves, its server not up: the address with Copy, and
-    // that nothing listens there.
+    // Never offer to copy the address of a port another process owns.
     let mut s = testing::fixtures();
     let make = testing::scenes().iter().find(|(n, _)| *n == "settings-agents").map(|(_, f)| *f).unwrap_or_else(|| panic!("the agents scene"));
     make(&mut s);
@@ -395,19 +394,19 @@ fn m12_the_agents_page_gives_the_address_and_says_whether_it_listens() {
     rt.use_clipboard(&clipboard);
     settle(&mut rt);
     assert!(rt.find("mcp-owner-note").is_none());
-    assert!(says(&rt, "row-mcp-address").iter().any(|line| line == "http://127.0.0.1:7325/mcp"));
-    assert_eq!(element(&rt, "mcp-listening").role, "status");
-    assert_eq!(says(&rt, "mcp-listening"), ["Not listening"]);
-    assert_eq!(says(&rt, "mcp-not-running"), ["Not running"]);
-    tap(&mut rt, "mcp-address-copy");
-    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("http://127.0.0.1:7325/mcp"));
-    assert!(rt.state.m.read().prefs.mcp_server, "Copy isn't the row's switch");
-    // Nobody let in yet: one empty state with its two steps.
+    assert!(rt.find("row-mcp-address").is_none() && rt.find("mcp-not-running").is_some());
+    rt.update(|s, _| s.svc.mcp.server = Some(Err("Port unavailable".into())));
+    settle(&mut rt);
+    assert!(rt.find("mcp-listening").is_none() && rt.find("mcp-address-copy").is_none());
+    assert!(says(&rt, "mcp-not-running").iter().any(|line| line == "Port unavailable"));
+    tap(&mut rt, "mcp-error-copy");
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("Port unavailable"));
     rt.update(|s, _| s.ui.settings.agents = teams_rune::Agents::Listed(Vec::new()));
     settle(&mut rt);
     let none = says(&rt, "agents-none");
     assert_eq!(none.first().map(String::as_str), Some("No agents connected yet"));
-    assert_eq!(none.len(), 3, "{none:?}");
+    assert_eq!(element(&rt, "agents-none").role, "status");
+    assert!(!none.join(" ").contains("address above"));
 }
 
 #[test]

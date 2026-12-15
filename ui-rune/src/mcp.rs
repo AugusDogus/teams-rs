@@ -28,11 +28,11 @@ use crate::state::Teams;
 /// The server, while this copy serves, and who waits to be let in.
 #[derive(Default)]
 pub struct Mcp {
-    pub server: Option<teams_mcp::McpServer>,
+    pub server: Option<Result<teams_mcp::McpServer, String>>,
     /// Agents asking to be let in, oldest first: the card asks of the
     /// first, and says how many more wait.
     pub approvals: VecDeque<ApprovalRequest>,
-    guard: anomaly_rune_ui::SettleGuard,
+    pub(crate) guard: anomaly_rune_ui::SettleGuard,
 }
 
 /// Why this copy doesn't serve.
@@ -108,7 +108,7 @@ impl Teams {
         if self.svc.canary().is_some() || teams_core::store::profile_config().is_some() {
             return;
         }
-        if !self.m.read().prefs.mcp_server || self.svc.mcp.server.is_some() {
+        if !self.m.read().prefs.mcp_server || matches!(self.svc.mcp.server, Some(Ok(_))) {
             return;
         }
         let Backend::Online(online) = &self.svc.backend else { return };
@@ -135,24 +135,27 @@ impl Teams {
                 app.update_if(move |s, _| s.on_mcp_approval(request));
             }
         });
-        log::info!("mcp: serving on 127.0.0.1:{} ({})", place.port, if live { "the live copy" } else { "a test copy, with its own store" });
-        self.svc.mcp.server = Some(teams_mcp::serve_at(place, &online.rt, online.client.clone(), queries, approvals, share_frame()));
+        let port = place.port;
+        self.svc.mcp.server = Some(teams_mcp::serve_at(place, &online.rt, online.client.clone(), queries, approvals, share_frame()).map_err(|e| {
+            log::warn!("mcp: cannot listen on port {port}: {e}");
+            format!("Couldn’t listen on port {port} ({e}). Check that the port is free, then turn the server off and on again.")
+        }));
     }
 
     /// Stop serving: the listener and every open connection close, and
     /// whoever waited to be let in is told no; the agents let in stay on
     /// file for the next start.
     pub fn stop_mcp(&mut self) {
-        if self.svc.mcp.server.take().is_some() {
+        if let Some(Ok(_)) = self.svc.mcp.server.take() {
             log::info!("mcp: stopped from Settings");
         }
         self.svc.mcp.approvals.clear();
         self.svc.mcp.guard.reset();
     }
 
-    /// Whether this copy serves.
-    pub fn mcp_serving(&self) -> bool {
-        self.svc.mcp.server.is_some()
+    /// Advertise only the port owned by this copy.
+    pub fn mcp_endpoint(&self) -> Option<Result<u16, &str>> {
+        self.svc.mcp.server.as_ref().map(|result| result.as_ref().map(|server| server.port).map_err(String::as_str))
     }
 
     /// The question answered from the sidebar, as teams-mcp answers it
@@ -178,7 +181,7 @@ impl Teams {
     // previously masked identity becomes visible. Denial is always immediate.
     pub(crate) fn poll_approval(&mut self, tx: &mut rune::Tx) -> bool {
         let mcp = &mut self.svc.mcp;
-        if mcp.approvals.is_empty() || self.m.read().prefs.streamer_mode {
+        if mcp.approvals.is_empty() || !self.ui.focused || self.m.read().prefs.streamer_mode {
             mcp.guard.reset();
             return false;
         }
@@ -190,7 +193,7 @@ impl Teams {
 
     /// The user's answer to the card's question.
     pub fn decide_mcp_approval(&mut self, allow: bool) {
-        if allow && (self.m.read().prefs.streamer_mode || !self.svc.mcp.guard.is_ready()) {
+        if allow && (!self.ui.focused || self.m.read().prefs.streamer_mode || !self.svc.mcp.guard.is_ready()) {
             return;
         }
         if let Some(request) = self.svc.mcp.approvals.pop_front() {
@@ -204,7 +207,7 @@ impl Teams {
     /// stops working at once. `false` when this copy doesn't serve (the
     /// list is teams-client's) or no such agent is let in.
     pub fn revoke_served_agent(&mut self, client_name: &str, linked_at: &str) -> bool {
-        let Some(server) = &self.svc.mcp.server else { return false };
+        let Some(Ok(server)) = &self.svc.mcp.server else { return false };
         let Ok(mut store) = server.store.lock() else { return false };
         let Some(hash) = store.agents().into_iter().find(|a| a.client_name == client_name && a.linked_at == linked_at).map(|a| a.token_hash) else { return false };
         store.revoke(&hash);
@@ -230,7 +233,8 @@ pub fn approval_card(s: &Teams) -> Option<El> {
     let kicker = if more > 0 { format!("An agent wants in · {more} more waiting") } else { "An agent wants in".to_owned() };
     let deny = Button::new("Deny").key("mcp-deny").focusable(false)
         .on_press(|s: &mut Teams| s.decide_mcp_approval(false)).build(t.paint());
-    let allow = Button::new("Allow").key("mcp-allow").tone(ButtonTone::Primary).focusable(false).disabled(t.streamer || !s.svc.mcp.guard.is_ready())
+    let ready = s.ui.focused && !t.streamer && s.svc.mcp.guard.is_ready();
+    let allow = Button::new("Allow").key("mcp-allow").tone(ButtonTone::Primary).focusable(false).disabled(!ready)
         .on_press(|s: &mut Teams| s.decide_mcp_approval(true)).build(t.paint());
     let identity = if t.streamer {
         "Turn off streamer mode to see who is requesting access before you allow it.".to_owned()
@@ -241,7 +245,7 @@ pub fn approval_card(s: &Teams) -> Option<El> {
         .width(ModalWidth::Medium).icon(&crate::icons::SHIELD, Tone::Accent)
         .subtitle("This agent can read chats, calendar, mail, files and recordings, write drafts, move or delete mail and manage inbox rules. It cannot send messages. Revoke access in Settings.")
         .unverified_note("Agent name · Unverified", identity)
-        .settle_ready(s.svc.mcp.guard.is_ready())
+        .settle_ready(ready)
         .extra_action(deny).extra_action(allow).build(t.paint());
     Some(row().pin(Some(0.0), Some(14.0), Some(0.0), None).justify_center().child(card.on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default)))
 }

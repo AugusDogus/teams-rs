@@ -339,47 +339,40 @@ fn calls(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
     ]).w_full()
 }
 
-/// The address an agent is given: where this copy's server listens (the
-/// GPUI app's `mcp::port`: `TEAMS_MCP_PORT`, else the default).
-fn mcp_address() -> String {
-    let port = std::env::var("TEAMS_MCP_PORT").ok().and_then(|p| p.parse::<u16>().ok()).unwrap_or(crate::mcp::DEFAULT_PORT);
-    format!("http://127.0.0.1:{port}/mcp")
-}
-
 /// Agents, as the GPUI app's page: the MCP server this app runs for them
 /// (what it serves, its address with Copy and whether it is listening
 /// there), who has been let in, and the draft feed.
 fn agents_page(s: &Teams, t: &Look) -> El {
     let k = &t.kit;
     let serving = s.m.read().prefs.mcp_server;
-    let running = s.mcp_serving();
+    let endpoint = s.mcp_endpoint();
     // The copy that serves: the live one, or a test copy given a port and
     // a store of its own. Beside teams-client, an observer never does.
-    let here = running || s.svc.live();
+    let here = endpoint.is_some() || s.svc.live();
     let status = if !here {
         "This copy does not serve agents. Connect them to the live app."
-    } else if running {
+    } else if serving {
         "Approved agents can read chats, calendar, mail, files and recordings. They can write drafts, move or delete mail and manage inbox rules. They cannot send messages."
     } else {
         "Off: nothing listens. Turn it on to serve your chats, channels, calendar and mail to agents."
     };
-    // The switch says it is on; beside it, only that it is not in fact
-    // running when it should be.
     let flip = |s: &mut Teams, tx: &mut Tx| s.flip(Toggle::McpServer, tx);
-    let not_running = (here && serving && !running).then(|| StatusPill::new("Not running").tone(Tone::Danger).key("mcp-not-running").build(t.paint()).role("status"));
-    let switch = row().gap(12.0).items_center().children(not_running).child(kit_switch(t, Toggle::McpServer.key(), "MCP server", serving, flip));
+    let switch = kit_switch(t, Toggle::McpServer.key(), "MCP server", serving, flip);
     let server = setting_row(s, t, &format!("row-{}", Toggle::McpServer.key()), Toggle::McpServer.title(), status, switch).radius(8.0).hover(k.c.hover).on_press(flip);
     let mut server_rows = vec![server];
-    if here && serving {
-        // The address an agent is given, with a button to copy it, and
-        // whether it is in fact taking connections there.
-        let address = mcp_address();
+    if let Some(Ok(port)) = endpoint {
+        let address = format!("http://127.0.0.1:{port}/mcp");
         let copy = CopyButton::new("mcp-address-copy", &address, &s.ui.settings.address_copy, |s: &mut Teams| &mut s.ui.settings.address_copy)
             .label("Copy address").show_label(true).build(t.paint());
-        let listening = if running { StatusPill::new("Listening").tone(Tone::Success) } else { StatusPill::new("Not listening").tone(Tone::Danger) };
-        let listening = listening.dot(true).key("mcp-listening").build(t.paint()).role("status");
+        let listening = StatusPill::new("Listening").tone(Tone::Success).dot(true).key("mcp-listening").build(t.paint()).role("status");
         server_rows.push(FactRow::new("row-mcp-address", "Address", address)
             .monospace(true).selectable(true).wrap(true).trailing(listening).trailing(copy).build(t.paint()));
+    } else if let Some(Err(why)) = endpoint {
+        let copy = CopyButton::new("mcp-error-copy", why, &s.ui.settings.address_copy, |s: &mut Teams| &mut s.ui.settings.address_copy)
+            .label("Copy error").show_label(true).build(t.paint());
+        server_rows.push(setting_row_marked(s, t, "mcp-not-running", "Not listening", None, (why, Tone::Danger), copy));
+    } else if here && serving {
+        server_rows.push(note_row(t, "mcp-not-running", "Not listening. This copy hasn’t started the server."));
     } else if !here {
         server_rows.push(note_row(t, "mcp-owner-note", "This copy can only read the live app's list of agents (mcp-auth.json)."));
     }
@@ -396,20 +389,14 @@ fn agents_page(s: &Teams, t: &Look) -> El {
         Callout::danger("agents-note", "Couldn’t read the list of agents")
             .description(format!("Check mcp-auth.json. No agents are shown because {why}.")).role("alert").build(t.paint())
     } else if none_yet {
-        // One empty state, its steps a list in it.
-        let line = |words: &str| text(words.to_owned()).font(k.ty.caption()).color(k.c.text_muted).wrap().w_full();
-        col()
-            .key("agents-none")
-            .w_full()
-            .px(16.0)
-            .py(16.0)
-            .gap(6.0)
-            .radius(12.0)
-            .border(1.0, k.c.border_base)
-            .border_dash(4.0, 3.0)
-            .child(text("No agents connected yet").font(k.ty.ui).color(k.c.text_base))
-            .child(line("1. Add the address above to an agent (Claude Code, Codex, opencode) as an MCP server."))
-            .child(line("2. Connect from the agent, then approve the connection request in this app."))
+        let steps = if matches!(endpoint, Some(Ok(_))) {
+            "1. Add the address above to an agent (Claude Code, Codex, opencode) as an MCP server.\n2. Connect from the agent, then approve the connection request in this app."
+        } else {
+            "Start the server in the live app to connect an agent."
+        };
+        anomaly_rune_ui::EmptyState::new("agents-none", SettingsPage::Agents.icon(), "No agents connected yet")
+            .description(steps)
+            .build(t.paint())
     } else {
         card(
             t,
