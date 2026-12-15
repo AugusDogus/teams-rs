@@ -2,8 +2,9 @@ use super::*;
 use crate::testing::art;
 
 #[test]
-fn suggestions_keep_hyphens_and_start_in_lowercase() {
-    assert_eq!(suggested_name(Path::new("/tmp/Party Parrot-2.png")), "party_parrot-2");
+fn suggestions_lowercase_and_replace_spaces_with_hyphens() {
+    assert_eq!(suggested_name(Path::new("/tmp/Party Parrot-2.png")), "party-parrot-2");
+    assert_eq!(suggested_name(Path::new("Party_Parrot 2.gif")), "party_parrot-2");
     assert_eq!(suggested_name(Path::new("Agent-On-It.GIF")), "agent-on-it");
     assert_eq!(suggested_name(Path::new(&format!("{}.jpg", "a".repeat(51)))), "a".repeat(50));
 }

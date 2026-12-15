@@ -66,11 +66,17 @@ pub enum EmojiError {
     Upload(String),
 }
 
+/// Keep byte offsets intact so the name field's caret stays put.
+fn shortcut_char(c: char) -> char {
+    if c == ' ' { '-' } else { c.to_ascii_lowercase() }
+}
+
 /// Suggest a valid shortcut from the stem without losing hyphens.
 pub fn suggested_name(path: &Path) -> String {
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
     stem.chars().take(MAX_NAME_LEN)
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' { c.to_ascii_lowercase() } else { '_' })
+        .map(shortcut_char)
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' })
         .collect()
 }
 
@@ -264,7 +270,8 @@ pub fn view(s: &Teams) -> Option<El> {
         .label("Name").placeholder("name").width(None).invalid(name_error.is_some())
         .on_edit(|s: &mut Teams| &mut s.ui.reacts.new_emoji_name)
         .on_change(|s: &mut Teams, _| {
-            s.ui.reacts.new_emoji_name.text.make_ascii_lowercase();
+            let name = &mut s.ui.reacts.new_emoji_name.text;
+            *name = name.chars().map(shortcut_char).collect();
             if let Some(new) = &mut s.ui.reacts.new_emoji
                 && matches!(new.error, Some(EmojiError::Name(_))) {
                 new.error = None;

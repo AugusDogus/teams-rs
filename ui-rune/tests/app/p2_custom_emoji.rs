@@ -62,7 +62,7 @@ fn the_plus_cell_makes_a_custom_emoji_from_a_picture_and_its_name() {
     rt.frame(1.0 / 60.0);
     settle(&mut rt);
     assert!(rt.find("new-emoji-dialog").is_some(), "the dialog");
-    assert_eq!(name(&rt), "party_parrot", "named from the file");
+    assert_eq!(name(&rt), "party-parrot", "named from the file");
     let group = element(&rt, "new-emoji-field");
     assert_eq!((group.role, group.label.as_deref()), ("group", Some("Name")));
     let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
@@ -76,8 +76,8 @@ fn the_plus_cell_makes_a_custom_emoji_from_a_picture_and_its_name() {
     settle(&mut rt);
     assert_eq!(element(&rt, "new-emoji-picture").role, "image", "its picture beside its name");
 
-    // A name with a space in it is refused, and says why.
-    rt.update(|s, _| s.ui.reacts.new_emoji_name = rune::TextEdit::new("party parrot"));
+    // A name with a period in it is refused, and says why.
+    rt.update(|s, _| s.ui.reacts.new_emoji_name = rune::TextEdit::new("party.parrot"));
     settle(&mut rt);
     assert!(error(&rt).is_some(), "explain the disabled action before the click");
     tap(&mut rt, "new-emoji-add");

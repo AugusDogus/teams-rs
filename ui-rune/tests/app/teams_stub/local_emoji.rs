@@ -154,7 +154,7 @@ async fn only_explicit_confirmation_uploads_the_exact_preview_to_loopback() {
     settle(&mut rt);
     no_requests(&service).await;
     assert_eq!(rt.state.ui.reacts.new_emoji_name.text, "peek");
-    for invalid in ["", "agent on it", "agent.on.it", &"a".repeat(51)] {
+    for invalid in ["", "agent.on.it", &"a".repeat(51)] {
         rt.update(|s, _| s.ui.reacts.new_emoji_name = rune::TextEdit::new(invalid));
         settle(&mut rt);
         assert!(rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|t| t.contains("hyphens"))));
@@ -165,7 +165,9 @@ async fn only_explicit_confirmation_uploads_the_exact_preview_to_loopback() {
     testing::press(&mut rt, rune::Key::Command('a'), crate::PRIMARY);
     testing::press(&mut rt, rune::Key::Text("Agent".into()), rune::Mods::default());
     assert_eq!(rt.state.ui.reacts.new_emoji_name.text, "agent");
-    rt.paste("-ON-It");
+    testing::press(&mut rt, rune::Key::Text(" ".into()), rune::Mods::default());
+    assert_eq!(rt.state.ui.reacts.new_emoji_name.text, "agent-");
+    rt.paste("ON It");
     settle(&mut rt);
     assert_eq!(rt.state.ui.reacts.new_emoji_name.text, "agent-on-it");
     assert!(rt.elements().iter().all(|e| !e.text.as_deref().is_some_and(|t| t.contains("hyphens"))));
