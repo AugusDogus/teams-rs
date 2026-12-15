@@ -1,4 +1,4 @@
-use rune::{El, Key, col, text};
+use rune::{El, col, text};
 use anomaly_rune_ui::{Button, ButtonTone, ModalPanel, ModalWidth};
 
 use crate::chrome;
@@ -41,19 +41,15 @@ pub(crate) fn view(s: &Teams) -> Option<El> {
     let t = Look::current();
     let preview = if t.streamer { crate::streamer::scramble_names(&confirmation.preview, &s.known_names(confirmation.pane)) } else { confirmation.preview.clone() };
     let close = |s: &mut Teams| s.close_layer(Layer::DeleteConfirm);
-    let cancel = Button::new("Cancel").tone(ButtonTone::Ghost).on_press(close).build(t.paint()).key("delete-confirm-cancel");
+    let cancel = Button::new("Cancel").tone(ButtonTone::Ghost).on_press(close).build(t.paint()).key("delete-confirm-cancel").press_on_return();
     let delete = Button::new("Delete").tone(ButtonTone::Danger).on_press(Teams::confirm_message_delete)
-        .build(t.paint()).key("delete-confirm-delete");
+        .build(t.paint()).key("delete-confirm-delete").autofocus().press_on_return();
     let body = col().w_full().gap(8.0)
         .children((!preview.trim().is_empty()).then(|| text(preview).font(look::BODY).color(t.text).max_lines(3).padding(8.0).fill(t.inset)))
         .child(text("Hold Shift while choosing Delete message to skip this step.").font(look::SMALL).color(t.secondary).wrap());
     let panel = ModalPanel::alert("delete-confirm-dialog", "Delete message", ModalWidth::Narrow)
         .description("Are you sure you want to delete this message?")
         .body(body).button(cancel).button(delete).close_button(close).build(t.paint())
-        .on_key(|s: &mut Teams, event, _| {
-            if event.key != Key::Enter { return false; }
-            s.confirm_message_delete();
-            true
-        });
+        .on_key_preview(|_: &mut Teams, ev, tx| ev.key == rune::Key::Enter && tx.key_repeat());
     Some(chrome::sheet(&t, "delete-confirm", panel, close))
 }

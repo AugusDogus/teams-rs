@@ -126,6 +126,21 @@ fn the_message_menu_hands_reply_edit_and_delete_to_the_composer() {
 }
 
 #[test]
+fn enter_on_cancel_in_the_delete_dialog_keeps_the_message() {
+    let mut rt = shown(notes());
+    menu_on(&mut rt, PLAIN);
+    tap(&mut rt, "msg-menu-delete");
+    settle(&mut rt);
+    rt.update(|_, tx| tx.focus("delete-confirm-cancel", true));
+    settle(&mut rt);
+    assert!(element(&rt, "delete-confirm-cancel").focused);
+    testing::press(&mut rt, Key::Enter, Mods::default());
+    settle(&mut rt);
+    assert!(rt.find("delete-confirm-dialog").is_none());
+    assert!(rt.state.m.read().panes[0].conv.as_ref().is_some_and(|c| c.messages().iter().any(|m| m.id == PLAIN)));
+}
+
+#[test]
 fn forward_says_that_nothing_happened_a_new_group_opens_its_draft_and_a_channel_posts_reply_opens_its_thread() {
     // Forward from the palette: the service's forward call, which an
     // offline window (as an observer's) doesn't make, the notice saying so.

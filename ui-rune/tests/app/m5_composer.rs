@@ -447,6 +447,9 @@ fn escape_lets_a_reply_go_and_an_empty_edit_confirms_deletion() {
     press(&mut rt, Key::Enter, Mods::default());
     settle(&mut rt);
     assert!(rt.find("delete-confirm-dialog").is_some());
+    rt.repeat_key(rune::KeyEvent { key: Key::Enter, mods: Mods::default() });
+    settle(&mut rt);
+    assert!(rt.find("delete-confirm-dialog").is_some(), "holding Enter must not delete the message");
     press(&mut rt, Key::Escape, Mods::default());
     settle(&mut rt);
     assert!(messages(&rt).iter().any(|m| m.id == MINE_IN_REVIEW));
