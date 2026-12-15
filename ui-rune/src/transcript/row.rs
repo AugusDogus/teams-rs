@@ -490,7 +490,7 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
             !m.reactions.is_empty() && s.people_list_instant(),
             // Its pictures, lone emoji or card a selection lights.
             s.lit_stand_ins_hash(pane, &m.id),
-            (&proposal, &proposed_reactions),
+            (&proposal, &proposed_reactions, s.ui.reacts.local.version(pane, &conv.id, &m.id)),
             (model.prefs.own_bubbles, model.prefs.message_spacing, run, followed, pane_w.to_bits()),
             (in_channel, &call, repliers),
         ),
@@ -570,9 +570,17 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
     // on the bubble's wrapper: not the avatar, the name, the time, the
     // chips or the room beside them.
     let content = with_menu(toolbar::wrap(content, pane, &m.id, bar, &s.m.read().emoji, media, t), pane, &m.id);
-    let reactions = (!m.reactions.is_empty()).then(|| {
+    let preview = crate::reactions::local::chip(s, pane, &m.id, t);
+    let reactions = (!m.reactions.is_empty() || preview.is_some()).then(|| {
         let chips = chips::view(pane, m, &s.m.read().me.id, &s.m.read().emoji, media, s.people_list_instant(), t);
-        row().h(REACTIONS_H).mt(UNDER_BUBBLE).items_center().child(chips)
+        let line = || row().h(REACTIONS_H).items_center().gap(4.0);
+        let layout = match preview {
+            None => line().child(chips),
+            Some(preview) if m.reactions.is_empty() => line().child(preview),
+            Some(preview) if pane_w < 260.0 + 48.0 * m.reactions.len() as f32 => col().child(line().child(chips)).child(line().child(preview)),
+            Some(preview) => line().child(chips).child(preview),
+        };
+        layout.key("reaction-line").mt(UNDER_BUBBLE)
     });
     let forwarded = m.forwarded.as_ref().filter(|_| !boxed).map(|f| parts::forwarded(f, names, media, t));
     if own {

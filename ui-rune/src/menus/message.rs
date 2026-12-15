@@ -54,7 +54,9 @@ impl Teams {
     /// [`Teams::open_msg_menu`] from a press on `link` in the message's
     /// text, which its Copy link copies (a mention isn't a link).
     pub fn open_msg_menu_on(&mut self, pane: Pane, msg_id: &str, at: (f32, f32), selection: Option<String>, link: Option<&str>) {
-        self.ui.layers.reaction_picker = None;
+        if self.ui.layers.reaction_picker.is_some() {
+            self.close_layer(Layer::ReactionPicker);
+        }
         let link = link.filter(|url| !url.starts_with("mention:")).map(str::to_owned);
         self.ui.layers.msg_menu = Some(MsgMenu { pane, msg_id: msg_id.to_owned(), place: Place::At(at.0, at.1), selection, link });
     }
@@ -72,7 +74,9 @@ impl Teams {
     /// bar's "…", which the GPUI app opens just below the bar so the menu
     /// doesn't cover it).
     pub fn open_msg_menu_under(&mut self, pane: Pane, msg_id: &str, anchor: String) {
-        self.ui.layers.reaction_picker = None;
+        if self.ui.layers.reaction_picker.is_some() {
+            self.close_layer(Layer::ReactionPicker);
+        }
         let place = Place::By { key: anchor, placement: rune_kit::Placement::BottomStart, gap: 4.0 };
         self.ui.layers.msg_menu = Some(MsgMenu { pane, msg_id: msg_id.to_owned(), place, selection: None, link: None });
     }
@@ -198,6 +202,14 @@ pub fn view(s: &Teams, m: &MsgMenu) -> El {
             s.close_layer(Layer::MsgMenu);
             s.start_forward(pane, &id);
         }));
+        if !cfg!(target_arch = "wasm32") {
+            let (id, place) = (m.msg_id.clone(), m.place.clone());
+            panel = panel.item(MenuItem::new("Preview local emoji").key("msg-menu-preview").on_select_tx(move |s: &mut Teams, tx: &mut Tx| {
+                s.close_layer(Layer::MsgMenu);
+                s.open_reaction_picker_at(pane, PickerFor::Message(id.clone()), &place);
+                s.switch_emoji_tab(true, tx);
+            }));
+        }
         panel = panel.separator();
         if let Some(msg) = msg {
             let copy = s.message_copy_text(msg);

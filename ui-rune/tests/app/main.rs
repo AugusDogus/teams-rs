@@ -52,6 +52,7 @@ mod m7_palette;
 mod m7_people;
 mod m8_media;
 mod m8_reactions;
+mod local_emoji;
 mod m9_activity;
 mod m9_files;
 mod m9_sidebar_drag;

@@ -18,6 +18,7 @@
 //! changes nothing and says so in the toast.
 
 pub mod chips;
+pub(crate) mod local;
 pub mod new_emoji;
 pub mod picker;
 pub mod popup;
@@ -85,6 +86,7 @@ pub struct ReactUi {
     pub hover: [Option<MsgHover>; Pane::COUNT],
     pub people: PeopleHover,
     pub picker: PickerUi,
+    pub(crate) local: local::Local,
     /// A custom emoji being made from the picker's `+` (`new_emoji`), and
     /// its name's field.
     pub new_emoji: Option<new_emoji::NewEmoji>,

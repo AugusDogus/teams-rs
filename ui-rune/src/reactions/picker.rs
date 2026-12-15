@@ -23,7 +23,7 @@ use crate::look::Look;
 use crate::media::Region;
 use crate::state::{Pane, Teams};
 
-const PANEL_W: f32 = 332.0;
+pub(super) const PANEL_W: f32 = 332.0;
 const GRID_H: f32 = 320.0;
 const CELL: f32 = 32.0;
 
@@ -36,6 +36,7 @@ const AT_POINT: &str = "reaction-picker-point";
 pub struct PickerUi {
     /// The search field.
     pub search: TextEdit,
+    pub(super) conversation: Option<String>,
     /// Where in the window it opened, when it opened at a point
     /// ([`Teams::open_reaction_picker_at`]).
     pub at: Option<(f32, f32)>,
@@ -55,6 +56,8 @@ impl Teams {
     /// a message's React (or a chip's), or the composer's emoji button.
     /// Its search starts empty, with the keyboard in it.
     pub fn open_reaction_picker(&mut self, pane: Pane, target: PickerFor, anchor: String) {
+        self.ui.reacts.local.close();
+        self.ui.reacts.picker.conversation = self.open_id(pane);
         let search = &mut self.ui.reacts.picker.search;
         *search = TextEdit::new("");
         search.focused = true;
@@ -76,6 +79,9 @@ impl Teams {
 
     /// The grid's rows for the open picker (none while it is closed).
     pub fn picker_rows(&self) -> Rc<Vec<PickerRow>> {
+        if self.ui.reacts.local.open() {
+            return Rc::default();
+        }
         let Some(open) = &self.ui.layers.reaction_picker else { return Rc::default() };
         let mine = match &open.target {
             PickerFor::Message(msg) => self.my_reactions(open.pane, msg),
@@ -99,6 +105,9 @@ impl Teams {
     /// composer the emoji. The cell that makes a custom emoji asks for its
     /// picture (`new_emoji`).
     pub fn pick_emoji(&mut self, key: &str, on: bool, tx: &mut Tx) {
+        if self.ui.reacts.local.open() {
+            return;
+        }
         let Some(open) = self.ui.layers.reaction_picker.clone() else { return };
         self.close_layer(Layer::ReactionPicker);
         if key == ADD_CUSTOM_EMOJI {
@@ -116,6 +125,9 @@ impl Teams {
 
     /// Enter in the search: the first emoji shown is picked.
     pub fn pick_first_emoji(&mut self, tx: &mut Tx) {
+        if self.ui.reacts.local.open() {
+            return self.pick_first_local(tx);
+        }
         let mine = self.ui.layers.reaction_picker.as_ref().map(|p| match &p.target {
             PickerFor::Message(msg) => self.my_reactions(p.pane, msg),
             PickerFor::Composer => Vec::new(),
@@ -136,6 +148,11 @@ impl Teams {
     fn emoji_search_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         match ev.key {
             rune::Key::Escape => self.escape(tx),
+            rune::Key::Tab if ev.mods.ctrl && !cfg!(target_arch = "wasm32")
+                && self.ui.layers.reaction_picker.as_ref().is_some_and(|p| matches!(p.target, PickerFor::Message(_))) => {
+                self.switch_emoji_tab(!self.ui.reacts.local.open(), tx);
+                true
+            }
             _ => false,
         }
     }
@@ -162,7 +179,9 @@ impl Teams {
     /// The picker closed: its art may go.
     pub(crate) fn reaction_picker_closed(&mut self) {
         self.m.write().media.show(Region::EmojiPicker, Vec::new());
-        self.ui.reacts.picker.search.focused = false;
+        self.ui.reacts.local.close();
+        self.ui.reacts.picker.conversation = None;
+        self.ui.reacts.picker.search = TextEdit::new("");
         for pane in Pane::ALL {
             self.drop_hover_if_gone(pane);
         }
@@ -176,17 +195,18 @@ pub fn view(s: &Teams, _size: [f32; 2]) -> Option<El> {
     let open = s.ui.layers.reaction_picker.as_ref()?;
     let t = Look::current();
     let k = &t.kit;
-    let rows = s.picker_rows();
-    let mine = match &open.target {
-        PickerFor::Message(msg) => s.my_reactions(open.pane, msg),
-        PickerFor::Composer => Vec::new(),
-    };
+    let local = s.ui.reacts.local.open();
+    let tabs = (!cfg!(target_arch = "wasm32") && matches!(open.target, PickerFor::Message(_))).then(|| {
+        let tabs = anomaly_rune_ui::Segmented::new("emoji-source", &["Teams", "Local preview"], Some(usize::from(local)))
+            .width(None).label("Reaction source").on_pick(|s: &mut Teams, i, tx| s.switch_emoji_tab(i == 1, tx)).build(t.paint());
+        col().w_full().px(8.0).pt(8.0).child(tabs)
+    });
     let search = TextInput::new(&s.ui.reacts.picker.search)
         .plain()
         .width(None)
         .leading_icon(k.glyph.search)
         .leading_icon_size(14.0)
-        .placeholder("Search emoji")
+        .placeholder(if local { "Search local emoji" } else { "Search emoji" })
         .on_edit(|s: &mut Teams| &mut s.ui.reacts.picker.search)
         .on_key(|s: &mut Teams, ev: &KeyEvent, tx: &mut Tx| s.emoji_search_key(ev, tx))
         .on_submit(|s: &mut Teams, tx: &mut Tx| {
@@ -196,6 +216,27 @@ pub fn view(s: &Teams, _size: [f32; 2]) -> Option<El> {
         .build(k)
         .key("emoji-search");
     let header = row().px(2.0).py(2.0).items_center().child(search);
+    let grid = if local { super::local::grid(s, &t) } else { teams_grid(s, open) };
+    let panel = popup::surface(&t, col().key("reaction-picker").w(PANEL_W), k.radius.lg)
+        .children(tabs)
+        .child(header)
+        .child(rune_kit::Divider::horizontal().build(k))
+        .child(grid);
+    let panel = popup::raised_at(&t, panel, &open.anchor, Side::Bottom, Align::Start, 4.0);
+    let popover = popup::picker_backdrop("reaction-picker-scrim", Layer::ReactionPicker, panel);
+    // Opened at a point: the point it hangs from, drawn before it.
+    match s.ui.reacts.picker.at.filter(|_| open.anchor == AT_POINT) {
+        Some((x, y)) => Some(col().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).child(el().key(AT_POINT).absolute(x, y).size(0.0, 0.0)).child(popover)),
+        None => Some(popover),
+    }
+}
+
+fn teams_grid(s: &Teams, open: &ReactionPicker) -> El {
+    let rows = s.picker_rows();
+    let mine = match &open.target {
+        PickerFor::Message(msg) => s.my_reactions(open.pane, msg),
+        PickerFor::Composer => Vec::new(),
+    };
     let version = (s.ui.reacts.picker.search.text.clone(), s.m.read().emoji.rev, matches!(open.target, PickerFor::Composer), mine);
     let grid_rows = col()
         .key("emoji-rows")
@@ -207,17 +248,7 @@ pub fn view(s: &Teams, _size: [f32; 2]) -> Option<El> {
     let grid = col().key("emoji-grid").w_full().h(GRID_H).scroll(ScrollSpec { stick_bottom: false }).child(grid_rows);
     let surface = crate::scrollbar::Surface::EmojiPicker;
     let grid = crate::scrollbar::framed(s, surface, col().w_full().h(GRID_H), crate::autoscroll::on_middle(s, surface, grid));
-    let panel = popup::surface(&t, col().key("reaction-picker").w(PANEL_W), k.radius.lg)
-        .child(header)
-        .child(rune_kit::Divider::horizontal().build(k))
-        .child(col().padding(6.0).child(grid));
-    let panel = popup::raised_at(&t, panel, &open.anchor, Side::Bottom, Align::Start, 4.0);
-    let popover = popup::picker_backdrop("reaction-picker-scrim", Layer::ReactionPicker, panel);
-    // Opened at a point: the point it hangs from, drawn before it.
-    match s.ui.reacts.picker.at.filter(|_| open.anchor == AT_POINT) {
-        Some((x, y)) => Some(col().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).child(el().key(AT_POINT).absolute(x, y).size(0.0, 0.0)).child(popover)),
-        None => Some(popover),
-    }
+    col().padding(6.0).child(grid)
 }
 
 /// Row `i` of the grid: a section's title, or up to nine cells, lit under

@@ -82,10 +82,13 @@ impl Teams {
         }
         let now = self.ui.clock.now();
         let playing = self.any_window_focused() && !self.m.read().media.reduced_motion();
+        let animate_media = self.m.read().prefs.animate_media;
+        if let Some(due) = self.play_local_emoji(now, playing && animate_media) {
+            tx.wake_after(std::time::Duration::from_secs_f64((due - now).max(0.0)));
+        }
         // Their frames go to their pixels, which no view reads again.
         let due = {
             let mut m = self.m.write_here();
-            let animate_media = m.prefs.animate_media;
             m.media.anims.advance(now, playing, animate_media).filter(|due| m.media.anims.arm(*due, now))
         };
         if let Some(due) = due {
