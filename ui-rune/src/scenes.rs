@@ -677,6 +677,7 @@ pub const SCENES: &[crate::testing::Scene] = &[
     // rocket.
     ("composer-emoji-card", |s| {
         composer_emoji(s, false);
+        s.on_people_card("fx-lena", Ok(crate::overlay_scenes::lena_card()));
         s.open_profile("fx-lena", "Clara Whitmore", "chat-title");
     }),
     // The mention picker open over the box on "@"; the plain box beside.

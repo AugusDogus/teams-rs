@@ -133,6 +133,7 @@ pub fn profile_away(s: &mut Teams) {
 /// Clara's card before its answer is in.
 pub fn profile_loading(s: &mut Teams) {
     *s = base();
+    s.m.write().cards.loading.insert("fx-lena".to_owned());
     s.open_profile("fx-lena", "Clara Whitmore", &format!("pa-{LENA_LAST}"));
 }
 
@@ -235,7 +236,7 @@ fn person(id: &str, name: &str, email: &str) -> Person {
     Person { object_id: id.to_owned(), display_name: name.to_owned(), email: Some(email.to_owned()) }
 }
 
-fn lena_card() -> PeopleCard {
+pub(crate) fn lena_card() -> PeopleCard {
     PeopleCard {
         name: "Clara Whitmore".to_owned(),
         title: "Senior Product Designer".to_owned(),
