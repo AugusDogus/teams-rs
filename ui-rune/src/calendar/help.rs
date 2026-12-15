@@ -18,6 +18,7 @@ const MAC: bool = cfg!(target_os = "macos");
 const PRIMARY: &str = if MAC { "⌘" } else { "Ctrl" };
 const OPTION: &str = if MAC { "⌥" } else { "Alt" };
 const SHIFT: &str = if MAC { "⇧" } else { "Shift" };
+const PRIMARY_SHIFT: [&str; 2] = if MAC { [SHIFT, PRIMARY] } else { [PRIMARY, SHIFT] };
 
 /// Where the calendar goes, and by which keys.
 const GO: [(&str, &[&str]); 9] = [
@@ -25,7 +26,7 @@ const GO: [(&str, &[&str]); 9] = [
     ("Find a meeting or go to a date", &["G", "/"]),
     ("Day, 3 days", &["D", "3"]),
     ("Work week, week, month", &["X", "W", "M"]),
-    ("Hour height, 0 resets", &[PRIMARY, SHIFT, ",", ".", "0"]),
+    ("Hour height, 0 resets", &[PRIMARY_SHIFT[0], PRIMARY_SHIFT[1], ",", ".", "0"]),
     ("Previous / next period", &["PgUp", "PgDn"]),
     ("The same, with no event focused", &["←", "→"]),
     ("Show / hide agenda", &["A"]),
@@ -39,16 +40,16 @@ const EVENTS: [(&str, &[&str]); 9] = [
     ("Clear event focus", &["Esc"]),
     ("New event at the next hour", &["C"]),
     ("New event, the whole dialog", &["N"]),
-    ("Save from title, sheet or dialog", &["Enter", "or", PRIMARY, "Enter"]),
+    ("Save from title (quick / full)", &["Enter", "or", PRIMARY, "Enter"]),
     ("Delete or cancel it (asks again)", &["Del"]),
     ("Make another like it", &[PRIMARY, "D"]),
-    ("Undo, redo a move", &[PRIMARY, "Z", "or", PRIMARY, SHIFT, "Z"]),
+    ("Undo, redo a move", &[PRIMARY, "Z", "or", PRIMARY_SHIFT[0], PRIMARY_SHIFT[1], "Z"]),
 ];
 
 const ADJUST: [(&str, &[&str]); 3] = [
     ("Move it 15 minutes, or a day", &[OPTION, "arrows"]),
-    ("Change its end", &[OPTION, SHIFT, "↑", "↓"]),
-    ("Change its start", &[OPTION, SHIFT, if MAC { "⌃" } else { "Ctrl" }, "↑", "↓"]),
+    ("Change its end", &[OPTION, SHIFT, "arrows"]),
+    ("Change its start", &[if MAC { "⌃" } else { "Ctrl" }, OPTION, SHIFT, "arrows"]),
 ];
 
 /// What the pointer does.
@@ -82,6 +83,9 @@ fn group(title: &str, rows: &[(&str, &[&str])], lead: Option<(&str, Vec<String>)
         let separator = if !keys.contains(&"or") { " " } else if MAC { "" } else { "+" };
         let mut names = Vec::new();
         for (i, chord) in keys.split(|key| *key == "or").enumerate() {
+            if i > 0 {
+                caps = caps.child(text("or").font(t.kit.ty.text_xsmall).color(t.tertiary));
+            }
             caps = caps.child(t.hint(&format!("keys-{i}"), chord));
             names.push(chord.join(separator));
         }

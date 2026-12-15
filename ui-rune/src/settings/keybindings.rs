@@ -13,17 +13,32 @@ pub(super) struct Edit {
     slot: Option<usize>,
     shortcut: Option<Shortcut>,
     modifiers: Vec<String>,
-    key_down: bool,
+    held_key: Option<HeldKey>,
+}
+
+/// Physical identity is only used to pair a release with its press when
+/// Shift changes the legend. Bindings always use the logical key.
+#[derive(Clone, Copy)]
+enum HeldKey {
+    Physical(rune::PhysicalKeyCode),
+    Logical,
 }
 
 impl Teams {
+    pub(crate) fn release_shortcut_keys(&mut self) {
+        if let Some(edit) = &mut self.ui.settings.key_edit {
+            edit.modifiers.clear();
+            edit.held_key = None;
+        }
+    }
+
     fn clear_shortcut_filter(&mut self) {
         self.ui.settings.shortcut_filter = rune::TextEdit::default();
         self.ui.settings.shortcut_filter.focused = true;
     }
 
     fn start_shortcut(&mut self, command: Command, slot: Option<usize>, tx: &mut Tx) {
-        self.ui.settings.key_edit = Some(Edit { command, slot, shortcut: None, modifiers: Vec::new(), key_down: false });
+        self.ui.settings.key_edit = Some(Edit { command, slot, shortcut: None, modifiers: Vec::new(), held_key: None });
         tx.focus("shortcut-capture", true);
         tx.scroll_into_view("shortcut-editor");
     }
@@ -57,7 +72,7 @@ impl Teams {
             self.save_shortcut(tx);
         } else if let Some(shortcut) = crate::keymap::record(event) {
             edit.shortcut = Some(shortcut);
-            edit.key_down = true;
+            edit.held_key = Some(tx.physical_key().map_or(HeldKey::Logical, HeldKey::Physical));
             tx.scroll_into_view("shortcut-editor");
         } else if event.key == Key::Tab {
             return false;
@@ -165,11 +180,17 @@ impl Edit {
             let hint = anomaly_rune_ui::keycaps::tray_placeholder(t.paint(), "shortcut-hint", anomaly_rune_ui::KeySize::Small, "Press shortcut");
             Button::new("Press shortcut").label_with(move |_, _| hint)
         } else {
-            let legends = self.shortcut.as_ref().map_or_else(|| self.modifiers.clone(), Shortcut::caps);
+            let mut legends = self.shortcut.as_ref().map(Shortcut::caps).unwrap_or_default();
+            // Preview a different chord as soon as its first modifier lands.
+            // Releasing it without a key restores the previous proposal.
+            let new_chord = self.held_key.is_none() && self.modifiers.iter().any(|key| !legends.contains(key));
+            if new_chord {
+                legends.clone_from(&self.modifiers);
+            }
             let keys = legends.iter().enumerate().map(|(i, legend)| {
-                let main = self.shortcut.is_some() && i + 1 == legends.len();
-                let down = if main { self.key_down } else { self.modifiers.contains(legend) };
-                anomaly_rune_ui::Held::new(legend, legend, down)
+                let main = !new_chord && i + 1 == legends.len();
+                let down = if main { self.held_key.is_some() } else { self.modifiers.contains(legend) };
+                anomaly_rune_ui::Held::new(if main { "key" } else { legend.as_str() }, legend, down)
             }).collect::<Vec<_>>();
             let label = legends.join(" ");
             let caps = anomaly_rune_ui::tray_held(t.paint(), "captured-shortcut", anomaly_rune_ui::KeySize::Small, &keys).label(label.clone());
@@ -185,13 +206,13 @@ impl Edit {
         row().key("shortcut-editor").gap(4.0).items_center().flex_wrap()
             .child(capture).child(cancel).child(save)
             .on_key_preview(Teams::edit_shortcut_key)
-            .on_key_up(|s: &mut Teams, ev, _| {
+            .on_key_up(|s: &mut Teams, ev, tx| {
                 let Some(edit) = &mut s.ui.settings.key_edit else { return false };
                 edit.modifiers = crate::keymap::key_press(ev, "").modifier_caps();
-                if let Some(name) = crate::keymap::key_name(&ev.key)
-                    && edit.shortcut.as_ref().is_some_and(|shortcut| shortcut.key == name)
-                {
-                    edit.key_down = false;
+                let other_key = matches!((edit.held_key, tx.physical_key()),
+                    (Some(HeldKey::Physical(held)), Some(released)) if held != released);
+                if !other_key && !matches!(ev.key, Key::Modifier { .. }) {
+                    edit.held_key = None;
                 }
                 true
             })

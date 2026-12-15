@@ -47,10 +47,11 @@ pub fn view(s: &Teams, width: f32) -> El {
     let (key, content) = match s.m.read().prefs.recordings_layout.unwrap_or_default() {
         RecordingsLayout::List => ("recordings-list", list(s, &r.entries, &t, width)),
         RecordingsLayout::Grid => {
-            let area = (width - 44.0).max(1.0);
+            let inset = if width < SWITCH_WIDTH { 6.0 } else { 22.0 };
+            let area = (width - 2.0 * inset).max(1.0);
             let columns = ((area + 16.0) / 276.0).floor().max(1.0);
             let card_width = ((area - 16.0 * (columns - 1.0)) / columns).floor();
-            let grid = row().key("recordings-cards").w_full().flex_wrap().gap(16.0).padding(22.0).children(r.entries.iter().map(|e| card(s, e, card_width, &t)));
+            let grid = row().key("recordings-cards").w_full().flex_wrap().gap(16.0).px(inset).py(22.0).children(r.entries.iter().map(|e| card(s, e, card_width, &t)));
             ("recordings-grid", grid)
         }
     };
@@ -226,7 +227,7 @@ fn card(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
     let body = col().w_full().child(picture).child(
         col().w_full().padding(12.0).gap(4.0)
             .child(t.name(&e.title).font(CARD_TITLE).color(t.text).truncate())
-            .child(text(details).font(CARD_LINE).color(t.secondary))
+            .child(text(details).font(CARD_LINE).color(t.secondary).wrap().w_full())
             // Keep the grid aligned as transcription starts and finishes.
             .child(status.unwrap_or_else(|| el().h(anomaly_rune_ui::status_pill::COMPACT_H))),
     );
@@ -257,7 +258,7 @@ fn transcript_status(s: &Teams, entry: &Entry, t: &Look, label: &mut String) -> 
     label.push_str(", ");
     label.push_str(&detail);
     Some(StatusPill::new(words).key("rec-status").tone(tone).tabular(true).compact(true)
-        .build(t.paint()).label(detail.clone()).help(detail))
+        .build(t.paint()).self_start().shrink_by(0.0).label(detail.clone()).help(detail))
 }
 
 /// Both the home directory and the recording name can identify people.

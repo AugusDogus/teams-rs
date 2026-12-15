@@ -452,7 +452,7 @@ fn a_found_meeting_is_a_row_on_two_lines_and_a_series_says_it_repeats() {
 fn find_says_what_it_looked_through_only_when_it_searched() {
     // Nothing found: that, and still what was looked through.
     let rt = finding("zzzz", |_| {});
-    assert_eq!(text_of(&rt, "calendar-find-none"), "That isn't a date, and no meeting has that in its name.");
+    assert_eq!(label_of(&rt, "calendar-find-none"), "That isn't a date, and no meeting has that in its name.");
     assert!(text_of(&rt, "calendar-find-scope").starts_with("Only the weeks loaded so far are searched"));
     assert!(rt.find("calendar-hit-0").is_none());
     // A date alone wasn't a search: its row, and no such line.
@@ -481,9 +481,9 @@ fn a_question_mark_opens_the_sheet_of_keys_and_what_a_cards_look_means() {
     settle(&mut rt);
     assert_eq!(label_of(&rt, "cal-help-dialog"), "Calendar shortcuts");
     let last = rt.elements().into_iter().find(|e| e.label.as_deref().is_some_and(|l| l.starts_with("Undo, redo a move,"))).unwrap();
-    assert!(last.label.as_deref().unwrap().contains(super::shortcut("Ctrl+Shift+Z", "⌘⇧Z")));
+    assert!(last.label.as_deref().unwrap().contains(super::shortcut("Ctrl+Shift+Z", "⇧⌘Z")));
     let redo = rt.elements().into_iter().filter(|e| e.path.starts_with(&last.path) && e.path.contains("keys-1")).filter_map(|e| e.text).collect::<Vec<_>>();
-    assert_eq!(redo, [super::shortcut("Ctrl", "⌘"), super::shortcut("Shift", "⇧"), "Z"]);
+    assert_eq!(redo, [super::shortcut("Ctrl", "⇧"), super::shortcut("Shift", "⌘"), "Z"]);
     assert!((last.visible[3] - last.rect[3]).abs() < 0.5, "all shortcuts fit at the default window size");
     let said = texts(&rt);
     for words in [

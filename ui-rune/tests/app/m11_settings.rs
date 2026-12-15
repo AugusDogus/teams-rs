@@ -235,6 +235,14 @@ fn shortcuts_are_previewed_and_confirmed_in_the_command_row() {
     settle(&mut rt);
     assert_eq!(element(&rt, "captured-shortcut").label.as_deref(), Some(super::shortcut("Ctrl K", "⌘ K")));
     assert!(rt.elements().iter().any(|e| e.path.starts_with(&path) && e.text.as_deref() == Some("Also assigned to Search people and messages")));
+    // Trying another modifier previews it without discarding the proposed binding.
+    let shift = rune::Modifier::ShiftLeft;
+    rt.key(rune::KeyEvent { key: Key::Modifier { modifier: shift, pressed: true }, mods: Mods { shift: true, ..Mods::default() } });
+    settle(&mut rt);
+    assert_eq!(element(&rt, "captured-shortcut").label.as_deref(), Some(super::shortcut("Shift", "⇧")));
+    rt.key(rune::KeyEvent { key: Key::Modifier { modifier: shift, pressed: false }, mods: Mods::default() });
+    settle(&mut rt);
+    assert_eq!(element(&rt, "captured-shortcut").label.as_deref(), Some(super::shortcut("Ctrl K", "⌘ K")));
     tap(&mut rt, "cancel-shortcut");
     settle(&mut rt);
     assert!(rt.find("shortcut-capture").is_none());

@@ -6,7 +6,7 @@ use teams_model::keymap::{Command, KeyPress, Shortcut};
 
 use crate::state::{Pane, Teams};
 
-pub(crate) fn key_name(key: &Key) -> Option<Cow<'_, str>> {
+fn key_name(key: &Key) -> Option<Cow<'_, str>> {
     let name = match key {
         Key::Command(' ') => "space",
         Key::Command(c) => return Some(Cow::Owned(c.to_lowercase().to_string())),

@@ -25,7 +25,7 @@ pub fn compact() -> &'static str {
 }
 
 pub fn hour() -> &'static str {
-    if is_24_hour() { "%H" } else { "%-I" }
+    if is_24_hour() { "%H:%M" } else { "%-I" }
 }
 
 pub fn event() -> &'static str {

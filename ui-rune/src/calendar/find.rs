@@ -328,7 +328,8 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
     if !asked {
         body = body.child(note("calendar-find-scope", "Type a date to go to it (nov 20, 11/20, friday, tomorrow), or part of a meeting's name to find it in your calendar, from three months back to a year on."));
     } else if nothing {
-        body = body.child(note("calendar-find-none", "That isn't a date, and no meeting has that in its name."));
+        body = body.child(anomaly_rune_ui::EmptyState::new("calendar-find-none", k.glyph.search,
+            "That isn't a date, and no meeting has that in its name.").build(t.paint()));
     } else {
         body = body.child(results);
     }

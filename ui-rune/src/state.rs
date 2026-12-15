@@ -529,6 +529,9 @@ impl Teams {
         if win != crate::host::Win::Main {
             return self.in_main(|s, _| s.report_activity(false));
         }
+        if !focused {
+            self.release_shortcut_keys();
+        }
         // A click that brings this window back must never approve a request.
         #[cfg(not(target_arch = "wasm32"))]
         if !focused {

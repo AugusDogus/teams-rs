@@ -260,6 +260,7 @@ pub fn approval_card(s: &Teams) -> Option<El> {
             .on_press(|s: &mut Teams, tx: &mut rune::Tx| {
                 if !tx.key_repeat() && s.ui.focused && !s.m.read().prefs.streamer_mode {
                     s.svc.mcp.keyboard_review = true;
+                    // DecisionCard assigns this key to its safe action.
                     tx.focus("deny", true);
                 }
             }).disabled(t.streamer).build(t.paint()).press_on_return().label("Review agent request with the keyboard");
