@@ -272,7 +272,8 @@ impl Teams {
                     match super::backgrounds::keep_picture(&path, &super::backgrounds::pictures_dir()) {
                         Ok(kept) => kept,
                         Err(error) => {
-                            self.notify(format!("The camera background could not be added ({error:#}). Choose a readable PNG or JPEG."));
+                            self.notify_private(format!("The camera background could not be added ({error:#}). Choose a readable PNG or JPEG."),
+                                "Could not add the background. Choose a readable PNG or JPEG.");
                             return;
                         }
                     }
@@ -284,7 +285,8 @@ impl Teams {
             Ok(None) => {}
             Err(e) => {
                 log::warn!("background: the file picker didn't open: {e}");
-                self.notify(format!("The file picker didn't open ({e}); the camera's background is as it was."));
+                self.notify_private(format!("The file picker didn't open ({e}); the camera's background is as it was."),
+                    "The file picker did not open. The camera background is unchanged.");
             }
         }
     }

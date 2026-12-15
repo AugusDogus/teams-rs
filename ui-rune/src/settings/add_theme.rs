@@ -219,10 +219,10 @@ impl Teams {
     fn theme_message(&mut self, message: Result<String, String>) {
         match self.add_theme_dialog() {
             Some(d) => d.message = Some(message),
-            None => {
-                let (Ok(words) | Err(words)) = message;
-                self.notify(words);
-            }
+            None => match message {
+                Ok(words) => self.notify(words),
+                Err(words) => self.notify_private(words, HIDDEN_IMPORT_ERROR),
+            },
         }
     }
 }
@@ -232,6 +232,8 @@ impl Teams {
 fn button(glyph: &'static rune::Icon, label: &str, busy: bool) -> Button {
     Button::new(label).icon(glyph).disabled(busy)
 }
+
+const HIDDEN_IMPORT_ERROR: &str = "Could not import the theme. Details hidden in streamer mode.";
 
 /// Anomaly form for local theme files and Open VSX community themes.
 pub fn view(s: &Teams, d: &AddThemeDialog) -> El {
@@ -252,13 +254,14 @@ pub fn view(s: &Teams, d: &AddThemeDialog) -> El {
         .build(t.paint());
     let message = match &d.message {
         Some(Ok(words)) => text(words).key("add-theme-message").font(k.ty.ui).color(c.text_muted).wrap().w_full(),
+        Some(Err(_)) if t.streamer => field_error(t.paint(), "add-theme-message", Some(HIDDEN_IMPORT_ERROR)),
         other => field_error(t.paint(), "add-theme-message", other.as_ref().and_then(|result| result.as_ref().err()).map(String::as_str)),
     };
     let status = |key: &str, words: &str, color: rune::Color| col().key(key).py(6.0).child(text(words).font(k.ty.ui).color(color).wrap().w_full());
     let results: Vec<El> = match &s.ui.settings.vsx {
         ThemeSearch::Idle => Vec::new(),
         ThemeSearch::Loading => vec![status("vsx-loading", "Searching Open VSX…", c.text_faint)],
-        ThemeSearch::Error(e) => vec![field_error(t.paint(), "vsx-error", Some(e))],
+        ThemeSearch::Error(e) => vec![field_error(t.paint(), "vsx-error", Some(if t.streamer { "Theme search failed. Try again." } else { e }))],
         ThemeSearch::Ready(list) if list.is_empty() => vec![anomaly_rune_ui::EmptyState::new("vsx-none", k.glyph.search, "No theme extensions match that.").build(t.paint())],
         ThemeSearch::Ready(list) => list.iter().map(|ext| extension_row(&t, d, ext)).collect(),
     };

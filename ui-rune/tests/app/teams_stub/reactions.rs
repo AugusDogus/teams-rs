@@ -112,6 +112,17 @@ async fn a_failed_write_stays_open_and_retrying_a_failed_report_never_toggles_th
     answer_reaction(&service, "403 Forbidden").await;
     wait_for(&mut rt, "write failure", |rt| rt.state.notice_text().is_some_and(|t| t.contains("failed"))).await;
     assert!(!mine(&rt));
+    // The isolated chat above omits window chrome. Show its actual failure
+    // in a fixture window and switch streamer mode while the notice is up.
+    let mut window = testing::fixtures();
+    window.ui.menus.notice.clone_from(&rt.state.ui.menus.notice);
+    let mut window = testing::runtime(window);
+    settle(&mut window);
+    assert!(window.find("notice-copy").is_some());
+    window.update(|s, _| s.m.write().prefs.streamer_mode = true);
+    settle(&mut window);
+    assert_eq!(element(&window, "notice-text").text.as_deref(), Some("Approving a suggested reaction failed. Try again."));
+    assert!(window.find("notice-copy").is_none() && window.find("notice-text-codes").is_none());
     quiet(&inbox.0).await;
     tap(&mut rt, APPROVE);
     answer_reaction(&service, "200 OK").await;

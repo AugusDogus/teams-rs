@@ -257,7 +257,10 @@ impl Teams {
                 // (read apart by `words`), what to do about it under it.
                 Err(e) => {
                     log::warn!("{what} failed: {e:#}");
-                    s.notify(format!("{what} failed: {}\nNothing else changed; try again.", crate::status::whole(e)));
+                    s.notify_private(
+                        format!("{what} failed: {}\nNothing else changed; try again.", crate::status::whole(e)),
+                        format!("{what} failed. Try again."),
+                    );
                 }
             }
             done(s, result, tx);

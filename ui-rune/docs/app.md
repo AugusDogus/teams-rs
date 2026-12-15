@@ -316,9 +316,10 @@ Other custom targets are content. Event and scheduling grids, the theme gallery 
   titles, forwarding errors, feed settings, feed names and edit reasons.
   It removes chat names from draft update notices and hides sensitive
   errors in messages, files, meeting notes, recaps and setup dialogs.
-  Composer notices also hide file and feed names and service responses.
-  Switching modes updates both the notice and its copy action. Retry
-  remains available after a failed send.
+  Composer and window notices hide file and feed names, meeting titles,
+  member names and service responses. Switching modes updates both the
+  notice and its copy action. Retry remains available after a failed
+  send, and moving a meeting still offers Undo.
 - Draft feed errors appear on the status row with a copy action. An
   invalid address shows a field error and keeps Save disabled.
   Forwarding errors use the same copy feedback. The theme search uses

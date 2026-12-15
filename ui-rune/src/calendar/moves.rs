@@ -88,11 +88,11 @@ impl Teams {
             move |s, result, _| {
                 s.ui.cal.moves.pending = false;
                 if result.is_ok() {
-                    let subject = crate::look::Look::current().shown(&subject).into_owned();
-                    let notice = format!("Moved “{subject}” to {}.", after.0.format(if teams_core::clock::is_24_hour() { "%a, %b %-d at %H:%M" } else { "%a, %b %-d at %-I:%M %p" }));
+                    let when = after.0.format(if teams_core::clock::is_24_hour() { "%a, %b %-d at %H:%M" } else { "%a, %b %-d at %-I:%M %p" });
+                    let notice = format!("Moved “{subject}” to {when}.");
                     s.ui.cal.moves.settled = Some(next);
                     s.ui.cal.moves.notice = Some(notice.clone());
-                    s.notify(notice);
+                    s.notify_private(notice, format!("Event moved to {when}."));
                 } else {
                     s.set_calendar_times(&id, before);
                 }

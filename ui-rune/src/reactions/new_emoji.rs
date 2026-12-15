@@ -102,7 +102,7 @@ impl Teams {
             Ok(None) => {}
             Err(e) => {
                 log::warn!("custom emoji: the file picker didn't open: {e}");
-                self.notify(format!("The file picker didn't open ({e}); no custom emoji was made."));
+                self.notify_private(format!("The file picker didn't open ({e}); no custom emoji was made."), "The file picker did not open. No custom emoji was made.");
             }
         }
     }
@@ -156,7 +156,7 @@ impl Teams {
             Ok((id, catalog)) => {
                 self.ui.reacts.new_emoji = None;
                 self.on_custom_emoji(Ok(catalog));
-                self.notify(format!("Added :{}:", id.split(';').next().unwrap_or(&id)));
+                self.notify_private(format!("Added :{}:", id.split(';').next().unwrap_or(&id)), "Custom emoji added.");
             }
             Err(e) => {
                 log::warn!("custom emoji not made: {e:#}");

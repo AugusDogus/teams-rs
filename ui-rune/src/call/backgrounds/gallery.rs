@@ -78,7 +78,8 @@ impl Teams {
             && let Err(error) = std::fs::remove_file(picture)
             && error.kind() != std::io::ErrorKind::NotFound
         {
-            self.notify(format!("The background was removed from the gallery. Its copy could not be deleted ({error})."));
+            self.notify_private(format!("The background was removed from the gallery. Its copy could not be deleted ({error})."),
+                "The background was removed from the gallery. Its local copy could not be deleted.");
         }
         self.prefs_changed();
     }

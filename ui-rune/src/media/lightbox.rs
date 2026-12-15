@@ -258,7 +258,7 @@ impl Teams {
                 false
             }
             Err(why) => {
-                self.notify(format!("Couldn't copy the image: {why}"));
+                self.notify_private(format!("Couldn't copy the image: {why}"), "Could not copy the image. Try again.");
                 true
             }
         }
@@ -272,7 +272,7 @@ impl Teams {
                 tx.copy_rich(rune::clipboard::ClipboardContent::new("").with_image(image));
                 self.notify(if full { "Image copied" } else { "Image copied at preview size; there is no full-size rendition" });
             }
-            Err(why) => self.notify(format!("Couldn't copy the image: {why}")),
+            Err(why) => self.notify_private(format!("Couldn't copy the image: {why}"), "Could not copy the image. Try again."),
         }
     }
 }

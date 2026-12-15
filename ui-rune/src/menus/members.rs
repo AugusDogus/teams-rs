@@ -83,9 +83,9 @@ impl Teams {
     /// either way: its roster, its line about the change, its presence.
     pub fn membership_changed(&mut self, result: anyhow::Result<()>, done: String, failed: impl FnOnce() -> String) {
         match result {
-            Ok(()) => self.notify(done),
+            Ok(()) => self.notify_private(done, "Chat membership updated."),
             Err(e) if e.downcast_ref::<teams_core::api::Refused>().is_some() => return,
-            Err(e) => self.notify(format!("{}: {}", failed(), crate::status::short(&e))),
+            Err(e) => self.notify_private(format!("{}: {}", failed(), crate::status::short(&e)), "Could not update chat membership. Try again."),
         }
         self.after_membership_change();
     }

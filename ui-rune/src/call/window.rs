@@ -265,11 +265,11 @@ impl Teams {
 
     /// Say `text` where the user is looking once a call's window has gone,
     /// as the GPUI app says a call's failure: in the main window.
-    pub(crate) fn notify_main(&mut self, text: String) {
+    pub(crate) fn notify_main(&mut self, text: String, masked: &'static str) {
         if self.m.win() == Win::Main {
-            return self.notify(text);
+            return self.notify_private(text, masked);
         }
-        self.in_main(move |s, _| s.notify(text));
+        self.in_main(move |s, _| s.notify_private(text, masked));
     }
 
     /// The call (or its pre-join screen) went: the meeting window hides,

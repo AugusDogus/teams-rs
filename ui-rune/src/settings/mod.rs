@@ -371,7 +371,8 @@ impl Teams {
                     ui.prefs_error = Some(ui.toasts.push(toast, tx));
                     return;
                 }
-                self.notify(format!("The setting applies in this window but wasn't saved: {e}."));
+                self.notify_private(format!("The setting applies in this window but wasn't saved: {e}."),
+                    "The setting applies in this window but was not saved. Check disk space and permissions.");
             }
         }
     }

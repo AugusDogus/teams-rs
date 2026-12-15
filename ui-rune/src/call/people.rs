@@ -108,7 +108,7 @@ impl Teams {
             },
         );
         if went {
-            self.notify(adding);
+            self.notify_private(adding, "Adding someone to the call…");
         }
     }
 
@@ -128,7 +128,7 @@ impl Teams {
                 }
             }
             Err(e) if e.downcast_ref::<Refused>().is_none() => {
-                self.notify(format!("Couldn't add {name}: {}", crate::status::short(&e)));
+                self.notify_private(format!("Couldn't add {name}: {}", crate::status::short(&e)), "Could not add this person to the call. Try again.");
             }
             Err(_) => {}
         }

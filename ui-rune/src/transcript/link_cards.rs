@@ -121,7 +121,7 @@ impl Teams {
                 Ok(()) => false,
                 Err(e) => {
                     log::warn!("link preview not removed: {e:#}");
-                    s.notify(format!("Couldn't remove the preview: {e}"));
+                    s.notify_private(format!("Couldn't remove the preview: {e}"), "Could not remove the link preview. Try again.");
                     true
                 }
             },

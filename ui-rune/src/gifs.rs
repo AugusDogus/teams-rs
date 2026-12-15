@@ -130,7 +130,7 @@ impl Teams {
             move |client| async move { client.send_gif(&conv, &gif).await },
             move |s: &mut Teams, result, _| {
                 if let Err(e) = result {
-                    s.notify(format!("GIF not sent: {e:#}"));
+                    s.notify_private(format!("GIF not sent: {e:#}"), "GIF not sent. Try again.");
                 }
                 s.load_messages(pane, true);
                 true

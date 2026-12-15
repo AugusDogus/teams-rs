@@ -440,7 +440,7 @@ impl Teams {
                 log::warn!("joining failed: {e}");
                 // The pre-join screen went: its window with it.
                 self.call_left_window();
-                self.notify_main(format!("Couldn't join: {e}. Nothing was joined; try again."));
+                self.notify_main(format!("Couldn't join: {e}. Nothing was joined; try again."), "Could not join the meeting. Try again.");
             }
         }
     }
@@ -798,7 +798,7 @@ impl Teams {
     fn call_ended_there(&mut self) -> bool {
         let Some(call) = self.m.write().call.call.take() else { return false };
         if let CallStatus::Failed(e) = &call.status {
-            self.notify_main(format!("Call failed: {e}"));
+            self.notify_main(format!("Call failed: {e}"), "Call failed. Details hidden in streamer mode.");
         }
         self.play_call_sound(CallSound::CallEnded);
         self.call_closed();

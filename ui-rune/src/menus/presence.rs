@@ -216,7 +216,8 @@ impl Teams {
         self.close_layer(Layer::PresenceMenu);
         if let Err(e) = (self.svc.sign_out.delete)() {
             log::warn!("sign out: the session wasn't deleted: {e:#}");
-            return self.notify(format!("Couldn't sign out: {}. The window stays open; try again.", crate::status::short(&e)));
+            return self.notify_private(format!("Couldn't sign out: {}. The window stays open; try again.", crate::status::short(&e)),
+                "Could not sign out. The window stays open. Try again.");
         }
         log::info!("signed out: starting again for sign-in once the window has closed");
         self.svc.sign_out.relaunch.store(true, std::sync::atomic::Ordering::SeqCst);
