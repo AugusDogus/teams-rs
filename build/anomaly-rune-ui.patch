@@ -257,10 +257,196 @@ index 066ed12..58ba84d 100644
 +fn paints() -> [Paint<'static>; 2] {
      [Paint::new(true, DensityProfile::Utility, 2.0), Paint::new(false, DensityProfile::Utility, 2.0)]
 diff --git a/Cargo.lock b/Cargo.lock
-index 8ab2651..6dbb44e 100644
+index 8ab2651..e5fafd0 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
-@@ -741,13 +741,5 @@ dependencies = [
+@@ -4,33 +4,2 @@ version = 4
+
+-[[package]]
+-name = "accesskit"
+-version = "0.25.2"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "4e883d1d28c5fd5568c79ed2d2bd48d9f2fd3945c8974ed0f53690ceddb051be"
+-dependencies = [
+- "uuid",
+-]
+-
+-[[package]]
+-name = "accesskit_android"
+-version = "0.10.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "ad26b08e8e407a76aa8c80f23fcbfba890b83d22596e274989937589149082ec"
+-dependencies = [
+- "accesskit",
+- "accesskit_consumer",
+- "jni",
+- "log",
+-]
+-
+-[[package]]
+-name = "accesskit_consumer"
+-version = "0.39.3"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "d3c24cf7f7bebc256ccf27aa3a1e41a3bac8c3ceb8f6a6a61ec987f9f0fca43d"
+-dependencies = [
+- "accesskit",
+- "hashbrown",
+-]
+-
+ [[package]]
+@@ -41,16 +10,2 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
+
+-[[package]]
+-name = "ahash"
+-version = "0.8.17"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "ee2b2e91eb5db869ce567ad25f44ac14e1e3d1017d9866214b4314c108909860"
+-dependencies = [
+- "cfg-if",
+- "getrandom",
+- "once_cell",
+- "serde",
+- "version_check",
+- "zerocopy",
+-]
+-
+ [[package]]
+@@ -70,27 +25,2 @@ dependencies = [
+
+-[[package]]
+-name = "android-activity"
+-version = "0.6.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "0f2a1bb052857d5dd49572219344a7332b31b76405648eabac5bc68978251bcd"
+-dependencies = [
+- "android-properties",
+- "bitflags",
+- "cc",
+- "jni",
+- "libc",
+- "log",
+- "ndk",
+- "ndk-context",
+- "ndk-sys",
+- "num_enum",
+- "thiserror 2.0.21",
+-]
+-
+-[[package]]
+-name = "android-properties"
+-version = "0.2.2"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "fc7eb209b1518d6bb87b283c20095f5228ecda460da70b44f0802523dea6da04"
+-
+ [[package]]
+@@ -219,3 +149,3 @@ dependencies = [
+  "polling",
+- "rustix 1.1.6",
++ "rustix",
+  "slab",
+@@ -250,3 +180,3 @@ dependencies = [
+  "futures-lite",
+- "rustix 1.1.6",
++ "rustix",
+ ]
+@@ -276,3 +206,3 @@ dependencies = [
+  "futures-io",
+- "rustix 1.1.6",
++ "rustix",
+  "signal-hook-registry",
+@@ -305,39 +235,2 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
+
+-[[package]]
+-name = "atspi"
+-version = "0.29.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "c77886257be21c9cd89a4ae7e64860c6f0eefca799bb79127913052bd0eefb3d"
+-dependencies = [
+- "atspi-common",
+- "atspi-proxies",
+-]
+-
+-[[package]]
+-name = "atspi-common"
+-version = "0.13.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "20c5617155740c98003016429ad13fe43ce7a77b007479350a9f8bf95a29f63d"
+-dependencies = [
+- "enumflags2",
+- "serde",
+- "static_assertions",
+- "zbus",
+- "zbus-lockstep",
+- "zbus-lockstep-macros",
+- "zbus_names",
+- "zvariant",
+-]
+-
+-[[package]]
+-name = "atspi-proxies"
+-version = "0.13.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "2230e48787ed3eb4088996eab66a32ca20c0b67bbd4fd6cdfe79f04f1f04c9fc"
+-dependencies = [
+- "atspi-common",
+- "serde",
+- "zbus",
+-]
+-
+ [[package]]
+@@ -433,28 +326,2 @@ checksum = "8f1fe948ff07f4bd06c30984e69f5b4899c516a3ef74f34df92a2df2ab535495"
+
+-[[package]]
+-name = "calloop"
+-version = "0.13.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "b99da2f8558ca23c71f4fd15dc57c906239752dd27ff3c00a1d56b685b7cbfec"
+-dependencies = [
+- "bitflags",
+- "log",
+- "polling",
+- "rustix 0.38.44",
+- "slab",
+- "thiserror 1.0.69",
+-]
+-
+-[[package]]
+-name = "calloop-wayland-source"
+-version = "0.3.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "95a66a987056935f7efce4ab5668920b5d0dac4a7c99991a67395f13702ddd20"
+-dependencies = [
+- "calloop",
+- "rustix 0.38.44",
+- "wayland-backend",
+- "wayland-client",
+-]
+-
+ [[package]]
+@@ -466,4 +333,2 @@ dependencies = [
+  "find-msvc-tools",
+- "jobserver",
+- "libc",
+  "shlex",
+@@ -543,8 +408,2 @@ checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
+
+-[[package]]
+-name = "cursor-icon"
+-version = "1.2.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
+-
+ [[package]]
+@@ -601,8 +460,2 @@ checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
+
+-[[package]]
+-name = "dpi"
+-version = "0.1.2"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
+-
+ [[package]]
+@@ -741,13 +594,5 @@ dependencies = [
   "memmap2",
 - "objc2",
 - "objc2-core-foundation",
@@ -274,15 +460,393 @@ index 8ab2651..6dbb44e 100644
 - "windows-core",
 - "yeslogic-fontconfig-sys",
  ]
-@@ -2045,2 +2037,3 @@ dependencies = [
+@@ -779,13 +624,2 @@ dependencies = [
+
+-[[package]]
+-name = "futures-macro"
+-version = "0.3.34"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "9fb9654ba8355388abeb8dcb4fc62f511300867002afc858860463bdd9fe0c44"
+-dependencies = [
+- "proc-macro2",
+- "quote",
+- "syn 3.0.10",
+-]
+-
+ [[package]]
+@@ -803,3 +637,2 @@ dependencies = [
+  "futures-core",
+- "futures-macro",
+  "futures-task",
+@@ -815,3 +648,3 @@ checksum = "1bd49230192a3797a9a4d6abe9b3eed6f7fa4c8a8a4947977c6f80025f92cbd8"
+ dependencies = [
+- "rustix 1.1.6",
++ "rustix",
+  "windows-link 0.2.1",
+@@ -826,6 +659,4 @@ dependencies = [
+  "cfg-if",
+- "js-sys",
+  "libc",
+  "r-efi",
+- "wasm-bindgen",
+ ]
+@@ -883,3 +714,3 @@ dependencies = [
+  "presser",
+- "thiserror 2.0.21",
++ "thiserror",
+  "windows",
+@@ -1081,31 +912,2 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
+
+-[[package]]
+-name = "jni"
+-version = "0.22.5"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "4248e6ad2d64f22d2571c2797765524dd5b54edb4fa77179bdee2130d85baf34"
+-dependencies = [
+- "android_system_properties",
+- "cfg-if",
+- "jni-macros",
+- "jni-sys 0.4.1",
+- "log",
+- "simd_cesu8",
+- "thiserror 2.0.21",
+- "windows-link 0.100.0",
+-]
+-
+-[[package]]
+-name = "jni-macros"
+-version = "0.22.5"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "672258ce91341391d5c8d2cea722d54890592df5f63c388d8316d01814fb38f9"
+-dependencies = [
+- "proc-macro2",
+- "quote",
+- "rustc_version",
+- "simd_cesu8",
+- "syn 3.0.10",
+-]
+-
+ [[package]]
+@@ -1138,12 +940,2 @@ dependencies = [
+
+-[[package]]
+-name = "jobserver"
+-version = "0.1.35"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "1c00acbd29eabad4a2392fa0e921c874934dbbf4194312ad20f04a0ed67a3cb3"
+-dependencies = [
+- "getrandom",
+- "libc",
+-]
+-
+ [[package]]
+@@ -1216,8 +1008,2 @@ checksum = "d4a5ff6bcca6c4867b1c4fd4ef63e4db7436ef363e0ad7531d1558856bae64f4"
+
+-[[package]]
+-name = "linux-raw-sys"
+-version = "0.4.15"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "d26c52dbd32dccf2d10cac7725f8eae5296885fb5703b261f7d0a0739ec807ab"
+-
+ [[package]]
+@@ -1328,3 +1114,3 @@ dependencies = [
+  "spirv",
+- "thiserror 2.0.21",
++ "thiserror",
+  "unicode-ident",
+@@ -1341,26 +1127,5 @@ dependencies = [
+  "rustc-hash",
+- "thiserror 2.0.21",
+-]
+-
+-[[package]]
+-name = "ndk"
+-version = "0.9.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "c3f42e7bbe13d351b6bead8286a43aac9534b82bd3cc43e47037f012ebfd62d4"
+-dependencies = [
+- "bitflags",
+- "jni-sys 0.3.1",
+- "log",
+- "ndk-sys",
+- "num_enum",
+- "raw-window-handle",
+- "thiserror 1.0.69",
++ "thiserror",
+ ]
+
+-[[package]]
+-name = "ndk-context"
+-version = "0.1.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "27b02d87554356db9e9a873add8782d4ea6e3e58ea071a9adb9a2e8ddb884a8b"
+-
+ [[package]]
+@@ -1384,24 +1149,2 @@ dependencies = [
+
+-[[package]]
+-name = "num_enum"
+-version = "0.7.6"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "5d0bca838442ec211fa11de3a8b0e0e8f3a4522575b5c4c06ed722e005036f26"
+-dependencies = [
+- "num_enum_derive",
+- "rustversion",
+-]
+-
+-[[package]]
+-name = "num_enum_derive"
+-version = "0.7.6"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "680998035259dcfcafe653688bf2aa6d3e2dc05e98be6ab46afb089dc84f1df8"
+-dependencies = [
+- "proc-macro-crate",
+- "proc-macro2",
+- "quote",
+- "syn 2.0.119",
+-]
+-
+ [[package]]
+@@ -1589,14 +1332,2 @@ dependencies = [
+
+-[[package]]
+-name = "objc2-ui-kit"
+-version = "0.3.2"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "d87d638e33c06f577498cbcc50491496a3ed4246998a7fbba7ccb98b1e7eab22"
+-dependencies = [
+- "bitflags",
+- "objc2",
+- "objc2-core-foundation",
+- "objc2-foundation",
+-]
+-
+ [[package]]
+@@ -1716,65 +1447,2 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
+
+-[[package]]
+-name = "phf"
+-version = "0.14.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "010378780309880b08997fae13be7834dba947d36393bd372f2b1556deb2a2f6"
+-dependencies = [
+- "phf_macros",
+- "phf_shared",
+- "serde",
+-]
+-
+-[[package]]
+-name = "phf_generator"
+-version = "0.14.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "aeb62e0959d5a1bebc965f4d15d9e2b7cea002b6b0f5ba8cde6cc26738467100"
+-dependencies = [
+- "fastrand",
+- "phf_shared",
+-]
+-
+-[[package]]
+-name = "phf_macros"
+-version = "0.14.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "5fa8d0ca26d424d27630da600c6624696e7dec8bf7b3b492b383c5dc49e5e085"
+-dependencies = [
+- "phf_generator",
+- "phf_shared",
+- "proc-macro2",
+- "quote",
+- "syn 2.0.119",
+-]
+-
+-[[package]]
+-name = "phf_shared"
+-version = "0.14.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "c6fd9027e2d9319be6349febd1db4e8d02aa544921200c9b777720ac34a3aa89"
+-dependencies = [
+- "siphasher",
+-]
+-
+-[[package]]
+-name = "pin-project"
+-version = "1.2.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "a6c2123f4708bbd422630a6dae7c03f678b1ce1f1c99e4c4b3beac69c8174cc9"
+-dependencies = [
+- "pin-project-internal",
+-]
+-
+-[[package]]
+-name = "pin-project-internal"
+-version = "1.2.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "358938fd6df944c1e44bb328b60fb275f13c804aac47ba26a1165d45a3f87756"
+-dependencies = [
+- "proc-macro2",
+- "quote",
+- "syn 3.0.10",
+-]
+-
+ [[package]]
+@@ -1825,3 +1493,3 @@ dependencies = [
+  "pin-project-lite",
+- "rustix 1.1.6",
++ "rustix",
+  "windows-sys 0.101.0",
+@@ -2002,4 +1670,2 @@ source = "git+https://github.com/anomalyco/rune?rev=8ea656151f38618c92757b7af6f4
+ dependencies = [
+- "accesskit",
+- "accesskit_android",
+  "async-channel",
+@@ -2027,5 +1693,3 @@ dependencies = [
+  "raw-window-handle",
+- "rune-accesskit-macos",
+- "rune-accesskit-unix",
+- "rune-accesskit-windows",
++ "rune-a11y",
+  "rune-core",
+@@ -2045,2 +1709,3 @@ dependencies = [
   "rune-transfer",
 + "rune-window",
   "rustc-demangle",
-@@ -2264,3 +2257,2 @@ dependencies = [
+@@ -2057,3 +1722,2 @@ dependencies = [
   "web-sys",
 - "wgpu",
   "windows",
-@@ -2371,3 +2363,11 @@ dependencies = [
+@@ -2062,3 +1726,2 @@ dependencies = [
+  "windows-sys 0.61.2",
+- "winit",
+  "x11rb",
+@@ -2070,11 +1733,19 @@ dependencies = [
+ [[package]]
+-name = "rune-accesskit-atspi-common"
+-version = "0.21.1"
++name = "rune-a11y"
++version = "0.0.1"
+ source = "git+https://github.com/anomalyco/rune?rev=8ea656151f38618c92757b7af6f4abb5cc0244a5#8ea656151f38618c92757b7af6f4abb5cc0244a5"
+ dependencies = [
+- "accesskit",
+- "accesskit_consumer",
+- "atspi-common",
+- "phf",
++ "async-channel",
++ "async-executor",
++ "async-io",
++ "futures-lite",
++ "jni-sys 0.3.1",
++ "objc2",
++ "objc2-app-kit",
++ "objc2-foundation",
++ "rune-core",
+  "serde",
++ "windows",
++ "windows-core",
++ "zbus",
+  "zvariant",
+@@ -2083,12 +1754,16 @@ dependencies = [
+ [[package]]
+-name = "rune-accesskit-macos"
+-version = "0.27.2"
++name = "rune-core"
++version = "0.0.1"
+ source = "git+https://github.com/anomalyco/rune?rev=8ea656151f38618c92757b7af6f4abb5cc0244a5#8ea656151f38618c92757b7af6f4abb5cc0244a5"
+ dependencies = [
+- "accesskit",
+- "accesskit_consumer",
+- "hashbrown",
+- "objc2",
+- "objc2-app-kit",
+- "objc2-foundation",
++ "js-sys",
++ "libc",
++ "rune-motion",
++ "serde",
++ "serde_json",
++ "wasm-bindgen",
++ "wasm-bindgen-futures",
++ "web-sys",
++ "web-time",
++ "windows-sys 0.61.2",
+ ]
+@@ -2096,51 +1771,4 @@ dependencies = [
+ [[package]]
+-name = "rune-accesskit-unix"
+-version = "0.24.1"
+-source = "git+https://github.com/anomalyco/rune?rev=8ea656151f38618c92757b7af6f4abb5cc0244a5#8ea656151f38618c92757b7af6f4abb5cc0244a5"
+-dependencies = [
+- "accesskit",
+- "async-channel",
+- "async-executor",
+- "async-task",
+- "atspi",
+- "futures-lite",
+- "futures-util",
+- "rune-accesskit-atspi-common",
+- "serde",
+- "zbus",
+-]
+-
+-[[package]]
+-name = "rune-accesskit-windows"
+-version = "0.35.2"
+-source = "git+https://github.com/anomalyco/rune?rev=8ea656151f38618c92757b7af6f4abb5cc0244a5#8ea656151f38618c92757b7af6f4abb5cc0244a5"
+-dependencies = [
+- "accesskit",
+- "accesskit_consumer",
+- "hashbrown",
+- "static_assertions",
+- "windows",
+- "windows-core",
+-]
+-
+-[[package]]
+-name = "rune-core"
+-version = "0.0.1"
+-source = "git+https://github.com/anomalyco/rune?rev=8ea656151f38618c92757b7af6f4abb5cc0244a5#8ea656151f38618c92757b7af6f4abb5cc0244a5"
+-dependencies = [
+- "js-sys",
+- "libc",
+- "rune-motion",
+- "serde",
+- "serde_json",
+- "wasm-bindgen",
+- "wasm-bindgen-futures",
+- "web-sys",
+- "web-time",
+- "windows-sys 0.61.2",
+-]
+-
+-[[package]]
+-name = "rune-edit"
+-version = "0.0.1"
++name = "rune-edit"
++version = "0.0.1"
+ source = "git+https://github.com/anomalyco/rune?rev=8ea656151f38618c92757b7af6f4abb5cc0244a5#8ea656151f38618c92757b7af6f4abb5cc0244a5"
+@@ -2148,3 +1776,2 @@ dependencies = [
+  "js-sys",
+- "parley",
+  "rune-core",
+@@ -2162,2 +1789,3 @@ dependencies = [
+  "bytemuck",
++ "js-sys",
+  "libc",
+@@ -2173,4 +1801,7 @@ dependencies = [
+  "rune-core",
++ "wasm-bindgen",
++ "wasm-bindgen-futures",
+  "wayland-client",
+  "wayland-protocols",
++ "web-sys",
+  "wgpu",
+@@ -2264,3 +1895,2 @@ dependencies = [
+  "web-sys",
+- "wgpu",
+  "windows",
+@@ -2325,3 +1955,2 @@ dependencies = [
+  "web-sys",
+- "wgpu",
+  "windows-sys 0.61.2",
+@@ -2371,3 +2000,11 @@ dependencies = [
   "rune-gpu",
 - "wgpu",
 +]
@@ -295,15 +859,18 @@ index 8ab2651..6dbb44e 100644
 + "rune-core",
 + "zeno",
  ]
-@@ -2391,3 +2391,2 @@ dependencies = [
+@@ -2391,3 +2028,5 @@ dependencies = [
   "bytemuck",
 - "fontique",
++ "harfrust",
++ "icu_locale_core",
++ "icu_normalizer",
   "icu_properties",
-@@ -2406,2 +2405,3 @@ dependencies = [
+@@ -2406,2 +2045,3 @@ dependencies = [
   "rune-motion",
 + "rune-svg",
   "skrifa",
-@@ -2473,2 +2473,22 @@ dependencies = [
+@@ -2473,2 +2113,30 @@ dependencies = [
 
 +[[package]]
 +name = "rune-window"
@@ -313,6 +880,8 @@ index 8ab2651..6dbb44e 100644
 + "bitflags",
 + "block2",
 + "js-sys",
++ "libc",
++ "libloading",
 + "log",
 + "objc2",
 + "objc2-app-kit",
@@ -322,11 +891,356 @@ index 8ab2651..6dbb44e 100644
 + "raw-window-handle",
 + "rune-core",
 + "wasm-bindgen",
++ "wayland-backend",
++ "wayland-client",
++ "wayland-protocols",
 + "web-sys",
++ "windows",
++ "x11rb",
++ "xkbcommon-dl",
 +]
 +
  [[package]]
-@@ -3746,13 +3766,2 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
+@@ -2485,24 +2153,2 @@ checksum = "08d43f7aa6b08d49f382cde6a7982047c3426db949b1424bc4b7ec9ae12c6ce2"
+
+-[[package]]
+-name = "rustc_version"
+-version = "0.4.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "cfcb3a22ef46e85b45de6ee7e79d063319ebb6594faafcf1c225ea92ab6e9b92"
+-dependencies = [
+- "semver",
+-]
+-
+-[[package]]
+-name = "rustix"
+-version = "0.38.44"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "fdb5bc1ae2baa591800df16c9ca78619bf65c0488b41b96ccec5d11220d8c154"
+-dependencies = [
+- "bitflags",
+- "errno",
+- "libc",
+- "linux-raw-sys 0.4.15",
+- "windows-sys 0.59.0",
+-]
+-
+ [[package]]
+@@ -2516,3 +2162,3 @@ dependencies = [
+  "libc",
+- "linux-raw-sys 0.12.1",
++ "linux-raw-sys",
+  "windows-sys 0.61.2",
+@@ -2538,8 +2184,2 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
+
+-[[package]]
+-name = "semver"
+-version = "1.0.28"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
+-
+ [[package]]
+@@ -2620,17 +2260,2 @@ checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
+
+-[[package]]
+-name = "simd_cesu8"
+-version = "1.2.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "51d61a816cde498a2e06c57cadc42c3f2f149eadcaf9e18ab388d4190d683873"
+-dependencies = [
+- "simdutf8",
+-]
+-
+-[[package]]
+-name = "simdutf8"
+-version = "0.1.5"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
+-
+ [[package]]
+@@ -2681,36 +2306,2 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
+
+-[[package]]
+-name = "smithay-client-toolkit"
+-version = "0.19.2"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "3457dea1f0eb631b4034d61d4d8c32074caa6cd1ab2d59f2327bd8461e2c0016"
+-dependencies = [
+- "bitflags",
+- "calloop",
+- "calloop-wayland-source",
+- "cursor-icon",
+- "libc",
+- "log",
+- "memmap2",
+- "rustix 0.38.44",
+- "thiserror 1.0.69",
+- "wayland-backend",
+- "wayland-client",
+- "wayland-csd-frame",
+- "wayland-cursor",
+- "wayland-protocols",
+- "wayland-protocols-wlr",
+- "wayland-scanner",
+- "xkeysym",
+-]
+-
+-[[package]]
+-name = "smol_str"
+-version = "0.2.2"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "dd538fb6910ac1099850255cf94a94df6551fbdd602454387d0adb2d1ca6dead"
+-dependencies = [
+- "serde",
+-]
+-
+ [[package]]
+@@ -2815,3 +2406,3 @@ dependencies = [
+  "once_cell",
+- "rustix 1.1.6",
++ "rustix",
+  "windows-sys 0.61.2",
+@@ -2828,11 +2419,2 @@ dependencies = [
+
+-[[package]]
+-name = "thiserror"
+-version = "1.0.69"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "b6aaf5339b578ea85b50e080feb250a3e8ae8cfcdff9a461c9ec2904bc923f52"
+-dependencies = [
+- "thiserror-impl 1.0.69",
+-]
+-
+ [[package]]
+@@ -2843,14 +2425,3 @@ checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
+ dependencies = [
+- "thiserror-impl 2.0.21",
+-]
+-
+-[[package]]
+-name = "thiserror-impl"
+-version = "1.0.69"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "4fee6c4efc90059e10f81e6d42c60a18f76588c3d74cb83a0b242a2b6c7504c1"
+-dependencies = [
+- "proc-macro2",
+- "quote",
+- "syn 2.0.119",
++ "thiserror-impl",
+ ]
+@@ -3096,3 +2667,3 @@ dependencies = [
+  "downcast-rs",
+- "rustix 1.1.6",
++ "rustix",
+  "scoped-tls",
+@@ -3109,3 +2680,3 @@ dependencies = [
+  "bitflags",
+- "rustix 1.1.6",
++ "rustix",
+  "wayland-backend",
+@@ -3114,24 +2685,2 @@ dependencies = [
+
+-[[package]]
+-name = "wayland-csd-frame"
+-version = "0.3.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "625c5029dbd43d25e6aa9615e88b829a5cad13b2819c4ae129fdbb7c31ab4c7e"
+-dependencies = [
+- "bitflags",
+- "cursor-icon",
+- "wayland-backend",
+-]
+-
+-[[package]]
+-name = "wayland-cursor"
+-version = "0.31.14"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "4a52d18780be9b1314328a3de5f930b73d2200112e3849ca6cb11822793fb34d"
+-dependencies = [
+- "rustix 1.1.6",
+- "wayland-client",
+- "xcursor",
+-]
+-
+ [[package]]
+@@ -3271,3 +2820,3 @@ dependencies = [
+  "smallvec",
+- "thiserror 2.0.21",
++ "thiserror",
+  "wgpu-core-deps-apple",
+@@ -3350,3 +2899,3 @@ dependencies = [
+  "static_assertions",
+- "thiserror 2.0.21",
++ "thiserror",
+  "wasm-bindgen",
+@@ -3469,8 +3018,2 @@ checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
+
+-[[package]]
+-name = "windows-link"
+-version = "0.100.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "9b39de7c7fe78858b0144c50c3fc000bab3be17d5e9b85b1053871693c7f7415"
+-
+ [[package]]
+@@ -3520,11 +3063,2 @@ dependencies = [
+
+-[[package]]
+-name = "windows-sys"
+-version = "0.59.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "1e38bc4d79ed67fd075bcc251a1c39b32a1776bbe92e5bef1f0bf1f8c531853b"
+-dependencies = [
+- "windows-targets",
+-]
+-
+ [[package]]
+@@ -3547,18 +3081,2 @@ dependencies = [
+
+-[[package]]
+-name = "windows-targets"
+-version = "0.52.6"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "9b724f72796e036ab90c1021d4780d4d3d648aca59e491e6b98e725b84e99973"
+-dependencies = [
+- "windows_aarch64_gnullvm",
+- "windows_aarch64_msvc",
+- "windows_i686_gnu",
+- "windows_i686_gnullvm",
+- "windows_i686_msvc",
+- "windows_x86_64_gnu",
+- "windows_x86_64_gnullvm",
+- "windows_x86_64_msvc",
+-]
+-
+ [[package]]
+@@ -3572,98 +3090,2 @@ dependencies = [
+
+-[[package]]
+-name = "windows_aarch64_gnullvm"
+-version = "0.52.6"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "32a4622180e7a0ec044bb555404c800bc9fd9ec262ec147edd5989ccd0c02cd3"
+-
+-[[package]]
+-name = "windows_aarch64_msvc"
+-version = "0.52.6"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "09ec2a7bb152e2252b53fa7803150007879548bc709c039df7627cabbd05d469"
+-
+-[[package]]
+-name = "windows_i686_gnu"
+-version = "0.52.6"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "8e9b5ad5ab802e97eb8e295ac6720e509ee4c243f69d781394014ebfe8bbfa0b"
+-
+-[[package]]
+-name = "windows_i686_gnullvm"
+-version = "0.52.6"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "0eee52d38c090b3caa76c563b86c3a4bd71ef1a819287c19d586d7334ae8ed66"
+-
+-[[package]]
+-name = "windows_i686_msvc"
+-version = "0.52.6"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "240948bc05c5e7c6dabba28bf89d89ffce3e303022809e73deaefe4f6ec56c66"
+-
+-[[package]]
+-name = "windows_x86_64_gnu"
+-version = "0.52.6"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "147a5c80aabfbf0c7d901cb5895d1de30ef2907eb21fbbab29ca94c5b08b1a78"
+-
+-[[package]]
+-name = "windows_x86_64_gnullvm"
+-version = "0.52.6"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "24d5b23dc417412679681396f2b49f3de8c1473deb516bd34410872eff51ed0d"
+-
+-[[package]]
+-name = "windows_x86_64_msvc"
+-version = "0.52.6"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
+-
+-[[package]]
+-name = "winit"
+-version = "0.30.13"
+-source = "git+https://github.com/anomalyco/rune?rev=8ea656151f38618c92757b7af6f4abb5cc0244a5#8ea656151f38618c92757b7af6f4abb5cc0244a5"
+-dependencies = [
+- "ahash",
+- "android-activity",
+- "atomic-waker",
+- "bitflags",
+- "block2",
+- "bytemuck",
+- "calloop",
+- "concurrent-queue",
+- "cursor-icon",
+- "dispatch2",
+- "dpi",
+- "js-sys",
+- "libc",
+- "log",
+- "memmap2",
+- "ndk",
+- "objc2",
+- "objc2-app-kit",
+- "objc2-core-foundation",
+- "objc2-core-graphics",
+- "objc2-foundation",
+- "objc2-ui-kit",
+- "percent-encoding",
+- "pin-project",
+- "raw-window-handle",
+- "rustix 0.38.44",
+- "smithay-client-toolkit",
+- "smol_str",
+- "unicode-segmentation",
+- "wasm-bindgen",
+- "wasm-bindgen-futures",
+- "wayland-backend",
+- "wayland-client",
+- "wayland-protocols",
+- "wayland-protocols-plasma",
+- "web-sys",
+- "web-time",
+- "windows-sys 0.61.2",
+- "x11-dl",
+- "x11rb",
+- "xkbcommon-dl",
+-]
+-
+ [[package]]
+@@ -3683,13 +3105,2 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
+
+-[[package]]
+-name = "x11-dl"
+-version = "2.21.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "38735924fedd5314a6e548792904ed8c6de6636285cb9fec04d5b1db85c1516f"
+-dependencies = [
+- "libc",
+- "once_cell",
+- "pkg-config",
+-]
+-
+ [[package]]
+@@ -3705,3 +3116,3 @@ dependencies = [
+  "once_cell",
+- "rustix 1.1.6",
++ "rustix",
+  "x11rb-protocol",
+@@ -3715,8 +3126,2 @@ checksum = "ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd"
+
+-[[package]]
+-name = "xcursor"
+-version = "0.3.12"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "083a6e8d274c0502e7dc9b37f9bc26fdaf666efc9002c38815ea50d19a179aac"
+-
+ [[package]]
+@@ -3746,13 +3151,2 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 -[[package]]
 -name = "yeslogic-fontconfig-sys"
@@ -340,3 +1254,86 @@ index 8ab2651..6dbb44e 100644
 -]
 -
  [[package]]
+@@ -3802,3 +3196,3 @@ dependencies = [
+  "ordered-stream",
+- "rustix 1.1.6",
++ "rustix",
+  "serde",
+@@ -3815,26 +3209,2 @@ dependencies = [
+
+-[[package]]
+-name = "zbus-lockstep"
+-version = "0.5.2"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "6998de05217a084b7578728a9443d04ea4cd80f2a0839b8d78770b76ccd45863"
+-dependencies = [
+- "zbus_xml",
+- "zvariant",
+-]
+-
+-[[package]]
+-name = "zbus-lockstep-macros"
+-version = "0.5.2"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "10da05367f3a7b7553c8cdf8fa91aee6b64afebe32b51c95177957efc47ca3a0"
+-dependencies = [
+- "proc-macro2",
+- "quote",
+- "syn 2.0.119",
+- "zbus-lockstep",
+- "zbus_xml",
+- "zvariant",
+-]
+-
+ [[package]]
+@@ -3865,14 +3235,2 @@ dependencies = [
+
+-[[package]]
+-name = "zbus_xml"
+-version = "5.2.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "d1586c021a01ca0a9216dcd874e546382e156a5cbab5fab6cb5f10087e22682a"
+-dependencies = [
+- "serde",
+- "winnow",
+- "zbus_names",
+- "zvariant",
+-]
+-
+ [[package]]
+@@ -3892,22 +3250,2 @@ checksum = "6df3dc4292935e51816d896edcd52aa30bc297907c26167fec31e2b0c6a32524"
+
+-[[package]]
+-name = "zerocopy"
+-version = "0.8.66"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "cba8a86aee14fc8cc6c208af60854b3d4ab7185a9a369a12c648faa2716ff42a"
+-dependencies = [
+- "zerocopy-derive",
+-]
+-
+-[[package]]
+-name = "zerocopy-derive"
+-version = "0.8.66"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "f89bca3b96ceb3cfcb4572790402f977442270d252b9a8504ebc258760c55f94"
+-dependencies = [
+- "proc-macro2",
+- "quote",
+- "syn 2.0.119",
+-]
+-
+ [[package]]
+diff --git a/Cargo.toml b/Cargo.toml
+index 40ef354..07111b3 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -21,3 +21,3 @@ rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "8ea656
+ # Cargo does not inherit `[patch.crates-io]` from a git dependency: keep this block identical to
+-# Rune's root `Cargo.toml` at the rev above (its vendored wgpu, wgpu-hal, naga, winit, and
++# Rune's root `Cargo.toml` at the rev above (its vendored wgpu, wgpu-hal, naga, and
+ # parley_engine).
+@@ -27,3 +27,2 @@ wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "8ea656151f38618c9
+ naga = { git = "https://github.com/anomalyco/rune", rev = "8ea656151f38618c92757b7af6f4abb5cc0244a5" }
+-winit = { git = "https://github.com/anomalyco/rune", rev = "8ea656151f38618c92757b7af6f4abb5cc0244a5" }
+ parley_engine = { git = "https://github.com/anomalyco/rune", rev = "8ea656151f38618c92757b7af6f4abb5cc0244a5" }

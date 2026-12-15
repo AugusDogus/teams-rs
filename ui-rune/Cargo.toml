@@ -4,7 +4,7 @@ cargo-features = ["profile-rustflags"]
 
 [package]
 name = "teams-rune"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2024"
 license = "GPL-3.0-only"
 description = "Native Microsoft Teams desktop client built with Rune"
@@ -16,13 +16,13 @@ autotests = false
 [dependencies]
 anomaly-rune-ui = { path = "target/anomaly-rune-ui/crates/anomaly-rune-ui" }
 # Keep the app's snapshot and scene flags available in release builds.
-rune = { git = "https://github.com/anomalyco/rune", rev = "3e7f4c3f494e77228f44090d6b7d0bf922a4423e", features = ["native-file-dialog", "tooling"] }
-rune-update = { git = "https://github.com/anomalyco/rune", rev = "3e7f4c3f494e77228f44090d6b7d0bf922a4423e", optional = true }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "3e7f4c3f494e77228f44090d6b7d0bf922a4423e", features = ["markdown"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "06c511838e063a5f8cea4afda70b5bca95d270e9", features = ["native-file-dialog", "tooling"] }
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "06c511838e063a5f8cea4afda70b5bca95d270e9", optional = true }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "06c511838e063a5f8cea4afda70b5bca95d270e9", features = ["markdown"] }
 # OpenCode's design language as a Kit (the default theme, and the type,
 # radii, glyphs and motion every other theme keeps), with its Inter and
 # IBM Plex Mono; at rune's rev, as hokum and deadbolt pin it.
-rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "3e7f4c3f494e77228f44090d6b7d0bf922a4423e" }
+rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "06c511838e063a5f8cea4afda70b5bca95d270e9" }
 directories = "5"
 tempfile = "3"
 teams-core = { path = "../crates/core" }
@@ -61,7 +61,7 @@ uuid = { version = "1", features = ["v4"] }
 teams-call = { path = "../crates/call", optional = true }
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
-rune-notify = { git = "https://github.com/anomalyco/rune", rev = "3e7f4c3f494e77228f44090d6b7d0bf922a4423e" }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "06c511838e063a5f8cea4afda70b5bca95d270e9" }
 fontique = "0.12"
 
 [target.'cfg(windows)'.dependencies]
@@ -113,11 +113,10 @@ exclude = ["target/anomaly-rune-ui"]
 
 # Rune requires these patches in the consuming workspace at the same revision.
 [patch.crates-io]
-wgpu = { git = "https://github.com/anomalyco/rune", rev = "3e7f4c3f494e77228f44090d6b7d0bf922a4423e" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "3e7f4c3f494e77228f44090d6b7d0bf922a4423e" }
-naga = { git = "https://github.com/anomalyco/rune", rev = "3e7f4c3f494e77228f44090d6b7d0bf922a4423e" }
-winit = { git = "https://github.com/anomalyco/rune", rev = "3e7f4c3f494e77228f44090d6b7d0bf922a4423e" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "3e7f4c3f494e77228f44090d6b7d0bf922a4423e" }
+wgpu = { git = "https://github.com/anomalyco/rune", rev = "06c511838e063a5f8cea4afda70b5bca95d270e9" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "06c511838e063a5f8cea4afda70b5bca95d270e9" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "06c511838e063a5f8cea4afda70b5bca95d270e9" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "06c511838e063a5f8cea4afda70b5bca95d270e9" }
 
 # This workspace does not inherit the root profiles.
 [profile.dev]

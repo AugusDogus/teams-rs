@@ -1,96 +1,84 @@
---- a/vendor/winit/src/platform_impl/linux/x11/window.rs
-+++ b/vendor/winit/src/platform_impl/linux/x11/window.rs
-@@ -148,6 +148,9 @@
-     redraw_sender: WakeSender<WindowId>,
-     activation_sender: WakeSender<super::ActivationToken>,
-     wm_state_changed: AtomicBool,
-+    // _NET_WM_STATE is shared by the visibility and maximize queries.
-+    // PropertyNotify invalidates both before the next redraw.
+diff --git a/crates/rune-window/src/unix/x11/window/inner.rs b/crates/rune-window/src/unix/x11/window/inner.rs
+index 1b31be5..1e76f69 100644
+--- a/crates/rune-window/src/unix/x11/window/inner.rs
++++ b/crates/rune-window/src/unix/x11/window/inner.rs
+@@ -70,6 +70,7 @@ pub(crate) struct X11WindowInner {
+     pub(crate) cursor_cache: Arc<X11CursorCache>,
+     pub(crate) state: Mutex<X11WindowState>,
+     pub(crate) wm_state_changed: AtomicBool,
 +    net_wm_state: Mutex<Option<Vec<xproto::Atom>>>,
-     sync_counter: Mutex<Option<SyncCounter>>,
- }
-
-@@ -377,6 +380,7 @@
-             redraw_sender: event_loop.redraw_sender.clone(),
-             activation_sender: event_loop.activation_sender.clone(),
+     pub(crate) redraw_requested: AtomicBool,
+     pub(crate) sync_counter: Mutex<Option<SyncCounter>>,
+     pub(crate) ime_tx: Sender<ImeRequest>,
+@@ -258,6 +259,7 @@ impl X11WindowInner {
+                 cursor_grab: CursorGrabMode::None,
+             }),
              wm_state_changed: AtomicBool::new(false),
 +            net_wm_state: Mutex::new(None),
-             sync_counter: Mutex::new(None),
-         };
+             redraw_requested: AtomicBool::new(true),
+             sync_counter: Mutex::new(sync_counter),
+             ime_tx,
+@@ -464,7 +466,26 @@ impl X11WindowInner {
+         self.xconn.xcb().flush().ok();
+     }
 
-@@ -909,6 +913,7 @@
-     /// Rune: records that an EWMH/GTK window-manager property changed on this window.
-     #[inline]
++    // Minimized and maximized share one property. Retry failed queries.
++    pub(super) fn has_wm_state(&self, expected: &[xproto::Atom]) -> Option<bool> {
++        let mut state = self.net_wm_state.lock().unwrap_or_else(|e| e.into_inner());
++        if state.is_none() {
++            let atoms = self.xconn.atoms();
++            let reply = self.xconn.xcb()
++                .get_property(false, self.xwindow, atoms._NET_WM_STATE, xproto::AtomEnum::ATOM, 0, 1024)
++                .ok()?.reply().ok()?;
++            // An absent property means neither flag is set until PropertyNotify.
++            *state = Some(if reply.type_ == x11rb::NONE {
++                Vec::new()
++            } else {
++                reply.value32()?.collect()
++            });
++        }
++        state.as_ref().map(|values| expected.iter().all(|a| values.contains(a)))
++    }
++
      pub(crate) fn mark_wm_state_changed(&self) {
 +        *self.net_wm_state.lock().unwrap_or_else(|e| e.into_inner()) = None;
          self.wm_state_changed.store(true, Ordering::Release);
      }
 
-@@ -1055,23 +1060,28 @@
-         Some(self.xconn.primary_monitor().expect("Failed to get primary monitor"))
+diff --git a/crates/rune-window/src/unix/x11/window/mod.rs b/crates/rune-window/src/unix/x11/window/mod.rs
+index 3a01d82..d58dd63 100644
+--- a/crates/rune-window/src/unix/x11/window/mod.rs
++++ b/crates/rune-window/src/unix/x11/window/mod.rs
+@@ -263,12 +263,7 @@ impl PlatformWindow for X11Window {
+
+     fn is_minimized(&self) -> Option<bool> {
+         let atoms = self.inner.xconn.atoms();
+-        let state = self.inner.xconn.get_property_u32(
+-            self.inner.xwindow,
+-            atoms._NET_WM_STATE,
+-            xproto::AtomEnum::ATOM.into(),
+-        )?;
+-        Some(state.contains(&atoms._NET_WM_STATE_HIDDEN))
++        self.inner.has_wm_state(&[atoms._NET_WM_STATE_HIDDEN])
      }
 
-+    fn has_wm_state(&self, expected: &[xproto::Atom]) -> bool {
-+        let mut state = self.net_wm_state.lock().unwrap_or_else(|e| e.into_inner());
-+        if state.is_none() {
-+            let atoms = self.xconn.atoms();
-+            match self.xconn.get_property(
-+                self.xwindow,
-+                atoms[_NET_WM_STATE],
-+                xproto::Atom::from(xproto::AtomEnum::ATOM),
-+            ) {
-+                Ok(values) => *state = Some(values),
-+                // No property is a valid initial state. Retry protocol
-+                // failures rather than caching a failed query.
-+                Err(e) if e.is_actual_property_type(x11rb::NONE) => *state = Some(Vec::new()),
-+                Err(_) => return false,
-+            }
-+        }
-+        state.as_ref().is_some_and(|values| expected.iter().all(|a| values.contains(a)))
-+    }
-+
-     #[inline]
-     pub fn is_minimized(&self) -> Option<bool> {
--        let atoms = self.xconn.atoms();
--        let state_atom = atoms[_NET_WM_STATE];
--        let state = self.xconn.get_property(
--            self.xwindow,
--            state_atom,
--            xproto::Atom::from(xproto::AtomEnum::ATOM),
--        );
--        let hidden_atom = atoms[_NET_WM_STATE_HIDDEN];
--
--        Some(match state {
--            Ok(atoms) => {
--                atoms.iter().any(|atom: &xproto::Atom| *atom as xproto::Atom == hidden_atom)
--            },
--            _ => false,
--        })
-+        Some(self.has_wm_state(&[self.xconn.atoms()[_NET_WM_STATE_HIDDEN]]))
+     fn set_maximized(&self, maximized: bool) {
+@@ -278,16 +273,8 @@ impl PlatformWindow for X11Window {
+     fn is_maximized(&self) -> bool {
+         let atoms = self.inner.xconn.atoms();
+         self.inner
+-            .xconn
+-            .get_property_u32(
+-                self.inner.xwindow,
+-                atoms._NET_WM_STATE,
+-                xproto::AtomEnum::ATOM.into(),
+-            )
+-            .is_some_and(|s| {
+-                s.contains(&atoms._NET_WM_STATE_MAXIMIZED_HORZ)
+-                    && s.contains(&atoms._NET_WM_STATE_MAXIMIZED_VERT)
+-            })
++            .has_wm_state(&[atoms._NET_WM_STATE_MAXIMIZED_HORZ, atoms._NET_WM_STATE_MAXIMIZED_VERT])
++            .unwrap_or(false)
      }
 
-     /// Refresh the API for the given monitor.
-@@ -1160,22 +1170,7 @@
-     #[inline]
-     pub fn is_maximized(&self) -> bool {
-         let atoms = self.xconn.atoms();
--        let state_atom = atoms[_NET_WM_STATE];
--        let state = self.xconn.get_property(
--            self.xwindow,
--            state_atom,
--            xproto::Atom::from(xproto::AtomEnum::ATOM),
--        );
--        let horz_atom = atoms[_NET_WM_STATE_MAXIMIZED_HORZ];
--        let vert_atom = atoms[_NET_WM_STATE_MAXIMIZED_VERT];
--        match state {
--            Ok(atoms) => {
--                let horz_maximized = atoms.contains(&horz_atom);
--                let vert_maximized = atoms.contains(&vert_atom);
--                horz_maximized && vert_maximized
--            },
--            _ => false,
--        }
-+        self.has_wm_state(&[atoms[_NET_WM_STATE_MAXIMIZED_HORZ], atoms[_NET_WM_STATE_MAXIMIZED_VERT]])
-     }
-
-     fn set_maximized_inner(&self, maximized: bool) -> Result<VoidCookie<'_>, X11Error> {
+     fn set_fullscreen(&self, fullscreen: Option<Fullscreen>) {

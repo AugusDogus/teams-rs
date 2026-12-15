@@ -48,12 +48,7 @@ fn main() {
     if teams_rune::updates::early() {
         return;
     }
-    // `TEAMS_RUNE_X11=1` opens the window on X11 (XWayland on a Wayland
-    // desktop), where winit 0.30 delivers files dragged onto it, rather
-    // than on Wayland, where it delivers none (plan §1.1, blocker B3).
-    // winit takes Wayland whenever WAYLAND_DISPLAY or WAYLAND_SOCKET is
-    // set and not empty (its `EventLoop::new`), and rune builds its event
-    // loop with winit's defaults, so the two go before anything starts.
+    // Keep Rune's window backend and GPU selection on X11 when requested.
     if x11_asked(std::env::var_os("TEAMS_RUNE_X11").as_deref()) {
         // SAFETY: the first thing `main` does, before any other thread
         // (the log's, tokio's, the event loop's) exists to read the
@@ -62,6 +57,7 @@ fn main() {
         unsafe {
             std::env::remove_var("WAYLAND_DISPLAY");
             std::env::remove_var("WAYLAND_SOCKET");
+            std::env::set_var("RUNE_UNIX_BACKEND", "x11");
         }
     }
     // Rune's tooling feature also enables input on a live window. Its
