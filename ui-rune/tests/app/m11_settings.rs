@@ -226,7 +226,13 @@ fn shortcuts_are_previewed_and_confirmed_in_the_command_row() {
     let path = element(&rt, &row).path;
     assert!(capture.focused && capture.path.starts_with(&path));
     assert!(rt.elements().iter().any(|e| e.path.starts_with(&capture.path) && e.text.as_deref() == Some("Press shortcut")));
+    let modifier = if cfg!(target_os = "macos") { rune::Modifier::SuperLeft } else { rune::Modifier::ControlLeft };
+    rt.key(rune::KeyEvent { key: Key::Modifier { modifier, pressed: true }, mods: CTRL });
+    settle(&mut rt);
+    assert_eq!(element(&rt, "captured-shortcut").label.as_deref(), Some(super::shortcut("Ctrl", "⌘")));
     press(&mut rt, Key::Command('k'), CTRL);
+    rt.key(rune::KeyEvent { key: Key::Modifier { modifier, pressed: false }, mods: Mods::default() });
+    settle(&mut rt);
     assert_eq!(element(&rt, "captured-shortcut").label.as_deref(), Some(super::shortcut("Ctrl K", "⌘ K")));
     assert!(rt.elements().iter().any(|e| e.path.starts_with(&path) && e.text.as_deref() == Some("Also assigned to Search people and messages")));
     tap(&mut rt, "cancel-shortcut");
@@ -453,6 +459,12 @@ fn the_draft_feed_status_dates_successful_answers_including_unchanged_lists() {
     rt.update_if(|s, tx| s.on_draft_feed(&source, Err(Failure::Status(503)), tx));
     settle(&mut rt);
     assert!(said(&rt).contains("503") && said(&rt).contains("Last successful check at 10:20 AM."), "{}", said(&rt));
+    assert!(rt.find("draft-feed-copy").is_some());
+    rt.update(|s, _| s.m.write().prefs.streamer_mode = true);
+    settle(&mut rt);
+    assert!(!said(&rt).contains("503") && rt.find("draft-feed-copy").is_none());
+    assert!(!rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|text| text.contains(&source.url))));
+    rt.update(|s, _| s.m.write().prefs.streamer_mode = false);
     rt.update_if(|s, tx| s.on_draft_feed(&source, Ok(Fetched::Unchanged), tx));
     settle(&mut rt);
     assert!(said(&rt).contains("Design Assistant lists 1 draft to use. It last answered at 10:21 AM."), "{}", said(&rt));

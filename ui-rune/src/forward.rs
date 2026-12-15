@@ -13,7 +13,7 @@
 
 use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, icon, row, text};
 use anomaly_rune_ui::{Button, ButtonTone};
-use rune_kit::{ButtonVariant, Callout, ControlSize, CopyButton, Field, PopupItem, PopupList, PopupRowMetrics, TextInput};
+use rune_kit::{Callout, Field, PopupItem, PopupList, PopupRowMetrics, TextInput};
 use teams_core::api::Change;
 use teams_model::{ChatVm, MessageVm};
 
@@ -225,15 +225,6 @@ impl Teams {
             },
         );
     }
-
-    /// The failures of the last try as copied: a line a chat, its name as
-    /// the window shows it.
-    fn forward_problem_text(&self) -> Option<String> {
-        let forward = self.ui.forward.as_ref()?;
-        let t = Look::current();
-        let lines: Vec<String> = forward.problem.iter().map(|(title, why)| format!("{}: {why}", t.shown(title))).collect();
-        Some(lines.join("\n"))
-    }
 }
 
 /// The recipient chips and the message preview each share a surface with their input.
@@ -340,12 +331,12 @@ pub fn view(s: &Teams, t: &Look, height: f32) -> Option<El> {
         .child(icon(&icons::FORWARD, 13.0).color(t.tertiary))
         .child(crate::avatar::person(&sender, &sender_id, picture.as_ref(), 18.0))
         .child(t.name(&sender).font(k.ty.small).color(t.secondary))
-        .child(text(message.time.clone()).font(k.ty.small).color(t.tertiary));
+        .child(text(message.display_time().into_owned()).font(k.ty.small).color(t.tertiary));
     // (A message of pictures or files alone has no words to draw: what
     // it holds, said.)
     let wordless = teams_core::util::html_to_text(&message.html).trim().is_empty() && message.images.is_empty();
     let body = if wordless {
-        let names: Vec<&str> = message.files.iter().map(|file| file.name.as_str()).collect();
+        let names: Vec<String> = message.files.iter().map(|file| t.shown(&file.name).into_owned()).collect();
         text(if names.is_empty() { "A message with no words".to_owned() } else { names.join(", ") }).font(k.ty.ui).color(t.secondary).wrap()
     } else {
         crate::transcript::body::body(Pane::Forward, message, art, t, t.text, &[])
@@ -369,15 +360,18 @@ pub fn view(s: &Teams, t: &Look, height: f32) -> Option<El> {
     // copies it; what is still here said first.
     let problem = (!state.problem.is_empty()).then(|| {
         let head = "Some chats didn’t receive your message. Forward again to retry only those chats.";
+        let mut details = Vec::new();
         let lines = state.problem.iter().enumerate().map(|(n, (title, why))| {
+            let why = if t.streamer { "Failure details hidden in streamer mode." } else { why.as_str() };
+            details.push(format!("{}: {why}", t.shown(title)));
             col()
                 .key(format!("forward-problem-{n}"))
                 .w_full()
                 .child(t.name(title).font(k.ty.small_medium).color(t.text).w_full().wrap().wrap_anywhere())
-                .child(text(why.clone()).font(k.ty.small).color(t.secondary).w_full().wrap().wrap_anywhere().selectable(true).selection_color(t.selection))
-        });
-        let copy = CopyButton::lazy(|s: &mut Teams| s.forward_problem_text()).show_label(true).variant(ButtonVariant::GhostMuted)
-            .control_size(ControlSize::Small).help("Copy what went wrong").build(k).key("forward-problem-copy");
+                .child(text(why.to_owned()).font(k.ty.small).color(t.secondary).w_full().wrap().wrap_anywhere().selectable(true).selection_color(t.selection))
+        }).collect::<Vec<_>>();
+        let copy = crate::notice::error_copy(s, &details.join("\n"), "forward-problem-copy")
+            .label("Copy forwarding errors").show_label(true).build(t.paint()).help("Copy what went wrong");
         let alert = Callout::danger().role("alert").title(head).children(lines).action(copy).build(k).key("forward-problem");
         col().key("forward-failure").px(20.0).pt(10.0).child(alert)
     });

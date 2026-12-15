@@ -341,6 +341,14 @@ async fn forward_posts_once_per_chat_and_retries_only_the_failed_chat() {
     tap(&mut rt, "forward-problem-copy");
     let copied = clipboard.text().expect("copied failure");
     assert!(copied.contains(recipient) && copied.contains("try later") && !copied.contains("Release train"));
+    rt.update(|s, _| s.m.write().prefs.streamer_mode = true);
+    testing::settle(&mut rt);
+    assert!(!rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|t| t.contains("try later"))));
+    tap(&mut rt, "forward-problem-copy");
+    let masked = clipboard.text().expect("masked failure");
+    assert!(masked.contains("hidden in streamer mode") && !masked.contains(recipient) && !masked.contains("try later"));
+    rt.update(|s, _| s.m.write().prefs.streamer_mode = false);
+    testing::settle(&mut rt);
 
     tap(&mut rt, "forward-send");
     forward(first, "200 OK", "{}").await;

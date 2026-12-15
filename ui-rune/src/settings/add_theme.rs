@@ -259,7 +259,7 @@ pub fn view(s: &Teams, d: &AddThemeDialog) -> El {
         ThemeSearch::Idle => Vec::new(),
         ThemeSearch::Loading => vec![status("vsx-loading", "Searching Open VSX…", c.text_faint)],
         ThemeSearch::Error(e) => vec![field_error(t.paint(), "vsx-error", Some(e))],
-        ThemeSearch::Ready(list) if list.is_empty() => vec![status("vsx-none", "No theme extensions match that.", c.text_faint)],
+        ThemeSearch::Ready(list) if list.is_empty() => vec![anomaly_rune_ui::EmptyState::new("vsx-none", k.glyph.search, "No theme extensions match that.").build(t.paint())],
         ThemeSearch::Ready(list) => list.iter().map(|ext| extension_row(&t, d, ext)).collect(),
     };
     let field = TextInput::new(&s.ui.settings.theme_search)

@@ -444,10 +444,13 @@ fn agents_page(s: &Teams, t: &Look) -> El {
         .child(col().w_full().gap(8.0).child(highlight(s, t, "connected-agents", heading(t, "Connected agents").key("connected-agents"))).child(connected))
         .child(section(t, "Draft feed", {
             let feed = crate::composer::suggested::settings(s, t);
+            let copy = (feed.status.1 == Tone::Danger && !t.streamer).then(|| {
+                crate::notice::error_copy(s, &feed.status.0, "draft-feed-copy").label("Copy draft feed error").build(t.paint())
+            });
             vec![
                 setting_row(s, t, "draft-feed-address", "Feed address", "A service that lists messages suggested for your chats. Each one shows over the chat it is for, to use or dismiss; nothing is sent for you. Leave empty for none.", feed.address),
                 setting_row(s, t, "draft-feed-token", "Token", "Sent to that address alone, and kept in your config folder, readable only by you.", feed.token),
-                setting_row(s, t, "draft-feed-status", "Status", feed.status, feed.save),
+                setting_row_marked(s, t, "draft-feed-status", "Status", None, feed.status, row().items_center().gap(6.0).children(copy).child(feed.save)),
             ]
         }))
 }

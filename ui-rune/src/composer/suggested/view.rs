@@ -184,7 +184,7 @@ fn picker_row(s: &Teams, draft: &SuggestedDraft, n: usize, of: usize, pane: Pane
                 let said = t.scrubbed(&s.known_names(pane), &said).into_owned();
                 let who = if message.from_me { "you".to_owned() } else { t.shown(&message.sender).into_owned() };
                 // (A message of pictures alone has no words to show.)
-                if said.is_empty() { format!("Answers {who}, {} (a picture or a file)", message.time) } else { format!("Answers {who}, {}: {said}", message.time) }
+                if said.is_empty() { format!("Answers {who}, {} (a picture or a file)", message.display_time()) } else { format!("Answers {who}, {}: {said}", message.display_time()) }
             }
             None => "Answers an earlier message (press to go to it)".to_owned(),
         },
@@ -468,7 +468,7 @@ fn feedback_row(pane: Pane, note: &super::Feedback, edit: &TextEdit, source: &st
 pub struct FeedSettings {
     pub address: El,
     pub token: El,
-    pub status: String,
+    pub status: (String, Tone),
     pub save: El,
 }
 
@@ -476,35 +476,46 @@ pub fn settings(s: &Teams, t: &Look) -> FeedSettings {
     let ui = &s.ui.settings;
     let model = s.m.read();
     let inbox = &model.compose.suggested;
+    let tone = match (&inbox.source, &inbox.problem, &inbox.feed) {
+        (Some(_), Some(_), _) => Tone::Danger,
+        (Some(_), None, Some(_)) => Tone::Success,
+        _ => Tone::Muted,
+    };
     let status = match (&inbox.source, &inbox.problem, &inbox.feed) {
         (None, ..) => "Off. Give a feed's address to have its drafts shown over the chats they are for.".to_owned(),
+        (Some(_), Some(_), _) if t.streamer => "Could not refresh drafts. Details hidden in streamer mode. Retrying automatically.".to_owned(),
         (Some(_), Some(problem), _) => {
             let mut status = format!("Could not refresh drafts from the feed because {problem}. Retrying every {} seconds.", super::INTERVAL.as_secs());
             if let Some(at) = inbox.answered {
-                status.push_str(&format!(" Last successful check at {}.", at.format("%-I:%M %p")));
+                status.push_str(&format!(" Last successful check at {}.", at.format(teams_core::clock::time())));
             }
             status
         }
+        (Some(_), None, None) if t.streamer => "Checking for drafts.".to_owned(),
         (Some(source), None, None) => format!("Asking {}.", source.url),
         (Some(_), None, Some(feed)) => {
             let waiting = feed.drafts.iter().filter(|draft| !inbox.settled.contains(&draft.id) && !inbox.in_box.values().any(|placed| placed == &draft.id)).count();
-            let from = if feed.source.is_empty() { "The feed" } else { feed.source.as_str() };
+            let from = if t.streamer || feed.source.is_empty() { "The feed" } else { feed.source.as_str() };
             let mut status = format!("{from} lists {waiting} draft{} to use.", if waiting == 1 { "" } else { "s" });
             let reactions = feed.reactions.iter().filter(|item| !inbox.settled.contains(&item.id)).count();
             if reactions > 0 {
                 status.push_str(&format!(" {reactions} suggested reaction{} to review.", if reactions == 1 { "" } else { "s" }));
             }
             if let Some(at) = inbox.answered {
-                status.push_str(&format!(" It last answered at {}.", at.format("%-I:%M %p")));
+                status.push_str(&format!(" It last answered at {}.", at.format(teams_core::clock::time())));
             }
             status
         }
     };
+    let url = ui.draft_feed_url.text.trim();
+    let invalid = !t.streamer && !url.is_empty() && Source::check(url).is_err();
+    let hint = invalid.then_some("Enter an HTTPS address or a local HTTP address.");
+    let address = config_field(&ui.draft_feed_url, "Feed address", "https://example.com/drafts", false, t, |ui| &mut ui.draft_feed_url);
     FeedSettings {
-        address: config_field(&ui.draft_feed_url, "Feed address", "https://example.com/drafts", false, t, |ui| &mut ui.draft_feed_url),
+        address: col().w(260.0).child(address).child(anomaly_rune_ui::field_error(t.paint(), "draft-feed-invalid", hint)),
         token: config_field(&ui.draft_feed_token, "Token", "Token", true, t, |ui| &mut ui.draft_feed_token),
-        status,
-        save: Action::new("Save").size(ButtonSize::Small).on_press(|s: &mut Teams| s.configure_draft_feed()).build(t.paint()).key("draft-feed-save").label("Save the draft feed"),
+        status: (status, tone),
+        save: Action::new("Save").size(ButtonSize::Small).disabled(t.streamer || invalid).on_press(|s: &mut Teams| s.configure_draft_feed()).build(t.paint()).key("draft-feed-save").label("Save the draft feed"),
     }
 }
 
@@ -516,6 +527,9 @@ fn config_field(
     t: &Look,
     lens: fn(&mut crate::settings::SettingsUi) -> &mut TextEdit,
 ) -> El {
+    if t.streamer {
+        return text("Hidden in streamer mode").font(t.kit.ty.ui).color(t.tertiary);
+    }
     let field = TextInput::new(edit)
         .width(Some(260.0))
         .text_style(t.kit.ty.ui)
@@ -536,7 +550,7 @@ impl Teams {
     }
 
     fn configure_draft_feed(&mut self) {
-        if !self.svc.live() || self.svc.canary().is_some() {
+        if self.m.read().prefs.streamer_mode || !self.svc.live() || self.svc.canary().is_some() {
             self.notify("Draft feed settings are read-only in this copy.");
             return;
         }
