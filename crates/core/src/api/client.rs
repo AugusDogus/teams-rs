@@ -2648,11 +2648,14 @@ impl TeamsClient {
     /// readable by the whole tenant (`pish/image`, bearer auth), then its
     /// metadata is posted with the name as its one shortcut. Returns the
     /// emoji's id (`<name>;<document id>`), which messages and reactions
-    /// use. The name is letters, digits and underscores.
+    /// use. Validate before creating the tenant-readable object.
     pub async fn create_custom_emoji(&self, name: &str, bytes: Vec<u8>) -> Result<String> {
         self.write_guard("making a custom emoji", Change::Other)?;
-        if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-            bail!("a custom emoji's name is letters, digits and underscores");
+        if let Some(why) = super::custom_emoji::name_problem(name) {
+            bail!(why);
+        }
+        if !(1..=super::custom_emoji::MAX_BYTES).contains(&bytes.len()) {
+            bail!(super::custom_emoji::SIZE_ERROR);
         }
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let tenant = self.tokens.tenant_id().await;

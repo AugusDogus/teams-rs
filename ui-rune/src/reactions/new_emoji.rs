@@ -13,6 +13,7 @@
 //! would refuse it too). Never exercised against the service from a test
 //! copy (AGENTS.md: every test emoji is a real one for everybody).
 
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -28,8 +29,8 @@ use crate::media::Pic;
 use crate::notice::Held;
 use crate::state::Teams;
 
-/// The largest picture Teams takes for a custom emoji (the GPUI app's 2 MB).
-pub const MAX_BYTES: usize = 2 << 20;
+pub use teams_core::api::custom_emoji::{MAX_BYTES, name_problem};
+use teams_core::api::custom_emoji::{MAX_NAME_LEN, SIZE_ERROR};
 
 /// What the dialog is called by while its making is held or fails.
 const WHAT: &str = "Making a custom emoji";
@@ -65,26 +66,28 @@ pub enum EmojiError {
     Upload(String),
 }
 
-/// The name a picture's file suggests: its name without the extension,
-/// in lower case, anything but letters and digits made an underscore.
+/// Suggest a valid shortcut from the stem without losing hyphens.
 pub fn suggested_name(path: &Path) -> String {
-    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    stem.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' }).collect()
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    stem.chars().take(MAX_NAME_LEN)
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' { c.to_ascii_lowercase() } else { '_' })
+        .collect()
 }
 
-/// Why `name` (trimmed) can't name a custom emoji, if it can't.
-pub fn name_problem(name: &str) -> Option<&'static str> {
-    (name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')).then_some("The name is letters, digits and underscores, nothing else.")
-}
-
-/// The picture's bytes, when Teams takes a picture that large; else why
-/// not, as the dialog says it.
+/// Check the bytes we will send, even if the file changed since selection.
 pub fn picture_bytes(read: std::io::Result<Vec<u8>>) -> Result<Vec<u8>, String> {
-    match read {
-        Ok(b) if b.len() <= MAX_BYTES => Ok(b),
-        Ok(_) => Err("The picture is over 2 MB; Teams wants a smaller one.".to_owned()),
-        Err(e) => Err(format!("The picture could not be read: {e}")),
+    let bytes = read.map_err(|e| format!("The picture could not be read: {e}"))?;
+    if !(1..=MAX_BYTES).contains(&bytes.len()) {
+        return Err(SIZE_ERROR.into());
     }
+    let invalid = "Choose a valid PNG, GIF or JPEG image.";
+    let format = image::guess_format(&bytes).map_err(|_| invalid)?;
+    if !matches!(format, image::ImageFormat::Png | image::ImageFormat::Gif | image::ImageFormat::Jpeg)
+        || !image::ImageReader::with_format(std::io::Cursor::new(&bytes), format).into_dimensions().is_ok_and(|(w, h)| w > 0 && h > 0)
+    {
+        return Err(invalid.into());
+    }
+    Ok(bytes)
 }
 
 impl Teams {
@@ -121,7 +124,7 @@ impl Teams {
         }
     }
 
-    pub(super) fn confirm_local_upload(&mut self, filename: &str, bytes: Arc<[u8]>, pixels: rune::Pixels) {
+    pub(crate) fn confirm_local_upload(&mut self, filename: &str, bytes: Arc<[u8]>, pixels: rune::Pixels) {
         self.ui.reacts.new_emoji_name = TextEdit::new(suggested_name(Path::new(filename)));
         self.ui.reacts.new_emoji = Some(NewEmoji { source: Source::Preview { bytes, pixels }, busy: false, error: None });
     }
@@ -129,7 +132,7 @@ impl Teams {
     /// The dialog's Add: the name checked, the picture read, both sent
     /// up; the dialog waits for the answer.
     pub fn add_custom_emoji(&mut self) {
-        let name = self.ui.reacts.new_emoji_name.text.trim().to_owned();
+        let name = self.ui.reacts.new_emoji_name.text.clone();
         let Some(new) = self.ui.reacts.new_emoji.as_mut() else { return };
         if new.busy {
             return;
@@ -143,7 +146,11 @@ impl Teams {
             return self.save_demo_emoji(name);
         }
         let read = match &new.source {
-            Source::File(path) => std::fs::read(path),
+            Source::File(path) => std::fs::File::open(path).and_then(|file| {
+                let mut bytes = Vec::new();
+                file.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes)?;
+                Ok(bytes)
+            }),
             Source::Preview { bytes, .. } => {
                 if !self.svc.live() || self.m.read().prefs.streamer_mode {
                     new.error = Some(EmojiError::Upload("Upload requires the live app with streamer mode off.".into()));
@@ -251,7 +258,7 @@ pub fn view(s: &Teams) -> Option<El> {
     };
     let name_error = match &new.error {
         Some(EmojiError::Name(why)) => Some(*why),
-        _ => None,
+        _ => name_problem(&s.ui.reacts.new_emoji_name.text),
     };
     let field = TextInput::new(&s.ui.reacts.new_emoji_name)
         .label("Name").placeholder("name").width(None).invalid(name_error.is_some())
@@ -274,7 +281,7 @@ pub fn view(s: &Teams) -> Option<El> {
     };
     let cancel = Button::new("Cancel").tone(ButtonTone::Ghost).on_press(Teams::cancel_new_custom_emoji).build(t.paint());
     let add = Button::new(if new.busy { "Adding…" } else if preview { "Upload to org" } else { "Add" })
-        .tone(ButtonTone::Primary).disabled(new.busy)
+        .tone(ButtonTone::Primary).disabled(new.busy || name_error.is_some())
         .on_press(|s: &mut Teams| s.add_custom_emoji()).build(t.paint());
     let warning = if preview {
         "Everyone in your organization will see this emoji. You may need an admin to delete it."
@@ -294,27 +301,5 @@ pub fn view(s: &Teams) -> Option<El> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_files_name_makes_the_emojis() {
-        assert_eq!(suggested_name(Path::new("/tmp/Party Parrot-2.png")), "party_parrot_2");
-        assert_eq!(suggested_name(Path::new("cat.gif")), "cat");
-    }
-
-    #[test]
-    fn a_name_is_letters_digits_and_underscores() {
-        assert!(name_problem("party_parrot_2").is_none());
-        for bad in ["", "party parrot", "parrot!", "pärrot"] {
-            assert!(name_problem(bad).is_some(), "{bad:?}");
-        }
-    }
-
-    #[test]
-    fn a_picture_over_two_megabytes_is_refused() {
-        assert_eq!(picture_bytes(Ok(vec![0; MAX_BYTES])).map(|b| b.len()), Ok(MAX_BYTES));
-        assert!(picture_bytes(Ok(vec![0; MAX_BYTES + 1])).is_err_and(|e| e.contains("over 2 MB")));
-        assert!(picture_bytes(Err(std::io::Error::other("gone"))).is_err_and(|e| e.contains("could not be read: gone")));
-    }
-}
+#[path = "new_emoji_tests.rs"]
+mod tests;

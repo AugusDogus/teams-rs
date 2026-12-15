@@ -748,6 +748,15 @@ pub const SCENES: &[crate::testing::Scene] = &[
         s.m.read().media.wait_decoding();
         s.take_decoded_pictures();
     }),
+    ("upload-local-emoji", |s| {
+        *s = notes_shown();
+        let bytes = crate::fixture_art::emoji(64);
+        let pixels = rune::Pixels::new();
+        if let Ok(image) = image::load_from_memory(&bytes) {
+            pixels.set(image.width(), image.height(), image.into_rgba8().into_raw());
+        }
+        s.confirm_local_upload("agent-on-it.png", bytes.into(), pixels);
+    }),
     // The notes chat: a reacted message with a link preview, a GIF from
     // elsewhere playing, a lone emoji's strip, a plain message.
     ("notes", |s| *s = notes_shown()),

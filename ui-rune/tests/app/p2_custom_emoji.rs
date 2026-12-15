@@ -78,9 +78,11 @@ fn the_plus_cell_makes_a_custom_emoji_from_a_picture_and_its_name() {
 
     // A name with a space in it is refused, and says why.
     rt.update(|s, _| s.ui.reacts.new_emoji_name = rune::TextEdit::new("party parrot"));
+    settle(&mut rt);
+    assert!(error(&rt).is_some(), "explain the disabled action before the click");
     tap(&mut rt, "new-emoji-add");
     settle(&mut rt);
-    assert_eq!(error(&rt).as_deref(), Some("The name is letters, digits and underscores, nothing else."));
+    assert_eq!(error(&rt).as_deref(), Some("Use 1 to 50 lowercase letters, digits, hyphens or underscores."));
     assert!(rt.state.ui.reacts.new_emoji.as_ref().is_some_and(|n| !n.busy), "nothing went");
     let input = rt.elements().into_iter().find(|e| e.path.starts_with(&group.path) && e.key.as_deref() == Some("input")).expect("name input");
     assert_eq!(input.description, error(&rt), "the name error is announced on the field");
@@ -88,6 +90,8 @@ fn the_plus_cell_makes_a_custom_emoji_from_a_picture_and_its_name() {
     // A good one goes: the dialog waits on the service and keeps a press
     // off it from closing it.
     rt.update(|s, _| s.ui.reacts.new_emoji_name = rune::TextEdit::new("party_parrot"));
+    settle(&mut rt);
+    assert_eq!(error(&rt), None);
     tap(&mut rt, "new-emoji-add");
     settle(&mut rt);
     assert!(rt.state.ui.reacts.new_emoji.as_ref().is_some_and(|n| n.busy && n.error.is_none()));
@@ -128,14 +132,14 @@ fn the_plus_cell_makes_a_custom_emoji_from_a_picture_and_its_name() {
 }
 
 #[test]
-fn a_picture_over_two_megabytes_is_refused_and_cancel_closes_the_dialog() {
+fn an_oversized_picture_is_refused_and_cancel_closes_the_dialog() {
     let mut rt = picker(true);
-    let big = file("huge.png", &vec![0u8; (2 << 20) + 1]);
+    let big = file("huge.png", &vec![0u8; 2_999_233]);
     rt.update(move |s, _| s.on_emoji_picture_picked(Ok(Some(big.clone()))));
     settle(&mut rt);
     tap(&mut rt, "new-emoji-add");
     settle(&mut rt);
-    assert_eq!(error(&rt).as_deref(), Some("The picture is over 2 MB; Teams wants a smaller one."));
+    assert_eq!(error(&rt).as_deref(), Some("Choose an image between 1 and 2,999,232 bytes."));
     tap(&mut rt, "new-emoji-cancel");
     settle(&mut rt);
     assert!(rt.find("new-emoji-dialog").is_none() && rt.state.ui.reacts.new_emoji.is_none());

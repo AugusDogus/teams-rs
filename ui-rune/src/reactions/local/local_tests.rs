@@ -10,21 +10,26 @@ fn local_emoji_files_are_bounded_sorted_and_validated() {
     write("c.png", b"broken");
     write("d.gif", &vec![0; super::super::new_emoji::MAX_BYTES + 1]);
     write("e.png", &art::landscape("fx", 513, 16));
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new(&mut jpeg).encode_image(&image::RgbImage::new(16, 16)).unwrap();
+    write("image.JPEG", &jpeg);
+    // A supported extension gets the file inspected. The actual format comes from the bytes.
     write("f.jpg", &art::emoji(32));
+    write("ignored.txt", &art::emoji(16));
     #[cfg(unix)]
     std::os::unix::fs::symlink(folder.path().join("a.png"), folder.path().join("link.png")).unwrap();
     let files = files::read(folder.path(), 1.0).unwrap();
     assert!(files.skipped);
     let rows: Vec<_> = files.entries.iter().map(|f| (f.name.as_str(), f.grid.frames.len())).collect();
-    assert_eq!(rows, [("a.png", 1), ("b.GIF", 4)]);
+    assert_eq!(rows, [("a.png", 1), ("b.GIF", 4), ("f.jpg", 1), ("image.JPEG", 1)]);
     let mut local = Local { tab: Some(0), reading: Some(0), ..Default::default() };
     let request = local.generation;
     local.close();
     assert!(!local.loaded(request, Ok(files)));
     assert!(!local.open());
-    assert_eq!(local.matches("").count(), 2, "a read can finish while hidden");
+    assert_eq!(local.matches("").count(), 4, "a read can finish while hidden");
     assert!(!local.loaded(request, Err("obsolete")));
-    assert_eq!(local.matches("").count(), 2);
+    assert_eq!(local.matches("").count(), 4);
 }
 
 #[test]

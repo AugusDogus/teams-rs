@@ -1,4 +1,5 @@
 pub mod client;
+pub mod custom_emoji;
 pub mod gate;
 pub mod mail;
 pub mod mail_filing;

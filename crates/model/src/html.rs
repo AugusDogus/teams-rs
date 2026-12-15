@@ -347,7 +347,7 @@ pub fn custom_emoji_to_teams_markup(html: &str, custom: &[crate::api::models::Em
         while let Some(open) = rest.find(':') {
             out.push_str(&rest[..open]);
             let after = &rest[open + 1..];
-            let name_len = after.bytes().take_while(|b| b.is_ascii_alphanumeric() || *b == b'_').count();
+            let name_len = after.bytes().take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')).count();
             let found = (name_len > 0 && after[name_len..].starts_with(':'))
                 .then(|| &after[..name_len])
                 .and_then(|name| custom.iter().find(|e| e.shortcuts.iter().any(|s| s == name) || e.id.split(';').next() == Some(name)));
@@ -1292,6 +1292,10 @@ mod message_html_tests {
         );
         // Outgoing: the official clients' form, title and all.
         let custom = vec![crate::api::models::Emoticon { id: "maaaaan;0-eus-d11-abc".into(), shortcuts: vec!["maaaaan".into()], ..Default::default() }];
+        let hyphenated = crate::api::models::Emoticon { id: "agent-on-it;0-fx-doc".into(), ..Default::default() };
+        let sent = custom_emoji_to_teams_markup("<p>:agent-on-it: :other-emoji:</p>", &[hyphenated]);
+        assert!(sent.contains(r#"itemid="agent-on-it;0-fx-doc""#));
+        assert!(sent.ends_with(" :other-emoji:</p>"));
         assert_eq!(
             custom_emoji_to_teams_markup("<p>well :maaaaan: ok :nope: 1:2</p>", &custom),
             r#"<p>well <span contenteditable="false"><img alt="maaaaan" itemid="maaaaan;0-eus-d11-abc" itemtype="http://schema.skype.com/CustomEmoji" src="https://us-prod.asyncgw.teams.microsoft.com/v1/objects/0-eus-d11-abc/views/imgt2_anim" style="width:20px;height:20px;"></span> ok :nope: 1:2</p>"#

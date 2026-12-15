@@ -27,7 +27,7 @@ pub(super) struct Collection {
 }
 
 pub(super) fn read(folder: &Path, scale: f32) -> Result<Collection, &'static str> {
-    let files = std::fs::read_dir(folder).map_err(|_| "Choose a folder of GIF or PNG files.")?;
+    let files = std::fs::read_dir(folder).map_err(|_| "Choose a folder of GIF, PNG or JPEG files.")?;
     let mut paths = Vec::new();
     let mut skipped = false;
     for item in files {
@@ -37,7 +37,7 @@ pub(super) fn read(folder: &Path, scale: f32) -> Result<Collection, &'static str
         };
         let path = item.path();
         let ext = path.extension().and_then(|s| s.to_str()).unwrap_or_default();
-        if !(ext.eq_ignore_ascii_case("gif") || ext.eq_ignore_ascii_case("png")) || !item.file_type().is_ok_and(|kind| kind.is_file()) {
+        if !["gif", "png", "jpg", "jpeg"].iter().any(|s| ext.eq_ignore_ascii_case(s)) || !item.file_type().is_ok_and(|kind| kind.is_file()) {
             continue;
         }
         if paths.len() == MAX_FILES {
@@ -72,22 +72,23 @@ fn load(path: &Path, room: usize, scale: f32) -> Option<Candidate> {
     // unscaled work too, so a tiny compressed animation can't run forever.
     let cursor = Cursor::new(bytes.as_slice());
     let format = image::guess_format(&bytes).ok()?;
-    if !matches!(format, image::ImageFormat::Png | image::ImageFormat::Gif) {
+    if !matches!(format, image::ImageFormat::Png | image::ImageFormat::Gif | image::ImageFormat::Jpeg) {
         return None;
     }
     let (w, h) = image::ImageReader::with_format(cursor.clone(), format).into_dimensions().ok()?;
     if w.max(h) > MAX_SIDE || w.min(h) == 0 {
         return None;
     }
+    let still = |image| image::Frames::new(Box::new(std::iter::once(Ok(image::Frame::new(image)))));
     let frames = match format {
         image::ImageFormat::Gif => image::codecs::gif::GifDecoder::new(cursor).ok()?.into_frames(),
+        image::ImageFormat::Jpeg => still(image::load_from_memory_with_format(&bytes, format).ok()?.into_rgba8()),
         image::ImageFormat::Png => {
             let png = image::codecs::png::PngDecoder::new(cursor).ok()?;
             if png.is_apng().ok()? {
                 png.apng().ok()?.into_frames()
             } else {
-                let image = image::DynamicImage::from_decoder(png).ok()?.into_rgba8();
-                image::Frames::new(Box::new(std::iter::once(Ok(image::Frame::new(image)))))
+                still(image::DynamicImage::from_decoder(png).ok()?.into_rgba8())
             }
         }
         _ => return None,

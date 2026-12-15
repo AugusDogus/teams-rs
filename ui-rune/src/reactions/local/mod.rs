@@ -147,7 +147,7 @@ impl Local {
         }
         self.gallery = match result {
             Err(note) => Gallery::Note(note),
-            Ok(files) if files.entries.is_empty() && !files.skipped => Gallery::Note("No GIF or PNG files in this folder."),
+            Ok(files) if files.entries.is_empty() && !files.skipped => Gallery::Note("No GIF, PNG or JPEG files in this folder."),
             Ok(files) => {
                 let entries = files
                     .entries
@@ -417,7 +417,7 @@ pub(super) fn grid(s: &Teams, t: &Look) -> El {
     let matches: Vec<_> = local.matches(&s.ui.reacts.picker.search.text).collect();
     let note = match &local.gallery {
         Gallery::Empty if local.reading.is_some() => None,
-        Gallery::Empty => Some("Choose a folder of GIF or PNG files."),
+        Gallery::Empty => Some("Choose a folder of GIF, PNG or JPEG files."),
         Gallery::Note(note) | Gallery::Ready { note: Some(note), .. } => Some(*note),
         Gallery::Ready { .. } if matches.is_empty() => Some("No matching emoji."),
         Gallery::Ready { .. } => None,

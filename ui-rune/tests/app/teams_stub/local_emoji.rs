@@ -154,7 +154,20 @@ async fn only_explicit_confirmation_uploads_the_exact_preview_to_loopback() {
     settle(&mut rt);
     no_requests(&service).await;
     assert_eq!(rt.state.ui.reacts.new_emoji_name.text, "peek");
+    for invalid in ["", "agent on it", "agent.on.it", "Agent-on-it", &"a".repeat(51)] {
+        rt.update(|s, _| s.ui.reacts.new_emoji_name = rune::TextEdit::new(invalid));
+        settle(&mut rt);
+        assert!(rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|t| t.contains("hyphens"))));
+        tap(&mut rt, "new-emoji-add");
+        assert!(rt.state.ui.reacts.new_emoji.as_ref().is_some_and(|new| !new.busy));
+    }
+    rt.update(|s, _| s.ui.reacts.new_emoji_name = rune::TextEdit::new("agent-on-it"));
+    settle(&mut rt);
+    assert!(rt.elements().iter().all(|e| !e.text.as_deref().is_some_and(|t| t.contains("hyphens"))));
+    assert!(rt.find("new-emoji-dialog").is_some());
+    no_requests(&service).await;
     tap(&mut rt, "new-emoji-add");
+    assert!(rt.state.ui.reacts.new_emoji.as_ref().is_some_and(|new| new.busy && new.error.is_none()));
     let mut sent = Vec::new();
     service
         .drive(&mut rt, &tokio::runtime::Handle::current(), |path, req| {
@@ -166,7 +179,7 @@ async fn only_explicit_confirmation_uploads_the_exact_preview_to_loopback() {
                     ("200 OK", String::new())
                 }
                 ("POST", METADATA) => {
-                    assert_eq!(serde_json::from_str::<Value>(&req.body).unwrap(), json!({"shortcuts":["peek"],"documentId":"fx-emoji"}));
+                    assert_eq!(serde_json::from_str::<Value>(&req.body).unwrap(), json!({"shortcuts":["agent-on-it"],"documentId":"fx-emoji"}));
                     ("200 OK", "{}".to_owned())
                 }
                 ("GET", METADATA) => ("503 Unavailable", "{}".to_owned()),

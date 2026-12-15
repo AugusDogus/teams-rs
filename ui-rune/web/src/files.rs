@@ -34,7 +34,7 @@ impl Pick {
             Pick::Attach(..) => ("", true),
             Pick::Background => ("image/jpeg,image/png", false),
             Pick::Themes => (".json,.jsonc", true),
-            Pick::Emoji => ("image/png,image/jpeg,image/gif,image/webp", false),
+            Pick::Emoji => ("image/png,image/jpeg,image/gif", false),
         };
         let selection = choose_files(accept, multiple);
         spawn_local(async move {
@@ -62,8 +62,8 @@ impl Pick {
             if matches!(self, Pick::Themes) && file.size() > 1_048_576.0 {
                 return Err("Choose a theme file up to 1 MB.".into());
             }
-            if matches!(self, Pick::Emoji) && file.size() > crate::reactions::new_emoji::MAX_BYTES as f64 {
-                return Err("Choose an emoji up to 2 MB.".into());
+            if matches!(self, Pick::Emoji) && !(1.0..=teams_core::api::custom_emoji::MAX_BYTES as f64).contains(&file.size()) {
+                return Err(teams_core::api::custom_emoji::SIZE_ERROR.into());
             }
             let data = JsFuture::from(file.array_buffer()).await.map_err(|_| format!("Could not read {name}. Choose the file again."))?;
             let bytes = Uint8Array::new(&data).to_vec();
@@ -71,11 +71,11 @@ impl Pick {
                 let image = image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format().map_err(|e| e.to_string())?;
                 let valid = match image.format() {
                     Some(image::ImageFormat::Jpeg | image::ImageFormat::Png) => true,
-                    Some(image::ImageFormat::Gif | image::ImageFormat::WebP) => matches!(self, Pick::Emoji),
+                    Some(image::ImageFormat::Gif) => matches!(self, Pick::Emoji),
                     _ => false,
                 };
                 if !valid || !image.into_dimensions().is_ok_and(|(w, h)| w > 0 && h > 0 && w <= 8192 && h <= 8192 && w * h <= 24_000_000) {
-                    let formats = if matches!(self, Pick::Emoji) { "PNG, JPEG, GIF or WebP" } else { "PNG or JPEG" };
+                    let formats = if matches!(self, Pick::Emoji) { "PNG, JPEG or GIF" } else { "PNG or JPEG" };
                     return Err(format!("Could not use {name}. Choose a {formats} image up to 24 megapixels."));
                 }
             }
