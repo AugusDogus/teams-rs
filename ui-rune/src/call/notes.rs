@@ -546,7 +546,7 @@ pub fn view(s: &Teams, t: &Look) -> El {
     let Some(notes) = m.call.ui.notes.as_ref() else { return note("Loading notes…".to_owned()) };
     match &notes.state {
         NotesState::Loading => note("Loading notes…".to_owned()),
-        NotesState::Absent => note("This meeting has no notes.".to_owned()),
+        NotesState::Absent => anomaly_rune_ui::EmptyState::new("call-notes-note", &crate::icons::NOTEBOOK_PEN, "This meeting has no notes.").build(t.paint()),
         NotesState::Failed(e) => {
             let error = notes_error("call-notes-note", format!("Couldn't load the notes: {e}"), t);
             col().key("call-notes-error-scroll").w_full().h_full().scroll(ScrollSpec { stick_bottom: false }).child(error.px(14.0).py(12.0))
@@ -579,7 +579,7 @@ fn editor(s: &Teams, notes: &CallNotes, t: &Look) -> El {
         field.read_only(true).build(&t.kit).key("call-notes-read")
     };
     let said = if notes.refused {
-        Some(text(REFUSED).key("call-notes-refused").font(look::NOTE).color(t.secondary).wrap().w_full())
+        Some(anomaly_rune_ui::Callout::new("call-notes-refused", anomaly_rune_ui::Tone::Neutral, REFUSED).build(t.paint()))
     } else {
         notes.unfollowed.as_ref().map(|e| notes_error("call-notes-refused", format!("Couldn't follow the notes live ({e}). They show as last read and can't be edited here."), t))
     };

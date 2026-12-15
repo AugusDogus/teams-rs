@@ -85,22 +85,23 @@ fn the_prejoin_screen_chooses_devices_and_joins_with_them() {
     assert_eq!(dialer.mic_previews.lock().map(|p| p.len()).unwrap_or(0), 1, "the microphone's preview starts for the switch");
     assert!(dialer.camera_previews.lock().map(|p| p.is_empty()).unwrap_or(false), "the camera, off, stays closed");
     // A row's list: open, pick, closed.
-    // The microphone's kit Select: its list open, its option chosen by
-    // its label (rune-kit keys options by place, gap G1).
     tap(&mut rt, "prejoin-dev-Microphone-trigger");
     settle(&mut rt);
-    assert!(rt.find("prejoin-dev-Microphone-content").is_some());
+    assert!(rt.find("prejoin-dev-Microphone-listbox").is_some());
     testing::tap_label(&mut rt, "option", "Studio Headset");
     settle(&mut rt);
-    assert!(rt.find("prejoin-dev-Microphone-content").is_none());
+    assert!(rt.find("prejoin-dev-Microphone-listbox").is_none());
     assert_eq!(rt.state.m.read().call.prejoin.as_ref().and_then(|p| p.mic_device.as_deref()), Some("fx-headset-mic"));
     // The camera on: its preview's picture is pumped into a surface.
     tap(&mut rt, "prejoin-camera");
     assert!(rt.state.m.read().call.prejoin.as_ref().is_some_and(|p| p.camera_on && p.video.is_some()));
     // Escape closes an open list first, the screen next.
-    rt.update(|s, _| s.prejoin_toggle_picker(DevicePicker::Speaker));
+    tap(&mut rt, "prejoin-dev-Speaker-trigger");
+    settle(&mut rt);
+    assert!(rt.find("prejoin-dev-Speaker-listbox").is_some());
     testing::press(&mut rt, Key::Escape, Mods::default());
-    assert!(rt.state.m.read().call.prejoin.as_ref().is_some_and(|p| p.picker.is_none()), "the list closed, the screen stays");
+    settle(&mut rt);
+    assert!(rt.find("prejoin-dev-Speaker-listbox").is_none() && rt.find("prejoin-card").is_some(), "the list closed, the screen stays");
     // Enter joins with what was chosen.
     testing::press(&mut rt, Key::Enter, Mods::default());
     settle(&mut rt);
@@ -114,6 +115,55 @@ fn the_prejoin_screen_chooses_devices_and_joins_with_them() {
     // Every preview was let go before the join (the camera free for the
     // call to open), its picture's pump with it.
     assert_eq!(dialer.held_at_join.lock().map(|h| h.clone()).unwrap_or_default(), vec![0]);
+}
+
+#[test]
+fn prejoin_picker_typeahead_selects_without_joining_in_a_narrow_window() {
+    let (s, dialer) = calls::prejoin();
+    let mut rt = testing::runtime_sized(s, (432.0, 640.0));
+    settle(&mut rt);
+    let key = "prejoin-dev-Microphone-trigger";
+    let [x, _, w, _] = element(&rt, key).rect;
+    assert!(x > 0.0 && x + w <= 432.0);
+    let [_, y, _, h] = element(&rt, "prejoin-body").rect;
+    let [_, top, _, height] = element(&rt, "prejoin-dev-Background-trigger").rect;
+    assert!(top + height <= y + h, "the footer clips the last picker");
+    rt.update(move |_, tx| tx.focus(key, true));
+    settle(&mut rt);
+    testing::press(&mut rt, Key::Down, Mods::default());
+    settle(&mut rt);
+    assert!(rt.find("prejoin-dev-Microphone-listbox").is_some());
+    testing::press(&mut rt, Key::Text("stu".into()), Mods::default());
+    testing::press(&mut rt, Key::Enter, Mods::default());
+    settle(&mut rt);
+    assert!(dialer.choices().is_empty());
+    assert_eq!(rt.state.m.read().call.prejoin.as_ref().and_then(|p| p.mic_device.as_deref()), Some("fx-headset-mic"));
+    assert!(rt.find("prejoin-dev-Microphone-listbox").is_none());
+    assert!(element(&rt, key).focused, "focus after selection: {:?}", rt.elements().iter().find(|e| e.focused).map(|e| &e.path));
+    rt.repeat_key(rune::KeyEvent { key: Key::Enter, mods: Mods::default() });
+    settle(&mut rt);
+    assert!(dialer.choices().is_empty(), "holding Enter after selection cannot join");
+}
+
+#[test]
+fn opening_a_long_device_list_reveals_the_current_choice() {
+    let (mut s, _) = calls::prejoin();
+    {
+        let mut m = s.m.write();
+        let pre = m.call.prejoin.as_mut().expect("prejoin fixture");
+        pre.devices.inputs = (0..24).map(|i| teams_rune::call::link::Device {
+            id: format!("fx-input-{i}"),
+            name: format!("Microphone {i}"),
+        }).collect();
+        pre.mic_device = Some("fx-input-23".into());
+    }
+    let mut rt = testing::runtime_sized(s, (432.0, 640.0));
+    settle(&mut rt);
+    tap(&mut rt, "prejoin-dev-Microphone-trigger");
+    settle(&mut rt);
+    let [_, y, _, h] = element(&rt, "prejoin-dev-Microphone-listbox").rect;
+    let [_, top, _, height] = element(&rt, "prejoin-dev-Microphone-option-24").rect;
+    assert!(y >= 0.0 && y + h <= 640.0 && top >= y && top + height <= y + h, "option {top}+{height} in popup {y}+{h}");
 }
 
 #[test]

@@ -351,7 +351,7 @@ fn an_observer_follows_the_notes_and_the_gate_refuses_its_edits() {
     assert!(o.rt.state.m.read().call.ui.notes.as_ref().is_some_and(|n| n.refused && !n.writable));
     // The panel says so plainly and stays readable: the page in the
     // muted ink, under "read only".
-    assert_eq!(element(&o.rt, "call-notes-refused").text.as_deref(), Some(REFUSED));
+    assert_eq!(element(&o.rt, "call-notes-refused").label.as_deref(), Some(REFUSED));
     assert!(o.rt.elements().iter().any(|e| e.text.as_deref() == Some("read only")));
     assert_eq!(editor(&o.rt), SHOWN);
     // Typing changes nothing and sends nothing.
@@ -514,7 +514,7 @@ fn notes_offline_or_without_a_page_say_why() {
     let mut rt = testing::runtime(s);
     settle(&mut rt);
     tap(&mut rt, "call-notes");
-    until(&mut rt, "the page looked up", |rt| rt.find("call-notes-note").is_some_and(|_| element(rt, "call-notes-note").text.as_deref() == Some("This meeting has no notes.")));
+    until(&mut rt, "the page looked up", |rt| rt.find("call-notes-note").is_some_and(|_| element(rt, "call-notes-note").label.as_deref() == Some("This meeting has no notes.")));
     assert!(rt.find("call-notes-copy-error").is_none());
     assert_eq!(stub.asked().len(), 1, "only the collab service asked");
 }

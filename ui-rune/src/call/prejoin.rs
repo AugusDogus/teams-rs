@@ -4,12 +4,12 @@
 //! speech, the meter under it), the microphone's and the camera's
 //! switches, a row each for the microphone, speaker, camera and the
 //! camera's background, each opening its list, and Cancel and Join now.
-//! Escape closes an open list, else the screen; Enter joins.
+//! Escape closes the picker first. Enter selects while it is open and joins otherwise.
 
 use std::sync::Arc;
 
 use rune::{Color, El, Live, col, el, icon, row, text};
-use anomaly_rune_ui::{Button, ButtonTone};
+use anomaly_rune_ui::{Button, ButtonTone, Picker, PickerStyle};
 use rune_kit::{Badge, ControlSize, IconButton, IconButtonVariant, ListRow, Switch};
 use teams_model::call::Background;
 
@@ -35,6 +35,8 @@ pub enum DevicePicker {
 }
 
 impl DevicePicker {
+    pub(super) const ALL: [Self; 4] = [Self::Mic, Self::Speaker, Self::Camera, Self::Background];
+
     fn label(self) -> &'static str {
         match self {
             DevicePicker::Mic => "Microphone",
@@ -66,7 +68,6 @@ pub struct PreJoin {
     pub speaker_device: Option<String>,
     pub camera_device: Option<String>,
     pub background: Background,
-    pub picker: Option<DevicePicker>,
     /// The microphone's and the camera's looks before joining, each
     /// started apart.
     pub mic_preview: Option<Arc<dyn MicLook>>,
@@ -94,7 +95,6 @@ impl PreJoin {
             speaker_device: None,
             camera_device: None,
             background,
-            picker: None,
             mic_preview: None,
             preview: None,
             video: None,
@@ -189,20 +189,12 @@ impl Teams {
         self.restart_camera_preview();
     }
 
-    /// A row's list opened, or closed when it was open.
-    pub fn prejoin_toggle_picker(&mut self, which: DevicePicker) {
-        if let Some(p) = self.m.write().call.prejoin.as_mut() {
-            p.picker = if p.picker == Some(which) { None } else { Some(which) };
-        }
-    }
-
     /// An entry picked in a row's list (`None`: the default, or no
     /// background).
     pub fn prejoin_pick(&mut self, which: DevicePicker, id: Option<String>) {
         {
             let mut m = self.m.write();
             let Some(p) = m.call.prejoin.as_mut() else { return };
-            p.picker = None;
             match which {
                 DevicePicker::Mic => p.mic_device = id,
                 DevicePicker::Speaker => {
@@ -227,17 +219,9 @@ impl Teams {
 
     /// Escape on the screen: an open list closes, else the screen.
     pub fn prejoin_escape(&mut self) {
-        let picker_open = {
-            let mut m = self.m.write();
-            match m.call.prejoin.as_mut() {
-                Some(p) if p.picker.is_some() => {
-                    p.picker = None;
-                    true
-                }
-                _ => false,
-            }
-        };
-        if !picker_open && self.m.read().call.prejoin.is_some() {
+        if let Some(open) = self.ui.call_here.pickers.iter_mut().find(|p| p.is_open()) {
+            open.close();
+        } else if self.m.read().call.prejoin.is_some() {
             self.cancel_prejoin();
         }
     }
@@ -246,14 +230,13 @@ impl Teams {
 /// The screen: a dialog on the Kit's overlay surface (as `chrome::Dialog`
 /// draws one: its title, the line under it and a Close button in its
 /// header) with the preview, the microphone's and the camera's kit
-/// Switches, a kit Select for each device and the background, and Cancel
+/// Switches, an Anomaly picker for each device and the background, and Cancel
 /// and Join now as Anomaly buttons. Over the main window it sits under the
 /// Kit's scrim; in the meeting's own window, which shows nothing else, on
 /// the window's canvas (the GPUI app's), which `chrome::Dialog` can't
-/// give it. Escape closes an open list (the Select's own), else the
-/// screen; a press beside the card does too. The Selects' lists go into
-/// `floating`.
-pub fn view(s: &Teams, pre: &PreJoin, height: f32, t: &Look, floating: &mut Vec<El>) -> El {
+/// give it. The pickers mount their lists in `floating` so the scrolling
+/// card does not clip them.
+pub fn view(s: &Teams, pre: &PreJoin, [width, height]: [f32; 2], t: &Look, floating: &mut Vec<El>) -> El {
     let k = &t.kit;
     let m = s.m.read();
     let me = &m.me;
@@ -262,16 +245,19 @@ pub fn view(s: &Teams, pre: &PreJoin, height: f32, t: &Look, floating: &mut Vec<
         let ring = el().key("prejoin-ring").pin(Some(-5.0), Some(-5.0), Some(-5.0), Some(-5.0)).radius(41.0).border(2.0, t.accent).opacity(pre.ring.get()).live_opacity(&pre.ring);
         el().size(72.0, 72.0).child(crate::avatar::person(&me.name, &me.id, picture.as_ref(), 72.0)).child(ring)
     };
-    let camera = s_camera(s, pre, t);
+    // Leave the four pickers visible at 640 pt, even with a two-line
+    // recording note. Below that size the preview and choices scroll.
+    let preview_height = (height - 484.0).clamp(156.0, 200.0);
+    let camera = s_camera(s, pre, t, preview_height - 70.0);
     let picture = match camera {
         Some(video) => video,
         None => col().py(3.0).child(face),
     };
-    let meter = row().key("prejoin-meter").gap(3.0).h(10.0).children(pre.meter.iter().map(|cell| el().size(6.0, 10.0).radius(2.0).fill(t.overlay_strong).live_fill(cell)));
+    let meter = row().key("prejoin-meter").role("meter").label("Microphone level").gap(3.0).h(10.0).children(pre.meter.iter().map(|cell| el().size(6.0, 10.0).radius(2.0).fill(t.overlay_strong).live_fill(cell)));
     let preview = col()
         .key("prejoin-preview")
         .mx(16.0)
-        .h(200.0)
+        .h(preview_height)
         .radius(k.radius.lg)
         .fill(k.c.bg_deep)
         .border(1.0, k.c.border_muted)
@@ -293,12 +279,10 @@ pub fn view(s: &Teams, pre: &PreJoin, height: f32, t: &Look, floating: &mut Vec<
         .child(switch("prejoin-mic", if pre.mic_on { "Microphone on" } else { "Microphone off" }, pre.mic_on, (&icons::MIC, &icons::MIC_OFF), true, |s: &mut Teams| s.prejoin_toggle_mic()))
         .child(switch("prejoin-camera", if pre.camera_on { "Camera on" } else { "Camera off" }, pre.camera_on, (&icons::VIDEO, &icons::VIDEO_OFF), has_camera, |s: &mut Teams| s.prejoin_toggle_camera()));
     let bg_entries = s.background_entries(t);
-    let selects = [DevicePicker::Mic, DevicePicker::Speaker, DevicePicker::Camera, DevicePicker::Background].map(|which| device_row(pre, which, &bg_entries, t, floating));
+    let selects = DevicePicker::ALL.map(|which| device_row(s, pre, which, &bg_entries, [width, height], t, floating));
     let rows = col().px(16.0).pt(12.0).pb(4.0).gap(4.0).child(switches).child(rune_kit::Divider::horizontal().build(k).my(6.0)).children(selects);
-    // Its buttons are kept from the keyboard, so Tab walks only the
-    // switches and selects: Enter joins from anywhere on the screen
-    // (`call_key`) and Escape cancels, and a Cancel or Close that took the
-    // keyboard would turn Enter on it into a join.
+    // With no picker or other layer open, Enter joins and Escape cancels.
+    // Keep Tab on the switches and pickers so Enter on Cancel can't join.
     let cancel = Button::new("Cancel").tone(ButtonTone::Ghost).on_press(|s: &mut Teams| s.cancel_prejoin()).build(t.paint()).key("prejoin-cancel");
     let join = Button::new("Join now").tone(ButtonTone::Primary).on_press(|s: &mut Teams| s.join_from_prejoin()).build(t.paint()).key("prejoin-join");
     let (cancel, join) = (crate::chrome::keeps_focus(cancel), crate::chrome::keeps_focus(join));
@@ -332,7 +316,7 @@ pub fn view(s: &Teams, pre: &PreJoin, height: f32, t: &Look, floating: &mut Vec<
     // between its head and its buttons scrolls: the title, Close, Cancel
     // and Join now are always there to press.
     let body = col().key("prejoin-body").w_full().shrink().min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(preview).child(rows);
-    let card = crate::chrome::overlay(t, col().key("prejoin-card").role("dialog").label(t.shown(&pre.title).into_owned()).w(520.0).max_w(520.0).max_h((height - 32.0).max(240.0)).radius(6.0))
+    let card = crate::chrome::overlay(t, col().key("prejoin-card").role("dialog").label(t.shown(&pre.title).into_owned()).w_full().max_w(520.0).max_h((height - 32.0).max(240.0)).radius(6.0))
         .child(header)
         .child(body)
         .child(footer)
@@ -364,7 +348,7 @@ pub fn view(s: &Teams, pre: &PreJoin, height: f32, t: &Look, floating: &mut Vec<
 
 /// The camera's picture while it is on, ringed while the microphone hears
 /// speech; `None` with the camera off or no frame yet.
-fn s_camera(s: &Teams, pre: &PreJoin, t: &Look) -> Option<El> {
+fn s_camera(s: &Teams, pre: &PreJoin, t: &Look, height: f32) -> Option<El> {
     #[cfg(target_arch = "wasm32")]
     let surface = s.camera_frame().filter(|_| pre.camera_on)?;
     #[cfg(not(target_arch = "wasm32"))]
@@ -374,7 +358,7 @@ fn s_camera(s: &Teams, pre: &PreJoin, t: &Look) -> Option<El> {
         el().w_full().h_full().native_surface(&slot.surface, rune::SurfaceFit::Fill)
     };
     let ring = el().key("prejoin-ring").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(10.0).border(2.0, t.accent).opacity(pre.ring.get()).live_opacity(&pre.ring);
-    let picture = el().key("prejoin-camera-picture").size(232.0, 130.0).radius(10.0).clip_rounded(10.0).child(surface);
+    let picture = el().key("prejoin-camera-picture").size((height * 16.0 / 9.0).ceil(), height).radius(10.0).clip_rounded(10.0).child(surface);
     Some(picture.children(background_pill(s, &pre.background, false, t)).child(ring))
 }
 
@@ -396,10 +380,8 @@ pub fn background_pill(s: &Teams, background: &Background, top: bool, t: &Look) 
     Some(at.child(Badge::new(words).colors(Color::BLACK.alpha(0.6), color, None).build(&t.kit).key("background-status")))
 }
 
-/// A device's (or the background's) row: its icon and label, and a kit
-/// Select of its choices keyed `prejoin-dev-LABEL` (its trigger
-/// `prejoin-dev-LABEL-trigger`), open while it is the screen's picker.
-fn device_row(pre: &PreJoin, which: DevicePicker, bg_entries: &[Device], t: &Look, floating: &mut Vec<El>) -> El {
+/// Keep backend IDs, including private picture paths, out of the element tree.
+fn device_row(s: &Teams, pre: &PreJoin, which: DevicePicker, bg_entries: &[Device], [window_width, height]: [f32; 2], t: &Look, floating: &mut Vec<El>) -> El {
     let k = &t.kit;
     let (default, list, selected): (String, &[Device], _) = match which {
         DevicePicker::Mic => (super::devices::DEVICE_DEFAULT.into(), &pre.devices.inputs, pre.mic_device.clone()),
@@ -407,19 +389,43 @@ fn device_row(pre: &PreJoin, which: DevicePicker, bg_entries: &[Device], t: &Loo
         DevicePicker::Camera => (pre.camera_default(), &pre.devices.cameras, pre.camera_device.clone()),
         DevicePicker::Background => ("None".into(), bg_entries, pre.background.entry_id()),
     };
-    let select = super::devices::device_picker(&format!("prejoin-dev-{}", which.label()), &default, list, selected.as_deref(), move |s, id, tx| {
-        s.prejoin_choose(which, id.map(str::to_owned), tx);
-    })
+    let options = super::devices::device_options(&default, list);
+    let ids: Vec<_> = list.iter().map(|device| device.id.clone()).collect();
+    let current = match selected {
+        None => Some("default"),
+        Some(id) => ids.iter().position(|i| *i == id).map(|i| options[i + 1].id.as_str()),
+    };
+    let mut popups = Vec::new();
+    let width = (window_width - 212.0).clamp(112.0, 340.0);
+    let key = format!("prejoin-dev-{}", which.label());
+    let select = Picker::new(&key, &options, current,
+        &s.ui.call_here.pickers[which as usize], move |s: &mut Teams| &mut s.ui.call_here.pickers[which as usize])
+        .style(PickerStyle::Field)
+        .placeholder("Unknown device")
         .label(which.label())
-        .width(340.0)
-        .open(pre.picker == Some(which))
-        .on_toggle(move |s: &mut Teams| s.prejoin_toggle_picker(which))
-        .on_close(|s: &mut Teams| {
-            if let Some(p) = s.m.write().call.prejoin.as_mut() {
-                p.picker = None;
+        .min_width(width).width(width)
+        .on_choose(move |s, key, tx| {
+            if key == "default" {
+                s.prejoin_choose(which, None, tx);
+            } else if let Some(id) = key.parse::<usize>().ok().and_then(|i| ids.get(i)) {
+                s.prejoin_choose(which, Some(id.clone()), tx);
             }
         })
-        .build(k, floating);
+        .build(t.paint(), &mut popups);
+    // Anomaly's floating surface has its own fixed tint and blur. Use the
+    // window's glass preference and keep incoming calls outside the modal.
+    floating.extend(popups.into_iter().map(|popup| {
+        let highlighted = s.ui.call_here.pickers[which as usize].highlighted();
+        let target = anomaly_rune_ui::picker::option_key(&key, highlighted);
+        let popup = popup.on_mount(move |_: &mut Teams, tx| tx.scroll_into_view(target.clone()))
+            .modal_scope("interaction-scope").max_h((height / 2.0 - 24.0).max(80.0));
+        if t.glass {
+            let glass = t.theme.glass_surface();
+            popup.fill(look::color(glass.surface)).backdrop_blur(crate::chrome::glass_blur(&glass))
+        } else {
+            popup.fill(k.c.layer_01).backdrop_blur(0.0)
+        }
+    }));
     ListRow::new(which.label())
         .leading(icon(which.glyph(), 15.0).color(k.c.icon_muted))
         .trailing(select)
@@ -432,12 +438,7 @@ impl Teams {
             return;
         }
         match which {
-            DevicePicker::Background => {
-                if let Some(p) = self.m.write().call.prejoin.as_mut() {
-                    p.picker = None;
-                }
-                self.choose_background_entry(id, tx);
-            }
+            DevicePicker::Background => self.choose_background_entry(id, tx),
             _ => self.prejoin_pick(which, id),
         }
     }

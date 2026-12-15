@@ -45,6 +45,8 @@ pub struct Here {
     /// reaches it through a `fn(&mut Teams) -> &mut PaneState`, which
     /// can't borrow through the shared model's guard.
     pub pane: PaneState,
+    /// Pre-join focus and typeahead belong to the window showing the call.
+    pub(super) pickers: [anomaly_rune_ui::PickerState; super::DevicePicker::ALL.len()],
     /// The model's (open, width) as the pane last took or gave them.
     seen: (bool, f32),
     /// The pane's edge was being dragged at the last sync.
@@ -67,7 +69,7 @@ impl Default for Here {
         let pane = PaneState::new(super::CALL_PANEL_W).range(min, max).collapsed();
         Here {
             tick: Tick::Idle, taken: false, pane, seen: (false, pane.width()), resizing: false, edge_drag: false,
-            strip: Rc::default(), notes: Default::default(),
+            strip: Rc::default(), notes: Default::default(), pickers: Default::default(),
             #[cfg(feature = "calls")]
             keep: super::keep::CameraKeep::default(),
         }
@@ -185,6 +187,7 @@ impl Teams {
             return false;
         }
         self.ui.call_here.taken = here;
+        self.ui.call_here.pickers = Default::default();
         if here {
             if let Some(wake) = self.ui.wake.clone() {
                 self.m.read().call.wake_to.set(wake);

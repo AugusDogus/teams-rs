@@ -8,6 +8,7 @@
 //! was closed). Icons with their tooltips, no labels. The pre-join screen
 //! and the ringing card are drawn here too, over the window.
 
+use anomaly_rune_ui::{StatusPill, Tone as StatusTone};
 use rune::{Cx, El, Icon, TextStyle, col, el, row, text};
 use rune_kit::shell::{SplitView, TOOLBAR_HEIGHT, Toolbar};
 use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
@@ -39,7 +40,7 @@ pub fn view(s: &Teams, size: [f32; 2], cx: &Cx<Teams>, floating: &mut Vec<El>) -
     } else {
         m.call.prejoin.as_ref().map(|pre| {
             let controls = crate::window_frame::buttons(cx, &t);
-            prejoin::view(s, pre, size[1], &t, floating)
+            prejoin::view(s, pre, size, &t, floating)
                 .children(controls.map(|controls| controls.pin(None, Some(11.0), Some(12.0), None)))
         })
     }
@@ -86,16 +87,16 @@ fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look, cx: &Cx<Teams
     floating.extend(popovers::view(s, call, t));
     let main = col().key("call-main").w_full().h_full().child(middle);
     let mut toolbar = Toolbar::new().leading(title).leading(clock);
-    let (label, variant) = match call.recording {
-        Recording::Off => ("Recording off", BadgeVariant::Subtle),
-        Recording::Starting => ("Starting recording…", BadgeVariant::Subtle),
-        Recording::Active => ("Recording locally", BadgeVariant::Success),
-        Recording::NoAudio => ("No audio to record", BadgeVariant::Danger),
-        Recording::Failed => ("Recording error", BadgeVariant::Danger),
+    let (label, tone) = match call.recording {
+        Recording::Off => ("Recording off", StatusTone::Muted),
+        Recording::Starting => ("Starting recording…", StatusTone::Muted),
+        Recording::Active => ("Recording locally", StatusTone::Success),
+        Recording::NoAudio => ("No audio to record", StatusTone::Danger),
+        Recording::Failed => ("Recording error", StatusTone::Danger),
     };
-    toolbar = toolbar.leading(Badge::new(label).variant(variant).build(k).key("call-recording").label(label));
     // A phone has room for the panel buttons beside the title, above the stage.
     let compact = cfg!(target_arch = "wasm32") && size[0] < 560.0;
+    toolbar = toolbar.leading(StatusPill::new(label).key("call-recording").tone(tone).compact(compact).build(t.paint()).role("status").label(label));
     if compact {
         toolbar = toolbar.trailing(switches(s, call, t));
     }

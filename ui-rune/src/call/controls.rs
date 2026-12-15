@@ -390,7 +390,14 @@ impl Teams {
             tx.instant();
             return true;
         }
-        if self.m.read().call.prejoin.is_some() && self.call_drawn_here() && ev.key == Key::Enter && !ev.mods.shift && !ev.mods.cmd && !ev.mods.alt {
+        if self.m.read().call.prejoin.is_some() && self.call_drawn_here() && ev.key == Key::Enter && ev.mods == rune::Mods::default() {
+            if self.ui.layers.top().is_some() || self.search_open() || self.ui.call_here.pickers.iter().any(|p| p.is_open()) {
+                return false;
+            }
+            // Holding Enter to select a device must never join the meeting.
+            if tx.key_repeat() {
+                return true;
+            }
             self.join_from_prejoin();
             tx.instant();
             return true;

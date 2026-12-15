@@ -10,7 +10,8 @@
 //! unchangeable.
 
 use rune::El;
-use rune_kit::{Select, SelectAppearance, SelectOption};
+use anomaly_rune_ui::PickerOption;
+use rune_kit::{Select, SelectAppearance};
 
 use crate::call::link::Device;
 use crate::look::Look;
@@ -24,46 +25,18 @@ const AWAY: &str = " (not connected)";
 /// Keep the system choice separate from backend IDs, including a device
 /// literally named "System default". Suffixes distinguish duplicate names
 /// for the reader only. They never reach the backend or preferences.
-pub(super) fn device_options(default: &str, list: &[Device]) -> Vec<SelectOption> {
-    let mut options = vec![SelectOption::new("default", default)];
+pub(super) fn device_options(default: &str, list: &[Device]) -> Vec<PickerOption> {
+    let mut options = vec![PickerOption::new("default", default)];
     for (index, d) in list.iter().enumerate() {
         let mut label = d.name.clone();
         let mut n = 2;
-        while options.iter().any(|opt| opt.label() == label) {
+        while options.iter().any(|opt| opt.label == label) {
             label = format!("{} ({n})", d.name);
             n += 1;
         }
-        options.push(SelectOption::new(index.to_string(), label));
+        options.push(PickerOption::new(index.to_string(), label));
     }
     options
-}
-
-pub(super) fn device_picker(
-    key: &str,
-    default: &str,
-    list: &[Device],
-    selected: Option<&str>,
-    choose: impl Fn(&mut Teams, Option<&str>, &mut rune::Tx) + Clone + 'static,
-) -> Select {
-    let options = device_options(default, list);
-    // Kit includes option IDs in element keys. Backend IDs can be full
-    // picture paths, so keep them in the callback for this exact list.
-    let ids: Vec<_> = list.iter().map(|d| d.id.clone()).collect();
-    let current = match selected {
-        None => "default".to_owned(),
-        Some(id) => ids.iter().position(|i| i == id).map_or_else(|| "unknown".to_owned(), |i| i.to_string()),
-    };
-    Select::options(key, options)
-        .current(Some(&current))
-        .placeholder("Unknown device")
-        .on_choose(move |s: &mut Teams, key, tx| {
-            if key == "default" {
-                choose(s, None, tx);
-            } else if let Some(id) = key.parse::<usize>().ok().and_then(|i| ids.get(i)) {
-                choose(s, Some(id), tx);
-            }
-        })
-        .appearance(SelectAppearance::Field)
 }
 
 impl Teams {
@@ -259,7 +232,7 @@ pub fn select(s: &Teams, key: &str, mic: bool, t: &Look, floating: &mut Vec<El>)
     // Anomaly returns an index in this exact list. Keep backend IDs out of element keys.
     let selected = choices.iter().position(|d| preferred.is_some_and(|p| d.id == p.id)).map_or(0, |i| i + 1);
     let options = device_options(DEVICE_DEFAULT, &choices);
-    let names = options.iter().map(SelectOption::label).collect::<Vec<_>>();
+    let names = options.iter().map(|option| option.label.as_str()).collect::<Vec<_>>();
     anomaly_rune_ui::SettingsSelect::new(key, if mic { "Microphone" } else { "Speaker" }, &names, selected)
         .open(m.call.device_select == Some(mic), move |s: &mut Teams, open| {
             if open { s.toggle_device_select(mic) } else { s.m.write().call.device_select = None }

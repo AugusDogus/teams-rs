@@ -68,8 +68,8 @@ fn devices_menu(call: &ActiveCall, devices: &Devices, t: &Look) -> El {
         let ids = std::iter::once(None).chain(list.iter().map(|d| Some(d.id.clone())));
         col().items_stretch().child(chrome::menu_heading(t, title)).children(ids.zip(options).map(|(id, option)| {
             let chosen = id.as_deref() == selected;
-            ListRow::new(option.label())
-                .key(format!("call-dev-{title}-{}", option.id()))
+            ListRow::new(option.label)
+                .key(format!("call-dev-{title}-{}", option.id))
                 .control_size(ControlSize::Small)
                 .trailing_accessory(chrome::menu_check(t, chosen))
                 .on_press(move |s: &mut Teams| s.pick_call_device(which, id.clone()))

@@ -45,7 +45,7 @@ pub fn view(s: &Teams, call: &ActiveCall, which: CallSide, t: &Look, floating: &
         .gap(8.0)
         .items_center()
         .child(text(title).font(look::TITLE).color(t.text))
-        .children(read_only.then(|| text("read only").font(look::META).color(t.tertiary)))
+        .children(read_only.then(|| anomaly_rune_ui::StatusPill::new("read only").key("notes-read-only").compact(true).build(t.paint())))
         .child(el().grow(1.0))
         .child(close);
     let body = match which {

@@ -31,7 +31,9 @@ fn the_badge_tracks_the_writer_even_when_preferences_change() {
         assert!(rt.state.tick_call());
         rt.update(|s, _| s.m.write().prefs.record_calls = false);
         settle(&mut rt);
-        assert_eq!(element(&rt, "call-recording").label.as_deref(), Some(label));
+        let status = element(&rt, "call-recording");
+        assert_eq!(status.role, "status");
+        assert_eq!(status.label.as_deref(), Some(label));
     }
     rt.update(|s, _| s.end_call());
     settle(&mut rt);
