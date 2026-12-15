@@ -23,11 +23,14 @@ use crate::state::{Pane, Teams};
 const OPEN_AFTER: Duration = Duration::from_millis(350);
 const GRACE: Duration = Duration::from_millis(80);
 
-pub(super) const FACE: f32 = 15.0;
+pub(crate) const FACE: f32 = 15.0;
+pub(crate) const HEIGHT: f32 = 22.0;
+pub(crate) const RADIUS: f32 = 10.0;
+const _: () = assert!(FACE <= HEIGHT && RADIUS * 2.0 <= HEIGHT);
 
 pub(super) fn style(chip: El, mine: bool, t: &Look) -> El {
     chip.fill(t.kit.c.layer_01)
-        .gap(3.0).px(6.0).h(22.0).radius(10.0).clip_x()
+        .gap(3.0).px(6.0).h(HEIGHT).radius(RADIUS).clip_x()
         .border(1.0, if mine { t.accent_edge } else { t.kit.c.border_base })
 }
 
@@ -73,7 +76,7 @@ pub fn face(key: &str, size: f32, book: &EmojiBook, media: &Media) -> El {
 pub fn view(pane: Pane, m: &MessageVm, me: &str, book: &EmojiBook, media: &Media, instant: bool, t: &Look) -> El {
     let rest = if instant { Duration::ZERO } else { OPEN_AFTER };
     let kit = &t.kit;
-    let mut r = row().gap(4.0);
+    let mut r = row().items_center().flex_wrap().gaps(4.0, 4.0);
     for (key, count, mine) in &m.reactions {
         let (msg, k, was_mine) = (m.id.clone(), key.clone(), *mine);
         let ink = if *mine { t.text } else { t.tertiary };
@@ -102,7 +105,7 @@ pub fn view(pane: Pane, m: &MessageVm, me: &str, book: &EmojiBook, media: &Media
                 })
                 .hover_delays(rest, GRACE);
         }
-        r = r.child(chip);
+        r = r.child(chip.shrink_by(0.0));
     }
     r
 }

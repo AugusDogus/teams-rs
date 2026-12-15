@@ -1,14 +1,14 @@
 //! A reaction stays on its target message. Only Approve can add it to Teams.
 
-use anomaly_rune_ui::{Button, ButtonSize, ButtonTone};
-use rune::{El, row, text};
+use rune::{El, row};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant};
 use teams_core::api::Change;
 use teams_core::draft_feed::{Outcome, Source, Told};
 use teams_model::MessageVm;
-use teams_model::suggested::SuggestedReaction;
+use teams_model::suggested::{Reaction, SuggestedReaction};
 
 use super::Suggested;
-use crate::chrome;
+use crate::icons;
 use crate::look::Look;
 use crate::reactions::chips;
 use crate::state::{Pane, Teams};
@@ -20,16 +20,13 @@ pub(crate) struct Proposal<'a> {
 }
 
 impl Suggested {
-    pub(crate) fn reactions_for(&self, conversation: &str, message: &MessageVm) -> Vec<Proposal<'_>> {
-        if message.pending || message.member_event.is_some() || message.call_event.is_some() {
-            return Vec::new();
-        }
+    pub(crate) fn reactions_for(&self, conversation: &str, message: &MessageVm) -> impl Iterator<Item = Proposal<'_>> {
         self.feed
             .iter()
+            .filter(|_| !message.pending && message.member_event.is_none() && message.call_event.is_none())
             .flat_map(|feed| &feed.reactions)
-            .filter(|item| item.matches(conversation, &message.id) && !self.settled.contains(&item.id))
+            .filter(move |item| item.matches(conversation, &message.id) && !self.settled.contains(&item.id))
             .map(|item| Proposal { item, applying: self.applying.contains(&item.id) })
-            .collect()
     }
 
     fn current(&self, item: &SuggestedReaction) -> bool {
@@ -49,7 +46,6 @@ impl Teams {
             .compose
             .suggested
             .reactions_for(&conversation, &message)
-            .iter()
             .any(|proposal| proposal.item == item && !proposal.applying)
         {
             return;
@@ -134,53 +130,59 @@ impl Teams {
     }
 }
 
-pub(crate) fn view(s: &Teams, pane: Pane, proposal: &Proposal<'_>, t: &Look) -> El {
+pub(super) fn sidebar_line(item: &SuggestedReaction) -> String {
+    let label = item.title.as_deref().or(item.reason.as_deref()).unwrap_or("Suggested reaction");
+    let label = label.split_whitespace().collect::<Vec<_>>().join(" ");
+    let face = teams_model::reactions::reaction_fallback(item.reaction.key());
+    // The feed also spells laugh as 😂 and may omit the heart's emoji selector.
+    let start = label.strip_prefix("React ").unwrap_or(&label);
+    if start.starts_with(face.trim_end_matches('\u{fe0f}')) || (item.reaction == Reaction::Laugh && start.starts_with('😂')) {
+        label
+    } else {
+        format!("{face} {label}")
+    }
+}
+
+pub(crate) fn view(s: &Teams, pane: Pane, proposal: &Proposal<'_>, line: &str, t: &Look) -> El {
     let item = proposal.item;
     let key = item.reaction.key();
     let model = s.m.read();
-    let action = |outcome, label: &str, tone| {
+    let action = |button: IconButton, outcome, label: &str, help: &str| {
         let choice = item.clone();
-        let button = Button::new(label)
-            .tone(tone)
-            .size(ButtonSize::Small)
+        button
+            .control_size(ControlSize::Mini)
             .disabled(proposal.applying)
             .label(format!("{label} suggested {key} reaction"))
+            .help(if proposal.applying { "Saving…" } else { help })
             .on_press(move |s: &mut Teams| s.review_reaction(pane, &choice, outcome))
-            .build(t.paint())
-            .key(format!("{}-reaction-{}-{}", label.to_lowercase(), pane.key(), item.id));
-        chrome::keeps_focus(button)
+            .build(&t.kit)
+            .key(format!("{}-reaction-{}-{}", label.to_lowercase(), pane.key(), item.id))
+            // Leave the other reactions clear when the tooltip flips to the left.
+            .help_anchor(line)
+            .help_side(rune::Side::Right)
+            .radius(chips::RADIUS)
+            .keyboard_focus_only()
+            .preserve_focus_on_press(true)
+            .press_on_return()
     };
-    let reason = if t.streamer { None } else { item.reason.as_deref() };
-    let label = if proposal.applying { "Saving…" } else { reason.unwrap_or("Suggested reaction") };
-    // In a narrow thread, move the actions together below the reason.
-    let summary = row()
-        .items_center()
-        .gap(6.0)
-        .min_w(120.0)
-        .grow(1.0)
-        .child(chips::face(key, 20.0, &model.emoji, &model.media))
-        .child(text(label).font(t.kit.ty.text_xsmall).color(t.secondary).grow(1.0).min_w(0.0).truncate().help(label));
-    let actions = row().gap(6.0).shrink_by(0.0).child(action(Outcome::Done, "Approve", ButtonTone::Neutral)).child(action(
-        Outcome::Dismissed,
-        "Dismiss",
-        ButtonTone::Ghost,
-    ));
+    let help = match item.reason.as_deref() {
+        Some(reason) if !t.streamer => format!("Approve reaction\n{reason}"),
+        _ => "Approve reaction".to_owned(),
+    };
+    let approve = IconButton::from_el(chips::face(key, chips::FACE, &model.emoji, &model.media))
+        .variant(IconButtonVariant::Ghost)
+        .size_px(26.0, chips::HEIGHT);
+    let dismiss = IconButton::new(&icons::X).variant(IconButtonVariant::GhostMuted).side(chips::HEIGHT);
     row()
         .key(format!("suggested-reaction-{}-{}", pane.key(), item.id))
         .role("group")
         .label(format!("Suggested {key} reaction"))
-        .w_full()
-        .max_w(460.0)
+        .shrink_by(0.0)
         .items_center()
-        .justify_end()
-        .flex_wrap()
-        .gaps(4.0, 6.0)
-        .pl(9.0)
-        .pr(4.0)
-        .py(4.0)
-        .radius(t.kit.radius.lg)
-        .border(1.0, t.border)
-        .fill(t.overlay)
-        .child(summary)
-        .child(actions)
+        .radius(chips::RADIUS)
+        .border(1.0, t.accent_edge.alpha(0.75))
+        .border_dash(3.0, 2.0)
+        .fill(t.accent.alpha(0.06))
+        .child(action(approve, Outcome::Done, "Approve", &help))
+        .child(action(dismiss, Outcome::Dismissed, "Dismiss", "Dismiss suggestion"))
 }

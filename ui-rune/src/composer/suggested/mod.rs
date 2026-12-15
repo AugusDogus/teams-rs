@@ -148,13 +148,7 @@ impl Suggested {
             add(&edit.conversation, if self.hidden { "Suggested edit".into() } else { format!("Edit: {}", edit.summary()) }, false);
         }
         for item in feed.reactions.iter().filter(|item| !self.settled.contains(&item.id)) {
-            let line = if self.hidden {
-                "Suggested reaction".to_owned()
-            } else {
-                let face = crate::transcript::reaction_face(item.reaction.key());
-                let label = item.title.as_ref().or(item.reason.as_ref()).map_or("Suggested reaction", String::as_str);
-                format!("{face} {}", label.split_whitespace().collect::<Vec<_>>().join(" "))
-            };
+            let line = if self.hidden { "Suggested reaction".to_owned() } else { reactions::sidebar_line(item) };
             add(&item.conversation, line, false);
         }
         if rows.is_empty() {

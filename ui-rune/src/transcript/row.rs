@@ -26,6 +26,7 @@ use super::body::{self, image_only};
 use super::parts::{self, NAME, TIME};
 use super::receipts::{self, ReceiptIndex};
 use crate::composer::MAX_W;
+use crate::composer::suggested::reactions as suggested_reactions;
 use crate::look::Look;
 use crate::media::{Media, Pic, message_pictures};
 use crate::reactions::{Bar, chips, toolbar};
@@ -48,18 +49,23 @@ const UNDER_WORDS: f32 = 3.0;
 const UNDER_BUBBLE: f32 = 1.0;
 const OWN_GAP: f32 = 2.0;
 const COLUMN_GAP: f32 = 3.0;
-const REACTIONS_H: f32 = 26.0;
+const REACTIONS_PAD: f32 = 2.0;
+const REACTIONS_H: f32 = chips::HEIGHT + 2.0 * REACTIONS_PAD;
 /// A message that is one emoji, drawn large without a bubble.
 const BIG_EMOJI: TextStyle = TextStyle::new(32.0, 400.0).lh(40.0);
 
 /// Reserve a reaction row above the composer so the first reaction on
 /// the last message doesn't move its words. Tabs need that space too.
-pub(super) fn composer_gap(last: Option<&MessageVm>, bubbles: bool, tab: bool) -> f32 {
+pub(super) fn composer_gap(model: &Model, conv: &OpenConv, tab: bool) -> f32 {
     const AIR: f32 = 38.0;
-    let Some(last) = last else { return AIR };
-    if tab || last.reactions.is_empty() || last.thread_root.as_deref() == Some(last.id.as_str()) {
+    let Some(last) = conv.messages().last() else { return AIR };
+    if tab || last.thread_root.as_deref() == Some(last.id.as_str()) {
         return AIR;
     }
+    if last.reactions.is_empty() && model.compose.suggested.reactions_for(&conv.id, last).next().is_none() {
+        return AIR;
+    }
+    let bubbles = model.prefs.own_bubbles.unwrap_or(false);
     AIR - REACTIONS_H - UNDER_BUBBLE - if bubbles && last.from_me { OWN_GAP } else { COLUMN_GAP }
 }
 
@@ -436,7 +442,7 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
     let known_slice: &[String] = known.as_deref().map_or(&[], Vec::as_slice);
     let receipt = if m.from_me { s.receipt_shown(pane, i, receipt_index) } else { Default::default() };
     let bar = s.bar_for(pane, m);
-    let proposed_reactions = model.compose.suggested.reactions_for(&conv.id, m);
+    let proposed_reactions: Vec<_> = model.compose.suggested.reactions_for(&conv.id, m).collect();
     let proposal = if m.from_me && !m.pending { s.edit_proposal(pane, m) } else { None };
     // The pane's width as last laid out: its pictures and cards keep to it.
     let pane_w = rune::memo::layout_size(pane.key()).map_or(0.0, |[w, _]| w);
@@ -509,9 +515,8 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
             c = c.child(col().w_full().max_w(MAX_W).child(parts::divider("New messages", t.accent_text, "new-messages")));
         }
         let edit = proposal.as_ref().map(|proposal| crate::composer::suggested::edits::view(pane, m, proposal, &t));
-        let suggestions = edit.into_iter().chain(proposed_reactions.iter().map(|r| crate::composer::suggested::reactions::view(s, pane, r, &t))).collect();
         c.child(col().w_full().max_w(MAX_W)
-            .child(message(s, pane, m, replies, flash, &receipt, bar.as_ref(), known_slice, &t, run, followed, local_time, suggestions, pane_w, call.clone())))
+            .child(message(s, pane, m, replies, flash, &receipt, bar.as_ref(), known_slice, &t, run, followed, local_time, edit, &proposed_reactions, pane_w, call.clone())))
     }).key(row.key.as_str())
 }
 
@@ -521,7 +526,7 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
 /// with everyone's (ours too, never a bubble on the right): a faint
 /// ground under its author, its words and its replies' line.
 #[allow(clippy::too_many_arguments)]
-fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: Option<bool>, receipt: &receipts::Shown, bar: Option<&Bar>, known: &[String], t: &Look, run: Run, followed: bool, local_time: Option<chrono::DateTime<chrono::Local>>, suggestions: Vec<El>, pane_w: f32, call: Option<parts::CallLine>) -> El {
+fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: Option<bool>, receipt: &receipts::Shown, bar: Option<&Bar>, known: &[String], t: &Look, run: Run, followed: bool, local_time: Option<chrono::DateTime<chrono::Local>>, edit: Option<El>, proposed: &[suggested_reactions::Proposal<'_>], pane_w: f32, call: Option<parts::CallLine>) -> El {
     let names = &s.m.read().sidebar.names;
     if let Some(event) = &m.call_event {
         return parts::call_line(m, event, call.unwrap_or_default(), &s.m.read().call.meeting_clock, t);
@@ -571,16 +576,13 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
     // chips or the room beside them.
     let content = with_menu(toolbar::wrap(content, pane, &m.id, bar, &s.m.read().emoji, media, t), pane, &m.id);
     let preview = crate::reactions::local::chip(s, pane, &m.id, t);
-    let reactions = (!m.reactions.is_empty() || preview.is_some()).then(|| {
-        let chips = chips::view(pane, m, &s.m.read().me.id, &s.m.read().emoji, media, s.people_list_instant(), t);
-        let line = || row().h(REACTIONS_H).items_center().gap(4.0);
-        let layout = match preview {
-            None => line().child(chips),
-            Some(preview) if m.reactions.is_empty() => line().child(preview),
-            Some(preview) if pane_w < 260.0 + 48.0 * m.reactions.len() as f32 => col().child(line().child(chips)).child(line().child(preview)),
-            Some(preview) => line().child(chips).child(preview),
-        };
-        layout.key("reaction-line").mt(UNDER_BUBBLE)
+    let reactions = (!m.reactions.is_empty() || !proposed.is_empty() || preview.is_some()).then(|| {
+        // Wrap at chip boundaries, keeping both actions on each suggestion together.
+        let line = format!("reaction-line-{}-{}", pane.key(), m.id);
+        chips::view(pane, m, &s.m.read().me.id, &s.m.read().emoji, media, s.people_list_instant(), t)
+            .key(&line).mt(UNDER_BUBBLE).py(REACTIONS_PAD)
+            .children(proposed.iter().map(|r| suggested_reactions::view(s, pane, r, &line, t)))
+            .children(preview)
     });
     let forwarded = m.forwarded.as_ref().filter(|_| !boxed).map(|f| parts::forwarded(f, names, media, t));
     if own {
@@ -588,13 +590,13 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
         // GPUI app's column shrinks (`min_w_0`, `max_w_full`), rather than
         // running off the left edge.
         let mut c = col().pt(spacing.pad(if run == Run::Continues { 3.0 } else { 12.0 })).max_w(BUBBLE_W).shrink().items_end().gap(OWN_GAP);
-        if wide || !suggestions.is_empty() {
+        if wide || edit.is_some() {
             c = c.w(BUBBLE_W);
         }
         if let Some(f) = forwarded {
             c = c.child(f);
         }
-        c = c.child(content).children(forced_color_note(pane, m, t)).children(suggestions).children(reactions);
+        c = c.child(content).children(forced_color_note(pane, m, t)).children(edit).children(reactions);
         if !followed || receipt.receipt.is_some() || receipt.held {
             let time = if followed { el() } else { timestamp(m, local_time, t).key("hdr").font(TIME) };
             c = c.child(receipts::foot(time, receipt, pane, &m.id, media, t));
@@ -632,7 +634,7 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
     if let Some(f) = forwarded {
         c = c.child(f);
     }
-    c = c.child(content).children(forced_color_note(pane, m, t)).children(suggestions).children(reactions);
+    c = c.child(content).children(forced_color_note(pane, m, t)).children(edit).children(reactions);
     if m.from_me && (receipt.receipt.is_some() || receipt.held) {
         c = c.child(receipts::foot(el(), receipt, pane, &m.id, media, t));
     }

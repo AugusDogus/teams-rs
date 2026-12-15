@@ -106,6 +106,29 @@ async fn approve_adds_once_then_reports_done_and_a_late_poll_cannot_bring_it_bac
 }
 
 #[tokio::test]
+async fn keyboard_review_sends_only_the_focused_action() {
+    for (target, key) in [(APPROVE, rune::Key::Enter), (DISMISS, rune::Key::Text(" ".into()))] {
+        let (mut rt, service, inbox) = start().await;
+        rt.update(|_, tx| tx.focus(target, true));
+        settle(&mut rt);
+        assert!(element(&rt, target).focused);
+        testing::press(&mut rt, key, rune::Mods::default());
+        if target == APPROVE {
+            answer_reaction(&service, "200 OK").await;
+            wait_for(&mut rt, "confirmed chip", mine).await;
+            inbox.report(json!({"status":"done"})).await;
+        } else {
+            inbox.report(json!({"status":"dismissed"})).await;
+            wait_for(&mut rt, "feedback field", |rt| rt.find("draft-feedback-text").is_some()).await;
+            assert!(!mine(&rt));
+        }
+        wait_for(&mut rt, "settled suggestion", |rt| rt.find(APPROVE).is_none()).await;
+        quiet(&service.listener).await;
+        quiet(&inbox.0).await;
+    }
+}
+
+#[tokio::test]
 async fn a_failed_write_stays_open_and_retrying_a_failed_report_never_toggles_the_reaction() {
     let (mut rt, service, inbox) = start().await;
     tap(&mut rt, APPROVE);

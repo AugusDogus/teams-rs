@@ -552,6 +552,7 @@ pub const SCENES: &[crate::testing::Scene] = &[
     }),
     ("suggested-reaction", |s| {
         *s = draft_scene();
+        s.set_local_reaction(Pane::Main, "1793185380031", "heart", true);
         let feed = teams_model::suggested::Feed::parse(include_str!("../tests/fixtures/drafts/reaction.json"))
             .unwrap_or_else(|error| panic!("reaction fixture: {error}"));
         s.receive_draft_feed(feed);

@@ -243,7 +243,7 @@ pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
             // whose bottom shows in that padding, by its estimated height).
             // Each row keeps its own room above.
             let tab = typing.is_some() || !s.m.read().compose.message_stash.entries.is_empty();
-            let gap = row::composer_gap(messages.last(), s.m.read().prefs.own_bubbles.unwrap_or(false), tab);
+            let gap = row::composer_gap(&s.m.read(), conv, tab);
             let rows = col()
                 .key("messages")
                 .w_full()
