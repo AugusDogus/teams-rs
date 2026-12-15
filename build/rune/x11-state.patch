@@ -1,8 +1,8 @@
 diff --git a/crates/rune-window/src/unix/x11/window/inner.rs b/crates/rune-window/src/unix/x11/window/inner.rs
-index 1b31be5..1e76f69 100644
+index d87f787..d12e1d2 100644
 --- a/crates/rune-window/src/unix/x11/window/inner.rs
 +++ b/crates/rune-window/src/unix/x11/window/inner.rs
-@@ -70,6 +70,7 @@ pub(crate) struct X11WindowInner {
+@@ -72,6 +72,7 @@ pub(crate) struct X11WindowInner {
      pub(crate) cursor_cache: Arc<X11CursorCache>,
      pub(crate) state: Mutex<X11WindowState>,
      pub(crate) wm_state_changed: AtomicBool,
@@ -10,7 +10,7 @@ index 1b31be5..1e76f69 100644
      pub(crate) redraw_requested: AtomicBool,
      pub(crate) sync_counter: Mutex<Option<SyncCounter>>,
      pub(crate) ime_tx: Sender<ImeRequest>,
-@@ -258,6 +259,7 @@ impl X11WindowInner {
+@@ -262,6 +263,7 @@ impl X11WindowInner {
                  cursor_grab: CursorGrabMode::None,
              }),
              wm_state_changed: AtomicBool::new(false),
@@ -18,7 +18,7 @@ index 1b31be5..1e76f69 100644
              redraw_requested: AtomicBool::new(true),
              sync_counter: Mutex::new(sync_counter),
              ime_tx,
-@@ -464,7 +466,26 @@ impl X11WindowInner {
+@@ -579,7 +581,22 @@ impl X11WindowInner {
          self.xconn.xcb().flush().ok();
      }
 
@@ -31,11 +31,7 @@ index 1b31be5..1e76f69 100644
 +                .get_property(false, self.xwindow, atoms._NET_WM_STATE, xproto::AtomEnum::ATOM, 0, 1024)
 +                .ok()?.reply().ok()?;
 +            // An absent property means neither flag is set until PropertyNotify.
-+            *state = Some(if reply.type_ == x11rb::NONE {
-+                Vec::new()
-+            } else {
-+                reply.value32()?.collect()
-+            });
++            *state = parse_net_wm_state_reply(&reply);
 +        }
 +        state.as_ref().map(|values| expected.iter().all(|a| values.contains(a)))
 +    }
@@ -46,10 +42,10 @@ index 1b31be5..1e76f69 100644
      }
 
 diff --git a/crates/rune-window/src/unix/x11/window/mod.rs b/crates/rune-window/src/unix/x11/window/mod.rs
-index 3a01d82..d58dd63 100644
+index 6d54b77..0010083 100644
 --- a/crates/rune-window/src/unix/x11/window/mod.rs
 +++ b/crates/rune-window/src/unix/x11/window/mod.rs
-@@ -263,12 +263,7 @@ impl PlatformWindow for X11Window {
+@@ -264,12 +264,7 @@ impl PlatformWindow for X11Window {
 
      fn is_minimized(&self) -> Option<bool> {
          let atoms = self.inner.xconn.atoms();
@@ -63,7 +59,7 @@ index 3a01d82..d58dd63 100644
      }
 
      fn set_maximized(&self, maximized: bool) {
-@@ -278,16 +273,8 @@ impl PlatformWindow for X11Window {
+@@ -279,16 +274,8 @@ impl PlatformWindow for X11Window {
      fn is_maximized(&self) -> bool {
          let atoms = self.inner.xconn.atoms();
          self.inner

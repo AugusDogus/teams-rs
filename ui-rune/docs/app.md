@@ -8,7 +8,7 @@ the original source, use `git show 5c42e3d5:src/ui/app.rs`.
 
 ## Desktop profile
 
-Resolve the profile once with Rune [AppDirs](https://github.com/anomalyco/rune/blob/06c511838e063a5f8cea4afda70b5bca95d270e9/crates/rune-core/src/dirs.rs), before reading fonts or starting the window.
+Resolve the profile once with Rune [AppDirs](https://github.com/anomalyco/rune/blob/4e62763f9731decf3f09a1fcb73ad3b3d2b53f70/crates/rune-core/src/dirs.rs), before reading fonts or starting the window.
 The app ID stays `teams-client`. See [profile paths](../src/services/paths.rs).
 
 - Preferences use config. Unsent messages, reply targets, suggestion bookkeeping, the stash and its attachments use data. On Linux these default to `~/.config/teams-client` and `~/.local/share/teams-client`.
@@ -473,7 +473,7 @@ work and video memory.
 
 ## Desktop updates
 
-Desktop packages use [Rune’s updater](https://github.com/anomalyco/rune/tree/06c511838e063a5f8cea4afda70b5bca95d270e9/crates/rune-update) at the same revision as the UI. The live window checks the [beta feed](https://teams.rs/updates/teams-beta.json) after ten seconds and normally every ten minutes. Rune verifies each newer release against the embedded Ed25519 public key, stores the highest accepted sequence and verifies the download size and digest. The app stages updates in the background and installs on normal quit, without a forced restart. Sign-out and failed window exits skip installation.
+Desktop packages use [Rune’s updater](https://github.com/anomalyco/rune/tree/4e62763f9731decf3f09a1fcb73ad3b3d2b53f70/crates/rune-update) at the same revision as the UI. The live window checks the [beta feed](https://teams.rs/updates/teams-beta.json) after ten seconds and normally every ten minutes. Rune verifies each newer release against the embedded Ed25519 public key, stores the highest accepted sequence and verifies the download size and digest. The app stages updates in the background and installs on normal quit, without a forced restart. Sign-out and failed window exits skip installation.
 
 Set `TEAMS_NO_UPDATE=1` to opt out. Observers, fixtures, isolated Rune roots and canary sessions skip update checks. The helper runs before sign-in and live-lock acquisition. On Linux, Rune replaces the running AppImage in place or swaps a recognized archive installation. A loose development binary lacks the install receipt. Version 0.1.0 uses a separate feed because the executable and folder names changed. Upgrade it manually once. See [desktop packages](platforms.md#beta-releases) for supported layouts and signing.
 
@@ -487,6 +487,21 @@ after extracting the package. It uses a separate display, profile and
 non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
+
+### 4e62763, 2026-12-15
+
+[Rune dev](https://github.com/anomalyco/rune/compare/06c5118...4e62763)
+advanced 65 commits to `4e62763f9731decf3f09a1fcb73ad3b3d2b53f70`.
+Desktop, web and the [Anomaly UI showcase](https://github.com/anomalyco/anomaly-rune-ui/commit/56c355267f86415f54de8ca74a7fb5b3de8f0b0b)
+share the three remaining patches for wgpu, wgpu-hal and naga. Rune now
+lays out text without Parley and draws SVGs with rune-svg. Recheck text
+wrapping, selection, emoji, icons and the Kit's touch targets on narrow screens.
+
+Linux keeps the transparent CPU window patch with Rune's new frame timing
+inputs. The X11 state cache uses Rune's property parser so an incomplete
+reply is retried. Rune also changed focus handling and the accessibility
+tree. The Windows installer is opt-in. Teams keeps its portable ZIP and
+the existing signed beta feed.
 
 ### 06c5118, 2026-12-15
 
