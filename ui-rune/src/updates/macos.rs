@@ -25,7 +25,7 @@ pub(super) fn platform(exe: &Path, engine: Arc<UpdateEngine>) -> Option<Arc<dyn 
 // supervisor replaces dest and removes ready_dir, so bind both paths to
 // this app and its stage receipt before passing it any command-line values.
 fn valid_handoff(args: &MacosApplyArgs, updates: &Path, exe: &Path) -> bool {
-    if args.relaunch || args.wait == 0 || args.updates != updates || args.exe_rel != Path::new("Contents/MacOS/teams") {
+    if args.wait == 0 || args.updates != updates || args.exe_rel != Path::new("Contents/MacOS/teams") {
         return false;
     }
     let Some(stage) = receipt::read_staged_receipt(updates) else { return false };
@@ -44,12 +44,13 @@ fn valid_handoff(args: &MacosApplyArgs, updates: &Path, exe: &Path) -> bool {
 
 pub(super) fn early() {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
-    let (Some(args), Some(updates), Ok(exe)) = (parse_macos_apply_argv(&args), super::updates_dir(), std::env::current_exe()) else {
+    let (Some(mut args), Some(updates), Ok(exe)) = (parse_macos_apply_argv(&args), super::updates_dir(), std::env::current_exe()) else {
         std::process::exit(2);
     };
     if !valid_handoff(&args, &updates, &exe) {
         std::process::exit(2);
     }
+    args.rest.clear();
     std::process::exit(macos::run_supervisor(&args, &Default::default(), super::data_dir()));
 }
 
@@ -97,6 +98,8 @@ mod tests {
             sha256,
             ..Default::default()
         };
+        assert!(valid_handoff(&args, &updates, &exe));
+        args.relaunch = true;
         assert!(valid_handoff(&args, &updates, &exe));
         assert!(!valid_handoff(&args, &updates, &args.dest.join(exe_rel)));
         assert!(!valid_handoff(&MacosApplyArgs { dest: root.clone(), ..args.clone() }, &updates, &exe));

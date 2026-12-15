@@ -357,6 +357,8 @@ fn poll(s: &mut Teams, t: f64, tx: &mut rune::Tx) -> bool {
 }
 
 fn with_field_menu(app: rune::App<Teams>) -> rune::App<Teams> {
+    #[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
+    let app = app.on_quit_request_with_reason(updates::consent);
     app.modifier_keys().in_window_popup_menus(true).on_field_menu(Teams::open_native_field_menu)
 }
 
@@ -398,6 +400,9 @@ fn app(cache: &Cache) -> rune::App<Teams> {
 /// couldn't start, such as no display to open the window on.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run(mode: Mode) -> Result<(), String> {
+    // Rune's default fast exit skips everything after try_run, including
+    // draining the storage writer, installing updates and sign-in relaunch.
+    rune::orderly_exit();
     #[cfg(target_os = "linux")]
     rune::set_app_id(desktop::desktop_id());
     #[cfg(any(windows, target_os = "macos"))]

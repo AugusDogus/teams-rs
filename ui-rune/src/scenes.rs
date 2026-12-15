@@ -524,6 +524,12 @@ pub const SCENES: &[crate::testing::Scene] = &[
         s.refresh_sidebar();
     }),
     ("default", |s| *s = signed_in()),
+    #[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
+    ("update-ready", |s| {
+        *s = signed_in();
+        s.open(Pane::Main, DESIGN_REVIEW, None);
+        crate::updates::ready_scene(s);
+    }),
     ("chat", |s| {
         *s = signed_in();
         s.open(Pane::Main, DESIGN_REVIEW, None);

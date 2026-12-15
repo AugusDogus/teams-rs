@@ -31,9 +31,9 @@ On desktop, a browser window opens for Microsoft sign-in. The native app then co
 
 Both Mac apps are signed ad hoc and lack Apple notarization. The [Windows preview](ui-rune/docs/platforms.md#windows-x64) is unsigned. Your operating system may block these builds.
 
-**Upgrading from v0.1.0?** Download the new version once. The old updater expects the previous app name.
+**Upgrading from v0.1.0 through v0.1.7?** Quit Teams and install the latest desktop package manually once. Those versions can download an update but exit before installing it.
 
-Teams installs signed beta updates on quit. Keep the AppImage or app folder writable. Updates replace that file or the entire folder, so keep personal files elsewhere. To disable updates, launch with `TEAMS_NO_UPDATE=1`.
+Teams downloads signed beta updates in the background. Choose **Restart to update** above your profile or in **Settings → About**, or quit normally to install without reopening. Keep the AppImage or app folder writable. Updates replace that file or the entire folder, so keep personal files elsewhere. To disable updates, launch with `TEAMS_NO_UPDATE=1`.
 
 ## A few things to try
 

@@ -142,8 +142,12 @@ if [ "${TEAMS_VERIFY_FRAME:-}" = 1 ]; then
   # Exit only after Rune acknowledges a present of the requested fixture.
   timeout 45s env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET DISPLAY="$DPY" \
     RUNE_DIRS_ROOT="$XDG_RUNTIME_DIR/profile" TEAMS_OFFLINE=1 TEAMS_OBSERVER=1 \
-    TEAMS_NO_PERSIST=1 TEAMS_NO_NOTIFY=1 "$BIN" "$@" --scene chat
-  exit $?
+    TEAMS_NO_PERSIST=1 TEAMS_NO_NOTIFY=1 "$BIN" "$@" --scene chat 2>&1 | tee "$LOGS/app.log" || exit $?
+  grep -Fxq 'Teams native frame verified after orderly exit' "$LOGS/app.log" || {
+    echo "rune-xshot: Teams exited before its update and storage cleanup could run" >&2
+    exit 1
+  }
+  exit 0
 fi
 WRAP=()
 [ -n "${RUNE_STRACE:-}" ] && WRAP=(strace -f -qq --seccomp-bpf -e trace=%file -o "$RUNE_STRACE")

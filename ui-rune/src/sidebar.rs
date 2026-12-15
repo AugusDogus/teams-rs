@@ -59,7 +59,7 @@ pub fn view(s: &Teams, t: &Look) -> El {
     } else {
         sidebar_rows::list(s)
     };
-    col()
+    let panel = col()
         .key("sidebar-slot")
         .fill(t.sidebar)
         .children(team.map(|team| {
@@ -80,7 +80,10 @@ pub fn view(s: &Teams, t: &Look) -> El {
                 .child(text("Chats and channels with something new are listed here.").font(look::SMALL).color(t.tertiary).wrap())
         }))
         .child(body)
-        .children(crate::activity::stack(s, t))
+        .children(crate::activity::stack(s, t));
+    #[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
+    let panel = panel.children(crate::updates::sidebar(s, t));
+    panel
 }
 
 /// A caption over the list (a team's "CHANNELS", "UNREAD" beside the

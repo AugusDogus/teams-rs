@@ -33,5 +33,7 @@ pub(crate) fn run(app: App<Teams>) -> Result<(), String> {
     if !passed.load(Ordering::Acquire) {
         return Err("No native frame of the offline chat was presented. Check the display and renderer logs.".into());
     }
+    // A fast exit returns code 0 but never reaches the updater after try_run.
+    eprintln!("Teams native frame verified after orderly exit");
     Ok(())
 }

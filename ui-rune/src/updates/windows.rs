@@ -91,7 +91,10 @@ impl Platform for Portable {
         prepare_helper(&stage, self.0.updates_dir()).map_err(|e| format!("Could not prepare the Windows update helper: {e}"))
     }
     fn install(&self) -> Result<(), String> {
-        Err("The portable app applies updates only on quit".into())
+        if !owned(self.0.root()) {
+            return Err("The Teams folder changed. Check its contents before updating.".into());
+        }
+        self.0.install()
     }
     fn supports_install_on_quit(&self) -> bool { self.0.supports_install_on_quit() }
     fn installs_on_quit(&self) -> bool { self.0.installs_on_quit() }
@@ -110,7 +113,7 @@ impl Platform for Portable {
 
 fn valid_handoff(args: &WindowsApplyArgs, updates: &Path, exe: &Path) -> bool {
     let helper = updates.join(format!("{DEFAULT_HELPER_PREFIX}{}.exe", args.wait));
-    if args.relaunch || args.wait == 0 || args.updates != updates || args.exe != EXE || args.version != env!("CARGO_PKG_VERSION")
+    if args.wait == 0 || args.updates != updates || args.exe != EXE || args.version != env!("CARGO_PKG_VERSION")
         || !exe.canonicalize().is_ok_and(|path| helper.canonicalize().is_ok_and(|expected| path == expected))
         || !owned(&args.root)
     {
@@ -128,12 +131,13 @@ fn valid_handoff(args: &WindowsApplyArgs, updates: &Path, exe: &Path) -> bool {
 
 pub(super) fn early() {
     let argv = std::env::args_os().skip(1).collect::<Vec<_>>();
-    let (Some(args), Some(updates), Ok(exe)) = (parse_windows_apply_argv(&argv), super::updates_dir(), std::env::current_exe()) else {
+    let (Some(mut args), Some(updates), Ok(exe)) = (parse_windows_apply_argv(&argv), super::updates_dir(), std::env::current_exe()) else {
         std::process::exit(2);
     };
     if !valid_handoff(&args, &updates, &exe) {
         std::process::exit(2);
     }
+    args.rest.clear();
     std::process::exit(supervisor::run_apply_args(&args, &Default::default()));
 }
 
@@ -170,9 +174,11 @@ mod tests {
         let version = env!("CARGO_PKG_VERSION");
         let store = FileUpdateStore::new(updates.join("state.json"));
         receipt::stage(&root, &staged, EXE, None, version, &sha256, &store).unwrap();
-        let args = WindowsApplyArgs {
+        let mut args = WindowsApplyArgs {
             root, staged, updates: updates.clone(), sha256, version: version.into(), exe: EXE.into(), wait: 1, ..Default::default()
         };
+        assert!(valid_handoff(&args, &updates, &helper));
+        args.relaunch = true;
         assert!(valid_handoff(&args, &updates, &helper));
         assert!(!valid_handoff(&args, &updates, &args.root.join(EXE)));
         fs::write(args.root.join("user.txt"), b"keep me").unwrap();

@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use rune_update::apply::parse_linux_apply_argv;
+use rune_update::apply::{build_linux_apply_argv, parse_linux_apply_argv};
 use rune_update::engine::UpdateEngine;
 use rune_update::hooks::DefaultHooks;
 use rune_update::linux::{self, InstallKind, Linux, LinuxUpdateConfig, appimage, receipt};
@@ -55,7 +55,7 @@ fn owned(root: &Path) -> bool {
 // additionally validates ownership, inode identities and the atomic swap.
 pub(super) fn early() {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
-    let (Some(args), Some(updates), Ok(exe)) = (parse_linux_apply_argv(&args), super::updates_dir(), std::env::current_exe()) else {
+    let (Some(mut args), Some(updates), Ok(exe)) = (parse_linux_apply_argv(&args), super::updates_dir(), std::env::current_exe()) else {
         std::process::exit(2);
     };
     let cfg = LinuxUpdateConfig::from_updater(&super::config(updates.clone()));
@@ -70,7 +70,7 @@ pub(super) fn early() {
         }
         StagedKind::AppImage
     };
-    if args.relaunch || args.wait == 0 || args.updates != updates
+    if args.wait == 0 || args.updates != updates
         || !receipt::read_staged_receipt(&updates).is_some_and(|stage| {
             stage.kind == kind
                 && stage.version == args.version
@@ -81,7 +81,9 @@ pub(super) fn early() {
     {
         std::process::exit(2);
     }
-    linux::run_if_asked_with_config(super::data_dir, &cfg);
+    // Never replay launch arguments (e.g. a meeting link) after updating.
+    args.rest.clear();
+    std::process::exit(linux::supervisor::run_with_argv(&build_linux_apply_argv(&args), super::data_dir(), Some(&cfg)));
 }
 
 #[cfg(test)]

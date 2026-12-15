@@ -36,6 +36,15 @@ fn main() {
             startup_error(std::io::Error::last_os_error());
         }
     }
+    // The replacement must reach Rune's handover gate before checking the
+    // live lock, which still belongs to the outgoing process at this point.
+    #[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
+    #[allow(unsafe_code, reason = "Single-threaded startup handoff")]
+    // SAFETY: no threads have started, so Rune may remove its private
+    // readiness descriptors from the environment before launching helpers.
+    unsafe {
+        rune::handoff::Handoff::new().init_scrubbing();
+    }
     if std::env::var_os("TEAMS_VERIFY_FRAME").is_some()
         && (!teams_rune::mode::offline_launch() || std::env::var_os("TEAMS_NO_PERSIST").is_none())
     {

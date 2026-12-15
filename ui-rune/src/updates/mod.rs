@@ -1,5 +1,6 @@
 //! Only the packaged live window owns an updater. Checking and staging
-//! run off the UI thread. A successful normal quit permits a passive swap.
+//! run off the UI thread. Normal quit installs silently. Only an explicit
+//! restart asks Rune's supervisor to launch the replacement.
 use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 use std::thread;
@@ -9,7 +10,7 @@ use rune_update::engine::UpdateEngine;
 use rune_update::feed::StaticJsonFeed;
 use rune_update::machine::View;
 use rune_update::model::BuildChannel;
-use rune_update::service::UpdaterService;
+use rune_update::service::{Answer, QuitDecision, UpdaterService};
 use rune_update::store::FileUpdateStore;
 use rune_update::transport::UreqTransport;
 
@@ -73,23 +74,23 @@ pub fn early() -> bool {
 enum Event {
     Wake,
     Check,
+    Restart,
     Quit { install: bool },
 }
 
-/// The window requests checks on the existing worker. Installation stays on quit.
+/// The window requests checks and restarts on the existing worker.
 pub(crate) struct Status {
     view: View,
     sender: mpsc::Sender<Event>,
 }
 
 impl Status {
-    pub(crate) fn show(&self, pane: anomaly_rune_ui::AboutPane) -> anomaly_rune_ui::AboutPane {
+    pub(crate) fn show(&self, pane: anomaly_rune_ui::AboutPane, s: &crate::Teams) -> anomaly_rune_ui::AboutPane {
         use anomaly_rune_ui::UpdateStatus;
         let sender = self.sender.clone();
         let check = move |s: &mut crate::Teams, tx: &mut rune::Tx| {
             if sender.send(Event::Check).is_err() {
-                s.ui.settings.updater = None;
-                s.ui.settings.toasts.push(anomaly_rune_ui::Toast::warning("The updater stopped").description("Restart Teams to check again."), tx);
+                stopped(s, tx);
             }
         };
         let status = match &self.view {
@@ -97,15 +98,89 @@ impl Status {
             View::Idle => return pane.update(UpdateStatus::UpToDate).update_detail("Automatic checks enabled").on_update(check),
             View::Disabled => UpdateStatus::Disabled { reason: "Unavailable for this installation".into() },
             View::UpToDate | View::Installed(_) => UpdateStatus::UpToDate,
-            View::Downloading(_) | View::Installing(_) => UpdateStatus::Downloading,
-            View::Ready(version) => return pane.update(UpdateStatus::Disabled { reason: format!("Version {version} is ready") })
-                .update_action_label("Installs on quit"),
+            View::Downloading(_) => UpdateStatus::Downloading,
+            View::Installing(version) => return pane.update(UpdateStatus::Disabled { reason: format!("Installing version {version}") })
+                .update_action_label("Restarting…"),
+            View::Ready(version) => {
+                if let Some(reason) = restart_hold(s) {
+                    return pane.update(UpdateStatus::Disabled { reason: reason.into() }).update_action_label(RESTART);
+                }
+                return pane.update(UpdateStatus::Available { version: version.clone() })
+                    .update_action_label(RESTART).on_update(restart);
+            }
             View::DownloadRequired(version) => return pane.update(UpdateStatus::Disabled { reason: format!("Version {version} requires a manual download") })
                 .update_action_label("Manual update"),
             View::Error(_) => UpdateStatus::Failed { reason: "Could not check for updates".into() },
         };
         pane.update(status).on_update(check)
     }
+}
+
+const RESTART: &str = "Restart to update";
+
+fn stopped(s: &mut crate::Teams, tx: &mut rune::Tx) {
+    s.ui.settings.updater = None;
+    s.ui.settings.toasts.push(anomaly_rune_ui::Toast::warning("The updater stopped").description("Restart Teams to check again."), tx);
+}
+
+fn restart_hold(s: &crate::Teams) -> Option<&'static str> {
+    if s.call_shown() {
+        return Some("Restart after the call ends or you leave the preview.");
+    }
+    for composer in &s.ui.composer {
+        if composer.sending.is_some() {
+            return Some("Wait for your message to finish sending.");
+        }
+        if composer.failed.is_some() {
+            return Some("Retry or dismiss the failed send before restarting.");
+        }
+        if matches!(composer.context, crate::composer::Context::Edit(_)) {
+            return Some("Finish editing your message before restarting.");
+        }
+    }
+    if s.ui.composer.iter().any(|c| !c.staged.is_empty())
+        || s.m.read().compose.stashed.values().any(|draft| !draft.staged.is_empty())
+    {
+        return Some("Send or stash your draft attachments before restarting.");
+    }
+    None
+}
+
+pub(crate) fn sidebar(s: &crate::Teams, t: &crate::look::Look) -> Option<rune::El> {
+    let View::Ready(version) = &s.ui.settings.updater.as_ref()?.view else { return None };
+    let hold = restart_hold(s);
+    let button = anomaly_rune_ui::Button::new(RESTART)
+        .key("sidebar-update")
+        .icon(&crate::icons::ROTATE_CCW)
+        .help(hold.map_or_else(|| format!("Restart Teams to install version {version}"), str::to_owned))
+        .disabled(hold.is_some())
+        .on_press_tx(restart)
+        .build(t.paint()).w_full();
+    Some(rune::col().px(10.0).py(6.0).gap(4.0).shrink_by(0.0).child(button)
+        .children(hold.map(|why| rune::text(why).key("sidebar-update-reason").font(t.kit.ty.text_xsmall).color(t.secondary).wrap())))
+}
+
+fn restart(s: &mut crate::Teams, tx: &mut rune::Tx) {
+    if restart_hold(s).is_some() {
+        return;
+    }
+    let Some(status) = &mut s.ui.settings.updater else { return };
+    let View::Ready(version) = &status.view else { return };
+    if status.sender.send(Event::Restart).is_ok() {
+        status.view = View::Installing(version.clone());
+    } else {
+        stopped(s, tx);
+    }
+}
+
+/// A refresh can finish after the click. Recheck both windows at Rune's
+/// quit-consent boundary and require a new press if work has started.
+pub(crate) fn consent(s: &mut crate::Teams, reason: rune::QuitReason, tx: &mut rune::Tx) -> rune::QuitResponse {
+    if reason == rune::QuitReason::Update && restart_hold(s).is_some() {
+        tx.cancel_quit();
+        return rune::QuitResponse::Defer;
+    }
+    rune::QuitResponse::Allow
 }
 
 pub(crate) struct Updates {
@@ -128,24 +203,59 @@ impl Updates {
             let store = Arc::new(FileUpdateStore::new(dir.join("state.json")));
             let feed = StaticJsonFeed::new(MANIFEST).with_expected_identity(FEED_APP, "desktop", CHANNEL);
             let engine = Arc::new(UpdateEngine::new(cfg.clone(), Arc::new(feed), Arc::new(UreqTransport::new()), store.clone()));
+            let host = app.clone();
             let mut service = UpdaterService::start(
                 &cfg,
                 Box::new(move || native::platform(&exe, engine)),
                 Some(store),
                 None,
-                None,
+                Some(Arc::new(move |_, reply| {
+                    host.request_quit_then(rune::QuitReason::Update, move |allow| {
+                        reply(if allow { QuitDecision::Approved } else { QuitDecision::Cancelled });
+                    });
+                })),
                 Some(Arc::new(move || { let _already_stopped = wake.send(Event::Wake); })),
             );
             let initial = Status { view: service.snapshot().state.clone(), sender: requests.clone() };
             app.update(move |s, _| s.ui.settings.updater = Some(initial));
+            let mut installing = None;
             while let Ok(event) = receiver.recv() {
-                let check = matches!(event, Event::Check);
-                if check {
-                    // The About pane follows the snapshot, no per-request reply needed.
-                    let ticket = service.check();
-                    service.forget(ticket);
+                let changed = service.poll();
+                match event {
+                    Event::Quit { install } => {
+                        if install && service.quitting() {
+                            service.finish_quit();
+                        }
+                        return;
+                    }
+                    Event::Check => {
+                        let ticket = service.check();
+                        service.forget(ticket);
+                    }
+                    Event::Restart if matches!(service.snapshot().state, View::Ready(_)) => {
+                        installing = Some(service.install());
+                    }
+                    Event::Restart | Event::Wake => {}
                 }
-                if service.poll() || check {
+                // Only the verified supervisor may launch the new executable.
+                // Quit once it has taken over, never race it with a passive swap.
+                if service.handoff_quit() {
+                    app.quit();
+                    return;
+                }
+                if let Some(answer) = installing.and_then(|ticket| service.take_answer(ticket)) {
+                    installing = None;
+                    app.cancel_quit();
+                    if let Answer::Installed(Err(error)) = answer {
+                        log::warn!("update restart failed: {error}");
+                        app.update(|s, _| {
+                            if restart_hold(s).is_none() {
+                                s.notify("Teams couldn't restart. Try again from Settings > About.");
+                            }
+                        });
+                    }
+                }
+                if changed || !matches!(event, Event::Wake) {
                     let status = Status { view: service.snapshot().state.clone(), sender: requests.clone() };
                     app.update(move |s, _| s.ui.settings.updater = Some(status));
                     match &service.snapshot().state {
@@ -157,12 +267,6 @@ impl Updates {
                         }
                         _ => {}
                     }
-                }
-                if let Event::Quit { install } = event {
-                    if install && service.quitting() {
-                        service.finish_quit();
-                    }
-                    return;
                 }
             }
         }).map_err(|e| log::warn!("could not start updater: {e}")).ok()?;
@@ -177,13 +281,18 @@ impl Updates {
     }
 }
 
+pub(crate) fn ready_scene(s: &mut crate::Teams) {
+    let (sender, _) = mpsc::channel();
+    s.ui.settings.updater = Some(Status { view: View::Ready("1.2.3".into()), sender });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testing::{element, fixtures, runtime, settle, tap};
 
     #[test]
-    fn about_requests_a_check_but_never_installs_a_staged_update() {
+    fn about_checks_then_offers_restart_only_after_staging() {
         let (sender, requests) = mpsc::channel();
         let mut state = fixtures();
         state.ui.settings.updater = Some(Status { view: View::Idle, sender });
@@ -198,8 +307,56 @@ mod tests {
             }
         });
         settle(&mut rt);
-        assert_eq!(element(&rt, "status-disabled").text.as_deref(), Some("Version 1.2.3 is ready"));
+        assert_eq!(element(&rt, "status-ready").text.as_deref(), Some("Version 1.2.3 is ready to install"));
         tap(&mut rt, "update-action");
+        assert!(matches!(requests.try_recv(), Ok(Event::Restart)));
+    }
+
+    #[test]
+    fn sidebar_offers_a_single_restart_only_for_a_ready_update() {
+        let (sender, requests) = mpsc::channel();
+        let mut state = fixtures();
+        state.ui.settings.updater = Some(Status { view: View::Downloading("1.2.3".into()), sender: sender.clone() });
+        let mut rt = runtime(state);
+        settle(&mut rt);
+        assert!(rt.find("sidebar-update").is_none());
+        rt.update(move |s, _| s.ui.settings.updater = Some(Status { view: View::Ready("1.2.3".into()), sender }));
+        settle(&mut rt);
+        tap(&mut rt, "sidebar-update");
+        assert!(matches!(requests.try_recv(), Ok(Event::Restart)));
+        settle(&mut rt);
+        assert!(rt.find("sidebar-update").is_none());
         assert!(matches!(requests.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    }
+
+    #[test]
+    fn a_call_blocks_update_consent_but_not_an_ordinary_quit() {
+        let (state, _call) = crate::call::scenes::call_of(2);
+        let mut rt = runtime(state);
+        rt.update(|s, tx| {
+            assert!(restart_hold(s).is_some());
+            assert_eq!(consent(s, rune::QuitReason::Update, tx), rune::QuitResponse::Defer);
+            assert_eq!(consent(s, rune::QuitReason::User, tx), rune::QuitResponse::Allow);
+        });
+    }
+
+    #[test]
+    fn attachments_require_a_fresh_restart_click_after_they_are_removed() {
+        use crate::{Pane, testing::DESIGN_REVIEW};
+        let (sender, requests) = mpsc::channel();
+        let mut state = fixtures();
+        state.open(Pane::Main, DESIGN_REVIEW, None);
+        state.stage_selected(Pane::Main, std::iter::once(("notes.txt".into(), vec![1])));
+        state.ui.settings.updater = Some(Status { view: View::Ready("1.2.3".into()), sender });
+        let mut rt = runtime(state);
+        settle(&mut rt);
+        assert!(rt.find("sidebar-update-reason").is_some());
+        tap(&mut rt, "sidebar-update");
+        rt.update(|s, _| s.remove_staged_file(Pane::Main, 0));
+        settle(&mut rt);
+        assert!(rt.find("sidebar-update-reason").is_none());
+        assert!(matches!(requests.try_recv(), Err(mpsc::TryRecvError::Empty)));
+        tap(&mut rt, "sidebar-update");
+        assert!(matches!(requests.try_recv(), Ok(Event::Restart)));
     }
 }
