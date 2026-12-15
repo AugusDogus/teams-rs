@@ -131,7 +131,7 @@ fn list_row(s: &Teams, entry: &Entry, (date, time): (String, String), t: &Look, 
     let status = transcript_status(s, entry, t, &mut label);
     if width < 600.0 {
         let mut item = ListRow::new(label).key(card_key(&id))
-            .title_with(move |font, ink| col().w_full().child(title.font(font).color(ink).truncate().w_full()).children(status))
+            .title_with(move |font, ink| col().w_full().child(title.font(font).color(ink).truncate().w_full()).children(status.map(El::self_start)))
             .description(format!("{date} {time}\n{details}"));
         if width >= 340.0 {
             item = item.leading(thumb);
@@ -229,7 +229,7 @@ fn card(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
             .child(t.name(&e.title).font(CARD_TITLE).color(t.text).truncate())
             .child(text(details).font(CARD_LINE).color(t.secondary).wrap().w_full())
             // Keep the grid aligned as transcription starts and finishes.
-            .child(status.unwrap_or_else(|| el().h(anomaly_rune_ui::status_pill::COMPACT_H))),
+            .child(status.map(El::self_start).unwrap_or_else(|| el().h(anomaly_rune_ui::status_pill::COMPACT_H))),
     );
     Button::new(label).variant(ButtonVariant::Outline).press_on_return(true)
         .label_with(move |_, _| body)
@@ -258,7 +258,7 @@ fn transcript_status(s: &Teams, entry: &Entry, t: &Look, label: &mut String) -> 
     label.push_str(", ");
     label.push_str(&detail);
     Some(StatusPill::new(words).key("rec-status").tone(tone).tabular(true).compact(true)
-        .build(t.paint()).self_start().shrink_by(0.0).label(detail.clone()).help(detail))
+        .build(t.paint()).shrink_by(0.0).label(detail.clone()).help(detail))
 }
 
 /// Both the home directory and the recording name can identify people.
