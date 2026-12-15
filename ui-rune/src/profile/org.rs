@@ -89,8 +89,8 @@ impl Teams {
                 true
             }
             Err(e) => {
-                log::warn!("org chart for {id}: {e:#}");
-                false
+                log::warn!("Organization lookup failed: {e:#}");
+                true
             }
         }
     }
@@ -152,7 +152,6 @@ pub fn view(s: &Teams, m: &OrgModal, height: f32) -> El {
     let subtitle = card.map(|c| [c.title.as_str(), c.department.as_str()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" • ")).filter(|x| !x.is_empty());
     let (chat_id, chat_name) = (uid.clone(), uname.clone());
     let chat = Action::new("Chat").icon(&crate::icons::REPLY).tone(ButtonTone::GhostMuted).on_press(move |s: &mut Teams, tx: &mut rune::Tx| s.message_person(&chat_id, &chat_name, tx)).build(t.paint()).key("org-modal-chat");
-    let org = Action::new("Organization").icon(&crate::icons::USERS).tone(ButtonTone::GhostMuted).on_press(|s: &mut Teams| set_tab(s, OrgTab::Organization)).build(t.paint()).key("org-modal-org");
     let header = row()
         .w_full()
         .px(16.0)
@@ -166,7 +165,7 @@ pub fn view(s: &Teams, m: &OrgModal, height: f32) -> El {
                 .gap(2.0)
                 .child(t.name(&name).key("org-name").font(NAME).color(k.c.text_base).truncate())
                 .children(subtitle.map(|x| text(x).key("org-subtitle").font(LINE).color(k.c.text_muted).truncate()))
-                .child(row().key("org-actions").pt(6.0).gap(4.0).child(chat).child(org)),
+                .child(row().key("org-actions").pt(6.0).gap(4.0).child(chat)),
         );
     let on = [OrgTab::Overview, OrgTab::Organization].iter().position(|&tab| tab == m.tab);
     let tabs = Segmented::new("org-tabs", &["Overview", "Organization"], on).label("Profile view").fit().on_pick(|s: &mut Teams, i: usize, tx: &mut rune::Tx| {
@@ -177,7 +176,7 @@ pub fn view(s: &Teams, m: &OrgModal, height: f32) -> El {
     let body = match (m.tab, card) {
         (OrgTab::Organization, _) => chart(s, m, &t),
         (OrgTab::Overview, Some(c)) => col().px(2.0).py(10.0).child(super::card_body(s, &uid, c, &t)),
-        (OrgTab::Overview, None) => loading(s, model.cards.loading.contains(&uid), "Looking them up…", "Their card didn't load.", &t),
+        (OrgTab::Overview, None) => loading(s, m, model.cards.loading.contains(&uid), "Looking them up…", &t),
     };
     // The room the window leaves under the dialog's head, the person and
     // the tabs.
@@ -202,12 +201,12 @@ fn set_tab(s: &mut Teams, tab: OrgTab) {
 /// What shows where the chart or card will be: the GPUI app's spinner
 /// while it is on its way; once nothing is (offline, or it failed, which
 /// the log has), that it didn't load.
-fn loading(s: &Teams, waiting: bool, note: &str, failed: &str, t: &Look) -> El {
+fn loading(s: &Teams, m: &OrgModal, waiting: bool, note: &str, t: &Look) -> El {
     let r = row().key("org-loading").px(28.0).py(28.0).gap(8.0).items_center();
     if waiting {
         r.child(crate::sidebar::loader(s, "org-spinner", 13.0, t)).child(text(note).font(LINE).color(t.tertiary))
     } else {
-        r.child(text(failed).font(LINE).color(t.tertiary))
+        super::unavailable(s, &m.person.0, &m.person.1, m.tab, t)
     }
 }
 
@@ -234,7 +233,7 @@ fn chart(s: &Teams, m: &OrgModal, t: &Look) -> El {
     let nav_row = row().px(16.0).py(10.0).gap(4.0).child(home).child(back).child(forward);
     let Some(org) = model.cards.orgs.get(&m.person.0) else {
         let waiting = model.cards.loading.contains(&format!("org:{}", m.person.0));
-        return col().w_full().child(nav_row).child(loading(s, waiting, "Loading the org chart…", "The org chart didn't load.", t));
+        return col().w_full().child(nav_row).child(loading(s, m, waiting, "Loading the org chart…", t));
     };
     let connector = || el().w(1.0).h(16.0).fill(t.border_strong);
     let mut column = col().w_full().items_center().px(16.0).pb(8.0);

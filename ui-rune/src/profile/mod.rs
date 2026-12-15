@@ -132,8 +132,8 @@ impl Teams {
                 true
             }
             Err(e) => {
-                log::warn!("profile card for {id}: {e:#}");
-                false
+                log::warn!("Profile lookup failed: {e:#}");
+                true
             }
         }
     }
@@ -163,10 +163,10 @@ impl Teams {
         self.open_person_chat(&person, tx);
     }
 
-    /// Cards share the copied address and expiry across windows.
-    fn email_copied(&mut self, email: &str, tx: &mut Tx) {
+    /// Cards share the copied value and expiry across windows.
+    fn contact_copied(&mut self, value: &str, tx: &mut Tx) {
         let until = self.ui.clock.now() + COPIED_FOR;
-        self.m.write().cards.copied = Some((email.to_owned(), until));
+        self.m.write().cards.copied = Some((value.to_owned(), until));
         self.ui.timers.arm(until, Timer::CopiedOver);
         self.wake_for_timers(tx);
     }
@@ -215,7 +215,8 @@ pub fn view(s: &Teams, p: &ProfileCard) -> El {
     let actions = row().px(10.0).pt(8.0).gap(4.0).child(chat).child(org);
     let body = match card {
         Some(c) => card_body(s, &p.user_id, c, &t),
-        None => skeleton(&t),
+        None if model.cards.loading.contains(&p.user_id) => skeleton(&t),
+        None => unavailable(s, &p.user_id, &name, OrgTab::Overview, &t),
     };
     // No backdrop: the pointer is free to leave it, which closes it. A
     // press on its padding is its own. On glass while it is on, else the
@@ -250,6 +251,23 @@ pub fn avatar(s: &Teams, name: &str, id: &str, availability: Option<&str>, size:
 
 fn action(label: &str, glyph: &'static rune::Icon) -> Button {
     Button::new(label).icon(glyph).tone(ButtonTone::GhostMuted).size(ButtonSize::Small)
+}
+
+// Service errors can include directory details and request URLs. Keep them
+// out of both the visible message and the accessibility tree.
+fn unavailable(s: &Teams, id: &str, name: &str, tab: OrgTab, t: &Look) -> El {
+    let (id, name) = (id.to_owned(), name.to_owned());
+    let (key, title) = match tab {
+        OrgTab::Overview => ("profile-retry", "Their card didn't load."),
+        OrgTab::Organization => ("org-retry", "The org chart didn't load."),
+    };
+    let retry = Button::new("Try again").on_press(move |s: &mut Teams| match tab {
+        OrgTab::Overview => s.ensure_people_card(&id, &name),
+        OrgTab::Organization => s.ensure_org_chart(&id, &name),
+    }).build(t.paint()).key(key);
+    let note = if s.svc.online() { "Check your connection and try again." } else { "Directory details are unavailable offline." };
+    anomaly_rune_ui::EmptyState::new("lookup-error", &crate::icons::USERS, title)
+        .description(note).action(retry).build(t.paint()).py(14.0)
 }
 
 /// The card's body before its answer is in: the facts box and the
@@ -324,24 +342,21 @@ pub fn card_body(s: &Teams, id: &str, c: &PeopleCard, t: &Look) -> El {
     let facts = has_facts.then(|| col().key("profile-facts").mx(14.0).mt(10.0)
         .py(4.0).radius(8.0).fill(t.inset).child(facts));
     let mut contact = col().role("description-list").label("Contact");
-    if !c.email.is_empty() {
-        // The address, with a button that copies it (a tick a moment after).
-        let copied = s.m.read().cards.copied.as_ref().is_some_and(|(e, _)| *e == c.email);
-        let email = c.email.clone();
-        let button = CopyButton::new(&email)
+    for (label, value, help, key) in [
+        ("Email", &c.email, "Copy email address", "profile-copy-email"),
+        ("Phone", &c.phone, "Copy phone number", "profile-copy-phone"),
+    ] {
+        if value.is_empty() { continue }
+        let copied = s.m.read().cards.copied.as_ref().is_some_and(|(e, _)| e == value);
+        let original = value.clone();
+        let button = CopyButton::new(value)
             .control_size(ControlSize::Small)
-            .label("Copy email address")
-            .help("Copy email address")
-            .copied(copied)
-            .copied_help("Copied")
-            .on_copy(move |s: &mut Teams, tx| s.email_copied(&email, tx))
-            .build(&t.kit)
-            .key("profile-copy-email");
-        // Scrambled in streamer mode, as the name it spells; the button
-        // copies it as it is.
-        contact = contact.child(fact("Email", t.shown(&c.email).into_owned()).trailing(button).build(p));
+            .label(help).help(help).copied(copied).copied_help("Copied")
+            .on_copy(move |s: &mut Teams, tx| s.contact_copied(&original, tx))
+            .build(&t.kit).key(key);
+        contact = contact.child(fact(label, t.shown(value).into_owned()).trailing(button).build(p));
     }
-    for (label, value) in [("Phone", &c.phone), ("Office", &c.office), ("Reports to", &c.manager_name)] {
+    for (label, value) in [("Office", &c.office), ("Reports to", &c.manager_name)] {
         if !value.is_empty() {
             contact = contact.child(fact(label, t.shown(value).into_owned()).build(p));
         }

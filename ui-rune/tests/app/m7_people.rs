@@ -323,7 +323,14 @@ fn an_avatar_opens_its_persons_card_and_the_card_the_org_view() {
     settle(&mut rt);
     let card = rt.state.ui.layers.profile_card.clone().expect("Clara's card");
     assert_eq!((card.user_id.as_str(), card.name.as_str()), ("fx-lena", "Clara Whitmore"));
-    assert!(rt.find("profile-skeleton").is_some(), "bars until the card's answer is in (offline, never)");
+    rt.update(|s, _| { s.m.write().cards.loading.insert("fx-lena".into()); });
+    settle(&mut rt);
+    assert!(rt.find("profile-skeleton").is_some());
+    rt.update(|s, _| assert!(s.on_people_card("fx-lena", Err(anyhow::anyhow!("private directory response")))));
+    settle(&mut rt);
+    assert!(!texts_in(&rt, "profile-card").join(" ").contains("private directory response"));
+    tap(&mut rt, "profile-retry");
+    assert!(!rt.state.m.read().cards.loading.contains("fx-lena"));
     let (panel, avatar) = (element(&rt, "profile-card").rect, element(&rt, &format!("pa-{LENA_LAST}")).rect);
     assert!(panel[1] >= avatar[1] + avatar[3] || panel[1] + panel[3] <= avatar[1], "beside the avatar, not over it: {panel:?} {avatar:?}");
 
@@ -339,6 +346,8 @@ fn an_avatar_opens_its_persons_card_and_the_card_the_org_view() {
     }
     assert!(texts_in(&rt, "profile-facts").windows(2).any(|pair| pair == ["Work hours", "9:00 AM - 5:30 PM"]));
     assert!(rt.elements().iter().any(|e| e.role == "description-list" && e.label.as_deref() == Some("Contact")));
+    tap(&mut rt, "profile-copy-phone");
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("+1 555 0100"));
     tap(&mut rt, "profile-copy-email");
     assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("lena@example.com"));
     assert!(rt.state.m.read().cards.copied.is_some(), "a tick for a moment");
@@ -353,7 +362,12 @@ fn an_avatar_opens_its_persons_card_and_the_card_the_org_view() {
     settle(&mut rt);
     assert!(rt.state.ui.layers.profile_card.is_none());
     assert_eq!(rt.state.ui.layers.top(), Some(Layer::OrgModal));
-    assert_eq!(texts_in(&rt, "org-modal-body"), ["The org chart didn't load."]);
+    rt.update(|s, _| assert!(s.on_org_chart("fx-lena", Err(anyhow::anyhow!("private directory response")))));
+    settle(&mut rt);
+    let failure = texts_in(&rt, "org-modal-body").join(" ");
+    assert!(failure.contains("The org chart didn't load.") && !failure.contains("private directory response"));
+    tap_shown(&mut rt, "org-retry");
+    assert!(rt.find("org-spinner").is_none());
     let chart = OrgChart {
         chain: vec![person("fx-ada", "Celeste Monroe"), person("fx-kenji", "Eloise Hart"), person("fx-ruth", "Vivian Rhodes")],
         person: person("fx-lena", "Clara Whitmore"),
