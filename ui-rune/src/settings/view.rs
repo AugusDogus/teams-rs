@@ -32,7 +32,7 @@ pub fn page(s: &Teams, page: SettingsPage, [width, height]: [f32; 2], t: &Look) 
     let note = match s.prefs_keep() {
         Keep::Saved => None,
         Keep::ThisWindow(why) => Some(Callout::new("settings-session-note", Tone::Neutral, why.note())
-            .icon(&icons::INFO).role("alert").build(p)),
+            .icon(&icons::INFO).role("status").build(p)),
     };
     let content = settings::page(p, "settings-page", note.into_iter().chain([body])).w_full().pt(16.0).pb(20.0);
     let shell = SettingsShell::new(format!("Settings / {}", page.label()), content).style(ShellStyle::FlushHairline).sidebar_top(8.0);
@@ -60,7 +60,19 @@ pub fn page(s: &Teams, page: SettingsPage, [width, height]: [f32; 2], t: &Look) 
     let selected = ui.search.selected(results.len());
     let has_results = !results.is_empty();
     if !has_results && visible_pages(&query).next().is_none() {
-        pages.push(text("No matching settings").font(k.ty.small).color(t.secondary).padding(8.0));
+        let clear = anomaly_rune_ui::Button::new("Clear search")
+            .size(anomaly_rune_ui::ButtonSize::Small)
+            .tone(anomaly_rune_ui::ButtonTone::GhostMuted)
+            .on_press(Teams::clear_settings_search)
+            .build(p).key("settings-clear");
+        let empty = if p.layout.compact_nav {
+            // The compact navigation strip has room for one line.
+            row().items_center().gap(8.0).child(text("No matching settings").font(k.ty.small).color(t.secondary)).child(clear)
+        } else {
+            anomaly_rune_ui::EmptyState::new("settings-empty", k.glyph.search, "No matching settings")
+                .action(clear).build(p)
+        };
+        pages.push(empty);
     }
     for (index, hit) in results.into_iter().enumerate() {
         let id = format!("settings-hit-{index}");

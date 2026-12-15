@@ -12,6 +12,7 @@ pub(super) struct Edit {
     command: Command,
     slot: Option<usize>,
     shortcut: Option<Shortcut>,
+    held: bool,
 }
 
 impl Teams {
@@ -21,7 +22,7 @@ impl Teams {
     }
 
     fn start_shortcut(&mut self, command: Command, slot: Option<usize>, tx: &mut Tx) {
-        self.ui.settings.key_edit = Some(Edit { command, slot, shortcut: None });
+        self.ui.settings.key_edit = Some(Edit { command, slot, shortcut: None, held: false });
         tx.focus("shortcut-capture", true);
         tx.scroll_into_view("shortcut-editor");
     }
@@ -34,7 +35,7 @@ impl Teams {
     }
 
     fn save_shortcut(&mut self, tx: &mut Tx) {
-        let Some(Edit { command, slot, shortcut: Some(shortcut) }) = self.ui.settings.key_edit.as_ref() else { return };
+        let Some(Edit { command, slot, shortcut: Some(shortcut), .. }) = self.ui.settings.key_edit.as_ref() else { return };
         self.m.write().prefs.keybindings.set(*command, *slot, shortcut.clone());
         self.close_shortcut_editor(tx);
         self.prefs_changed();
@@ -52,6 +53,7 @@ impl Teams {
             self.save_shortcut(tx);
         } else if let Some(shortcut) = crate::keymap::record(event) {
             edit.shortcut = Some(shortcut);
+            edit.held = true;
             tx.scroll_into_view("shortcut-editor");
         } else if event.key == Key::Tab {
             return false;
@@ -157,10 +159,15 @@ impl Edit {
         let k = &t.kit;
         let capture = match &self.shortcut {
             Some(key) => {
-                let caps = anomaly_rune_ui::keycaps(t.paint(), "captured-shortcut", anomaly_rune_ui::KeySize::Small, &key.caps()).label(key.caps().join(" "));
+                let legends = key.caps();
+                let keys = legends.iter().enumerate().map(|(i, legend)| anomaly_rune_ui::Held::new(i.to_string(), legend, self.held)).collect::<Vec<_>>();
+                let caps = anomaly_rune_ui::tray_held(t.paint(), "captured-shortcut", anomaly_rune_ui::KeySize::Small, &keys).label(legends.join(" "));
                 Button::new(format!("Shortcut for {}, {}", self.command.title(), key.label())).label_with(move |_, _| caps)
             }
-            None => Button::new("Press shortcut"),
+            None => {
+                let hint = anomaly_rune_ui::keycaps::tray_placeholder(t.paint(), "shortcut-hint", anomaly_rune_ui::KeySize::Small, "Press shortcut");
+                Button::new("Press shortcut").label_with(move |_, _| hint)
+            }
         };
         let capture = capture.variant(ButtonVariant::Outline).control_size(ControlSize::Regular)
             .on_press(|_: &mut Teams, tx: &mut Tx| tx.focus("shortcut-capture", true))
@@ -172,6 +179,12 @@ impl Edit {
         row().key("shortcut-editor").gap(4.0).items_center().flex_wrap()
             .child(capture).child(cancel).child(save)
             .on_key_preview(Teams::edit_shortcut_key)
+            .on_key_up(|s: &mut Teams, _, _| {
+                if let Some(edit) = &mut s.ui.settings.key_edit {
+                    return std::mem::take(&mut edit.held);
+                }
+                false
+            })
             .on_focus_within_change(move |s: &mut Teams, within, _| {
                 // A click on a different shortcut may already have opened its editor.
                 if !within && s.ui.settings.key_edit.as_ref().is_some_and(|e| (e.command, e.slot) == (command, slot)) {

@@ -108,13 +108,17 @@ impl Teams {
         }
     }
 
+    pub(super) fn clear_settings_search(&mut self) {
+        self.ui.settings.search.clear();
+        self.ui.settings.search.query_mut().focused = true;
+    }
+
     pub(super) fn settings_search_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         let query = self.ui.settings.search.query().text.trim().to_lowercase();
         if query.is_empty() { return false; }
         match ev.key {
             Key::Escape => {
-                self.ui.settings.search.clear();
-                self.ui.settings.search.query_mut().focused = true;
+                self.clear_settings_search();
                 return true;
             }
             Key::Enter | Key::Down | Key::Up => {}

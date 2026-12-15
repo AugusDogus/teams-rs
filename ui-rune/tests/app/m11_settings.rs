@@ -479,7 +479,7 @@ fn every_page_draws_from_the_sidebars_gear_and_close_returns_to_the_chat() {
         assert!(rt.find(toggle.key()).is_some(), "{toggle:?}'s switch");
     }
     assert!(rt.find("settings-session-note").is_some(), "offline, the page says nothing is saved");
-    assert_eq!(element(&rt, "settings-session-note").role, "alert");
+    assert_eq!(element(&rt, "settings-session-note").role, "status");
 
     tap(&mut rt, "settings-tab-appearance");
     assert_eq!(texts(&rt, "pane-title"), ["Settings / Appearance"]);
@@ -1034,4 +1034,23 @@ fn missing_fonts_are_explained_without_changing_the_saved_choice() {
     reveal(&mut rt, "row-ui-font");
     assert!(rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|line| line.contains("Absent Sans isn’t installed"))));
     assert_eq!(rt.state.m.read().prefs.ui_font.as_deref(), Some("Absent Sans"));
+}
+
+#[test]
+fn missing_settings_results_offer_a_clear_action_at_both_widths() {
+    let mut rt = review(fixtures());
+    rt.update(|s, _| s.open_settings_at(SettingsPage::General));
+    for width in [1100.0, 432.0] {
+        rt.set_viewport((width, 700.0), 1.0);
+        settle(&mut rt);
+        tap(&mut rt, "settings-search");
+        press(&mut rt, Key::Text("zzzzzzzz".into()), Mods::default());
+        settle(&mut rt);
+        assert!(rt.find("settings-hit-0").is_none());
+        tap(&mut rt, "settings-clear");
+        settle(&mut rt);
+        assert!(rt.state.ui.settings.search.query().text.is_empty());
+        assert!(rt.state.ui.settings.search.query().focused);
+        assert!(rt.find("settings-tab-general").is_some());
+    }
 }
