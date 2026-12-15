@@ -60,9 +60,20 @@ async fn preview(rt: &mut rune::Runtime<Teams>) -> Vec<u8> {
     settle(rt);
     assert!(rt.find("clear-local-preview").is_some());
     let group = element(rt, "local-preview");
-    assert!(group.rect[2] <= 138.0, "the preview with upload must fit the narrow reply column: {:?}", group.rect);
+    assert_eq!(group.rect[3], 22.0);
+    assert!(group.rect[2] <= 100.0, "keep the preview compact in a narrow reply column: {:?}", group.rect);
+    assert!(rt.find("upload-local-preview").is_none(), "no upload action in the transcript");
     // A later confirmation must use the original, even after deletion.
     gif
+}
+
+fn reopen_preview(rt: &mut rune::Runtime<Teams>) {
+    tap(rt, "change-local-preview");
+    settle(rt);
+    let upload = element(rt, "upload-local-preview");
+    assert!(upload.focusable && upload.path.contains("/reaction-picker/"));
+    assert!(upload.rect[0] + upload.rect[2] <= element(rt, "local-emoji-refresh").rect[0]);
+    assert_eq!(element(rt, "upload-local-art").rect[2..], [15.0, 15.0]);
 }
 
 async fn no_requests(service: &Service) {
@@ -93,12 +104,33 @@ async fn refreshing_keeps_the_old_grid_until_the_new_files_are_ready() {
 }
 
 #[tokio::test]
+async fn preview_upload_is_scoped_to_the_matching_message_and_hidden_while_streaming() {
+    let (mut rt, service) = window().await;
+    preview(&mut rt).await;
+    rt.update(|s, _| s.open_msg_menu(Pane::Main, "1793185320030", (400.0, 280.0), None));
+    settle(&mut rt);
+    tap(&mut rt, "msg-menu-preview");
+    settle(&mut rt);
+    assert!(rt.find("local-emoji-0").is_some());
+    assert!(rt.find("upload-local-preview").is_none());
+    rt.update(|s, _| s.close_layer(teams_rune::Layer::ReactionPicker));
+    settle(&mut rt);
+    reopen_preview(&mut rt);
+    rt.update(|s, _| s.m.write().prefs.streamer_mode = true);
+    settle(&mut rt);
+    assert!(rt.find("upload-local-preview").is_none());
+    no_requests(&service).await;
+}
+
+#[tokio::test]
 async fn preview_cancel_and_clear_generate_zero_requests_even_with_live_permissions() {
     let (mut rt, service) = window().await;
     let before = rt.state.message_in(Pane::Main, MESSAGE).unwrap().reactions;
     preview(&mut rt).await;
+    reopen_preview(&mut rt);
     tap(&mut rt, "upload-local-preview");
     settle(&mut rt);
+    assert!(rt.find("reaction-picker").is_none());
     assert!(rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|s| s.contains("admin to delete"))));
     rt.update(|s, _| s.m.write().prefs.streamer_mode = true);
     settle(&mut rt);
@@ -117,6 +149,7 @@ async fn preview_cancel_and_clear_generate_zero_requests_even_with_live_permissi
 async fn only_explicit_confirmation_uploads_the_exact_preview_to_loopback() {
     let (mut rt, service) = window().await;
     let original = preview(&mut rt).await;
+    reopen_preview(&mut rt);
     tap(&mut rt, "upload-local-preview");
     settle(&mut rt);
     no_requests(&service).await;

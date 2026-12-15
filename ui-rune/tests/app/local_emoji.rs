@@ -53,6 +53,28 @@ fn show_local(rt: &mut Runtime<Teams>) {
 }
 
 #[test]
+fn local_emoji_toggle_shares_the_search_row_and_returns_typing_to_search() {
+    let mut rt = testing::runtime_sized(testing::notes(), (560.0, 800.0));
+    rt.update(|s, _| s.open_reaction_picker_at(Pane::Main, PickerFor::Message(PLAIN.to_owned()), &Place::At(200.0, 200.0)));
+    settle(&mut rt);
+    for local in [false, true] {
+        let button = element(&rt, "emoji-source");
+        let search = element(&rt, "emoji-search").rect;
+        assert!(button.focusable && button.label.as_deref() == Some("Local emoji"));
+        assert_eq!(button.rect[2..], [24.0, 24.0]);
+        assert!(search[0] + search[2] <= button.rect[0]);
+        assert_eq!(search[1] + search[3] / 2.0, button.rect[1] + button.rect[3] / 2.0);
+        assert_eq!(button.fill.a > 0.0, local);
+        assert_eq!(rt.find("local-emoji-folder").is_some(), local);
+        tap(&mut rt, "emoji-source");
+        settle(&mut rt);
+    }
+    press(&mut rt, Key::Text("laugh".to_owned()), Mods::default());
+    settle(&mut rt);
+    assert!(rt.find("emoji-laugh").is_some() && rt.find("emoji-like").is_none());
+}
+
+#[test]
 fn local_emoji_reopen_from_memory_after_a_selection_and_tab_switch() {
     let mut rt = testing::runtime_sized(testing::notes(), (560.0, 800.0));
     settle(&mut rt);
@@ -131,14 +153,36 @@ fn local_emoji_by_keyboard_on_a_chat_and_a_channel_reply_do_not_touch_the_messag
         press(&mut rt, Key::Enter, Mods::default());
         settle(&mut rt);
         assert!(rt.state.ui.layers.reaction_picker.is_none());
-        let chip = element(&rt, "clear-local-preview");
+        let chip = element(&rt, "local-preview");
         assert!(chip.path.contains(&format!("/{}/", message())));
-        assert!(chip.focused);
         assert_eq!(chip.rect[3], 22.0);
+        let change = element(&rt, "change-local-preview");
+        let clear = element(&rt, "clear-local-preview");
+        assert!(change.focusable && clear.focused);
+        assert_eq!(change.rect[0], chip.rect[0]);
+        assert_eq!(clear.rect[0] + clear.rect[2], chip.rect[0] + chip.rect[2]);
+        let labels: Vec<_> = rt.elements().iter().filter(|e| e.path.contains("/local-preview/")).filter_map(|e| e.text.clone()).collect();
+        assert_eq!(labels, ["Local"]);
         assert_eq!(element(&rt, "local-preview-art").rect[2..], [15.0, 15.0]);
         assert!(rt.find("upload-local-preview").is_none());
         assert_eq!(saved(&rt.state), original);
+        press(&mut rt, Key::Tab, Mods { shift: true, ..Mods::default() });
+        settle(&mut rt);
+        assert!(element(&rt, "change-local-preview").focused);
         press(&mut rt, Key::Enter, Mods::default());
+        settle(&mut rt);
+        let picker = rt.state.ui.layers.reaction_picker.as_ref().unwrap();
+        assert_eq!(picker.pane, pane);
+        assert!(matches!(&picker.target, PickerFor::Message(msg) if msg == id));
+        assert!(rt.find("upload-local-preview").is_none());
+        assert!(element(&rt, "local-emoji-15").fill.a > element(&rt, "local-emoji-0").fill.a, "highlight the previewed file");
+        press(&mut rt, Key::Text("face-02".to_owned()), Mods::default());
+        settle(&mut rt);
+        assert!(rt.find("local-emoji-2").is_some() && rt.find("local-emoji-15").is_none());
+        press(&mut rt, Key::Enter, Mods::default());
+        settle(&mut rt);
+        assert!(element(&rt, "clear-local-preview").focused);
+        press(&mut rt, if pane == Pane::Main { Key::Enter } else { Key::Escape }, Mods::default());
         settle(&mut rt);
         assert!(rt.find("clear-local-preview").is_none());
         assert_eq!(saved(&rt.state), original);

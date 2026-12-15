@@ -196,10 +196,20 @@ pub fn view(s: &Teams, _size: [f32; 2]) -> Option<El> {
     let t = Look::current();
     let k = &t.kit;
     let local = s.ui.reacts.local.open();
-    let tabs = (!cfg!(target_arch = "wasm32") && matches!(open.target, PickerFor::Message(_))).then(|| {
-        let tabs = anomaly_rune_ui::Segmented::new("emoji-source", &["Teams", "Local preview"], Some(usize::from(local)))
-            .width(None).label("Reaction source").on_pick(|s: &mut Teams, i, tx| s.switch_emoji_tab(i == 1, tx)).build(t.paint());
-        col().w_full().px(8.0).pt(8.0).child(tabs)
+    let source = (!cfg!(target_arch = "wasm32") && matches!(open.target, PickerFor::Message(_))).then(|| {
+        let mut toggle = IconButton::new(&icons::MONITOR)
+            .variant(IconButtonVariant::GhostMuted)
+            .side(24.0)
+            .pressed(local)
+            .label("Local emoji")
+            .help(if local { "Show Teams emoji" } else { "Show local emoji" })
+            .shortcut("Ctrl+Tab");
+        if local {
+            let (ink, fill) = (t.accent_text, t.accent.alpha(0.14));
+            toggle = toggle.skin_with(move |skin| skin.icon(ink).fill(fill));
+        }
+        toggle.on_press(move |s: &mut Teams, tx: &mut Tx| s.switch_emoji_tab(!local, tx))
+            .build(k).key("emoji-source").mr(4.0).press_on_return()
     });
     let search = TextInput::new(&s.ui.reacts.picker.search)
         .plain()
@@ -215,12 +225,12 @@ pub fn view(s: &Teams, _size: [f32; 2]) -> Option<El> {
         })
         .build(k)
         .key("emoji-search");
-    let header = row().px(2.0).py(2.0).items_center().child(search);
+    let header = row().w_full().padding(2.0).items_center().child(search.grow(1.0).min_w(0.0)).children(source);
     let grid = if local { super::local::grid(s, &t) } else { teams_grid(s, open) };
     // Avoid re-blurring the transcript on every local animation frame.
     let panel = col().key("reaction-picker").w(PANEL_W);
     let panel = if local { rune_kit::popover::raised(k, panel, k.radius.lg) } else { popup::surface(&t, panel, k.radius.lg) };
-    let panel = panel.children(tabs).child(header).child(rune_kit::Divider::horizontal().build(k)).child(grid);
+    let panel = panel.child(header).child(rune_kit::Divider::horizontal().build(k)).child(grid);
     let panel = popup::raised_at(&t, panel, &open.anchor, Side::Bottom, Align::Start, 4.0);
     let popover = popup::picker_backdrop("reaction-picker-scrim", Layer::ReactionPicker, panel);
     // Opened at a point: the point it hangs from, drawn before it.

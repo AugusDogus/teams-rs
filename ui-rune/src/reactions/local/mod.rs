@@ -15,6 +15,7 @@ use crate::media::anim::{Decoded, Play};
 use crate::state::{Pane, Teams};
 use crate::timers::LOCAL_EMOJI_WAKE;
 
+use super::chips::{FACE, HEIGHT, RADIUS};
 use self::files::Collection;
 
 const SIDE: f32 = 38.0;
@@ -64,6 +65,12 @@ struct Preview {
     bytes: Arc<[u8]>,
     cover: Art,
     art: Art,
+}
+
+impl Preview {
+    fn face(&self, key: &str) -> El {
+        el().key(key).size(FACE, FACE).pixels_fit(&self.art.pixels, SurfaceFit::Fit)
+    }
 }
 
 struct Art {
@@ -160,8 +167,12 @@ impl Local {
         self.open()
     }
 
+    fn for_message(&self, pane: Pane, conversation: &str, message: &str) -> Option<&Preview> {
+        self.preview.as_ref().filter(|p| p.pane == pane && p.conversation == conversation && p.message == message)
+    }
+
     pub(crate) fn version(&self, pane: Pane, conversation: &str, message: &str) -> Option<u64> {
-        self.preview.as_ref().filter(|p| p.pane == pane && p.conversation == conversation && p.message == message).map(|p| p.generation)
+        self.for_message(pane, conversation, message).map(|p| p.generation)
     }
 }
 
@@ -335,13 +346,56 @@ impl Teams {
         }
     }
 
+    fn change_local_preview(&mut self, generation: u64, tx: &mut Tx) {
+        let Some(p) = &self.ui.reacts.local.preview else { return };
+        if p.generation != generation || self.m.read().open_id(p.pane) != Some(p.conversation.as_str()) || self.message_in(p.pane, &p.message).is_none() {
+            return;
+        }
+        self.open_reaction_picker(p.pane, PickerFor::Message(p.message.clone()), "local-preview".to_owned());
+        self.switch_emoji_tab(true, tx);
+    }
+
+    fn picker_preview(&self) -> Option<&Preview> {
+        let open = self.ui.layers.reaction_picker.as_ref()?;
+        let PickerFor::Message(message) = &open.target else { return None };
+        let local = &self.ui.reacts.local;
+        let model = self.m.read();
+        let conversation = model.open_id(open.pane)?;
+        if !local.open() || self.ui.reacts.picker.conversation.as_deref() != Some(conversation) {
+            return None;
+        }
+        local.for_message(open.pane, conversation, message)
+    }
+
     fn can_upload_preview(&self) -> bool {
         self.svc.live() && self.svc.permits(teams_core::api::Change::Other) && !self.m.read().prefs.streamer_mode
     }
 }
 
+fn upload_action(preview: Option<&Preview>, t: &Look) -> El {
+    let Some(preview) = preview else {
+        return text("Only visible to you").color(t.tertiary).font(t.kit.ty.small);
+    };
+    let generation = preview.generation;
+    Button::new("Upload to org…")
+        .variant(ButtonVariant::Ghost)
+        .control_size(ControlSize::Small)
+        .leading(preview.face("upload-local-art"))
+        .help(format!("Review {} before uploading", preview.name))
+        .on_press(move |s: &mut Teams| {
+            let Some(p) = s.picker_preview().filter(|p| p.generation == generation && s.can_upload_preview()) else { return };
+            let (name, bytes, pixels) = (p.name.clone(), p.bytes.clone(), p.cover.pixels.clone());
+            s.close_layer(Layer::ReactionPicker);
+            s.confirm_local_upload(&name, bytes, pixels);
+        })
+        .build(&t.kit)
+        .key("upload-local-preview")
+        .press_on_return()
+}
+
 pub(super) fn grid(s: &Teams, t: &Look) -> El {
     let local = &s.ui.reacts.local;
+    let preview = s.picker_preview();
     let k = &t.kit;
     let choose = Button::new("Choose folder")
         .variant(ButtonVariant::Ghost)
@@ -386,6 +440,7 @@ pub(super) fn grid(s: &Teams, t: &Look) -> El {
             let button = IconButton::from_el(art)
                 .side(SIDE)
                 .variant(IconButtonVariant::Ghost)
+                .pressed(preview.is_some_and(|p| p.name == entry.name && p.bytes == entry.bytes))
                 .label(&name)
                 .help(&name)
                 .on_press(move |s: &mut Teams, tx: &mut Tx| s.try_local_emoji(generation, i, tx))
@@ -396,27 +451,37 @@ pub(super) fn grid(s: &Teams, t: &Look) -> El {
     }
     let grid = col().w_full().h(GRID_HEIGHT).scroll(ScrollSpec { stick_bottom: false }).key("local-emoji-scroll").child(cells);
     let footer = row().w_full().items_center().justify_between()
-        .child(text("Only visible to you").color(t.tertiary).font(k.ty.small))
+        .child(upload_action(preview.filter(|_| s.can_upload_preview()), t))
         .child(row().items_center().gap(4.0).child(refresh).child(choose));
     col().w_full().padding(8.0).gap(8.0).child(grid).child(footer)
 }
 
 pub(crate) fn chip(s: &Teams, pane: Pane, message: &str, t: &Look) -> Option<El> {
-    let local = &s.ui.reacts.local;
-    let preview = local.preview.as_ref()?;
-    let generation = local.version(pane, s.m.read().open_id(pane)?, message)?;
+    let preview = s.ui.reacts.local.for_message(pane, s.m.read().open_id(pane)?, message)?;
+    let generation = preview.generation;
     let k = &t.kit;
-    let art = el().key("local-preview-art").size(super::chips::FACE, super::chips::FACE).pixels_fit(&preview.art.pixels, SurfaceFit::Fit);
-    let count = text("1").font(META).color(t.text);
-    let clear = Button::new("Remove local emoji preview")
+    let label = text("Local").font(META).color(t.accent_text);
+    let change = Button::new("Change local emoji preview")
         .variant(ButtonVariant::Ghost)
         .control_size(ControlSize::Mini)
-        .leading(art)
-        .label_with(move |_, _| count)
-        .help("Remove local preview")
+        .leading(preview.face("local-preview-art"))
+        .label_with(move |_, _| label)
+        .help("Change emoji")
+        .on_press(move |s: &mut Teams, tx: &mut Tx| s.change_local_preview(generation, tx))
+        .build(k)
+        .key("change-local-preview")
+        .h(HEIGHT).pl(6.0).pr(3.0).radius(RADIUS)
+        .press_on_return();
+    let clear = IconButton::new(&crate::icons::X)
+        .variant(IconButtonVariant::GhostMuted)
+        .control_size(ControlSize::Mini)
+        .side(HEIGHT)
+        .label("Remove local emoji preview")
+        .help("Remove preview")
         .on_press(move |s: &mut Teams, tx: &mut Tx| s.remove_local_preview(generation, tx))
         .build(k)
         .key("clear-local-preview")
+        .radius(RADIUS)
         .press_on_return()
         .on_key(move |s: &mut Teams, ev, tx| {
             if ev.key == rune::Key::Escape {
@@ -425,31 +490,10 @@ pub(crate) fn chip(s: &Teams, pane: Pane, message: &str, t: &Look) -> Option<El>
             }
             false
         });
-    let clear = super::chips::style(clear, true, t);
-    // Leave room for the pill's keyboard focus ring without moving the
-    // upload icon outside a narrow thread.
-    let marker = text("Local preview").font(META).color(t.secondary).ml(7.0);
-    let mut group = row().key("local-preview").items_center().child(clear).child(marker);
-    if s.can_upload_preview() {
-        let upload = IconButton::new(&crate::icons::UPLOAD)
-            .variant(IconButtonVariant::GhostMuted)
-            .side(20.0)
-            .help("Upload to org…")
-            .on_press(move |s: &mut Teams| {
-                if s.can_upload_preview()
-                    && let Some(p) = &s.ui.reacts.local.preview
-                    && p.generation == generation
-                {
-                    let (name, bytes, pixels) = (p.name.clone(), p.bytes.clone(), p.cover.pixels.clone());
-                    s.confirm_local_upload(&name, bytes, pixels);
-                }
-            })
-            .build(k)
-            .key("upload-local-preview")
-            .press_on_return();
-        group = group.child(upload);
-    }
-    Some(group)
+    Some(row().key("local-preview").role("group").label("Local emoji preview")
+        .shrink_by(0.0).items_center().radius(RADIUS)
+        .fill(t.accent.alpha(0.08)).border(1.0, t.accent_edge.alpha(0.42))
+        .child(change).child(clear))
 }
 
 #[cfg(test)]
