@@ -305,6 +305,10 @@ impl Teams {
 /// (the kit's `is_sidebar_toggle`); Alt+Up/Down walk the sidebar's
 /// conversations, Escape closes one thing (`escape.rs`).
 pub fn on_key(s: &mut Teams, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    // Rune sends standalone modifiers directly to the app, bypassing key preview.
+    if matches!(ev.key, Key::Modifier { .. }) {
+        return tx.focused() == Some("shortcut-capture") && s.edit_shortcut_key(ev, tx);
+    }
     // A call's own, ahead of the rest (`call/controls.rs`).
     if s.call_key(ev, tx) {
         return true;

@@ -39,16 +39,16 @@ const EVENTS: [(&str, &[&str]); 9] = [
     ("Clear event focus", &["Esc"]),
     ("New event at the next hour", &["C"]),
     ("New event, the whole dialog", &["N"]),
-    ("Save from title, sheet or dialog", &["Enter", if MAC { "⌘Enter" } else { "Ctrl+Enter" }]),
+    ("Save from title, sheet or dialog", &["Enter", "or", PRIMARY, "Enter"]),
     ("Delete or cancel it (asks again)", &["Del"]),
     ("Make another like it", &[PRIMARY, "D"]),
-    ("Undo, redo a move", if MAC { &["⌘Z", "⇧⌘Z"] } else { &["Ctrl+Z", "Ctrl+Shift+Z"] }),
+    ("Undo, redo a move", &[PRIMARY, "Z", "or", PRIMARY, SHIFT, "Z"]),
 ];
 
 const ADJUST: [(&str, &[&str]); 3] = [
     ("Move it 15 minutes, or a day", &[OPTION, "arrows"]),
-    ("Change its end", &[OPTION, SHIFT, "↑↓"]),
-    ("Change its start", &[OPTION, SHIFT, if MAC { "⌃" } else { "Ctrl" }, "↑↓"]),
+    ("Change its end", &[OPTION, SHIFT, "↑", "↓"]),
+    ("Change its start", &[OPTION, SHIFT, if MAC { "⌃" } else { "Ctrl" }, "↑", "↓"]),
 ];
 
 /// What the pointer does.
@@ -78,9 +78,16 @@ fn heading(title: &str, t: &Look) -> El {
 /// A group of rows: what each does, then its keys.
 fn group(title: &str, rows: &[(&str, &[&str])], lead: Option<(&str, Vec<String>)>, t: &Look) -> El {
     let line = |what: &str, keys: &[&str]| {
+        let mut caps = row().gap(6.0).items_center();
+        let separator = if !keys.contains(&"or") { " " } else if MAC { "" } else { "+" };
+        let mut names = Vec::new();
+        for (i, chord) in keys.split(|key| *key == "or").enumerate() {
+            caps = caps.child(t.hint(&format!("keys-{i}"), chord));
+            names.push(chord.join(separator));
+        }
         ListRow::new(what).control_size(ControlSize::Mini)
-            .trailing_accessory(t.hint("keys", keys))
-            .build(&t.kit).label(format!("{what}, {}", keys.join(" ")))
+            .trailing_accessory(caps)
+            .build(&t.kit).label(format!("{what}, {}", names.join(" or ")))
     };
     let mut group = col().key(format!("cal-help-{}", title.to_lowercase().replace(' ', "-"))).child(heading(title, t));
     if let Some((what, keys)) = lead {

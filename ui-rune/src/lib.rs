@@ -357,7 +357,7 @@ fn poll(s: &mut Teams, t: f64, tx: &mut rune::Tx) -> bool {
 }
 
 fn with_field_menu(app: rune::App<Teams>) -> rune::App<Teams> {
-    app.in_window_popup_menus(true).on_field_menu(Teams::open_native_field_menu)
+    app.modifier_keys().in_window_popup_menus(true).on_field_menu(Teams::open_native_field_menu)
 }
 
 /// The app: the main window, which keeps the app running while a call is

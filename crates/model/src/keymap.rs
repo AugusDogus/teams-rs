@@ -171,6 +171,16 @@ pub struct KeyPress<'a> {
     pub key: &'a str,
 }
 
+impl KeyPress<'_> {
+    pub fn modifier_caps(&self) -> Vec<String> {
+        [(self.ctrl, "⌃", "Ctrl"), (self.alt, "⌥", "Alt"), (self.shift, "⇧", "Shift"), (self.platform, "⌘", "Super")]
+            .into_iter()
+            .filter(|(held, _, _)| *held)
+            .map(|(_, mac, other)| if MAC { mac } else { other }.to_owned())
+            .collect()
+    }
+}
+
 const MAC: bool = cfg!(target_os = "macos");
 
 impl Shortcut {
@@ -241,17 +251,7 @@ impl Shortcut {
 
     /// The caps the shortcut is drawn as, a modifier each and then the key.
     pub fn caps(&self) -> Vec<String> {
-        let chord = self.chord();
-        let mut caps: Vec<String> = Vec::new();
-        let mut cap = |on: bool, mac: &str, other: &str| {
-            if on {
-                caps.push(if MAC { mac } else { other }.to_string());
-            }
-        };
-        cap(chord.ctrl, "\u{2303}", "Ctrl");
-        cap(chord.alt, "\u{2325}", "Alt");
-        cap(chord.shift, "\u{21e7}", "Shift");
-        cap(chord.platform, "\u{2318}", "Super");
+        let mut caps = self.chord().modifier_caps();
         caps.push(match self.key.as_str() {
             "space" => "Space".to_string(),
             "escape" => "Esc".to_string(),

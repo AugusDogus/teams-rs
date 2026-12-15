@@ -6,7 +6,7 @@ use teams_model::keymap::{Command, KeyPress, Shortcut};
 
 use crate::state::{Pane, Teams};
 
-fn key_name(key: &Key) -> Option<Cow<'_, str>> {
+pub(crate) fn key_name(key: &Key) -> Option<Cow<'_, str>> {
     let name = match key {
         Key::Command(' ') => "space",
         Key::Command(c) => return Some(Cow::Owned(c.to_lowercase().to_string())),
@@ -32,7 +32,7 @@ fn key_name(key: &Key) -> Option<Cow<'_, str>> {
     Some(Cow::Borrowed(name))
 }
 
-fn key_press<'a>(ev: &KeyEvent, key: &'a str) -> KeyPress<'a> {
+pub(crate) fn key_press<'a>(ev: &KeyEvent, key: &'a str) -> KeyPress<'a> {
     let m = ev.mods;
     let mac = cfg!(target_os = "macos");
     KeyPress { key, ctrl: m.ctrl || (!mac && m.cmd), platform: m.logo || (mac && m.cmd), alt: m.alt, shift: m.shift }
