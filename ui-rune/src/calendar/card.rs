@@ -89,9 +89,9 @@ pub(super) fn whole_range(e: &EventVm) -> String {
     match (e.start, e.end) {
         (Some(s), Some(en)) => {
             let same_half = s.format("%p").to_string() == en.format("%p").to_string();
-            format!("{} – {}", s.format(if same_half { "%-I:%M" } else { "%-I:%M %p" }), en.format("%-I:%M %p"))
+            format!("{} – {}", s.format(if same_half { teams_core::clock::compact() } else { teams_core::clock::time() }), en.format(teams_core::clock::time()))
         }
-        (Some(s), None) => s.format("%-I:%M %p").to_string(),
+        (Some(s), None) => s.format(teams_core::clock::time()).to_string(),
         _ => String::new(),
     }
 }
@@ -260,16 +260,16 @@ pub(super) fn timed(s: &Teams, e: &EventVm, at: Spot, day_col: usize, layout: Co
     // range with its end's half of the day alone, else its two times
     // alone (the grid says which half), else its start.
     let range = match (e.start, e.end) {
-        (Some(s), _) if cramped => s.format("%-I:%M %p").to_string(),
+        (Some(s), _) if cramped => s.format(teams_core::clock::time()).to_string(),
         (Some(s), Some(en)) if !fits(&whole) => {
-            let compact = format!("{} – {}", s.format("%-I:%M"), en.format("%-I:%M %p"));
-            let bare = format!("{} – {}", s.format("%-I:%M"), en.format("%-I:%M"));
+            let compact = format!("{} – {}", s.format(teams_core::clock::compact()), en.format(teams_core::clock::time()));
+            let bare = format!("{} – {}", s.format(teams_core::clock::compact()), en.format(teams_core::clock::compact()));
             if fits(&compact) {
                 compact
             } else if fits(&bare) {
                 bare
             } else {
-                s.format("%-I:%M %p").to_string()
+                s.format(teams_core::clock::time()).to_string()
             }
         }
         _ => whole.clone(),
@@ -286,7 +286,7 @@ pub(super) fn timed(s: &Teams, e: &EventVm, at: Spot, day_col: usize, layout: Co
     // time (its start, at the least) fits beside the button; in a narrower
     // card the time keeps its line and Join has one under it.
     let beside_join = |text: &str| width <= 0.0 || line_px(text) + 44.0 <= width - 20.0;
-    let join_under = can_join && !one_row && !in_conflict && !e.start.is_some_and(|s| beside_join(&s.format("%-I:%M %p").to_string()));
+    let join_under = can_join && !one_row && !in_conflict && !e.start.is_some_and(|s| beside_join(&s.format(teams_core::clock::time()).to_string()));
     let join_line = if join_under { 20.0 } else { 0.0 };
     let wrap_title = (!one_row && height >= 48.0 || in_conflict) && !streamer;
     let shows_time = !one_row && !in_conflict;
@@ -312,7 +312,7 @@ pub(super) fn timed(s: &Teams, e: &EventVm, at: Spot, day_col: usize, layout: Co
     // In a conflict's block each meeting says its own time at its row's
     // end, as briefly as the block's heading does ("9–9:15").
     let own_time = e.start.zip(e.end).filter(|_| in_conflict).map(|(s, en)| {
-        let brief = |at: chrono::DateTime<chrono::Local>| at.format(if at.format("%M").to_string() == "00" { "%-I" } else { "%-I:%M" }).to_string();
+        let brief = |at: chrono::DateTime<chrono::Local>| at.format(if at.format("%M").to_string() == "00" { teams_core::clock::hour() } else { teams_core::clock::compact() }).to_string();
         format!("{}–{}", brief(s), brief(en))
     });
     // Keep a readable name when the conflict time would cover it. The
@@ -341,10 +341,10 @@ pub(super) fn timed(s: &Teams, e: &EventVm, at: Spot, day_col: usize, layout: Co
         .filter(|_| one_row && (width <= 0.0 || width >= if cramped { 58.0 } else { 76.0 }))
         .map(|s| {
             let whole = match e.end {
-                Some(en) => format!("{} – {}", s.format("%-I:%M"), en.format("%-I:%M %p")),
-                None => s.format("%-I:%M %p").to_string(),
+                Some(en) => format!("{} – {}", s.format(teams_core::clock::compact()), en.format(teams_core::clock::time())),
+                None => s.format(teams_core::clock::time()).to_string(),
             };
-            if width <= 0.0 || line_px(&e.subject) + line_px(&whole) + 10.0 <= width - 13.0 { whole } else { s.format("%-I:%M").to_string() }
+            if width <= 0.0 || line_px(&e.subject) + line_px(&whole) + 10.0 <= width - 13.0 { whole } else { s.format(teams_core::clock::compact()).to_string() }
         })
         .filter(|time| width <= 0.0 || width - 13.0 - line_px(time) - 26.0 >= line_px(name).min(65.0));
     let join = can_join.then(|| e.join_url.clone()).flatten().map(|url| join_pill(e, url, declined, t));
@@ -361,7 +361,7 @@ pub(super) fn timed(s: &Teams, e: &EventVm, at: Spot, day_col: usize, layout: Co
     let time_line = match (card_join.is_some(), e.start, e.end) {
         (true, ..) if join_under => (height >= 58.0).then(|| range.clone()),
         (true, Some(s), Some(en)) => {
-            let bare = format!("{} – {}", s.format("%-I:%M"), en.format("%-I:%M"));
+            let bare = format!("{} – {}", s.format(teams_core::clock::compact()), en.format(teams_core::clock::compact()));
             let with_answer = cue.map(|cue| format!("{whole} · {cue}")).filter(|line| beside_join(line));
             Some(if let Some(line) = with_answer {
                 line
@@ -370,7 +370,7 @@ pub(super) fn timed(s: &Teams, e: &EventVm, at: Spot, day_col: usize, layout: Co
             } else if beside_join(&bare) {
                 bare
             } else {
-                s.format("%-I:%M %p").to_string()
+                s.format(teams_core::clock::time()).to_string()
             })
         }
         (true, ..) => Some(range.clone()),
@@ -642,7 +642,7 @@ pub fn month_row(s: &Teams, e: &EventVm, day: chrono::NaiveDate, dow: i64, width
     // beside it (its time is then under the pointer), and where the name
     // is whole without its start but cut beside it. Widths by the letters,
     // at the row's sizes; a width not yet known fits anything.
-    let start = e.start.filter(|_| !e.all_day).map(|s| s.format("%-I:%M").to_string()).filter(|time| {
+    let start = e.start.filter(|_| !e.all_day).map(|s| s.format(teams_core::clock::compact()).to_string()).filter(|time| {
         let (room, name_px, time_px) = (width - 23.0, line_px(name) * 0.89, line_px(time) * 0.82 + 4.0);
         width <= 0.0 || name_px + time_px <= room || (room - time_px >= 46.0 && name_px > room - 3.0)
     });
@@ -687,7 +687,7 @@ pub fn month_row(s: &Teams, e: &EventVm, day: chrono::NaiveDate, dow: i64, width
     }
     if !t.streamer {
         let detail = match (e.start, e.end) {
-            (Some(from), Some(to)) if !e.all_day => format!("{} – {} · {}", from.format("%-I:%M"), to.format("%-I:%M %p"), answer_said(e)),
+            (Some(from), Some(to)) if !e.all_day => format!("{} – {} · {}", from.format(teams_core::clock::compact()), to.format(teams_core::clock::time()), answer_said(e)),
             _ => String::new(),
         };
         chip = chip.help(name.to_string());

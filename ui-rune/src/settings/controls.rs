@@ -10,6 +10,7 @@ pub enum Toggle {
     ReadReceipts,
     TeamsInSidebar,
     MessageBubbles,
+    Clock24,
     ReduceMotion,
     AnimateMedia,
     Notifications,
@@ -26,11 +27,12 @@ pub enum Toggle {
 }
 
 impl Toggle {
-    pub const ALL: [Toggle; 17] = [
+    pub const ALL: [Toggle; 18] = [
         Toggle::MeetingWindow,
         Toggle::ReadReceipts,
         Toggle::TeamsInSidebar,
         Toggle::MessageBubbles,
+        Toggle::Clock24,
         Toggle::ReduceMotion,
         Toggle::AnimateMedia,
         Toggle::Notifications,
@@ -62,6 +64,7 @@ impl Toggle {
             Toggle::RecordCalls => "Record calls on this computer",
             Toggle::MessageBubbles => "Message bubbles",
             Toggle::TeamsInSidebar => "Teams in the sidebar",
+            Toggle::Clock24 => "Use a 24-hour clock",
             Toggle::ReduceMotion => "Reduce motion",
             Toggle::AnimateMedia => "Animated emoji and GIFs",
             Toggle::McpServer => "MCP server",
@@ -75,6 +78,7 @@ impl Toggle {
             Toggle::ReadReceipts => "read-receipts-toggle",
             Toggle::TeamsInSidebar => "teams-in-sidebar-toggle",
             Toggle::MessageBubbles => "own-bubbles-toggle",
+            Toggle::Clock24 => "clock-24-toggle",
             Toggle::ReduceMotion => "reduce-motion-toggle",
             Toggle::AnimateMedia => "animate-media-toggle",
             Toggle::Notifications => "notifications-toggle",
@@ -96,7 +100,7 @@ impl Toggle {
         match self {
             Toggle::RecordCalls => SettingsPage::Calls,
             Toggle::McpServer => SettingsPage::Agents,
-            Toggle::TeamsInSidebar | Toggle::MessageBubbles | Toggle::ReduceMotion | Toggle::AnimateMedia => SettingsPage::Appearance,
+            Toggle::TeamsInSidebar | Toggle::MessageBubbles | Toggle::Clock24 | Toggle::ReduceMotion | Toggle::AnimateMedia => SettingsPage::Appearance,
             _ => SettingsPage::General,
         }
     }
@@ -107,6 +111,7 @@ impl Toggle {
             Toggle::ReadReceipts => p.read_receipts,
             Toggle::TeamsInSidebar => p.teams_in_sidebar.unwrap_or(false),
             Toggle::MessageBubbles => p.own_bubbles.unwrap_or(false),
+            Toggle::Clock24 => p.use_24_hour,
             Toggle::ReduceMotion => p.reduce_motion,
             Toggle::AnimateMedia => p.animate_media,
             Toggle::Notifications => p.notifications,
@@ -129,6 +134,7 @@ impl Toggle {
             Toggle::ReadReceipts => &mut p.read_receipts,
             Toggle::TeamsInSidebar => p.teams_in_sidebar.get_or_insert(false),
             Toggle::MessageBubbles => p.own_bubbles.get_or_insert(false),
+            Toggle::Clock24 => &mut p.use_24_hour,
             Toggle::ReduceMotion => &mut p.reduce_motion,
             Toggle::AnimateMedia => &mut p.animate_media,
             Toggle::Notifications => &mut p.notifications,

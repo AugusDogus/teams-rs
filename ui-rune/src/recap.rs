@@ -186,13 +186,14 @@ pub fn speaker(s: &Teams, name: &str, size: f32) -> El {
 /// `transcript::stand_in`).
 pub fn card(m: &MessageVm, card: &RecordingCard, media: &Media, known: &[String], t: &Look, title_band: Color) -> El {
     let k = &t.kit;
+    let time = m.display_time();
     let when = match &card.duration {
-        Some(d) => format!("{} · {d}", m.time),
-        None => m.time.clone(),
+        Some(d) => format!("{time} · {d}"),
+        None => time.to_string(),
     };
-    let (c, w) = (card.clone(), m.time.clone());
+    let (c, w) = (card.clone(), time.to_string());
     let recap = Action::new("View recap").tone(ButtonTone::Primary).on_press(move |s: &mut Teams| s.open_recap(&c, &w)).build(t.paint()).key(format!("rec-recap-{}", m.id));
-    let (c, w) = (card.clone(), m.time.clone());
+    let (c, w) = (card.clone(), time.to_string());
     let chip = Action::new("Transcript").icon(&icons::REPLY).on_press(move |s: &mut Teams| s.open_recap(&c, &w)).build(t.paint()).key(format!("rec-chip-{}", m.id));
     let mut thumb = col().size(108.0, 60.0).radius(k.radius.md).clip_rounded(k.radius.md).fill(k.c.bg_deep).center();
     match card.thumbnail_id.as_ref().filter(|_| !t.streamer).and_then(|id| media.picture(&Pic::RecordingThumb(id.clone()))) {
@@ -203,7 +204,7 @@ pub fn card(m: &MessageVm, card: &RecordingCard, media: &Media, known: &[String]
         let badge = col().px(4.0).radius(k.radius.xs).fill(k.c.black.alpha(0.65)).child(text(d).font(look::META).color(k.c.white));
         thumb = thumb.child(col().pin(None, None, Some(4.0), Some(4.0)).child(badge));
     }
-    let (c, w) = (card.clone(), m.time.clone());
+    let (c, w) = (card.clone(), time.to_string());
     let thumb = Button::new("Open the recap").variant(ButtonVariant::Ghost)
         .label_with(move |_, _| thumb)
         .on_press(move |s: &mut Teams| s.open_recap(&c, &w))

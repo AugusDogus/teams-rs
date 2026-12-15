@@ -195,9 +195,9 @@ pub fn reminder_key(r: &GraphReminder) -> String {
 pub fn clock(at: DateTime<Utc>, now: DateTime<Utc>) -> String {
     let local = at.with_timezone(&Local);
     if local.date_naive() == now.with_timezone(&Local).date_naive() {
-        local.format("%-I:%M %p").to_string()
+        local.format(teams_core::clock::time()).to_string()
     } else {
-        local.format("%a %-I:%M %p").to_string()
+        local.format(if teams_core::clock::is_24_hour() { "%a %H:%M" } else { "%a %-I:%M %p" }).to_string()
     }
 }
 

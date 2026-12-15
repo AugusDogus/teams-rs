@@ -139,6 +139,20 @@ pub struct MsgImage {
     pub url: Option<String>,
 }
 
+impl MessageVm {
+    /// Cache freshness compares the original short time. Only reformat it
+    /// for display, leaving legacy messages without an ISO time intact.
+    pub fn display_time(&self) -> std::borrow::Cow<'_, str> {
+        if !teams_core::clock::is_24_hour() {
+            return self.time.as_str().into();
+        }
+        match chrono::DateTime::parse_from_rfc3339(&self.iso) {
+            Ok(dt) => dt.with_timezone(&chrono::Local).format(teams_core::clock::dated()).to_string().into(),
+            Err(_) => self.time.as_str().into(),
+        }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 pub struct MessageVm {
     pub id: String,

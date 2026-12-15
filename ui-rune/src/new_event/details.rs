@@ -41,9 +41,9 @@ pub fn compact(s: &Teams, form: &NewEventForm, width: f32, anchor: &str, side: r
         .key("ev-title");
     let times = row().w_full().px(14.0).py(6.0).gap(6.0).items_center().flex_wrap()
         .child(quick_picker("quick-day", draft.start.format("%a, %b %-d").to_string(), EventPicker::StartDate, &t))
-        .child(quick_picker("quick-start", draft.start.format("%-I:%M %p").to_string(), EventPicker::StartTime, &t))
+        .child(quick_picker("quick-start", draft.start.format(teams_core::clock::time()).to_string(), EventPicker::StartTime, &t))
         .child(text("to").font(k.ty.ui_compact).color(t.tertiary))
-        .child(quick_picker("quick-end", draft.end.format("%-I:%M %p").to_string(), EventPicker::EndTime, &t));
+        .child(quick_picker("quick-end", draft.end.format(teams_core::clock::time()).to_string(), EventPicker::EndTime, &t));
     let online = switch("Teams meeting", draft.online, |d| d.online = !d.online)
         .disabled(form.sending).build(k).key("quick-online");
     let options = Action::new("More options").tone(ButtonTone::GhostMuted).size(ButtonSize::Small)
@@ -88,7 +88,7 @@ fn quick_overlap(s: &Teams, draft: &NewEventDraft<String>, t: &Look) -> Option<E
         .filter_map(|e| Some((&e.subject, e.start?.naive_local(), e.end?.naive_local())))
         .filter(|(_, start, end)| *start < draft.end && *end > draft.start);
     let (subject, start, end) = overlapping.next()?;
-    let when = format!("{} – {}", start.format("%-I:%M"), end.format("%-I:%M %p"));
+    let when = format!("{} – {}", start.format(teams_core::clock::compact()), end.format(teams_core::clock::time()));
     let more = overlapping.count();
     let when = if more == 0 { when } else { format!("{when}, and {more} more") };
     let title = format!("Overlaps {}", t.shown(subject));
@@ -539,7 +539,7 @@ fn preview(s: &Teams, draft: &NewEventDraft<String>, t: &Look) -> El {
             .fill(color.alpha(0.85))
             .clip_rounded(4.0)
             .inert()
-            .child(text(format!("{} - {}", draft.start.format("%-I:%M %p"), draft.end.format("%-I:%M %p"))).font(ts(12.0, 600.0)).color(ink));
+            .child(text(format!("{} - {}", draft.start.format(teams_core::clock::time()), draft.end.format(teams_core::clock::time()))).font(ts(12.0, 600.0)).color(ink));
         if clash > 0 {
             block = block.child(text(format!("{clash} {} available", if clash == 1 { "person isn't" } else { "people aren't" })).font(ts(11.0, 400.0)).color(ink));
         }

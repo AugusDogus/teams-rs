@@ -474,9 +474,9 @@ pub fn when_line(start: NaiveDateTime, end: NaiveDateTime, all_day: bool) -> Str
     if all_day {
         format!("{} - {}  All day", start.format("%a %-m/%-d/%Y"), end.format("%a %-m/%-d/%Y"))
     } else if start.date() == end.date() {
-        format!("{} {} - {}", start.format("%a %-m/%-d/%Y"), start.format("%-I:%M %p"), end.format("%-I:%M %p"))
+        format!("{} {} - {}", start.format("%a %-m/%-d/%Y"), start.format(teams_core::clock::time()), end.format(teams_core::clock::time()))
     } else {
-        format!("{} - {}", start.format("%a %-m/%-d/%Y %-I:%M %p"), end.format("%a %-m/%-d/%Y %-I:%M %p"))
+        format!("{} - {}", start.format(teams_core::clock::event()), end.format(teams_core::clock::event()))
     }
 }
 
@@ -512,7 +512,7 @@ pub fn time_steps(which: EventPicker, start: NaiveTime) -> Vec<(NaiveTime, Strin
     range
         .map(|i| {
             let at = base + Duration::minutes(30 * i);
-            let label = if end { format!("{}  {}", at.time().format("%-I:%M %p"), length_label(at - base)) } else { at.time().format("%-I:%M %p").to_string() };
+            let label = if end { format!("{}  {}", at.time().format(teams_core::clock::time()), length_label(at - base)) } else { at.time().format(teams_core::clock::time()).to_string() };
             (at.time(), label)
         })
         .collect()

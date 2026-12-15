@@ -3,6 +3,7 @@
 //! store. Nothing here draws; the app and the call crate build on it.
 
 pub mod api;
+pub mod clock;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod auth;
 #[cfg(target_arch = "wasm32")]

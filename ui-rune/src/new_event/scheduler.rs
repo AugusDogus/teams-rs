@@ -62,9 +62,9 @@ pub fn view(s: &Teams, form: &NewEventForm, width: f32, t: &Look) -> El {
     let mut controls = row().w_full().px(16.0).min_h(44.0).py(6.0).flex_wrap().items_center().gap(6.0).child(field("ev-s-date", draft.start.format("%-m/%-d/%Y").to_string(), EventPicker::StartDate, "Date"));
     if !draft.all_day {
         controls = controls
-            .child(field("ev-s-time", draft.start.format("%-I:%M %p").to_string(), EventPicker::StartTime, "Start"))
+            .child(field("ev-s-time", draft.start.format(teams_core::clock::time()).to_string(), EventPicker::StartTime, "Start"))
             .child(text("to").font(k.ty.ui).color(k.c.text_muted))
-            .child(field("ev-e-time", draft.end.format("%-I:%M %p").to_string(), EventPicker::EndTime, "End"));
+            .child(field("ev-e-time", draft.end.format(teams_core::clock::time()).to_string(), EventPicker::EndTime, "End"));
     }
     controls = controls
         .child(col().padding(6.0).child(icon(&icons::GLOBE, 14.0).color(k.c.icon_muted)))

@@ -56,6 +56,8 @@ pub struct Prefs {
     pub interface_zoom: u16,
     #[serde(skip_serializing_if = "disabled")]
     pub reduce_motion: bool,
+    #[serde(skip_serializing_if = "disabled")]
+    pub use_24_hour: bool,
     #[serde(skip_serializing_if = "enabled")]
     pub animate_media: bool,
     #[serde(skip_serializing_if = "MessageSpacing::is_default")]
@@ -219,6 +221,7 @@ impl Default for Prefs {
             accent_color: None,
             interface_zoom: DEFAULT_INTERFACE_ZOOM,
             reduce_motion: false,
+            use_24_hour: false,
             animate_media: true,
             message_spacing: MessageSpacing::Standard,
             message_text_size: DEFAULT_MESSAGE_TEXT_SIZE,

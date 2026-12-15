@@ -232,6 +232,7 @@ struct Key {
     panel_animation_ms: u16,
     message_text_size: u16,
     streamer: bool,
+    use_24_hour: bool,
     srgb: bool,
 }
 
@@ -247,6 +248,7 @@ impl Look {
     /// not, streamer mode as they have it, made once per change of any,
     /// and the one [`Look::current`] gives until the next.
     pub fn install(prefs: &Prefs, system_dark: bool) -> Rc<Look> {
+        teams_core::clock::install(prefs.use_24_hour);
         let dark = prefs.theme.is_dark(system_dark);
         let key = Key {
             dark,
@@ -258,6 +260,7 @@ impl Look {
             panel_animation_ms: prefs.panel_animation_ms,
             message_text_size: crate::settings::Dial::MessageTextSize.get(prefs),
             streamer: prefs.streamer_mode,
+            use_24_hour: prefs.use_24_hour,
             srgb: rune::theme::blends_srgb(),
         };
         CURRENT.with(|current| {

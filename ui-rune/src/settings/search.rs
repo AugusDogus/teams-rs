@@ -41,6 +41,7 @@ pub(super) fn hits(s: &Teams, query: &str) -> Vec<Hit> {
             Toggle::RecordCalls => "recording transcription speech model",
             Toggle::AnonymiseFiles => "anonymise attachments",
             Toggle::AlwaysActive => "idle presence",
+            Toggle::Clock24 => "time format 12 hour 24 hour am pm",
             Toggle::Spellcheck => "spellcheck dictionary",
             _ => "",
         };

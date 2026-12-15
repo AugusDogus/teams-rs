@@ -89,7 +89,7 @@ impl Teams {
                 s.ui.cal.moves.pending = false;
                 if result.is_ok() {
                     let subject = crate::look::Look::current().shown(&subject).into_owned();
-                    let notice = format!("Moved “{subject}” to {}.", after.0.format("%a, %b %-d at %-I:%M %p"));
+                    let notice = format!("Moved “{subject}” to {}.", after.0.format(if teams_core::clock::is_24_hour() { "%a, %b %-d at %H:%M" } else { "%a, %b %-d at %-I:%M %p" }));
                     s.ui.cal.moves.settled = Some(next);
                     s.ui.cal.moves.notice = Some(notice.clone());
                     s.notify(notice);

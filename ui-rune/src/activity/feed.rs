@@ -110,7 +110,7 @@ pub fn feed_time(a: &ActivityVm, today: chrono::NaiveDate) -> Option<String> {
     let when = chrono::DateTime::from_timestamp_millis(a.when_ms)?.with_timezone(&chrono::Local);
     match (today - when.date_naive()).num_days() {
         0 => rel_time(&a.when),
-        1 => Some(when.format("%-I:%M %p").to_string()),
+        1 => Some(when.format(teams_core::clock::time()).to_string()),
         _ => Some(when.format("%b %-d").to_string()),
     }
 }

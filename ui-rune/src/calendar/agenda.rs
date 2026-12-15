@@ -131,7 +131,7 @@ impl Teams {
                 let when = match (e.all_day, start, end) {
                     (true, _, _) => "All day".to_owned(),
                     (_, Some(s), Some(en)) => span_words(s, en),
-                    (_, Some(s), None) => s.format("%-I:%M %p").to_string(),
+                    (_, Some(s), None) => s.format(teams_core::clock::time()).to_string(),
                     _ => String::new(),
                 };
                 items.push(AgendaItem {
@@ -173,7 +173,7 @@ impl Teams {
 /// "9:00 – 9:30 AM": the half of the day said once where both ends share it.
 fn span_words(from: NaiveDateTime, to: NaiveDateTime) -> String {
     let same_half = from.format("%p").to_string() == to.format("%p").to_string();
-    format!("{} – {}", from.format(if same_half { "%-I:%M" } else { "%-I:%M %p" }), to.format("%-I:%M %p"))
+    format!("{} – {}", from.format(if same_half { teams_core::clock::compact() } else { teams_core::clock::time() }), to.format(teams_core::clock::time()))
 }
 
 /// A cancelled meeting's subject without the service's "Canceled: " (its

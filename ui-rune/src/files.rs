@@ -9,7 +9,7 @@
 use rune::{El, ScrollSpec, Tx, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, ListRow};
 use teams_core::api::models::DriveEntry;
-use teams_core::util::short_time;
+use teams_core::clock::short_time;
 
 use crate::icons;
 use crate::look::Look;

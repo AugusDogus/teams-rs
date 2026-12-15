@@ -315,7 +315,7 @@ pub fn card_body(s: &Teams, id: &str, c: &PeopleCard, t: &Look) -> El {
         (Some(a), Some(b)) => Some(format!("{a} · {b}")),
         (one, other) => one.or(other),
     };
-    let hours = |x: &str| chrono::NaiveTime::parse_from_str(x, "%H:%M:%S%.f").ok().map(|t| t.format("%-I:%M %p").to_string());
+    let hours = |x: &str| chrono::NaiveTime::parse_from_str(x, "%H:%M:%S%.f").ok().map(|t| t.format(teams_core::clock::time()).to_string());
     let work = hours(&c.work_start).zip(hours(&c.work_end)).map(|(a, b)| format!("{a} - {b}"));
     // Their local time, and how it relates to ours.
     let clock = c.tz_offset_hours.map(|offset| {
@@ -329,7 +329,7 @@ pub fn card_body(s: &Teams, id: &str, c: &PeopleCard, t: &Look) -> El {
             let n = if h.fract() == 0.0 { format!("{}", h as i64) } else { format!("{h:.1}") };
             format!("{n} h {}", if diff > 0.0 { "ahead of you" } else { "behind you" })
         };
-        format!("{} · {rel}", theirs.format("%-I:%M %p"))
+        format!("{} · {rel}", theirs.format(teams_core::clock::time()))
     });
     let mut facts = col().role("description-list").label("Availability");
     let mut has_facts = false;
@@ -371,7 +371,7 @@ pub fn card_body(s: &Teams, id: &str, c: &PeopleCard, t: &Look) -> El {
 /// switched on by hand (the GPUI app's `render_card_body`).
 pub fn out_of_office_until(until: Option<chrono::DateTime<chrono::Local>>, today: chrono::NaiveDate) -> String {
     match until {
-        Some(until) if until.date_naive() == today => format!("Out of office until {}", until.format("%-I:%M %p")),
+        Some(until) if until.date_naive() == today => format!("Out of office until {}", until.format(teams_core::clock::time())),
         Some(until) => format!("Out of office until {}", until.format("%b %d")),
         None => "Out of office".to_owned(),
     }

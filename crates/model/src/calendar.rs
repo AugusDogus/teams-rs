@@ -163,6 +163,9 @@ pub fn span_title(first: NaiveDate, last: NaiveDate) -> String {
 
 /// A 0..24 hour as a compact 12-hour label: "9 AM", "12 PM".
 pub fn format_hour(h: u32) -> String {
+    if teams_core::clock::is_24_hour() {
+        return format!("{h:02}:00");
+    }
     let (h12, half) = match h {
         0 => (12, "AM"),
         1..=11 => (h, "AM"),
@@ -176,6 +179,9 @@ pub fn format_hour(h: u32) -> String {
 pub fn format_minute(m: i64) -> String {
     let m = m.clamp(0, 24 * 60);
     let (h, mi) = ((m / 60) % 24, m % 60);
+    if teams_core::clock::is_24_hour() {
+        return format!("{h:02}:{mi:02}");
+    }
     let (h12, half) = match h {
         0 => (12, "AM"),
         1..=11 => (h, "AM"),
@@ -334,8 +340,8 @@ pub fn event_when(e: &EventVm) -> String {
         return e.start.map(|s| format!("{} · all day", s.format("%a %-m/%-d/%Y"))).unwrap_or_default();
     }
     match (e.start, e.end) {
-        (Some(s), Some(en)) => format!("{} – {}", s.format("%a %-m/%-d/%Y %-I:%M %p"), en.format("%-I:%M %p")),
-        (Some(s), None) => s.format("%a %-m/%-d/%Y %-I:%M %p").to_string(),
+        (Some(s), Some(en)) => format!("{} – {}", s.format(teams_core::clock::event()), en.format(teams_core::clock::time())),
+        (Some(s), None) => s.format(teams_core::clock::event()).to_string(),
         _ => String::new(),
     }
 }
@@ -617,12 +623,12 @@ pub struct CardRows {
 /// out when both ends share it).
 pub fn card_range(e: &EventVm, room: Room) -> String {
     match (e.start, e.end) {
-        (Some(s), _) if room == Room::Cramped => s.format("%-I:%M %p").to_string(),
+        (Some(s), _) if room == Room::Cramped => s.format(teams_core::clock::time()).to_string(),
         (Some(s), Some(en)) => {
             let same_half = s.format("%p").to_string() == en.format("%p").to_string();
-            format!("{} – {}", s.format(if same_half { "%-I:%M" } else { "%-I:%M %p" }), en.format("%-I:%M %p"))
+            format!("{} – {}", s.format(if same_half { teams_core::clock::compact() } else { teams_core::clock::time() }), en.format(teams_core::clock::time()))
         }
-        (Some(s), None) => s.format("%-I:%M %p").to_string(),
+        (Some(s), None) => s.format(teams_core::clock::time()).to_string(),
         _ => String::new(),
     }
 }

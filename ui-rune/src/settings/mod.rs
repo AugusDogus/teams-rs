@@ -380,8 +380,7 @@ impl Teams {
     /// read receipts back on mark the open chat read, always-active is
     /// told to the service at once (the live copy), the composer restyles,
     /// meeting reminders back on are asked for again.
-    /// Streamer mode isn't drawn by this copy, and the MCP server is
-    /// teams-client's, so an observer's switch for it stays. The kit
+    /// Only the live copy can change the MCP server. The kit
     /// switch's knob slides on the kit's control spring.
     pub fn flip(&mut self, toggle: Toggle, _tx: &mut Tx) {
         match toggle {

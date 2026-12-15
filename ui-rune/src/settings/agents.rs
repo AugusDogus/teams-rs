@@ -62,7 +62,7 @@ pub fn read(cache: &Cache) -> Agents {
 /// When `agent` was let in, in the local time, as the GPUI app writes it
 /// ("Oct 30, 2026 at 9:41 AM").
 pub fn linked(agent: &Agent) -> String {
-    chrono::DateTime::parse_from_rfc3339(&agent.linked_at).map(|d| d.with_timezone(&chrono::Local).format("%b %-d, %Y at %-I:%M %p").to_string()).unwrap_or_default()
+    chrono::DateTime::parse_from_rfc3339(&agent.linked_at).map(|d| d.with_timezone(&chrono::Local).format(if teams_core::clock::is_24_hour() { "%b %-d, %Y at %H:%M" } else { "%b %-d, %Y at %-I:%M %p" }).to_string()).unwrap_or_default()
 }
 
 #[cfg(test)]

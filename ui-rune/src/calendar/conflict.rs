@@ -81,10 +81,13 @@ impl Block {
         let clock = |hours: f32| {
             let minutes = (hours * 60.0).round() as i64;
             let (h, m) = (minutes / 60, minutes % 60);
+            if teams_core::clock::is_24_hour() {
+                return format!("{h:02}:{m:02}");
+            }
             let h12 = if h % 12 == 0 { 12 } else { h % 12 };
             if m == 0 { format!("{h12}") } else { format!("{h12}:{m:02}") }
         };
-        if colw > 190.0 {
+        if colw > 190.0 && !teams_core::clock::is_24_hour() {
             format!("{} meetings · {} – {} {}", self.count, clock(self.from), clock(self.to), if self.to >= 12.0 { "PM" } else { "AM" })
         } else {
             format!("{} meetings · {}–{}", self.count, clock(self.from), clock(self.to))

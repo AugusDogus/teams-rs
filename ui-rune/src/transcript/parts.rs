@@ -10,7 +10,7 @@ use rune::{Color, Cursor, El, TextStyle, col, el, icon, row, text};
 use anomaly_rune_ui::{Button as Action, ButtonSize};
 use rune_kit::{Button, ButtonVariant, ControlSize};
 use teams_core::api::models::ForwardContext;
-use teams_core::util::{FileCard, ReplyContext, short_time};
+use teams_core::util::{FileCard, ReplyContext};
 use teams_model::reactions::{REACTION_SET, reaction_key};
 use teams_model::{CallEvent, MemberEvent, MessageVm};
 
@@ -76,7 +76,7 @@ pub fn reply_card(reply: &ReplyContext, me: &str, known: &[String], art: crate::
 /// Forward glyph, their face, their name and the time; a press opens the
 /// original, when the service said where it is.
 pub fn forwarded(fwd: &ForwardContext, names: &HashMap<String, String>, media: &crate::media::Media, look: &Look) -> El {
-    let when = fwd.time.as_deref().map(short_time).unwrap_or_default();
+    let when = fwd.time.as_deref().map(teams_core::clock::short_time).unwrap_or_default();
     // Turning accent under the pointer when it opens the original (the
     // GPUI app's `hover(text_color(link))`), its pieces lit together.
     let opens = fwd.thread_id.is_some();
@@ -218,7 +218,7 @@ pub fn replies_label(count: usize) -> String {
 pub fn thread_pill(replies: &[MessageVm], faces: Vec<El>, open: bool, look: &Look) -> Button {
     let count = replies.len();
     let label = replies_label(count);
-    let last = replies.last().map(|m| m.time.clone());
+    let last = replies.last().map(|m| m.display_time().into_owned());
     let said = match &last {
         Some(time) => format!("{label}, last reply {time}"),
         None => label.clone(),
@@ -291,8 +291,8 @@ pub fn call_line(m: &MessageVm, call: &CallEvent, shown: CallLine, clock: &rune:
         let start = end.zip(call.duration_secs).map(|(end, secs)| end - chrono::Duration::seconds(secs as i64));
         // The time alone: the day is its divider's, as it is a message's.
         let span = match (start, end) {
-            (Some(s), Some(e)) => format!("{} – {}", s.format("%-I:%M"), e.format("%-I:%M %p")),
-            _ => m.time.clone(),
+            (Some(s), Some(e)) => format!("{} – {}", s.format(teams_core::clock::compact()), e.format(teams_core::clock::time())),
+            _ => m.display_time().into_owned(),
         };
         let mut when = piece().child(words(span).key("call-span"));
         if let Some(secs) = call.duration_secs {
@@ -310,7 +310,7 @@ pub fn call_line(m: &MessageVm, call: &CallEvent, shown: CallLine, clock: &rune:
             band = band.child(crate::chrome::keeps_focus(open).ml(4.0).shrink_by(0.0));
         }
     } else {
-        let at = local(&m.iso).map(|d| d.format("%-I:%M %p").to_string()).unwrap_or_else(|| m.time.clone());
+        let at = local(&m.iso).map(|d| d.format(teams_core::clock::time()).to_string()).unwrap_or_else(|| m.display_time().into_owned());
         let mut when = piece().child(words(at).key("call-span"));
         if shown.live {
             // The header's clock, in its words ("17 min"): it follows the
@@ -350,7 +350,7 @@ fn short_duration(secs: u64) -> String {
 /// change as the official client words it, people by `names`, us as "You",
 /// the `known` names drawn as names in streamer mode.
 pub fn member_line(m: &MessageVm, event: &MemberEvent, names: &HashMap<String, String>, me: &str, known: &[String], look: &Look) -> El {
-    let line = event_line(&icons::USERS, &m.time, look);
+    let line = event_line(&icons::USERS, &m.display_time(), look);
     line.child(look.with_names(known, &member_sentence(event, names, me), EVENT, look.tertiary, None).shrink())
 }
 

@@ -501,7 +501,7 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
         let author = if m.from_me { "You".into() } else { t.shown(&m.sender).into_owned() };
         let body = teams_core::util::html_to_text(&m.html);
         let spoken = if t.streamer { crate::streamer::scramble_names(&body, known_slice) } else { body };
-        let mut c = col().w_full().items_center().arrives_whole().role("article").label(format!("{author}, {}. {spoken}", m.time));
+        let mut c = col().w_full().items_center().arrives_whole().role("article").label(format!("{author}, {}. {spoken}", m.display_time()));
         if let Some(day) = day.as_deref() {
             c = c.child(col().w_full().max_w(MAX_W).child(parts::day_divider(day, in_channel, &t)));
         }
@@ -631,7 +631,7 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
     let gutter = match run {
         Run::Starts => col().pt(spacing.pad(14.0)).child(avatar),
         _ => {
-            let time = local_time.map(|at| at.format("%-I:%M").to_string()).unwrap_or_default();
+            let time = local_time.map(|at| at.format(teams_core::clock::compact()).to_string()).unwrap_or_default();
             // Shown while the pointer is on the message, whichever kind
             // of run it continues (the GPUI app's `group_hover`).
             let time = text(time).key("run-time").font(crate::look::CAPTION).color(t.tertiary).group_opacity(0.0, 1.0);
@@ -708,9 +708,9 @@ fn header(name: &str, m: &MessageVm, local_time: Option<chrono::DateTime<chrono:
 
 fn timestamp(m: &MessageVm, local_time: Option<chrono::DateTime<chrono::Local>>, t: &Look) -> El {
     let label = local_time
-        .map(|time| time.format("%A, %B %-d, %Y at %-I:%M %p").to_string())
+        .map(|time| time.format(if teams_core::clock::is_24_hour() { "%A, %B %-d, %Y at %H:%M" } else { "%A, %B %-d, %Y at %-I:%M %p" }).to_string())
         .unwrap_or_else(|| m.time.clone());
-    text(&m.time).help(label).color(t.ghost).selectable(true).selection_color(t.selection)
+    text(m.display_time().into_owned()).help(label).color(t.ghost).selectable(true).selection_color(t.selection)
 }
 
 /// A message that is one emoji: its art in a 40 pt slot, playing once its

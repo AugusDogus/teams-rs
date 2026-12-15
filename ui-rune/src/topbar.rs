@@ -314,7 +314,7 @@ fn next_label(start: chrono::NaiveDateTime, now: chrono::NaiveDateTime) -> Strin
         1 => "tomorrow".to_owned(),
         _ => start.format("%a, %b %-d").to_string(),
     };
-    format!("Next: {day}, {}", start.format("%-I:%M %p"))
+    format!("Next: {day}, {}", start.format(teams_core::clock::time()))
 }
 
 #[cfg(test)]

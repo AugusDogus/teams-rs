@@ -201,10 +201,10 @@ fn gutter(s: &Teams, start: NaiveDate, days: i64, t: &Look) -> El {
     }
     let pill = |y: f32| row().pin(None, Some(y - 9.0), Some(4.0), None).px(5.0).h(18.0).radius(4.0).items_center();
     if now_shown {
-        gutter = gutter.child(pill(now_y).key("cal-now-pill").fill(t.accent).child(text(now.format("%-I:%M").to_string()).font(ts(10.0, 600.0)).color(t.on_accent)));
+        gutter = gutter.child(pill(now_y).key("cal-now-pill").fill(t.accent).child(text(now.format(teams_core::clock::compact()).to_string()).font(ts(10.0, 600.0)).color(t.on_accent)));
     }
     for (i, minute) in times.into_iter().enumerate() {
-        let label = cal::at_minute(start, minute).format("%-I:%M").to_string();
+        let label = cal::at_minute(start, minute).format(teams_core::clock::compact()).to_string();
         gutter = gutter.child(pill(at(minute)).fill(t.text).child(text(label).key(format!("cal-drag-time-{i}")).font(ts(10.0, 600.0)).color(t.canvas)));
     }
     gutter
@@ -346,7 +346,7 @@ fn columns(s: &Teams, start: NaiveDate, layout: Columns, t: &Look) -> El {
             let top = cal::hour_of(from.time()) * hour_h;
             let hours = (to - from).num_minutes() as f32 / 60.0;
             let height = (hours * hour_h).clamp(0.0, 24.0 * hour_h - top);
-            let label = format!("{} – {}", from.format("%-I:%M %p"), to.format("%-I:%M %p"));
+            let label = format!("{} – {}", from.format(teams_core::clock::time()), to.format(teams_core::clock::time()));
             // The form already shows the range. Don't print it over an existing meeting.
             let occupied = timed.iter().any(|(a, b, _)| *a * hour_h < top + height && *b * hour_h > top);
             cols = cols.child(

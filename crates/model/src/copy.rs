@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use crate::api::models::ForwardContext;
 use crate::html::split_pictures;
 use crate::types::MessageVm;
-use crate::util::{html_to_text, short_time, RecordingCard, ReplyContext};
+use crate::util::{html_to_text, RecordingCard, ReplyContext};
 
 /// A message's name-and-time line, as its heading and as a drag from its
 /// name copies it.
@@ -21,7 +21,7 @@ pub fn header_line(name: &str, time: &str) -> String {
 /// A message's heading in a copy: who sent it (us by `my_name`) and when.
 pub fn message_heading(msg: &MessageVm, my_name: &str) -> String {
     let name = if msg.from_me { my_name } else { msg.sender.as_str() };
-    header_line(name, &msg.time)
+    header_line(name, &msg.display_time())
 }
 
 /// The key every piece of a message shares in a copy, so its heading goes
@@ -39,7 +39,7 @@ pub fn heading_key(msg: &MessageVm) -> u64 {
 /// `names` (object id to display name), and when it was first sent.
 pub fn forwarded_copy_line(fwd: &ForwardContext, names: &HashMap<String, String>) -> String {
     let who = names.get(&fwd.sender_id).cloned().unwrap_or_else(|| "someone".into());
-    let when = fwd.time.as_deref().map(short_time).unwrap_or_default();
+    let when = fwd.time.as_deref().map(teams_core::clock::short_time).unwrap_or_default();
     let when = if when.is_empty() { String::new() } else { format!(" · {when}") };
     format!("> ↪ Forwarded from **{who}**{when}")
 }

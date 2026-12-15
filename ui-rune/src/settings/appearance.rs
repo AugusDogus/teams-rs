@@ -265,6 +265,7 @@ fn layout(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
     section(t, "Layout", vec![
         setting_row(s, t, "row-interface-zoom", "Interface zoom", "Resize text, icons, and controls together.", zoom),
         setting_row(s, t, "row-message-spacing", "Message spacing", "Adjust the space between messages in chats and threads.", spacing),
+        toggle(s, Toggle::Clock24, t, "Show times as 14:30 instead of 2:30 PM."),
         toggle(s, Toggle::MessageBubbles, t, "Draw messages in bubbles, with your messages on the right."),
         toggle(s, Toggle::TeamsInSidebar, t, "List teams and channels below your chats instead of in the team rail."),
     ])

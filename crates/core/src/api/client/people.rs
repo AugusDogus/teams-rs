@@ -102,7 +102,7 @@ impl PeopleCard {
         let working = |d: NaiveDate| self.work_days.iter().any(|w| w == &d.format("%A").to_string());
         let next_working = (1..=7).map(|n| theirs.date() + Duration::days(n)).find(|d| working(*d));
         let on = |d: NaiveDate| format!("Free on {}", d.format("%b %d"));
-        let at = |t: NaiveTime| t.format("%-I:%M %p").to_string();
+        let at = |t: NaiveTime| t.format(crate::clock::time()).to_string();
         if !working(theirs.date()) {
             return next_working.map(on);
         }

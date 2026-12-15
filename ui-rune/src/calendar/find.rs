@@ -46,8 +46,8 @@ fn when_words(e: &EventVm, more: usize, nested: bool, now: NaiveDateTime) -> Str
     let today = now.date();
     let when = match (e.start, e.end) {
         (Some(s), _) if e.all_day => format!("{} · all day", day_words(s.date_naive(), today)),
-        (Some(s), Some(en)) => format!("{} · {} – {}", day_words(s.date_naive(), today), s.format("%-I:%M"), en.format("%-I:%M %p")),
-        (Some(s), None) => format!("{} · {}", day_words(s.date_naive(), today), s.format("%-I:%M %p")),
+        (Some(s), Some(en)) => format!("{} · {} – {}", day_words(s.date_naive(), today), s.format(teams_core::clock::compact()), en.format(teams_core::clock::time())),
+        (Some(s), None) => format!("{} · {}", day_words(s.date_naive(), today), s.format(teams_core::clock::time())),
         _ => String::new(),
     };
     let upcoming = e.end.is_some_and(|end| end.naive_local() >= now);
@@ -274,7 +274,7 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
                 }
                 Hit::Create(name, start, end) => {
                     let words = format!("Create \u{201c}{}\u{201d}", t.shown(&name));
-                    let when = format!("{} · {} – {}", day_words(start.date(), now.date()), start.format("%-I:%M"), end.format("%-I:%M %p"));
+                    let when = format!("{} · {} – {}", day_words(start.date(), now.date()), start.format(teams_core::clock::compact()), end.format(teams_core::clock::time()));
                     (format!("{words} · {when}"), Some(icon(&icons::PLUS, 15.0).color(t.secondary)), two_lines(Some(first_line(text(words))), when, t.tertiary, false), None, false)
                 }
                 Hit::Event { event, series, more, nested } => {
