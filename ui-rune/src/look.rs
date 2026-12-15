@@ -300,6 +300,12 @@ impl Look {
         self.secondary
     }
 
+    /// Tint the secondary text in palette space so a receipt under a link
+    /// stays distinct from the link's full accent.
+    pub fn seen_ink(&self) -> Color {
+        color(Rgba::mix(rgba(self.secondary), rgba(self.accent_text), 0.2))
+    }
+
     /// The look `prefs` choose for the appearance `dark`.
     pub fn of_prefs(prefs: &Prefs, dark: bool, rev: u64) -> Look {
         let choice = if dark { prefs.dark_theme.as_deref() } else { prefs.light_theme.as_deref() };

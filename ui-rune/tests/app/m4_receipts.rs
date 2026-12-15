@@ -4,6 +4,8 @@
 //! taken at open.
 
 use rune::Runtime;
+use teams_model::theme::ThemePreference;
+use teams_rune::look::{Look, rgba};
 use teams_rune::testing::{self, DESIGN_REVIEW, element, fixtures, settle};
 use teams_rune::{Pane, Receipt, Teams, receipt};
 
@@ -42,6 +44,11 @@ fn horizons(people: &[(&str, &str)]) -> anyhow::Result<Vec<(String, i64)>> {
     Ok(people.iter().map(|(who, at)| (format!("8:orgid:{who}"), id(at))).collect())
 }
 
+fn receipt_color(rt: &Runtime<Teams>) -> rune::Color {
+    let path = format!("{}/", element(rt, "receipt").path);
+    rt.elements().into_iter().find(|e| e.path.starts_with(&path) && e.text.is_some()).and_then(|e| e.text_color).expect("receipt text")
+}
+
 #[test]
 fn our_newest_message_says_sent_then_seen_and_the_newest_they_saw_keeps_its_seen() {
     let mut rt = opened(MIRA, |_| {});
@@ -58,14 +65,32 @@ fn our_newest_message_says_sent_then_seen_and_the_newest_they_saw_keeps_its_seen
     settle(&mut rt);
     assert_eq!(label(&mut rt, MINE[2]).as_deref(), Some("Seen"));
     assert_eq!(label(&mut rt, MINE[1]), None);
-    let seen = element(&rt, "receipt");
-    // The accent as ink (OpenCode's `text_accent`), as text in the accent is.
-    let accent = teams_rune::look::Look::current().accent_text;
-    let text = rt.elements().into_iter().find(|e| e.path.starts_with(&format!("{}/", seen.path)) && e.text.is_some()).and_then(|e| e.text_color);
-    assert_eq!(text, Some(accent), "Seen in the accent");
+    let look = Look::current();
+    assert_ne!(receipt_color(&rt), look.accent_text);
+    assert_ne!(receipt_color(&rt), look.secondary);
     // A thinner answer never takes it back.
     assert!(!rt.update_if(|s, _| s.on_receipts(Pane::Main, MIRA, horizons(&[("fx-mira", MINE[0])]))));
     assert_eq!(label(&mut rt, MINE[2]).as_deref(), Some("Seen"));
+}
+
+#[test]
+fn seen_by_follows_the_theme_tint_without_taking_the_link_color() {
+    let mut rt = opened(DESIGN_REVIEW, |s| {
+        let mut model = s.m.write();
+        model.prefs.dark_theme = Some("builtin:t3-chat:dark".into());
+        model.prefs.light_theme = Some("builtin:t3-chat:light".into());
+    });
+    rt.update_if(|s, _| s.on_receipts(Pane::Main, DESIGN_REVIEW, horizons(&[("fx-lena", MINE_IN_REVIEW)])));
+    // The two palette blends in sRGB, as shown in the preview.
+    for (theme, expected) in [(ThemePreference::Dark, "#d9a6c0ff"), (ThemePreference::Light, "#9d165cff")] {
+        rt.update(|s, _| s.m.write().prefs.theme = theme);
+        settle(&mut rt);
+        assert_eq!(label(&mut rt, MINE_IN_REVIEW).as_deref(), Some("Seen by 1"));
+        let ink = receipt_color(&rt);
+        assert_eq!(rgba(ink).to_hex(), expected);
+        assert_ne!(ink, Look::current().accent_text);
+        assert!(testing::contrast(ink, Look::current().canvas) >= 4.5);
+    }
 }
 
 #[test]

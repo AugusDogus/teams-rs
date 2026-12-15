@@ -1,5 +1,5 @@
 //! Read receipts as the GPUI app draws them under our messages: "Sent" or
-//! "Seen" (in the accent) beside the time under our newest message, "Seen"
+//! "Seen" beside the time under our newest message, "Seen"
 //! kept under the newest of ours they have read when newer ones of ours
 //! aren't, "Sending" under one on its way, and in a group the "Seen by"
 //! list of who has read that far, over the label while the pointer is on
@@ -317,16 +317,15 @@ impl Teams {
     }
 }
 
-/// The time under our bubble, and its receipt beside it: Seen in the
-/// accent's ink, the rest in the ghost colour; over a Seen in a group, the list
-/// of who has read it while the pointer is on the label.
+/// The time under our bubble and its receipt. A group receipt opens the
+/// list of readers while the pointer is on the label.
 pub fn foot(time: El, shown: &Shown, pane: Pane, msg: &str, media: &Media, t: &Look) -> El {
     let foot = row().gap(6.0).items_center().child(time);
     let Some(receipt) = shown.receipt else {
         return if shown.held { foot.min_h(LABEL.line_height) } else { foot };
     };
     let color = match receipt {
-        Receipt::Seen => t.accent_text,
+        Receipt::Seen => t.seen_ink(),
         Receipt::Failed => t.danger,
         _ => t.ghost,
     };
