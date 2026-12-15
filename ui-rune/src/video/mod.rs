@@ -134,6 +134,7 @@ pub struct VideoPlayer {
     pub poster: Option<Pic>,
     pub inline: bool,
     pub phase: Phase,
+    pub(crate) error_copy: rune_kit::CopyButtonState,
     /// Where its pictures are drawn from: the player hands them here.
     pub surface: NativeSurface,
     /// What the player handed the surface.
@@ -166,6 +167,7 @@ impl VideoPlayer {
             poster,
             inline,
             phase: Phase::Fetching,
+            error_copy: Default::default(),
             surface: NativeSurface::new(),
             pictured: Handed::default(),
             shown: Shown::default(),

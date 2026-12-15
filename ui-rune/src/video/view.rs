@@ -4,7 +4,7 @@
 
 use rune::{Color, El, SurfaceFit, col, el, icon, row, text};
 use anomaly_rune_ui::{Button, ButtonSize};
-use rune_kit::{ControlSize, CopyButton, IconButton, IconButtonVariant, Slider};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant, Slider};
 use teams_core::util::FileCard;
 
 use super::{CardState, Phase, Shown, VideoPlayer};
@@ -131,7 +131,8 @@ fn picture(v: &VideoPlayer, media: &Media, t: &Look) -> El {
             // The reason can be longer than the tile. Keep Copy in reach
             // beside the scrolling text, clear of the inline control strip.
             let k = rune_theme_opencode::kit(true);
-            let copy = CopyButton::new(why).label("Copy video error").help("Copy video error").control_size(ControlSize::Small)
+            let copy = crate::notice::copy_button(why, &v.error_copy, |s| s.ui.layers.video_player.as_mut().map(|v| &mut v.error_copy))
+                .label("Copy video error").help("Copy video error")
                 .build(k).key("video-copy-error");
             let words = col().key("video-error-scroll").grow(1.0).shrink().min_w(0.0).min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false })
                 .child(text(why).font(look::NOTE).color(k.c.danger.icon).wrap().w_full());

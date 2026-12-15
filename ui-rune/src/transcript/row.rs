@@ -448,7 +448,8 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
         for f in &m.files {
             if crate::video::is_video(&f.ext) {
                 videos += 1;
-                (s.video_card_state(f), model.prefs.video_volume.to_bits()).hash(&mut h);
+                let copied = s.ui.layers.video_player.as_ref().is_some_and(|v| v.error_copy.is_copied());
+                (s.video_card_state(f), model.prefs.video_volume.to_bits(), copied).hash(&mut h);
             }
         }
         videos.hash(&mut h);

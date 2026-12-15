@@ -685,3 +685,25 @@ fn todays_weekday_is_written_in_the_accents_ink_not_its_fill() {
     assert!(inks.contains(&t.accent_text), "today's name in the accent's ink");
     assert!(!inks.contains(&t.accent), "no day's words in the accent's fill");
 }
+
+#[test]
+fn a_narrow_event_sheet_fits_the_window_and_confirms_copying_the_link() {
+    let mut s = fx::shown(CalView::WorkWeek);
+    fx::event_modal(&mut s);
+    let mut rt = testing::runtime_sized(s, (432.0, 640.0));
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    settle(&mut rt);
+    let [left, _, width, _] = rect(&rt, "event-sheet");
+    assert!(left >= 8.0 && left + width <= 424.0);
+    for key in ["ev-dlg-join", "ev-dlg-close", "ev-dlg-rsvp-Decline", "ev-dlg-copy"] {
+        let [x, _, w, _] = rect(&rt, key);
+        assert!(x >= left && x + w <= left + width, "{key}");
+    }
+    rt.update(|_, tx| tx.scroll_into_view("ev-dlg-copy"));
+    settle(&mut rt);
+    tap(&mut rt, "ev-dlg-copy");
+    let modal = rt.state.ui.layers.event_modal.as_ref().expect("event stays open");
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), modal.event.join_url.as_deref());
+    assert_eq!(testing::element(&rt, "ev-dlg-copy").label.as_deref(), Some("Copied"));
+}

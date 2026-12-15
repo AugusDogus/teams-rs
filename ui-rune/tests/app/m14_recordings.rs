@@ -319,6 +319,7 @@ fn long_playback_errors_keep_copy_and_the_transcript_in_reach() {
     assert_eq!(copy.visible, copy.rect);
     assert!(element(&rt, "rec-transcript").visible[3] > 100.0);
     tap(&mut rt, "rec-error-copy");
+    assert_eq!(element(&rt, "rec-error-copy").label.as_deref(), Some("Copied"));
     let expected = format!("Cannot play this recording: {why}");
     assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(expected.as_str()));
 }

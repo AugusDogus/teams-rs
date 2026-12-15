@@ -253,6 +253,7 @@ fn copying_a_video_error_leaves_the_failed_player_in_place() {
         tap(&mut rt, "video-copy-error");
         assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(expected.as_str()));
         assert!(rt.find("video-status").is_some());
+        assert_eq!(element(&rt, "video-copy-error").label.as_deref(), Some("Copied"));
         rt.update(|s, _| s.m.write().prefs.streamer_mode = true);
         settle(&mut rt);
         assert!(!rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|text| text.contains("decoder stopped"))));

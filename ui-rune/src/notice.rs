@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use rune::{El, Tx, col, row, text};
 use anomaly_rune_ui::{Button, ButtonSize, ButtonTone};
-use rune_kit::{ButtonVariant, Callout, ControlSize, CopyButton, CopyButtonState, IconButton, IconButtonVariant};
+use rune_kit::{Callout, ControlSize, CopyButton, CopyButtonState, IconButton, IconButtonVariant};
 use teams_core::api::{Change, Refused, TeamsClient};
 use teams_model::failure::Failure;
 
@@ -97,11 +97,16 @@ pub fn words(said: &str, key: &str, t: &Look) -> El {
     }
 }
 
+/// Transient confirmation belongs to the control, never to the error text.
+pub fn error_copy(s: &Teams, message: &str, key: &'static str) -> anomaly_rune_ui::CopyButton<Teams> {
+    let state = s.ui.menus.error_copies.get(key).cloned().unwrap_or_default();
+    anomaly_rune_ui::CopyButton::new(key, message, &state, move |s: &mut Teams| s.ui.menus.error_copies.entry(key).or_default()).compact()
+}
+
 /// Keep the full service error selectable as well as offering one-click Copy.
-pub fn error_callout(message: &str, text_key: &'static str, copy_key: &'static str, t: &Look) -> El {
+pub fn error_callout(s: &Teams, message: &str, text_key: &'static str, copy_key: &'static str, t: &Look) -> El {
     let k = &t.kit;
-    let copy = CopyButton::new(message).show_label(true).variant(ButtonVariant::GhostMuted)
-        .control_size(ControlSize::Small).help("Copy what went wrong").build(k).key(copy_key);
+    let copy = error_copy(s, message, copy_key).show_label(true).build(t.paint()).help("Copy what went wrong");
     Callout::danger().role("alert").child(error_text(message, text_key, t)).action(copy).build(k)
 }
 
@@ -274,6 +279,12 @@ impl Teams {
 
     pub(crate) fn poll_copy_buttons(&mut self, now: f64) -> bool {
         let mut changed = self.ui.menus.notice.as_mut().is_some_and(|n| n.copy.poll(now));
+        changed |= self.ui.layers.event_modal.as_mut().is_some_and(|m| m.link_copy.poll(now));
+        changed |= self.ui.layers.video_player.as_mut().is_some_and(|v| v.error_copy.poll(now));
+        self.ui.menus.error_copies.retain(|_, state| {
+            changed |= state.poll(now);
+            state.is_copied()
+        });
         for composer in &mut self.ui.composer {
             changed |= composer.toast.as_mut().is_some_and(|t| t.copy.poll(now));
         }

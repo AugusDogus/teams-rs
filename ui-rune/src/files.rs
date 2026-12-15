@@ -201,7 +201,7 @@ pub fn view(s: &Teams, t: &Look) -> El {
         // What failed, whole (the service's answer with it), wrapped and
         // selectable, with a button that copies it.
         Listing::Failed(why) => {
-            let error = crate::notice::error_callout(why, "files-note-text", "files-note-copy", t);
+            let error = crate::notice::error_callout(s, why, "files-note-text", "files-note-copy", t);
             list = list.child(error.key("files-note"));
         }
         Listing::Loading if panel.entries.is_empty() => {

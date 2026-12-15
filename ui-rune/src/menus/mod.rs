@@ -33,6 +33,7 @@ use crate::state::Teams;
 /// lives in the window, where rune's lens reaches it).
 pub struct MenusUi {
     pub notice: Option<Notice>,
+    pub(crate) error_copies: std::collections::HashMap<&'static str, rune_kit::CopyButtonState>,
     /// The rename dialog's name.
     pub rename: TextEdit,
     /// The new section dialog's name.
@@ -55,6 +56,7 @@ impl Default for MenusUi {
     fn default() -> MenusUi {
         MenusUi {
             notice: None,
+            error_copies: Default::default(),
             rename: TextEdit::new(""),
             section: TextEdit::new(""),
             history_days: rune_kit::NumberFieldState::new(Some(f64::from(dialogs::DEFAULT_HISTORY_DAYS))),

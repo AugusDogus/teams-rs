@@ -13,7 +13,7 @@
 
 use rune::{Align, Drag, El, Phase, ScrollSpec, Side, Tx, col, el, icon, row, text};
 use anomaly_rune_ui::{Button, ButtonSize, ButtonTone};
-use rune_kit::{Callout, Collapsible, ControlSize, CopyButton, DescriptionList, IconButton, IconButtonVariant, ListRow, MenuItem};
+use rune_kit::{Callout, Collapsible, ControlSize, DescriptionList, IconButton, IconButtonVariant, ListRow, MenuItem};
 use teams_core::api::Change;
 use teams_core::api::models::{GraphAttendee, GraphEvent};
 use teams_model::EventVm;
@@ -36,6 +36,7 @@ pub struct EventModal {
     pub event: EventVm,
     /// The others invited are listed out under their summary line.
     pub attendees_open: bool,
+    pub(crate) link_copy: rune_kit::CopyButtonState,
     /// The press on its card that opened it: when, on the poll clock, and
     /// where in the window. A press beside the sheet within a double
     /// click's time and reach of that is the double click's second press,
@@ -79,7 +80,7 @@ impl Teams {
         self.ui.layers.event_menu = None;
         self.ui.cal.focus = Some(e.id.clone());
         self.ensure_event_detail(&e.id);
-        self.ui.layers.event_modal = Some(EventModal { event: e, attendees_open: false, pressed: None });
+        self.ui.layers.event_modal = Some(EventModal { event: e, attendees_open: false, link_copy: Default::default(), pressed: None });
     }
 
     /// [`Teams::open_event`] by a press on its card, which landed at `at`
@@ -479,7 +480,7 @@ pub fn modal_view(s: &Teams, m: &EventModal, size: [f32; 2]) -> El {
     } else {
         when_line(e, now.date())
     };
-    let mut when = row().gap(8.0).child(text(when_words).key("ev-dlg-when").font(k.ty.ui).color(t.secondary));
+    let mut when = row().w_full().flex_wrap().gap(8.0).child(text(when_words).key("ev-dlg-when").wrap().shrink().min_w(0.0).font(k.ty.ui).color(t.secondary));
     if e.series {
         when = when.child(text("· Repeats").font(k.ty.ui).color(t.tertiary));
     }
@@ -512,7 +513,7 @@ pub fn modal_view(s: &Teams, m: &EventModal, size: [f32; 2]) -> El {
     head = head.child(close);
 
     // Your answer and its choices, the row under the meeting's own.
-    let mut toolbar = row().key("ev-dlg-toolbar").w_full().gap(8.0).items_center().px(16.0).py(10.0);
+    let mut toolbar = row().key("ev-dlg-toolbar").w_full().flex_wrap().gap(8.0).items_center().px(16.0).py(10.0);
     if e.response.as_deref() == Some("Organizer") {
         let mut label = row().key("ev-dlg-organizer").gap(6.0).items_center().px(10.0).h(28.0).radius(k.radius.lg).border(1.0, k.c.border_muted);
         if resp_ok {
@@ -544,7 +545,7 @@ pub fn modal_view(s: &Teams, m: &EventModal, size: [f32; 2]) -> El {
         if ended {
         } else if answered {
             // Answered, the three are one control with the answer given lit.
-            let mut respond = row().key("ev-dlg-rsvp").gap(2.0).items_center().padding(2.0).radius(k.radius.lg).fill(t.overlay).border(1.0, t.border);
+            let mut respond = row().key("ev-dlg-rsvp").role("group").label("Respond to meeting").gap(2.0).items_center().padding(2.0).radius(k.radius.lg).fill(t.overlay).border(1.0, t.border);
             for (answer, label, reads) in ANSWERS {
                 let current = e.response.as_deref() == Some(reads);
                 respond = respond.child(choice(answer, label, if current { ButtonTone::Neutral } else { ButtonTone::Ghost }, current));
@@ -656,7 +657,9 @@ pub fn modal_view(s: &Teams, m: &EventModal, size: [f32; 2]) -> El {
             .on_press(move |s: &mut Teams, tx: &mut Tx| s.open_event_chat(&ev, tx)).build(t.paint()).key("ev-dlg-chat"));
     }
     if let Some(url) = e.join_url.clone() {
-        secondary = secondary.child(CopyButton::new(url).show_label(true).label("Copy link").icon(&icons::LINK).build(k).key("ev-dlg-copy"));
+        let copy = crate::notice::copy_button(&url, &m.link_copy, |s| s.ui.layers.event_modal.as_mut().map(|m| &mut m.link_copy))
+            .show_label(true).label("Copy link").help("Copy link").icon(&icons::LINK).build(k).key("ev-dlg-copy");
+        secondary = secondary.child(copy);
     }
 
     let rule = || rune_kit::Divider::horizontal().build(&t.kit);
@@ -673,7 +676,7 @@ pub fn modal_view(s: &Teams, m: &EventModal, size: [f32; 2]) -> El {
     // one, a long one scrolls within it. Its edge firmer than a dialog's:
     // it can lie over the sidebar, whose ground is close to its own.
     let label = t.shown(&e.subject).into_owned();
-    let panel = chrome::overlay(&t, col().key("event-sheet").role("dialog").label(label).w(SHEET_W).max_h((size[1] - 32.0).max(240.0)).radius(12.0).clip_rounded(12.0))
+    let panel = chrome::overlay(&t, col().key("event-sheet").role("dialog").label(label).w(SHEET_W.min(size[0] - 32.0)).max_h((size[1] - 32.0).max(240.0)).radius(12.0).clip_rounded(12.0))
         .border(1.0, t.text.alpha(0.24))
         .child(head)
         .child(rule())

@@ -548,15 +548,15 @@ pub fn view(s: &Teams, t: &Look) -> El {
         NotesState::Loading => note("Loading notes…".to_owned()),
         NotesState::Absent => anomaly_rune_ui::EmptyState::new("call-notes-note", &crate::icons::NOTEBOOK_PEN, "This meeting has no notes.").build(t.paint()),
         NotesState::Failed(e) => {
-            let error = notes_error("call-notes-note", format!("Couldn't load the notes: {e}"), t);
+            let error = notes_error(s, "call-notes-note", format!("Couldn't load the notes: {e}"), t);
             col().key("call-notes-error-scroll").w_full().h_full().scroll(ScrollSpec { stick_bottom: false }).child(error.px(14.0).py(12.0))
         }
         NotesState::Ready(_) => editor(s, notes, t),
     }
 }
 
-fn notes_error(key: &'static str, message: String, t: &Look) -> El {
-    crate::notice::error_callout(&message, key, "call-notes-copy-error", t)
+fn notes_error(s: &Teams, key: &'static str, message: String, t: &Look) -> El {
+    crate::notice::error_callout(s, &message, key, "call-notes-copy-error", t)
 }
 
 /// Keep a single scroll viewport for the whole page. A read-only editor
@@ -581,7 +581,7 @@ fn editor(s: &Teams, notes: &CallNotes, t: &Look) -> El {
     let said = if notes.refused {
         Some(anomaly_rune_ui::Callout::new("call-notes-refused", anomaly_rune_ui::Tone::Neutral, REFUSED).build(t.paint()))
     } else {
-        notes.unfollowed.as_ref().map(|e| notes_error("call-notes-refused", format!("Couldn't follow the notes live ({e}). They show as last read and can't be edited here."), t))
+        notes.unfollowed.as_ref().map(|e| notes_error(s, "call-notes-refused", format!("Couldn't follow the notes live ({e}). They show as last read and can't be edited here."), t))
     };
     let page = col()
         .key("call-notes-page")

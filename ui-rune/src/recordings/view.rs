@@ -345,8 +345,8 @@ fn recording(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
         (Some(v), _) => crate::video::controls(v.controls_state(), false, s.m.read().prefs.video_volume, t),
         (None, Some((_, why))) => {
             let message = if t.streamer { "Cannot play this recording. Details hidden in streamer mode.".to_owned() } else { format!("Cannot play this recording: {why}") };
-            let copy = rune_kit::CopyButton::new(&message).label("Copy playback error").help("Copy playback error")
-                .control_size(ControlSize::Small).build(k).key("rec-error-copy");
+            let copy = crate::notice::error_copy(s, &message, "rec-error-copy").label("Copy playback error")
+                .build(t.paint()).help("Copy playback error");
             crate::notice::dialog_error(&message, "rec-error", t).trailing(copy).build(k)
         },
         (None, None) => col(),
@@ -379,7 +379,7 @@ fn transcript(s: &Teams, e: &Entry, progress: Option<&Progress>, t: &Look) -> El
     match (s.ui.recordings.transcripts.get(&e.id), progress) {
         (_, Some(Progress::Failed(why))) => {
             let why = if t.streamer { "Transcript failed. Details hidden in streamer mode." } else { why };
-            list = list.child(crate::notice::error_callout(why, "rec-transcript-error", "rec-transcript-copy", t));
+            list = list.child(crate::notice::error_callout(s, why, "rec-transcript-error", "rec-transcript-copy", t));
         }
         (Some(cues), _) if cues.is_empty() => list = list.child(anomaly_rune_ui::EmptyState::new("rec-empty", &icons::NOTEBOOK_PEN, "Empty transcript")
             .description("Nothing was said that the model could make out.").build(t.paint())),
