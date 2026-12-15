@@ -36,6 +36,7 @@ use crate::timers::Timer;
 pub struct NewEventForm {
     pub draft: NewEventDraft<String>,
     pub sending: bool,
+    validate: bool,
     /// The range that opened the compact form, used as its anchor as the draft changes.
     pub compact_at: Option<(NaiveDateTime, NaiveDateTime)>,
 }
@@ -117,7 +118,7 @@ impl Teams {
         f.title.focused = true;
         f.preview_to = Some((chrono::Timelike::hour(&start.time()).saturating_sub(1)) as f32 * 2.0 * ne::PREVIEW_SLOT_H);
         self.ui.layers.event_picker = None;
-        self.ui.layers.new_event_form = Some(NewEventForm { draft: NewEventDraft::new(start, end), sending: false, compact_at: None });
+        self.ui.layers.new_event_form = Some(NewEventForm { draft: NewEventDraft::new(start, end), sending: false, validate: false, compact_at: None });
         if self.m.read().calendar.my_email.is_none() {
             self.svc.spawn(|client| async move { client.my_email().await }, |s: &mut Teams, result, _| s.on_my_email(result));
         }
@@ -141,7 +142,7 @@ impl Teams {
     }
 
     fn draft_mut(&mut self) -> Option<&mut NewEventDraft<String>> {
-        self.ui.layers.new_event_form.as_mut().map(|f| &mut f.draft)
+        self.ui.layers.new_event_form.as_mut().filter(|f| !f.sending).map(|f| &mut f.draft)
     }
 
     /// Our address: free/busy is looked up beside the people invited.
@@ -381,17 +382,22 @@ impl Teams {
     /// as it was. An attendee picked from a recent chat comes without an
     /// address; the people search supplies it.
     pub fn send_new_event(&mut self) {
-        let Some(form) = self.ui.layers.new_event_form.as_ref() else { return };
+        let Some(form) = self.ui.layers.new_event_form.as_mut() else { return };
         if form.sending {
             return;
         }
-        let draft = form.draft.clone();
         let f = &self.ui.new_event;
         let subject = f.title.text.trim().to_owned();
-        if let Err(invalid) = draft.check(&subject) {
+        if let Err(invalid) = form.draft.check(&subject) {
+            form.validate = true;
+            if invalid == ne::Invalid::NoTitle {
+                form.draft.view = EventView::Details;
+                self.ui.new_event.title.focused = true;
+            }
             self.notify(invalid.message());
             return;
         }
+        let draft = form.draft.clone();
         let location = f.location.text.trim().to_owned();
         let details = f.body.text.trim().to_owned();
         let body_html = if details.is_empty() { String::new() } else { teams_core::util::compose_html(&details) };
@@ -420,6 +426,9 @@ impl Teams {
         );
         if went && let Some(f) = self.ui.layers.new_event_form.as_mut() {
             f.sending = true;
+            f.draft.picker = None;
+            self.ui.layers.event_picker = None;
+            self.ui.new_event.attendee_seq += 1;
         }
     }
 

@@ -38,7 +38,7 @@ fn fill(busy: Busy, t: &Look) -> Option<Color> {
     }
 }
 
-pub fn view(s: &Teams, form: &NewEventForm, t: &Look) -> El {
+pub fn view(s: &Teams, form: &NewEventForm, width: f32, t: &Look) -> El {
     let k = &t.kit;
     let draft = &form.draft;
     let back = Button::new("Back")
@@ -59,7 +59,7 @@ pub fn view(s: &Teams, form: &NewEventForm, t: &Look) -> El {
         .child(el().grow(1.0))
         .child(primary_button(form, t));
     let field = |key: &str, label: String, which: EventPicker, name: &str| menu_button(s, key, None, Some(label), name, which, t);
-    let mut controls = row().w_full().px(16.0).h(44.0).items_center().gap(8.0).child(field("ev-s-date", draft.start.format("%-m/%-d/%Y").to_string(), EventPicker::StartDate, "Date"));
+    let mut controls = row().w_full().px(16.0).min_h(44.0).py(6.0).flex_wrap().items_center().gap(6.0).child(field("ev-s-date", draft.start.format("%-m/%-d/%Y").to_string(), EventPicker::StartDate, "Date"));
     if !draft.all_day {
         controls = controls
             .child(field("ev-s-time", draft.start.format("%-I:%M %p").to_string(), EventPicker::StartTime, "Start"))
@@ -70,7 +70,7 @@ pub fn view(s: &Teams, form: &NewEventForm, t: &Look) -> El {
         .child(col().padding(6.0).child(icon(&icons::GLOBE, 14.0).color(k.c.icon_muted)))
         .child(switch("All day", draft.all_day, |d| d.all_day = !d.all_day).build(k).key("ev-s-allday").ml(8.0));
 
-    let grid = col().key("ev-sched-scroll").w_full().grow(1.0).min_h(0.0).scroll_xy().child(sheet(s, draft, t));
+    let grid = col().key("ev-sched-scroll").w_full().grow(1.0).min_h(0.0).scroll_xy().child(sheet(s, draft, LABEL_W.min(width * 0.54), t));
 
     // Suggestions and the legend.
     let has = !draft.suggestions.is_empty();
@@ -115,22 +115,24 @@ pub fn view(s: &Teams, form: &NewEventForm, t: &Look) -> El {
         .child(
             row()
                 .w_full()
-                .h(36.0)
+                .min_h(36.0)
+                .py(8.0)
+                .flex_wrap()
                 .px(16.0)
                 .items_center()
-                .gap(28.0)
+                .gap(if width < 560.0 { 10.0 } else { 28.0 })
                 .child(legend(busy_c, "Busy"))
                 .child(legend(busy_c.alpha(busy_c.a * 0.45), "Tentative"))
                 .child(legend(t.favorite.alpha(0.8), "Out of office"))
                 .child(legend(t.overlay_strong, "Unknown"))
                 .child(legend(t.tertiary.alpha(0.35), "Working elsewhere")),
         );
-    col().w_full().grow(1.0).min_h(0.0).child(toolbar).child(controls).child(grid).child(bottom)
+    col().w_full().grow(1.0).min_h(0.0).child(toolbar).child(controls).child(super::details::validation(s, form, t)).child(grid).child(bottom)
 }
 
 /// The days and hours across, the people down, their free/busy in each
 /// half hour, and the meeting's window over it all.
-fn sheet(s: &Teams, draft: &NewEventDraft<String>, t: &Look) -> El {
+fn sheet(s: &Teams, draft: &NewEventDraft<String>, label_w: f32, t: &Look) -> El {
     let model = s.m.read();
     let from = draft.start.date();
     let slots_per_day = ((SCHEDULE_LAST_HOUR - SCHEDULE_FIRST_HOUR) * 2) as usize;
@@ -166,9 +168,9 @@ fn sheet(s: &Teams, draft: &NewEventDraft<String>, t: &Look) -> El {
     };
     let line = |left: El, right: Option<El>, height: f32, strong: bool| {
         let r = row()
-            .w(LABEL_W + grid_w)
+            .w(label_w + grid_w)
             .h(height)
-            .child(row().w(LABEL_W).h_full().px(12.0).items_center().child(left))
+            .child(row().w(label_w).h_full().px(12.0).items_center().child(left))
             .child(rune_kit::Divider::vertical().build(&t.kit))
             .children(right);
         let r = if strong { r.fill(t.canvas) } else { r };
@@ -202,7 +204,7 @@ fn sheet(s: &Teams, draft: &NewEventDraft<String>, t: &Look) -> El {
     };
     let adder = |key: &str, optional: bool| {
         line(
-            row().key(key).gap(8.0).items_center().child(icon(&icons::CIRCLE_PLUS, 14.0).color(t.accent)).child(col().w(230.0).child(attendee_field(s, optional, &format!("{key}-field"), t))),
+            row().key(key).gap(8.0).items_center().child(icon(&icons::CIRCLE_PLUS, 14.0).color(t.accent)).child(col().w((label_w - 60.0).min(230.0)).child(attendee_field(s, optional, &format!("{key}-field"), label_w < LABEL_W, t))),
             None,
             40.0,
             false,
@@ -220,7 +222,7 @@ fn sheet(s: &Teams, draft: &NewEventDraft<String>, t: &Look) -> El {
                 .h(30.0)
                 .items_center()
                 .child(rune_kit::Divider::vertical().build(&t.kit))
-                .child(col().px(8.0).child(text(d.format("%A, %B %-d, %Y").to_string()).font(ts(13.0, 400.0)).color(if day_ix == 0 { t.accent_text } else { t.text }))),
+                .child(col().px(8.0).child(text(d.format(if label_w < LABEL_W { "%a, %b %-d" } else { "%A, %B %-d, %Y" }).to_string()).font(ts(13.0, 400.0)).color(if day_ix == 0 { t.accent_text } else { t.text }))),
         );
         for h in SCHEDULE_FIRST_HOUR..SCHEDULE_LAST_HOUR {
             hours = hours.child(row().w(SLOT_W * 2.0).h(26.0).pl(4.0).items_center().child(text(format_hour(h)).font(ts(11.0, 400.0)).color(t.tertiary)));
@@ -229,7 +231,7 @@ fn sheet(s: &Teams, draft: &NewEventDraft<String>, t: &Look) -> El {
     let my_email = model.calendar.my_email.as_deref();
     let combined = draft.combined_view(my_email);
     let mut rows = col()
-        .w(LABEL_W + grid_w)
+        .w(label_w + grid_w)
         .child(line(text("Availability").font(ts(13.0, 600.0)).color(t.text), Some(cells("ev-cell-all", combined.as_deref(), 36.0)), 36.0, false))
         .child(heading("Required attendees"))
         .child(person(my_email, &model.me.id, &model.me.name, false));
@@ -257,7 +259,7 @@ fn sheet(s: &Teams, draft: &NewEventDraft<String>, t: &Look) -> El {
             Some(
                 row()
                     .key("ev-sched-window")
-                    .pin(Some(LABEL_W + x0), Some(0.0), None, Some(0.0))
+                    .pin(Some(label_w + x0), Some(0.0), None, Some(0.0))
                     .w((x1 - x0).max(SLOT_W / 2.0))
                     .fill(t.accent.alpha(0.12))
                     .justify_between()
@@ -269,8 +271,8 @@ fn sheet(s: &Teams, draft: &NewEventDraft<String>, t: &Look) -> El {
         _ => None,
     };
     let head = row()
-        .child(col().w(LABEL_W).h(56.0))
+        .child(col().w(label_w).h(56.0))
         .child(rune_kit::Divider::vertical().build(&t.kit).h(56.0))
         .child(col().child(days).child(hours));
-    col().w(LABEL_W + grid_w + 1.0).child(col().child(head).child(rule())).child(rows).children(selection)
+    col().w(label_w + grid_w + 1.0).child(col().child(head).child(rule())).child(rows).children(selection)
 }

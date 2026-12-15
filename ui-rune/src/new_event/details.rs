@@ -21,6 +21,11 @@ use crate::state::Teams;
 
 pub(super) const COMPACT_WIDTH: f32 = 340.0;
 
+pub(super) fn validation(s: &Teams, form: &NewEventForm, t: &Look) -> El {
+    let error = form.validate.then(|| form.draft.check(&s.ui.new_event.title.text).err()).flatten();
+    col().w_full().px(14.0).child(anomaly_rune_ui::field_error(t.paint(), "ev-error", error.map(|e| e.message())))
+}
+
 pub fn compact(s: &Teams, form: &NewEventForm, width: f32, anchor: &str, side: rune::Side) -> El {
     let t = Look::current();
     let k = &t.kit;
@@ -49,15 +54,19 @@ pub fn compact(s: &Teams, form: &NewEventForm, width: f32, anchor: &str, side: r
     let body = col().key("new-event-compact").w_full()
         .child(col().w_full().px(8.0).pt(12.0).pb(4.0).child(title))
         .child(times)
+        .child(validation(s, form, &t))
         .children(quick_overlap(s, draft, &t))
         .child(row().w_full().px(14.0).h(36.0).items_center().child(online))
         .child(rune_kit::Divider::horizontal().build(k))
         .child(actions);
     let panel = col().key("new-event-dialog").role("dialog").label("New event")
         .w(width).radius(12.0).border(1.0, k.c.border_strong)
-        .child(body)
-        .modal(!form.sending && s.ui.new_event.title.text.trim().is_empty(), Teams::dismiss_top_layer)
-        .modal_scope("interaction-scope");
+        .child(if form.sending { body.inert() } else { body });
+    let panel = if form.sending {
+        panel.modal_trap()
+    } else {
+        panel.modal(s.ui.new_event.title.text.trim().is_empty(), Teams::dismiss_top_layer)
+    }.modal_scope("interaction-scope");
     let placement = if side == rune::Side::Right { Placement::RightStart } else { Placement::BottomStart };
     rune_kit::popover::anchored(k, crate::chrome::overlay(&t, panel), anchor, placement, 4.0)
 }
@@ -95,15 +104,16 @@ fn quick_overlap(s: &Teams, draft: &NewEventDraft<String>, t: &Look) -> Option<E
 /// picker first, a layer over it).
 pub fn form(s: &Teams, form: &NewEventForm, size: [f32; 2]) -> El {
     let t = Look::current();
-    let (w, h) = ((size[0] - 120.0).min(1180.0), (size[1] - 60.0).min(920.0));
+    let margin = (size[0] - 980.0).clamp(48.0, 120.0);
+    let (w, h) = ((size[0] - margin).min(1180.0), (size[1] - 60.0).min(920.0));
     let body = match form.draft.view {
-        EventView::Details => details(s, form, &t),
-        EventView::Scheduler => super::scheduler::view(s, form, &t),
+        EventView::Details => details(s, form, w, &t),
+        EventView::Scheduler => super::scheduler::view(s, form, w, &t),
     };
     // A press anywhere in the dialog that nothing in it takes puts the
     // attendee suggestions away, as the GPUI app's panel does.
     let content = col().key("new-event").w_full().h(h - DIALOG_HEADER).on_press(|s: &mut Teams| s.ui.layers.event_picker = None).cursor(rune::Cursor::Default).child(rune_kit::Divider::horizontal().build(&t.kit)).child(body);
-    Dialog::new("new-event", "New event - Calendar", Teams::dismiss_top_layer).width(w).keep().child(content).build(&t)
+    Dialog::new("new-event", "New event - Calendar", Teams::dismiss_top_layer).width(w).keep().busy(form.sending).child(content).build(&t)
 }
 
 /// What `chrome::Dialog`'s header takes over its body (16 points round
@@ -140,7 +150,7 @@ pub fn menu_button(s: &Teams, key: &str, glyph: Option<&'static rune::Icon>, lab
 pub fn primary_button(form: &NewEventForm, t: &Look) -> El {
     let invites = form.draft.invites();
     let label = if form.sending {
-        "Sending…"
+        if invites { "Sending…" } else { "Saving…" }
     } else if invites {
         "Send"
     } else {
@@ -168,13 +178,14 @@ pub fn field(edit: &rune::TextEdit, placeholder: &str, lens: fn(&mut Teams) -> &
 }
 
 /// An attendee field: suggestions as typed, Enter takes the first.
-pub fn attendee_field(s: &Teams, optional: bool, key: &str, t: &Look) -> El {
+pub fn attendee_field(s: &Teams, optional: bool, key: &str, compact: bool, t: &Look) -> El {
     let (edit, placeholder, lens): (&rune::TextEdit, &str, fn(&mut Teams) -> &mut rune::TextEdit) = if optional {
         (&s.ui.new_event.optional, "Invite optional attendees", |s| &mut s.ui.new_event.optional)
     } else {
         (&s.ui.new_event.attendee, "Invite required attendees", |s| &mut s.ui.new_event.attendee)
     };
-    field(edit, placeholder, lens, t)
+    field(edit, if compact { "Add attendee" } else { placeholder }, lens, t)
+        .label(placeholder)
         .on_change(move |s: &mut Teams, _: &mut Tx| s.attendee_query_changed(optional))
         .on_submit(|s: &mut Teams, _: &mut Tx| s.pick_first_attendee())
         .build(&t.kit)
@@ -262,30 +273,40 @@ fn kind_control(series: bool, t: &Look) -> El {
 }
 
 /// The Details view.
-fn details(s: &Teams, form: &NewEventForm, t: &Look) -> El {
+fn details(s: &Teams, form: &NewEventForm, width: f32, t: &Look) -> El {
     let k = &t.kit;
     let draft = &form.draft;
     let series = draft.repeat != Repeat::Never;
     let rule = || rune_kit::Divider::vertical().build(k).h(20.0);
-    let kind = kind_control(series, t);
+    let stack = width < 960.0;
+    let narrow = width < 550.0;
     let toolbar = row()
         .w_full()
         .px(16.0)
-        .h(48.0)
+        .min_h(48.0)
+        .py(8.0)
         .items_center()
         .gap(4.0)
-        .child(kind)
-        .child(el().w(4.0))
-        .child(rule())
+        .children((!narrow).then(|| kind_control(series, t)))
+        .children((!narrow).then(rule))
         .child(menu_button(s, "ev-showas", Some(&icons::CALENDAR_CHECK), Some(draft.show_as.label().to_owned()), "Show as", EventPicker::ShowAs, t))
         .child(menu_button(s, "ev-reminder", Some(&icons::BELL), None, "Reminder", EventPicker::Reminder, t))
         .child(menu_button(s, "ev-category", Some(&icons::TAG), None, "Category", EventPicker::Category, t))
         .child(menu_button(s, "ev-sensitivity", Some(&icons::LOCK), None, "Sensitivity", EventPicker::Sensitivity, t))
-        .child(el().key("ev-toolbar-space").grow(1.0).h_full())
+        .child(el().key("ev-toolbar-space").grow(1.0).h(28.0))
         .child(primary_button(form, t));
+
+    let toolbar = if narrow {
+        col().w_full().child(row().px(16.0).pt(8.0).child(kind_control(series, t))).child(toolbar)
+    } else { toolbar };
 
     // A row: its glyph, then its content.
     let line = |glyph: &'static rune::Icon, content: El, trailing: Option<El>| {
+        let fields = if narrow {
+            col().w_full().gap(4.0).items_start().child(content).children(trailing)
+        } else {
+            row().w_full().gap(8.0).items_center().child(col().grow(1.0).min_w(0.0).child(content)).children(trailing)
+        };
         row()
             .w_full()
             .px(16.0)
@@ -293,7 +314,7 @@ fn details(s: &Teams, form: &NewEventForm, t: &Look) -> El {
             .items_center()
             .gap(14.0)
             .child(col().w(20.0).items_center().child(icon(glyph, 16.0).color(k.c.icon_muted)))
-            .child(row().grow(1.0).min_w(0.0).min_h(40.0).gap(8.0).items_center().child(col().grow(1.0).min_w(0.0).child(content)).children(trailing))
+            .child(col().grow(1.0).min_w(0.0).min_h(40.0).justify_center().child(fields))
     };
 
     // Which calendar.
@@ -372,13 +393,20 @@ fn details(s: &Teams, form: &NewEventForm, t: &Look) -> El {
     let details = card(row().w_full().items_start().gap(14.0).px(16.0).py(12.0))
         .child(col().w(20.0).pt(6.0).items_center().child(icon(&icons::ALIGN_LEFT, 16.0).color(k.c.icon_muted)))
         .child(col().grow(1.0).min_w(0.0).min_h(200.0).child(description));
-    let left = col().grow(1.0).min_w(0.0).gap(12.0).child(form_card).child(details);
+    let left = col().min_w(0.0).gap(12.0).child(form_card).child(details);
+    let preview = preview(s, draft, t);
+    let panes = if stack {
+        col().w_full().gap(14.0).child(left.w_full()).child(preview.w_full())
+    } else {
+        row().w_full().items_start().gap(14.0).child(left.grow(1.0)).child(preview)
+    };
     col()
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .child(toolbar)
-        .child(crate::scrollbar::watch(s, crate::scrollbar::Surface::Plain(crate::scrollbar::Plain::EventDetails), col().key("ev-details-scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(row().w_full().px(16.0).pb(16.0).items_start().gap(14.0).child(left).child(preview(s, draft, t)))))
+        .child(validation(s, form, t))
+        .child(crate::scrollbar::watch(s, crate::scrollbar::Surface::Plain(crate::scrollbar::Plain::EventDetails), col().key("ev-details-scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(panes.px(16.0).pb(16.0))))
 }
 
 /// The people invited in a field, each with how they stand and a kit
@@ -418,7 +446,7 @@ fn chips(s: &Teams, draft: &NewEventDraft<String>, people: &[Person], optional: 
         );
     }
     let key = if optional { "ev-opt-field" } else { "ev-att-field" };
-    line.child(col().min_w(220.0).grow(1.0).child(attendee_field(s, optional, key, t)))
+    line.child(col().min_w(220.0).grow(1.0).child(attendee_field(s, optional, key, false, t)))
 }
 
 /// The day beside the form: its hours, what is on it, and the event where

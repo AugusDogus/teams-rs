@@ -269,6 +269,9 @@ impl Teams {
     /// app's `close_layer`). Every dismissal path ends here: Escape, a
     /// press on a backdrop, a layer's own Close.
     pub fn close_layer(&mut self, layer: Layer) {
+        if layer == Layer::NewEventForm && self.ui.layers.new_event_form.as_ref().is_some_and(|f| f.sending) {
+            return;
+        }
         self.ui.layers.close(layer);
         match layer {
             Layer::Lightbox => self.lightbox_closed(),

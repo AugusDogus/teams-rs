@@ -87,12 +87,14 @@ fn save_needs_a_title_then_is_held_and_sends_nothing() {
     tap(&mut rt, "ev-send");
     settle(&mut rt);
     assert_eq!(rt.state.notice_text(), Some("Give the event a title."));
+    assert!(testing::find_label(&rt, "alert", "Give the event a title.").is_some());
     assert!(!testing::element(&rt, "notice-close").inert, "validation must be above the modal");
     tap(&mut rt, "notice-close");
     assert_eq!(rt.state.notice_text(), None);
     rt.update(|s, _| s.ui.new_event.title = TextEdit::new("Kickoff"));
     tap(&mut rt, "ev-send");
     settle(&mut rt);
+    assert!(testing::find_label(&rt, "alert", "Give the event a title.").is_none());
     // Offline here; an observer's says it is read-only. Either way the
     // gate holds it before any request.
     assert_eq!(rt.state.notice_text(), Some(Held::Offline.notice("Saving an event").as_str()));
@@ -119,6 +121,7 @@ fn an_end_before_its_start_is_refused_before_the_gate() {
     tap(&mut rt, "ev-send");
     settle(&mut rt);
     assert_eq!(rt.state.notice_text(), Some("The event has to end after it starts."));
+    assert!(testing::find_label(&rt, "alert", "The event has to end after it starts.").is_some());
 }
 
 #[test]
@@ -291,4 +294,62 @@ fn pressing_the_switch_labels_updates_the_event() {
     settle(&mut rt);
     assert!(rt.state.new_event_draft().unwrap().all_day);
     assert!(rt.find("ev-s-time").is_none());
+}
+
+#[test]
+fn pending_event_cannot_be_changed_or_dismissed_until_the_request_returns() {
+    for (compact, control) in [(true, "quick-day"), (false, "ev-showas"), (false, "ev-back")] {
+        let mut rt = shown();
+        rt.update(|s, _| {
+            if compact {
+                s.open_compact_event(at(28, 10, 30), at(28, 11, 0));
+            } else {
+                s.open_new_event();
+                if control == "ev-back" { s.set_event_view(EventView::Scheduler); }
+            }
+            s.ui.new_event.title = TextEdit::new("Kickoff");
+            s.ui.new_event.title.focused = true;
+        });
+        settle(&mut rt);
+        rt.update(|s, _| s.ui.layers.new_event_form.as_mut().unwrap().sending = true);
+        settle(&mut rt);
+        assert!(testing::element(&rt, control).inert, "{control}");
+        testing::press(&mut rt, Key::Text("changed".into()), Mods::default());
+        tap(&mut rt, control);
+        assert_eq!(rt.state.ui.layers.top(), Some(Layer::NewEventForm));
+        escape(&mut rt);
+        assert_eq!(rt.state.ui.layers.top(), Some(Layer::NewEventForm));
+        assert_eq!(rt.state.ui.new_event.title.text, "Kickoff");
+        rt.update(|s, _| s.ui.layers.new_event_form.as_mut().unwrap().sending = false);
+        settle(&mut rt);
+        assert!(!testing::element(&rt, control).inert);
+        escape(&mut rt);
+        assert!(rt.state.new_event_draft().is_none());
+    }
+}
+
+#[test]
+fn narrow_event_keeps_controls_in_the_dialog_and_preview_below_the_form() {
+    for width in [432.0, 640.0] {
+        let mut s = fx::shown(CalView::WorkWeek);
+        fx::new_event(&mut s);
+        let mut rt = testing::runtime_sized(s, (width, 640.0));
+        settle(&mut rt);
+        let [left, _, w, _] = testing::element(&rt, "new-event-dialog").rect;
+        let inside = |rt: &Runtime<Teams>, key: &str| {
+            let [x, _, width, _] = testing::element(rt, key).rect;
+            assert!(width > 0.0 && x >= left && x + width <= left + w + 1.0, "{key}: {x} + {width} in {left} + {w}");
+        };
+        for key in ["ev-send", "ev-title", "ev-att-field", "ev-when", "ev-scheduler", "ev-preview-day"] {
+            inside(&rt, key);
+        }
+        let [_, y, _, h] = testing::element(&rt, "ev-body").rect;
+        assert!(testing::element(&rt, "ev-preview-day").rect[1] >= y + h);
+        rt.update(|s, _| s.set_event_view(EventView::Scheduler));
+        settle(&mut rt);
+        for key in ["ev-back", "ev-send", "ev-s-date", "ev-s-time", "ev-e-time", "ev-s-allday", "ev-sug-next"] {
+            inside(&rt, key);
+        }
+        assert!(testing::element(&rt, "ev-sched-scroll").rect[3] > 100.0);
+    }
 }

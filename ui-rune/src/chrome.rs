@@ -249,13 +249,14 @@ pub struct Dialog {
     width: f32,
     close: fn(&mut Teams),
     keep: bool,
+    busy: bool,
     keys: Option<fn(&mut Teams, &KeyEvent) -> bool>,
     body: Vec<El>,
 }
 
 impl Dialog {
     pub fn new(key: impl Into<String>, title: impl Into<String>, close: fn(&mut Teams)) -> Dialog {
-        Dialog { key: key.into(), title: title.into(), title_with: None, description: None, width: 480.0, close, keep: false, keys: None, body: Vec::new() }
+        Dialog { key: key.into(), title: title.into(), title_with: None, description: None, width: 480.0, close, keep: false, busy: false, keys: None, body: Vec::new() }
     }
 
     /// Draw the title with `f`, given the type and ink it would be set in
@@ -293,6 +294,12 @@ impl Dialog {
         self
     }
 
+    /// Block dismissal and interaction while committing the form.
+    pub fn busy(mut self, busy: bool) -> Dialog {
+        self.busy = busy;
+        self
+    }
+
     pub fn child(mut self, e: El) -> Dialog {
         self.body.push(e);
         self
@@ -306,7 +313,7 @@ impl Dialog {
     pub fn build(self, t: &Look) -> El {
         let k = &t.kit;
         let close = self.close;
-        let dismiss = IconButton::new(k.glyph.close).variant(IconButtonVariant::Ghost).control_size(ControlSize::Regular).label("Close").help("Close").on_press(close).build(k);
+        let dismiss = IconButton::new(k.glyph.close).variant(IconButtonVariant::Ghost).control_size(ControlSize::Regular).label("Close").help("Close").disabled(self.busy).on_press(close).build(k);
         let dismiss = dismiss.key("close").size(20.0, 20.0).mt(-2.0).mr(-2.0);
         let title_font = if self.description.is_some() { rune::TextStyle { size: 15.0, tracking: -0.13, ..k.ty.ui_medium }.lh(20.0) } else { k.ty.ui_medium.lh(16.0) };
         let words = match self.title_with {
@@ -318,14 +325,15 @@ impl Dialog {
         if let Some(d) = self.description {
             title = title.child(text(d).font(k.ty.ui.lh(20.0)).color(k.c.text_muted).wrap().w_full());
         }
+        let body = col().key("body").w_full().children(self.body);
         let panel = col().key(format!("{}-dialog", self.key)).role("dialog").label(self.title).w_full().max_w(self.width).radius(anomaly_rune_ui::modal::MODAL_RADIUS)
             .child(row().key("header").w_full().padding(16.0).items_start().child(title).child(dismiss))
-            .child(col().key("body").w_full().children(self.body));
+            .child(if self.busy { body.inert() } else { body });
         let panel = match self.keys {
             Some(keys) => panel.on_key(move |s: &mut Teams, ev: &KeyEvent, _: &mut rune::Tx| keys(s, ev)),
             None => panel,
         };
-        mount_sheet(t, &self.key, panel, close, !self.keep, false)
+        mount_sheet(t, &self.key, panel, close, !self.keep, self.busy)
     }
 }
 
