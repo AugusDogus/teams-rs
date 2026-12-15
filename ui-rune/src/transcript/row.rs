@@ -688,7 +688,10 @@ fn call_shown(s: &Teams, pane: Pane, call: &teams_model::CallEvent, local_time: 
 /// of what was selected then.
 fn with_menu(bubble: El, pane: Pane, id: &str) -> El {
     let id = id.to_owned();
-    bubble.on_secondary_press(move |s: &mut Teams, p, tx| s.press_msg_menu(pane, &id, p, None, tx))
+    // Rune routes Menu and Shift+F10 through the same secondary handler.
+    // Keep the wrapper unkeyed so selection paths stay relative to the row.
+    bubble.focusable(true).keyboard_focus_only().role("group").label("Message actions")
+        .on_secondary_press(move |s: &mut Teams, p, tx| s.press_msg_menu(pane, &id, p, None, tx))
 }
 
 /// Someone else's name and the time, side by side on one baseline (their

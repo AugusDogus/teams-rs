@@ -287,6 +287,15 @@ impl Teams {
         self.seen_gone(pane);
     }
 
+    fn dismiss_seen(&mut self, pane: Pane, msg: &str) -> bool {
+        let open = &mut self.ui.transcript.seen_by[pane.ix()];
+        if open.as_ref().is_some_and(|h| h.msg == msg) {
+            *open = None;
+            return true;
+        }
+        false
+    }
+
     /// The pointer came onto `pane`'s open "Seen by" list, or has been off
     /// it for the grace.
     fn note_seen_list(&mut self, pane: Pane, inside: bool) {
@@ -323,10 +332,28 @@ pub fn foot(time: El, shown: &Shown, pane: Pane, msg: &str, media: &Media, t: &L
     };
     // In a group, how many have seen it (the GPUI app's "Seen by 3").
     let words = if shown.seen_by.is_empty() { receipt.label().to_owned() } else { format!("Seen by {}", shown.seen_by.len()) };
-    let mut label = col().key("receipt").child(text(words).font(LABEL).color(color));
+    let caption = text(words.clone()).font(LABEL).color(color);
     if shown.seen_by.is_empty() {
-        return foot.child(label);
+        return foot.child(col().key("receipt").child(caption));
     }
+    let toggle = msg.to_owned();
+    let dismiss = msg.to_owned();
+    let blur = msg.to_owned();
+    let button = rune_kit::Button::new(words)
+        .variant(rune_kit::ButtonVariant::Ghost).control_size(rune_kit::ControlSize::Mini)
+        .label_with(move |_, _| caption)
+        .on_press(move |s: &mut Teams| {
+            if !s.dismiss_seen(pane, &toggle) {
+                s.note_seen_label(pane, &toggle, true);
+            }
+        })
+        .build(&t.kit).key("seen-trigger").expanded(shown.open)
+        .h(LABEL.line_height).px(0.0).keyboard_focus_only().press_on_return()
+        .on_key(move |s: &mut Teams, ev, _| ev.key == rune::Key::Escape && s.dismiss_seen(pane, &dismiss))
+        .on_focus_within_change(move |s: &mut Teams, focused, _| {
+            if !focused { s.dismiss_seen(pane, &blur); }
+        });
+    let mut label = col().key("receipt").child(button);
     // Hover intent as the GPUI app's `seen_hover`: the list opens once the
     // pointer has rested on the label (at once just after one closed), is
     // held open while the pointer is on it, and outlasts both by the

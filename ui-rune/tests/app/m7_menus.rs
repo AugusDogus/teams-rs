@@ -272,6 +272,36 @@ fn the_message_and_link_menus_fade_out_as_every_menu_of_ours() {
 }
 
 #[test]
+fn keyboard_context_menus_target_the_focused_chat_message_and_image() {
+    let mut rt = shown(chat());
+    rt.update(|_, tx| tx.focus(format!("c-{DESIGN_REVIEW}"), true));
+    settle(&mut rt);
+    testing::press(&mut rt, Key::ContextMenu, Mods::default());
+    assert_eq!(rt.state.ui.layers.sidebar_menu.as_ref().map(|m| m.id.as_str()), Some(DESIGN_REVIEW));
+
+    let mut rt = shown(showcase());
+    reveal(&mut rt, MINE_LINK);
+    rt.update(|_, tx| tx.focus_next_in(format!("m-{MINE_LINK}"), true));
+    settle(&mut rt);
+    assert!(rt.elements().iter().any(|e| e.focused && e.label.as_deref() == Some("Message actions")));
+    testing::press(&mut rt, Key::Function(10), Mods { shift: true, ..Default::default() });
+    assert_eq!(rt.state.ui.layers.msg_menu.as_ref().map(|m| m.msg_id.as_str()), Some(MINE_LINK));
+
+    let mut rt = shown(testing::pictures());
+    reveal(&mut rt, "1761664800000");
+    rt.update(|_, tx| tx.focus_in("m-1761664800000", "pic0", true));
+    settle(&mut rt);
+    testing::press(&mut rt, Key::ContextMenu, Mods::default());
+    settle(&mut rt);
+    assert!(rt.find("image-menu").is_some() && rt.state.ui.layers.msg_menu.is_none());
+    testing::press(&mut rt, Key::Escape, Mods::default());
+    settle(&mut rt);
+    testing::press(&mut rt, Key::Enter, Mods::default());
+    settle(&mut rt);
+    assert!(rt.find("lightbox").is_some());
+}
+
+#[test]
 fn the_message_menu_copies_what_was_selected_as_the_transcript_copies_it() {
     let mut rt = shown(showcase());
     let clipboard = rune::clipboard::memory();

@@ -425,6 +425,7 @@ fn build_row(s: &Teams, i: usize, ctx: &RowCtx) -> El {
                 };
                 let (id, menu_id, unread) = (chat.id.clone(), chat.id.clone(), chat.unread);
                 let mut slot = slot(52.0, marked(conv_row(t, chat, &v, &preview), v.mark, t))
+                    .role("button").label(t.shown(&chat.title).into_owned()).focusable(true).keyboard_focus_only().press_on_return()
                     .on_press(move |s: &mut Teams, tx: &mut Tx| s.open_from_sidebar(&id, tx))
                     .on_secondary_press(move |s: &mut Teams, p, tx| row_menu(s, &menu_id, MenuTarget::Chat, unread, p, tx));
                 // A chat in one of the user's sections drags; it drops onto
@@ -913,7 +914,7 @@ fn navigation_row(mut item: ListRow, muted: bool, unread: bool, waiting: usize, 
         item = item.trailing_accessory(dot(t));
         status.push("Unread".to_owned());
     }
-    let row = crate::chrome::keeps_focus(item.build(&t.kit)).h(32.0);
+    let row = item.build(&t.kit).keyboard_focus_only().preserve_focus_on_press(true).press_on_return().h(32.0);
     if status.is_empty() { row } else { row.description(status.join(", ")) }
 }
 

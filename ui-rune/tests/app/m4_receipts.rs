@@ -107,6 +107,14 @@ fn a_groups_seen_lists_who_read_it_while_the_pointer_is_on_it() {
         rt.frame(1.0 / 60.0);
     }
     assert!(rt.find("seen-by").is_none(), "shut when it leaves");
+    rt.update(|_, tx| tx.focus("seen-trigger", true));
+    settle(&mut rt);
+    testing::press(&mut rt, rune::Key::Enter, rune::Mods::default());
+    settle(&mut rt);
+    assert!(rt.find("seen-by").is_some());
+    testing::press(&mut rt, rune::Key::Escape, rune::Mods::default());
+    settle(&mut rt);
+    assert!(rt.find("seen-by").is_none() && element(&rt, "seen-trigger").focused);
 }
 
 #[test]
