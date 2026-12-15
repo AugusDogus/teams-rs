@@ -483,7 +483,9 @@ Set `TEAMS_NO_UPDATE=1` to opt out. Observers, fixtures, isolated Rune roots and
 
 With `TEAMS_VERIFY_FRAME=1`, an offline `--scene chat` window waits for
 Rune’s `Tx::after_presented` callback, checks the native surface, scale
-and fixture, then exits. Headless arguments and discarded frames fail.
+and fixture, then exits. Metal can skip a drawable before the window
+appears. The check allows up to 12 more draws and requires a confirmed
+presentation. Headless arguments and repeated discards fail.
 On Linux run `RUNE_BIN="$PWD/teams/bin/teams" TEAMS_VERIFY_FRAME=1 scripts/rune-xshot.sh --`
 after extracting the package. It uses a separate display, profile and
 non-activating bus. X11 reports presentation without a scanout timestamp.
