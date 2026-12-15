@@ -76,9 +76,12 @@ fn the_plus_cell_makes_a_custom_emoji_from_a_picture_and_its_name() {
     settle(&mut rt);
     assert_eq!(element(&rt, "new-emoji-picture").role, "image", "its picture beside its name");
 
-    // A name with a period in it is refused, and says why.
-    rt.update(|s, _| s.ui.reacts.new_emoji_name = rune::TextEdit::new("party.parrot"));
+    // Symbols alone leave no usable shortcut.
+    tap(&mut rt, "new-emoji-name");
+    testing::press(&mut rt, Key::Command('a'), super::PRIMARY);
+    rt.paste("?!🤖");
     settle(&mut rt);
+    assert_eq!(name(&rt), "");
     assert!(error(&rt).is_some(), "explain the disabled action before the click");
     tap(&mut rt, "new-emoji-add");
     settle(&mut rt);
@@ -89,8 +92,10 @@ fn the_plus_cell_makes_a_custom_emoji_from_a_picture_and_its_name() {
 
     // A good one goes: the dialog waits on the service and keeps a press
     // off it from closing it.
-    rt.update(|s, _| s.ui.reacts.new_emoji_name = rune::TextEdit::new("party_parrot"));
+    tap(&mut rt, "new-emoji-name");
+    rt.paste(" :Párty_Parrot! ");
     settle(&mut rt);
+    assert_eq!(name(&rt), "party_parrot");
     assert_eq!(error(&rt), None);
     tap(&mut rt, "new-emoji-add");
     settle(&mut rt);

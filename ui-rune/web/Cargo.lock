@@ -4298,6 +4298,7 @@ dependencies = [
  "chrono",
  "futures",
  "getrandom 0.2.17",
+ "icu_normalizer",
  "image",
  "js-sys",
  "log",

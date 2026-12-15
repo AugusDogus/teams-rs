@@ -23,6 +23,7 @@ chrono = { version = "0.4", features = ["wasmbind"] }
 anyhow = "1"
 tokio = { version = "1", features = ["rt", "time", "sync", "macros", "io-util"] }
 futures = "0.3"
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 log = "0.4"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 uuid = { version = "1", features = ["v4", "js"] }

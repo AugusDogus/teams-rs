@@ -19,6 +19,7 @@ use std::sync::Arc;
 
 use rune::{El, FileDialogOptions, FileDialogResult, SurfaceFit, TextEdit, Tx, col, el, row, text};
 use anomaly_rune_ui::{Button, ButtonTone, ModalPanel, ModalWidth};
+use icu_normalizer::{DecomposingNormalizer, properties::CanonicalCombiningClassMap};
 use rune_kit::{Field, TextInput};
 use teams_core::api::Change;
 use teams_core::api::models::EmojiCatalog;
@@ -66,14 +67,34 @@ pub enum EmojiError {
     Upload(String),
 }
 
-fn normalize_name(input: &str) -> String {
+/// Keep one pending separator while typing. It becomes a hyphen only
+/// between words, never beside an explicit hyphen or underscore.
+fn editing_name(input: &str) -> String {
+    let accents = CanonicalCombiningClassMap::new();
     let mut name = String::with_capacity(input.len());
-    for c in input.trim().chars() {
-        match c {
-            ' ' if name.ends_with('-') => continue,
-            ' ' => name.push('-'),
-            _ => name.push(c.to_ascii_lowercase()),
+    let mut pending = false;
+    // Separate accents from their base letters so both forms of é become e.
+    for c in DecomposingNormalizer::new_nfd().normalize_iter(input.chars()) {
+        if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
+            if pending && c.is_ascii_alphanumeric() {
+                name.push('-');
+            }
+            name.push(c.to_ascii_lowercase());
+            pending = false;
+        } else if accents.get_u8(c) == 0 {
+            pending = name.ends_with(|last: char| last.is_ascii_alphanumeric());
         }
+    }
+    if pending {
+        name.push(' ');
+    }
+    name
+}
+
+fn normalize_name(input: &str) -> String {
+    let mut name = editing_name(input);
+    if name.ends_with(' ') {
+        name.pop();
     }
     name
 }
@@ -81,9 +102,9 @@ fn normalize_name(input: &str) -> String {
 /// Suggest a valid shortcut from the stem without losing hyphens.
 pub fn suggested_name(path: &Path) -> String {
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-    normalize_name(&stem).chars().take(MAX_NAME_LEN)
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' })
-        .collect()
+    let mut name = normalize_name(&stem);
+    name.truncate(MAX_NAME_LEN);
+    name
 }
 
 /// Check the bytes we will send, even if the file changed since selection.
@@ -277,21 +298,16 @@ pub fn view(s: &Teams) -> Option<El> {
         .on_edit(|s: &mut Teams| &mut s.ui.reacts.new_emoji_name)
         .on_input_paste(|s: &mut Teams, content, _| {
             let name = &mut s.ui.reacts.new_emoji_name;
-            let text = content.text();
-            if name.range().1 != name.text.len() || text.trim_end() == text {
+            if !content.has_plain() || name.range().1 != name.text.len() {
                 return false;
             }
-            name.paste(text.trim_end());
+            name.paste(content.text());
+            name.amend_text(normalize_name(&name.text));
             true
         })
         .on_change(|s: &mut Teams, _| {
             let name = &mut s.ui.reacts.new_emoji_name;
-            let mut normalized = normalize_name(&name.text);
-            // A space at the caret only becomes a hyphen once another word follows.
-            if name.text.ends_with(' ') && !normalized.is_empty() {
-                normalized.push(' ');
-            }
-            name.amend_text(normalized);
+            name.amend_text(editing_name(&name.text));
             if let Some(new) = &mut s.ui.reacts.new_emoji
                 && matches!(new.error, Some(EmojiError::Name(_))) {
                 new.error = None;

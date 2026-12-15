@@ -39,6 +39,7 @@ serde_json = "1"
 anyhow = "1"
 chrono = "0.4"
 futures = "0.3"
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 # rune's image decoder (ImageCache) reads PNG and JPEG; with GIF and WebP
 # on as well (one `image` for both crates), it reads a GIF's first frame
 # and WebP too, and BMP, TIFF, ICO and PNM for pasted pictures

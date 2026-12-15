@@ -16,6 +16,21 @@ fn suggestions_lowercase_and_replace_spaces_with_hyphens() {
 }
 
 #[test]
+fn special_characters_separate_words_without_changing_explicit_delimiters() {
+    for (input, expected) in [
+        ("!!Agent...On / It?!", "agent-on-it"),
+        (":agent_2--on-it:", "agent_2--on-it"),
+        ("Café & Code!", "cafe-code"),
+        ("Cafe\u{301}☕Code", "cafe-code"),
+        ("Agent # - @ On..._It", "agent-on_it"),
+        ("🤖!!!", ""),
+    ] {
+        assert_eq!(normalize_name(input), expected, "{input:?}");
+    }
+    assert_eq!(suggested_name(Path::new("!!Café & Code!.gif")), "cafe-code");
+}
+
+#[test]
 fn custom_emoji_name_limits_match_teams() {
     for good in ["agent-on-it", "agent_on_it", "a", &"9".repeat(50)] {
         assert_eq!(name_problem(good), None, "{good:?}");
