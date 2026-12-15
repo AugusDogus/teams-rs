@@ -49,6 +49,67 @@ fn recent_like(rt: &mut Runtime<Teams>) {
     });
 }
 
+fn late_recents(rt: &mut Runtime<Teams>) {
+    rt.update(|s, _| {
+        s.on_user_properties(Ok(json!({ "recentReactions": r#"["heart","laugh","party"]"# })));
+    });
+    settle(rt);
+}
+
+fn quick_faces(rt: &Runtime<Teams>) -> Vec<String> {
+    (0..3).map(|i| {
+        let cell = element(rt, &format!("bar-rx{i}"));
+        let label = cell.label.unwrap_or_default();
+        let path = format!("{}/", cell.path);
+        assert!(rt.elements().iter().any(|e| e.path.starts_with(&path) && e.role == "image"), "blank reaction {i}: {label}");
+        label
+    }).collect()
+}
+
+#[test]
+fn late_recents_request_their_art_without_scrolling() {
+    let mut rt = shown(notes());
+    let party = Pic::Reaction("party".to_owned());
+    assert!(!rt.state.m.read().media.holds(&party));
+    late_recents(&mut rt);
+    assert!(rt.state.m.read().media.pending(&party));
+}
+
+#[test]
+fn late_reaction_art_updates_the_open_bar_without_a_second_hover() {
+    let mut rt = shown(notes());
+    late_recents(&mut rt);
+    hover(&mut rt, PLAIN);
+    let slot = element(&rt, "bar-rx2").rect;
+    rt.update(|s, _| {
+        s.on_picture(&Pic::Reaction("party".to_owned()), Ok(Some(art::emoji(40))));
+        s.m.read().media.wait_decoding();
+        s.take_decoded_pictures();
+    });
+    settle(&mut rt);
+    assert_eq!(quick_faces(&rt), ["heart", "laugh", "party"]);
+    assert_eq!(element(&rt, "bar-rx2").rect, slot);
+    tap(&mut rt, "bar-rx2");
+    assert_eq!(reactions(&rt, PLAIN), [("party".to_owned(), 1, true)]);
+}
+
+#[test]
+fn unavailable_quick_reactions_use_the_same_visible_choices_in_both_menus() {
+    let mut rt = shown(notes());
+    late_recents(&mut rt);
+    hover(&mut rt, PLAIN);
+    assert_eq!(quick_faces(&rt), ["heart", "laugh", "like"]);
+    rt.update(|s, _| {
+        s.on_picture(&Pic::Reaction("party".to_owned()), Err(anyhow::anyhow!("offline")));
+        s.open_msg_menu(Pane::Main, PLAIN, (320.0, 300.0), None);
+    });
+    settle(&mut rt);
+    assert_eq!(quick_faces(&rt), ["heart", "laugh", "like"]);
+    assert!(rt.find("msg-menu-react-party").is_none());
+    tap(&mut rt, "msg-menu-react-like");
+    assert_eq!(reactions(&rt, PLAIN), [("like".to_owned(), 1, true)]);
+}
+
 fn typed(rt: &mut Runtime<Teams>, text: &str) {
     press(rt, Key::Text(text.to_owned()), Mods::default());
 }

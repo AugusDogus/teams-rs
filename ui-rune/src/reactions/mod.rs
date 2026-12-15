@@ -30,7 +30,7 @@ use std::time::Duration;
 use teams_core::api::models::{EmojiCatalog, EmojiCategory, Emoticon};
 use teams_model::emoji;
 
-use crate::media::Pic;
+use crate::media::{Pic, Region};
 use crate::gate::MessageWrite;
 use crate::services::Cache;
 use crate::state::{History, Pane, Teams};
@@ -215,6 +215,39 @@ fn age(cache: &Cache, name: &str) -> Option<Duration> {
 }
 
 impl Teams {
+    /// The recent list can arrive after the visible rows have settled.
+    /// Keep these three pictures warm independently of the scroll range.
+    pub(crate) fn want_quick_reactions(&mut self) {
+        let pics: Vec<_> = self.m.read().emoji.top().iter().map(|key| reaction_pic(key)).collect();
+        for pic in &pics {
+            self.want_picture(pic);
+        }
+        self.m.write().media.show(Region::QuickReactions, pics);
+    }
+
+    /// Keep the other buttons in place while a face is loading or unavailable.
+    /// The visible choice also supplies the label, pressed state and action.
+    pub(crate) fn quick_reactions(&self) -> Vec<String> {
+        let model = self.m.read();
+        let mut keys = model.emoji.top();
+        let ready = |key: &str| model.media.picture(&reaction_pic(key)).is_some();
+        if keys.iter().all(|k| ready(k)) {
+            return keys;
+        }
+        let choices = emoji::distinct_by_glyph(
+            keys.iter().map(String::as_str).chain(BUNDLED.iter().map(|(key, _)| *key).filter(|key| ready(key))),
+            |key| emoji::reaction_glyph(&model.emoji.catalog, key),
+            keys.len() * 2,
+        );
+        let mut spare = choices.into_iter().skip(keys.len());
+        for key in &mut keys {
+            if !ready(key) && let Some(replacement) = spare.next() {
+                *key = replacement;
+            }
+        }
+        keys
+    }
+
     /// React to message `msg_id` of `pane`'s conversation with `key`, or
     /// take the reaction back (`on` false), as the GPUI app's
     /// `toggle_reaction`: drawn at once, sent, then the conversation read
@@ -288,6 +321,7 @@ impl Teams {
     fn note_recent_reaction(&mut self, key: &str) {
         emoji::note_recent(&mut self.m.write().emoji.recent, key);
         self.m.write().emoji.rev += 1;
+        self.want_quick_reactions();
         if !self.svc.live() {
             return;
         }
@@ -330,6 +364,7 @@ impl Teams {
         };
         self.m.write().emoji.recent = keys;
         self.m.write().emoji.rev += 1;
+        self.want_quick_reactions();
         true
     }
 
@@ -354,6 +389,7 @@ impl Teams {
             Ok(c) if !c.categories.is_empty() => {
                 self.keep_json("emoji-catalog.json", &c);
                 self.m.write().emoji.set_catalog(c, CatalogFrom::Service);
+                self.want_quick_reactions();
                 // The boxes' emoji as the new catalog finds them, their art
                 // wanted with no edit (the GPUI app's box asks for it as it
                 // next draws).

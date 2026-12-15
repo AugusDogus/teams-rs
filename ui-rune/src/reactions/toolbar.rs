@@ -61,7 +61,7 @@ impl Teams {
         if !shown || self.ui.layers.lightbox.is_some() || m.call_event.is_some() || m.member_event.is_some() {
             return None;
         }
-        let top = self.m.read().emoji.top();
+        let top = self.quick_reactions();
         let right_bubble = m.from_me && self.m.read().prefs.own_bubbles.unwrap_or(false)
             && !(pane == Pane::Main && m.thread_root.as_deref() == Some(m.id.as_str()));
         let faces = top

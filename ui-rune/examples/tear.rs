@@ -62,6 +62,8 @@ enum Action {
     CaretToEnd,
     CaretToStart,
     OpenNotes { width: u32, height: u32 },
+    LateRecents,
+    ReactionArt,
     HoverMessage { text: String, bubbles: bool },
     OpenGifs { width: u32, height: u32 },
     SearchGifs { text: String },
@@ -152,6 +154,14 @@ fn apply(window: &mut Option<Runtime<Teams>>, size: &mut (u32, u32), action: Act
     match action {
         Action::Start { .. } | Action::OpenGifs { .. } | Action::OpenNotes { .. } => {}
         Action::HoverMessage { text, bubbles } => first_bar_x = Some(toolbar::hover(rt, &text, bubbles)),
+        Action::LateRecents => rt.update(|s, _| {
+            s.on_user_properties(Ok(serde_json::json!({ "recentReactions": r#"["heart","laugh","party"]"# })));
+        }),
+        Action::ReactionArt => rt.update(|s, _| {
+            s.on_picture(&teams_rune::Pic::Reaction("party".to_owned()), Ok(Some(testing::art::emoji(40))));
+            s.m.read().media.wait_decoding();
+            s.take_decoded_pictures();
+        }),
         Action::Resize { width, height } => {
             rt.set_viewport((width as f32, height as f32), 1.0);
             *size = (width, height);
@@ -182,6 +192,7 @@ fn snapshot(window: &Option<Runtime<Teams>>, size: (u32, u32), first_bar_x: Opti
     let Some(rt) = window else { return Snap::default() };
     let composer = rt.state.composer(Pane::Main);
     let elements = rt.elements();
+    toolbar::check_faces(&elements);
     let rect = |found: &dyn Fn(&rune::ElementInfo) -> bool| elements.iter().find(|e| found(e)).map(|e| e.rect);
     Snap {
         started: true,

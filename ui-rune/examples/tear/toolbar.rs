@@ -9,6 +9,17 @@ use super::{Action, HOST, Window, WindowHost, size_gen};
 
 pub(super) const MESSAGE: &str = "1761750900000";
 
+pub(super) fn check_faces(elements: &[rune::ElementInfo]) {
+    if !elements.iter().any(|e| e.key.as_deref() == Some("bar-reply")) {
+        return;
+    }
+    for key in ["bar-rx0", "bar-rx1", "bar-rx2"] {
+        let face = elements.iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("missing {key}"));
+        let path = format!("{}/", face.path);
+        assert!(elements.iter().any(|e| e.path.starts_with(&path) && e.role == "image"), "blank {key}: {:?}", face.label);
+    }
+}
+
 pub(super) fn hover(rt: &mut Runtime<Teams>, text: &str, bubbles: bool) -> f32 {
     rt.pointer_move(1.0, 1.0);
     testing::at_rest(rt, 0.4);
@@ -72,7 +83,12 @@ impl Test for ReactionBar {
             ("text", g::element(["ok", "Looks good to me.", "Remember to book the invented room."])),
             ("bubbles", g::element([true, false])),
         ]);
-        vec![Choice::generated("resize", size_gen("resize")), Choice::generated("hover_message", hover).weight(3)]
+        vec![
+            Choice::generated("resize", size_gen("resize")),
+            Choice::generated("hover_message", hover).weight(3),
+            Choice::exact(Action::LateRecents),
+            Choice::exact(Action::ReactionArt),
+        ]
     }
 
     fn act(&self, w: &mut World<'_, ()>, action: Action) -> Result<(), Failure> {

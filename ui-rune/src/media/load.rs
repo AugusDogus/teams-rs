@@ -152,7 +152,6 @@ impl Teams {
             let mut pics: Vec<Pic> = near.iter().flat_map(|msg| message_pictures(msg, &m.emoji.custom)).collect();
             // The faces in a post's footer: who answered it.
             pics.extend(near.iter().filter_map(|msg| conv.threads.get(&msg.id)).flat_map(|replies| crate::transcript::repliers(replies, &m.me)).map(|(_, id)| Pic::Avatar(id)));
-            pics.extend(m.emoji.top().iter().map(|key| crate::reactions::reaction_pic(key)));
             let strips = pics.iter().filter(|pic| matches!(pic, Pic::Emoji(_) | Pic::EmojiFrame(_))).cloned().collect::<Vec<_>>();
             (pics, strips)
         };
@@ -160,6 +159,7 @@ impl Teams {
             self.want_picture(pic);
         }
         self.m.write().media.show(Region::Transcript(pane), pics);
+        self.want_quick_reactions();
         for pic in &strips {
             self.want_strip(pic);
         }

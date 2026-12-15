@@ -233,6 +233,8 @@ pub enum Region {
     Composer(Pane),
     /// The emoji picker's grid.
     EmojiPicker,
+    /// The three choices shared by message hover bars and context menus.
+    QuickReactions,
     /// The GIF picker's grid.
     GifPicker,
     /// The Activity view's rows, and the sidebar's stack of its cards.

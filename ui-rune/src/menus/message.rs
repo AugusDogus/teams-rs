@@ -150,7 +150,7 @@ pub fn view(s: &Teams, m: &MsgMenu) -> El {
     let from_me = msg.is_some_and(|x| x.from_me);
     let pane = m.pane;
     let mut quick = row().key("msg-menu-reactions").gap(2.0).px(2.0).py(2.0);
-    for key in s.m.read().emoji.top() {
+    for key in s.quick_reactions() {
         let mine = msg.is_some_and(|x| x.reactions.iter().any(|(k, _, mine)| *k == key && *mine));
         let face = crate::reactions::chips::face(&key, 18.0, &s.m.read().emoji, &s.m.read().media);
         let cell = cell(&t, format!("msg-menu-react-{key}"), crate::reactions::emoji_name(&key), IconButton::from_el(face).pressed(mine));
