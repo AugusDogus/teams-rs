@@ -151,7 +151,7 @@ pub fn view(s: &Teams, v: &SheetViewer, size: [f32; 2]) -> El {
         .child(button("Download", &icons::DOWNLOAD).on_press(move |s: &mut Teams| s.download_shared_file(&file)).build(t.paint()).key("sheet-viewer-dl"));
     let rule = || rune_kit::Divider::horizontal().build(k);
     let content = col().key("sheet-viewer").w_full().h(size[1] - 48.0 - DIALOG_HEADER).child(actions).children(tabs).child(rule()).child(grid);
-    Dialog::new("sheet-viewer", t.shown(&v.title), Teams::dismiss_top_layer).width(size[0] - 48.0).child(content).build(&t)
+    Dialog::private_title("sheet-viewer", &v.title, &t, Teams::dismiss_top_layer).width(size[0] - 48.0).child(content).build(&t)
 }
 
 /// Row `i` of the sheet showing: its number, which stays, then its cells,

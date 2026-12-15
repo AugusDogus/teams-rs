@@ -162,6 +162,10 @@ fn an_uncached_transcript_shows_the_whole_load_error_after_the_notice_closes() {
         let words = rt.elements().into_iter().find(|e| e.path.starts_with(&note.path) && e.text.is_some()).expect("error text");
         assert_eq!(words.text, Some(format!("This chat's messages didn't load: {why}: request timed out")));
         assert!(words.rect[0] >= note.rect[0] && words.rect[0] + words.rect[2] <= note.rect[0] + note.rect[2] + 1.0);
+        assert_eq!(element(&rt, "messages-copy-error").role, "button");
+        rt.update(|s, _| s.m.write().prefs.streamer_mode = true);
+        settle(&mut rt);
+        assert!(element(&rt, "messages-error").text.is_some_and(|s| s.contains("hidden in streamer mode") && !s.contains(why)));
     }
 }
 

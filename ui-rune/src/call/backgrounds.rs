@@ -246,8 +246,11 @@ pub fn view(m: &MattingSetup, camera_overlays: Vec<El>) -> El {
                 .footer_lead(text(format!("{} of {}", megabytes(done), megabytes(total))).key("matting-progress-text").font(look::META).color(t.secondary))
                 .button(close("Cancel"))
         }
-        SetupPhase::Failed(e) => panel.body(crate::notice::dialog_error(e, "matting-error", &t).build(k))
-            .button(close("Close")).button(ahead("matting-retry", "Try again".to_owned())),
+        SetupPhase::Failed(e) => {
+            let message = if t.streamer { "Camera background setup failed. Details hidden in streamer mode." } else { e };
+            panel.body(crate::notice::dialog_error(message, "matting-error", &t).build(k))
+                .button(close("Close")).button(ahead("matting-retry", "Try again".to_owned()))
+        }
     };
     crate::chrome::mount_sheet(&t, "matting-setup", panel.build(t.paint()).children(camera_overlays), dismiss, false, false)
 }

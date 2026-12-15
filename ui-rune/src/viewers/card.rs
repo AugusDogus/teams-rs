@@ -35,7 +35,9 @@ pub fn version(previews: &Previews, files: &[FileCard]) -> u64 {
 
 /// An attachment's metadata, with a separate download action only once shared.
 pub(crate) fn header(file: &FileCard, detail: String, t: &Look) -> ListRow {
+    let title = t.name(&file.name);
     ListRow::new(t.shown(&file.name)).description(detail)
+        .title_with(move |font, ink| title.font(font).color(ink).truncate().w_full())
         .leading(icon(&icons::FILE, 22.0).color(t.kit.c.icon_accent))
 }
 

@@ -126,10 +126,12 @@ impl Status {
 
 /// The bar along the window's bottom, under a hairline, when one shows.
 pub fn view(status: &Status) -> Option<El> {
-    let line = status.line()?;
     let t = Look::current();
+    let hidden = t.streamer && matches!(status, Status::Observer(link) if link.failed.is_some());
+    let line = if hidden { "Observer, read-only · Offline. Details hidden in streamer mode.".to_owned() } else { status.line()? };
+    let tip = if hidden { line.clone() } else { status.tip().unwrap_or_default() };
     // One line, cut where the bar ends: the whole of it under the pointer.
-    let label = text(line).key("status-text").font(look::META).color(t.secondary).truncate().shrink().help(status.tip().unwrap_or_default());
+    let label = text(line).key("status-text").font(look::META).color(t.secondary).truncate().shrink().help(tip);
     // On the window's ground under the main card's frame, which parts it
     // from the window.
     let bar = row().w_full().h(24.0).px(18.0).gap(8.0).items_center().fill(t.sidebar).child(col().w(6.0).h(6.0).radius(3.0).fill(t.accent)).child(label);

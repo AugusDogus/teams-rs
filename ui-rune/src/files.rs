@@ -201,6 +201,7 @@ pub fn view(s: &Teams, t: &Look) -> El {
         // What failed, whole (the service's answer with it), wrapped and
         // selectable, with a button that copies it.
         Listing::Failed(why) => {
+            let why = if t.streamer && why != OFFLINE { "Could not list files. Details hidden in streamer mode." } else { why };
             let error = crate::notice::error_callout(s, why, "files-note-text", "files-note-copy", t);
             list = list.child(error.key("files-note"));
         }

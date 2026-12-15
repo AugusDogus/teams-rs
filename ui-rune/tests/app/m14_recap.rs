@@ -134,6 +134,22 @@ fn recap_keeps_video_actions_beside_the_transcript_in_a_small_window() {
 }
 
 #[test]
+fn recap_masks_service_errors_before_display_and_copy() {
+    let mut rt = shown(recap());
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    rt.update_if(|s, _| s.on_recap_transcript(RECORDING_URL, Err(anyhow::anyhow!("Private recording folder"))));
+    settle(&mut rt);
+    assert!(texts_in(&rt, "recap-transcript").iter().any(|line| line.contains("Private recording folder")));
+    rt.update(|s, _| s.m.write().prefs.streamer_mode = true);
+    settle(&mut rt);
+    let masked = element(&rt, "recap-error").text.expect("masked error");
+    assert!(masked.contains("hidden in streamer mode") && !masked.contains("Private recording folder"));
+    tap(&mut rt, "recap-error-copy");
+    assert_eq!(clipboard.text().as_deref(), Some(&masked));
+}
+
+#[test]
 fn streamer_mode_hides_cached_thumbnails_in_the_message_and_open_recap() {
     let mut rt = shown(recap());
     let tile = format!("rec-tile-{RECORDING_MSG}");

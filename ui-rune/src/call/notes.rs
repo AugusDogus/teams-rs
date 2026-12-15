@@ -556,7 +556,8 @@ pub fn view(s: &Teams, t: &Look) -> El {
 }
 
 fn notes_error(s: &Teams, key: &'static str, message: String, t: &Look) -> El {
-    crate::notice::error_callout(s, &message, key, "call-notes-copy-error", t)
+    let shown = if t.streamer { "Could not sync meeting notes. Details hidden in streamer mode." } else { &message };
+    crate::notice::error_callout(s, shown, key, "call-notes-copy-error", t)
 }
 
 /// Keep a single scroll viewport for the whole page. A read-only editor

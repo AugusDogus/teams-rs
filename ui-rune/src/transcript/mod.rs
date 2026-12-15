@@ -215,7 +215,20 @@ pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
         History::NotCached => {
             let note = |words: String| text(words).font(look::NOTE).color(t.tertiary).wrap().selectable(true).selection_color(t.selection);
             let words = match (&conv.net.failed, s.svc.online()) {
-                (Some(failed), _) => note(format!("This chat's messages didn't load: {failed}")),
+                (Some(failed), _) => {
+                    let message = if t.streamer {
+                        "This chat's messages didn't load. Details hidden in streamer mode.".to_owned()
+                    } else {
+                        format!("This chat's messages didn't load: {failed}")
+                    };
+                    let key = match pane {
+                        Pane::Main => "messages-copy-error",
+                        Pane::Thread => "thread-copy-error",
+                        Pane::Meeting => "meeting-copy-error",
+                        Pane::Forward => "forward-copy-error",
+                    };
+                    crate::notice::error_callout(s, &message, "messages-error", key, &t)
+                }
                 (None, true) => note("Loading messages…".into()),
                 (None, false) => anomaly_rune_ui::EmptyState::new("uncached-chat", &crate::icons::MESSAGE_SQUARE, "No messages cached for this chat.")
                     .description("Open it in the live app to load messages.").build(t.paint()),

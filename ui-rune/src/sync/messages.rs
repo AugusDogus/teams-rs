@@ -176,7 +176,7 @@ impl Teams {
                 redraw = true;
                 drop(g);
                 if waited {
-                    self.notify(load_failed(&e));
+                    self.notify_private(load_failed(&e), "Could not load messages.");
                 }
             }
         }
@@ -320,7 +320,7 @@ impl Teams {
                 // Said on every failure, a silent refresh's too, as the
                 // GPUI app's posts say it (a chat's messages only when
                 // waited on).
-                self.notify(format!("Couldn't load posts: {}", crate::status::short(&e)));
+                self.notify_private(format!("Couldn't load posts: {}", crate::status::short(&e)), "Could not load posts.");
                 true
             }
         };

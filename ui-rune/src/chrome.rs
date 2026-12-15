@@ -259,6 +259,11 @@ impl Dialog {
         Dialog { key: key.into(), title: title.into(), title_with: None, description: None, width: 480.0, close, keep: false, busy: false, keys: None, body: Vec::new() }
     }
 
+    pub fn private_title(key: &str, name: &str, t: &Look, close: fn(&mut Teams)) -> Self {
+        let title = t.name(name);
+        Self::new(key, t.shown(name), close).title_with(move |font, ink| title.font(font).color(ink).truncate())
+    }
+
     /// Draw the title with `f`, given the type and ink it would be set in
     /// (as rune_kit's `Button::label_with`): a title with a name in it,
     /// blurred in streamer mode, which a kit Dialog's String title can't

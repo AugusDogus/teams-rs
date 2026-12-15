@@ -69,7 +69,7 @@ impl Teams {
                 // The live copy has no status bar: the notice says it, a
                 // silent poll's failure too, as the GPUI app's toast does.
                 if self.live_copy() {
-                    self.notify(format!("Failed to load chats: {e}"));
+                    self.notify_private(format!("Failed to load chats: {e}"), "Could not load chats.");
                 }
                 true
             }

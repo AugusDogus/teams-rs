@@ -209,7 +209,10 @@ pub fn view(s: &Teams) -> Option<El> {
     let name = Field::new().label("Name").suffix("Type :name: in a message.")
         .control(field).error_opt(name_error).build(k).key("new-emoji-field").grow(1.0).min_w(0.0);
     let failure = match &new.error {
-        Some(EmojiError::Upload(why)) => Some(crate::notice::dialog_error(why, "description", &t).build(k).key("new-emoji-error")),
+        Some(EmojiError::Upload(why)) => {
+            let message = if t.streamer { "Could not add the emoji. Details hidden in streamer mode." } else { why };
+            Some(crate::notice::dialog_error(message, "description", &t).build(k).key("new-emoji-error"))
+        }
         _ => None,
     };
     let cancel = Button::new("Cancel").tone(ButtonTone::Ghost).on_press(Teams::cancel_new_custom_emoji).build(t.paint());
