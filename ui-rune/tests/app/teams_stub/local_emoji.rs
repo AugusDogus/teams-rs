@@ -70,6 +70,29 @@ async fn no_requests(service: &Service) {
 }
 
 #[tokio::test]
+async fn refreshing_keeps_the_old_grid_until_the_new_files_are_ready() {
+    let (mut rt, service) = window().await;
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("first.png");
+    std::fs::write(&path, testing::art::emoji(32)).unwrap();
+    rt.update(|s, _| s.open_msg_menu(Pane::Main, MESSAGE, (400.0, 590.0), None));
+    settle(&mut rt);
+    tap(&mut rt, "msg-menu-preview");
+    settle(&mut rt);
+    let panel = element(&rt, "reaction-picker").rect;
+    tap(&mut rt, "local-emoji-folder");
+    rt.resolve_file_dialog(Some(folder.path().to_owned())).unwrap();
+    wait_for(&mut rt, "initial gallery", |rt| rt.find("local-emoji-0").is_some()).await;
+    assert_eq!(element(&rt, "reaction-picker").rect, panel);
+    std::fs::rename(path, folder.path().join("second.png")).unwrap();
+    tap(&mut rt, "local-emoji-refresh");
+    assert_eq!(element(&rt, "local-emoji-0").label.as_deref(), Some("first.png"));
+    wait_for(&mut rt, "replaced gallery", |rt| element(rt, "local-emoji-0").label.as_deref() == Some("second.png")).await;
+    assert_eq!(element(&rt, "reaction-picker").rect, panel);
+    no_requests(&service).await;
+}
+
+#[tokio::test]
 async fn preview_cancel_and_clear_generate_zero_requests_even_with_live_permissions() {
     let (mut rt, service) = window().await;
     let before = rt.state.message_in(Pane::Main, MESSAGE).unwrap().reactions;

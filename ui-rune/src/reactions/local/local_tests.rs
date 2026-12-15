@@ -17,11 +17,14 @@ fn local_emoji_files_are_bounded_sorted_and_validated() {
     assert!(files.skipped);
     let rows: Vec<_> = files.entries.iter().map(|f| (f.name.as_str(), f.grid.frames.len())).collect();
     assert_eq!(rows, [("a.png", 1), ("b.GIF", 4)]);
-    let mut local = Local { gallery: Gallery::Reading, ..Default::default() };
+    let mut local = Local { tab: Some(0), reading: Some(0), ..Default::default() };
     let request = local.generation;
     local.close();
     assert!(!local.loaded(request, Ok(files)));
     assert!(!local.open());
+    assert_eq!(local.matches("").count(), 2, "a read can finish while hidden");
+    assert!(!local.loaded(request, Err("obsolete")));
+    assert_eq!(local.matches("").count(), 2);
 }
 
 #[test]
@@ -34,6 +37,7 @@ fn local_emoji_motion_follows_the_visible_message_and_animation_preference() {
         s.ui.focused = true;
         s.open_reaction_picker(Pane::Main, PickerFor::Message("1761750900000".into()), "sidebar-filter".into());
         s.load_local_emoji(folder.path().to_owned(), 1.0);
+        s.switch_emoji_tab(true, tx);
         s.pick_first_local(tx);
     });
     rt.frame(0.01);
@@ -71,10 +75,12 @@ fn local_emoji_grid_plays_matches_only_and_releases_its_clock() {
     std::fs::write(folder.path().join("still.png"), art::emoji(128)).unwrap();
     let mut rt = runtime(notes());
     settle(&mut rt);
-    rt.update(|s, _| {
+    rt.update(|s, tx| {
         s.ui.focused = true;
         s.open_reaction_picker(Pane::Main, PickerFor::Message("1761750900000".into()), "sidebar-filter".into());
         s.load_local_emoji(folder.path().to_owned(), 1.0);
+        assert_eq!(s.play_local_emoji(0.0, true), None, "preloading starts no animation");
+        s.switch_emoji_tab(true, tx);
     });
     rt.frame(0.01);
     let Gallery::Ready { entries, .. } = &rt.state.ui.reacts.local.gallery else { panic!("missing grid") };
@@ -104,6 +110,8 @@ fn local_emoji_grid_plays_matches_only_and_releases_its_clock() {
     assert_eq!(rt.state.play_local_emoji(3.0, true), None);
     rt.update(|s, tx| s.switch_emoji_tab(true, tx));
     assert!(rt.state.play_local_emoji(4.0, true).is_some());
+    let Gallery::Ready { entries, .. } = &rt.state.ui.reacts.local.gallery else { panic!("missing cached grid") };
+    assert_eq!(entries[0].grid.pixels.signature(), a.signature(), "same animation after switching back");
     rt.update(|s, _| s.close_layer(Layer::ReactionPicker));
     assert_eq!(rt.state.play_local_emoji(5.0, true), None);
 }

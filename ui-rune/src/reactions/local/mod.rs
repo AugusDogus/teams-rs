@@ -20,12 +20,17 @@ use self::files::Collection;
 const SIDE: f32 = 38.0;
 const ART: f32 = 26.0;
 const COLUMNS: usize = 8;
+const GRID_HEIGHT: f32 = 3.0 * SIDE + 8.0;
 const _: () = assert!(ART <= SIDE && SIDE * COLUMNS as f32 <= super::picker::PANEL_W - 16.0);
 
 #[derive(Default)]
 pub(crate) struct Local {
     folder: Option<PathBuf>,
+    scale: f32,
     gallery: Gallery,
+    // A folder read can span multiple openings of the picker.
+    tab: Option<u64>,
+    reading: Option<u64>,
     generation: u64,
     preview: Option<Preview>,
     wake_armed: bool,
@@ -34,12 +39,11 @@ pub(crate) struct Local {
 #[derive(Default)]
 enum Gallery {
     #[default]
-    Closed,
-    Reading,
+    Empty,
     Note(&'static str),
     Ready {
         entries: Vec<Entry>,
-        skipped: bool,
+        note: Option<&'static str>,
     },
 }
 
@@ -47,8 +51,8 @@ struct Entry {
     name: String,
     bytes: Arc<[u8]>,
     grid: Art,
-    chip: Decoded,
-    cover: Decoded,
+    chip: Arc<Decoded>,
+    cover: Arc<Decoded>,
 }
 
 struct Preview {
@@ -68,7 +72,7 @@ struct Art {
 }
 
 impl Art {
-    fn new(decoded: Decoded) -> Self {
+    fn new(decoded: Arc<Decoded>) -> Self {
         let pixels = Pixels::new();
         let animated = decoded.frames.len() > 1;
         let play = Play::new(decoded, &pixels);
@@ -98,12 +102,21 @@ impl Local {
     }
 
     pub(super) fn open(&self) -> bool {
-        !matches!(self.gallery, Gallery::Closed)
+        self.tab.is_some()
     }
 
     pub(super) fn close(&mut self) {
+        if self.tab.take().is_none() {
+            return;
+        }
         self.generation += 1;
-        self.gallery = Gallery::Closed;
+        if let Gallery::Ready { entries, .. } = &mut self.gallery {
+            for entry in entries {
+                if let Some(play) = &mut entry.grid.play {
+                    play.pause();
+                }
+            }
+        }
     }
 
     fn matches(&self, query: &str) -> impl Iterator<Item = (usize, &Entry)> {
@@ -116,8 +129,14 @@ impl Local {
     }
 
     fn loaded(&mut self, generation: u64, result: Result<Collection, &'static str>) -> bool {
-        if self.generation != generation || !self.open() {
+        if self.reading != Some(generation) {
             return false;
+        }
+        self.reading = None;
+        self.generation += 1;
+        if result.is_err() && let Gallery::Ready { note, .. } = &mut self.gallery {
+            *note = Some("Refresh failed. Showing the previous emoji. Check the folder and refresh again.");
+            return self.open();
         }
         self.gallery = match result {
             Err(note) => Gallery::Note(note),
@@ -126,12 +145,19 @@ impl Local {
                 let entries = files
                     .entries
                     .into_iter()
-                    .map(|file| Entry { name: file.name, bytes: file.bytes, grid: Art::new(file.grid), chip: file.chip, cover: file.cover })
+                    .map(|file| Entry {
+                        name: file.name,
+                        bytes: file.bytes,
+                        grid: Art::new(file.grid.into()),
+                        chip: file.chip.into(),
+                        cover: file.cover.into(),
+                    })
                     .collect();
-                Gallery::Ready { entries, skipped: files.skipped }
+                let note = files.skipped.then_some("Some files were invalid or too large, or the folder exceeded the preview limit.");
+                Gallery::Ready { entries, note }
             }
         };
-        true
+        self.open()
     }
 
     pub(crate) fn version(&self, pane: Pane, conversation: &str, message: &str) -> Option<u64> {
@@ -140,6 +166,17 @@ impl Local {
 }
 
 impl Teams {
+    /// Run once after the live window's first frame, off the UI thread.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn preload_local_emoji(&mut self, scale: f32) {
+        if self.svc.live() && matches!(self.svc.cache, crate::Cache::Disk(_))
+            && self.ui.reacts.local.folder.is_none()
+            && let Ok(dir) = crate::downloads::downloads_dir()
+        {
+            self.load_local_emoji(dir.join("teams-emoji-candidates"), scale);
+        }
+    }
+
     pub(crate) fn switch_emoji_tab(&mut self, local: bool, tx: &mut Tx) {
         if !matches!(self.ui.layers.reaction_picker.as_ref().map(|p| &p.target), Some(PickerFor::Message(_))) {
             return;
@@ -152,27 +189,33 @@ impl Teams {
             return;
         }
         self.m.write().media.show(crate::media::Region::EmojiPicker, Vec::new());
-        let folder = self.ui.reacts.local.folder.clone();
         #[cfg(not(target_arch = "wasm32"))]
-        let folder = folder.or_else(|| {
-            if !self.svc.live() || !matches!(self.svc.cache, crate::Cache::Disk(_)) {
-                return None;
-            }
-            crate::downloads::downloads_dir().ok().map(|dir| dir.join("teams-emoji-candidates"))
-        });
-        if let Some(folder) = folder {
+        self.preload_local_emoji(tx.scale());
+        let local = &mut self.ui.reacts.local;
+        local.generation += 1;
+        local.tab = Some(local.generation);
+        if local.scale != tx.scale() {
+            self.refresh_local_emoji(tx);
+        }
+    }
+
+    fn refresh_local_emoji(&mut self, tx: &mut Tx) {
+        let local = &self.ui.reacts.local;
+        if local.open() && let Some(folder) = local.folder.clone() {
             self.load_local_emoji(folder, tx.scale());
-        } else {
-            self.ui.reacts.local.gallery = Gallery::Note("Choose a folder of GIF or PNG files.");
         }
     }
 
     fn load_local_emoji(&mut self, folder: PathBuf, scale: f32) {
         let local = &mut self.ui.reacts.local;
-        local.folder = Some(folder.clone());
+        if local.folder.as_ref() != Some(&folder) {
+            local.gallery = Gallery::Empty;
+            local.folder = Some(folder.clone());
+        }
+        local.scale = scale;
         local.generation += 1;
         let generation = local.generation;
-        local.gallery = Gallery::Reading;
+        local.reading = Some(generation);
         #[cfg(not(target_arch = "wasm32"))]
         if let crate::Backend::Online(online) = &self.svc.backend {
             let app = online.app.clone();
@@ -188,9 +231,9 @@ impl Teams {
 
     fn choose_emoji_folder(&mut self, tx: &mut Tx) {
         let options = FileDialogOptions { title: "Choose local emoji folder".into(), ..Default::default() };
-        let generation = self.ui.reacts.local.generation;
+        let Some(tab) = self.ui.reacts.local.tab else { return };
         tx.open_folder(options, move |s: &mut Teams, answer, tx| {
-            if s.ui.reacts.local.generation != generation || !s.ui.reacts.local.open() {
+            if s.ui.reacts.local.tab != Some(tab) {
                 return;
             }
             match answer {
@@ -199,7 +242,7 @@ impl Teams {
                     s.load_local_emoji(folder, tx.scale());
                 }
                 Ok(None) => {}
-                Err(_) => s.ui.reacts.local.gallery = Gallery::Note("Could not open the folder picker. Try again."),
+                Err(_) => s.notify("Could not open the folder picker. Try Choose folder again.".to_owned()),
             }
             tx.focus("emoji-search", true);
         });
@@ -223,20 +266,20 @@ impl Teams {
             return;
         }
         let local = &mut self.ui.reacts.local;
-        let Gallery::Ready { entries, .. } = &mut local.gallery else { return };
-        if generation != local.generation || index >= entries.len() {
+        let Gallery::Ready { entries, .. } = &local.gallery else { return };
+        if !local.open() || generation != local.generation || index >= entries.len() {
             return;
         }
-        let Entry { name, bytes, cover, chip, .. } = entries.swap_remove(index);
+        let Entry { name, bytes, cover, chip, .. } = &entries[index];
         local.preview = Some(Preview {
             generation,
             pane,
             conversation,
             message: message.clone(),
-            name,
-            bytes,
-            cover: Art::new(cover),
-            art: Art::new(chip),
+            name: name.clone(),
+            bytes: bytes.clone(),
+            cover: Art::new(cover.clone()),
+            art: Art::new(chip.clone()),
         });
         self.close_layer(Layer::ReactionPicker);
         tx.instant();
@@ -256,7 +299,7 @@ impl Teams {
 
     fn play_local_emoji(&mut self, now: f64, playing: bool) -> Option<f64> {
         let mut due = self.play_local_preview(now, playing);
-        if let Gallery::Ready { entries, .. } = &mut self.ui.reacts.local.gallery {
+        if self.ui.reacts.local.open() && let Gallery::Ready { entries, .. } = &mut self.ui.reacts.local.gallery {
             let query = self.ui.reacts.picker.search.text.trim().to_lowercase();
             for entry in entries {
                 if let Some(next) = entry.grid.advance(now, playing && entry.matches(&query)) {
@@ -307,8 +350,33 @@ pub(super) fn grid(s: &Teams, t: &Look) -> El {
         .build(k)
         .key("local-emoji-folder")
         .press_on_return();
+    let refresh = IconButton::new(&crate::icons::ROTATE_CCW)
+        .variant(IconButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .help("Refresh local emoji")
+        .disabled(local.folder.is_none() || local.reading.is_some())
+        .on_press(Teams::refresh_local_emoji)
+        .build(k)
+        .key("local-emoji-refresh")
+        .press_on_return();
     let mut cells = col().w_full().items_center().py(4.0).key("local-emoji-cells");
     let matches: Vec<_> = local.matches(&s.ui.reacts.picker.search.text).collect();
+    let note = match &local.gallery {
+        Gallery::Empty if local.reading.is_some() => None,
+        Gallery::Empty => Some("Choose a folder of GIF or PNG files."),
+        Gallery::Note(note) | Gallery::Ready { note: Some(note), .. } => Some(*note),
+        Gallery::Ready { .. } if matches.is_empty() => Some("No matching emoji."),
+        Gallery::Ready { .. } => None,
+    };
+    if matches.is_empty() {
+        cells = cells.h(GRID_HEIGHT).center();
+        if local.reading.is_some() {
+            cells = cells.child(crate::sidebar::loader(s, "local-emoji-loading", 16.0, t));
+        }
+    }
+    if let Some(note) = note {
+        cells = cells.child(text(note).key("local-emoji-note").font(k.ty.small).color(t.tertiary).wrap().max_w(270.0));
+    }
     let generation = local.generation;
     for (index, group) in matches.chunks(COLUMNS).enumerate() {
         let mut line = row().key(format!("local-line-{index}")).w(SIDE * COLUMNS as f32);
@@ -326,19 +394,10 @@ pub(super) fn grid(s: &Teams, t: &Look) -> El {
         }
         cells = cells.child(line);
     }
-    let note = match &local.gallery {
-        Gallery::Reading => Some("Loading local emoji…"),
-        Gallery::Note(note) => Some(*note),
-        Gallery::Ready { skipped: true, .. } => Some("Some files were invalid or too large, or the folder exceeded the preview limit."),
-        Gallery::Ready { .. } if matches.is_empty() => Some("No matching emoji."),
-        _ => None,
-    };
-    if let Some(note) = note {
-        cells = cells.child(text(note).key("local-emoji-note").font(k.ty.small).color(t.tertiary).wrap().max_w(270.0).mt(12.0));
-    }
-    let grid = col().w_full().max_h(246.0).scroll(ScrollSpec { stick_bottom: false }).key("local-emoji-scroll").child(cells);
-    let footer =
-        row().w_full().items_center().justify_between().child(text("Only visible to you").color(t.tertiary).font(k.ty.small)).child(choose);
+    let grid = col().w_full().h(GRID_HEIGHT).scroll(ScrollSpec { stick_bottom: false }).key("local-emoji-scroll").child(cells);
+    let footer = row().w_full().items_center().justify_between()
+        .child(text("Only visible to you").color(t.tertiary).font(k.ty.small))
+        .child(row().items_center().gap(4.0).child(refresh).child(choose));
     col().w_full().padding(8.0).gap(8.0).child(grid).child(footer)
 }
 

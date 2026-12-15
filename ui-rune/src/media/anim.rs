@@ -292,7 +292,7 @@ enum State {
 }
 
 pub(crate) struct Play {
-    decoded: Decoded,
+    decoded: Arc<Decoded>,
     /// The frame shown.
     at: usize,
     /// When it began showing, on the poll clock; `None` while paused, as
@@ -301,7 +301,7 @@ pub(crate) struct Play {
 }
 
 impl Play {
-    pub(crate) fn new(decoded: Decoded, pixels: &Pixels) -> Self {
+    pub(crate) fn new(decoded: Arc<Decoded>, pixels: &Pixels) -> Self {
         pixels.set(decoded.width, decoded.height, decoded.frames[0].0.clone());
         Self { decoded, at: 0, since: None }
     }
@@ -403,7 +403,7 @@ impl Anims {
                 let (w, h) = (decoded.width, decoded.height);
                 log::info!("an animation is ready: {} frames, {w}x{h}, {} KiB", decoded.frames.len(), decoded.bytes() >> 10);
                 self.bytes += decoded.bytes();
-                anim.state = State::Ready { source, play: Play::new(decoded, &anim.pixels) };
+                anim.state = State::Ready { source, play: Play::new(decoded.into(), &anim.pixels) };
                 true
             }
             Err(Still::OneFrame) => false,

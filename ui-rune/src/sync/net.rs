@@ -102,5 +102,8 @@ impl Teams {
 /// Run `start_network` from `App::on_ready`, which is called again each
 /// time the native window is made again.
 pub fn start(app: &rune::AppHandle<Teams>) {
-    app.update_if(|s, _| s.start_network());
+    app.update_if(|s, tx| {
+        s.preload_local_emoji(tx.scale());
+        s.start_network()
+    });
 }
