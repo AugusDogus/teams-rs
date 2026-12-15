@@ -23,6 +23,8 @@
 mod feed;
 #[path = "tear/gifs.rs"]
 mod gifs;
+#[path = "tear/toolbar.rs"]
+mod toolbar;
 
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Mutex, OnceLock};
@@ -59,6 +61,8 @@ enum Action {
     Paste { text: String },
     CaretToEnd,
     CaretToStart,
+    OpenNotes { width: u32, height: u32 },
+    HoverMessage { text: String, bubbles: bool },
     OpenGifs { width: u32, height: u32 },
     SearchGifs { text: String },
     GifReply { seq: u64 },
@@ -79,6 +83,8 @@ struct Snap {
     pane: Option<[f32; 4]>,
     field: Option<[f32; 4]>,
     gifs: Option<gifs::Grid>,
+    first_bar_x: Option<f32>,
+    bar_x: Option<f32>,
 }
 
 /// One window, on a thread of its own (rune's runtime stays on the thread
@@ -127,7 +133,8 @@ fn started(width: u32, height: u32) -> Runtime<Teams> {
     rt
 }
 
-fn apply(window: &mut Option<Runtime<Teams>>, size: &mut (u32, u32), action: Action, bug: Option<&str>) {
+fn apply(window: &mut Option<Runtime<Teams>>, size: &mut (u32, u32), action: Action, bug: Option<&str>) -> Option<f32> {
+    let mut first_bar_x = None;
     if let Action::Start { width, height } = action {
         *window = Some(started(width, height));
         *size = (width, height);
@@ -136,10 +143,15 @@ fn apply(window: &mut Option<Runtime<Teams>>, size: &mut (u32, u32), action: Act
         *window = Some(gifs::open(width, height));
         *size = (width, height);
     }
-    let Some(rt) = window.as_mut() else { return };
+    if let Action::OpenNotes { width, height } = action {
+        *window = Some(testing::runtime_sized(testing::notes(), (width as f32, height as f32)));
+        *size = (width, height);
+    }
+    let rt = window.as_mut()?;
     let end = Mods { ctrl: true, cmd: true, ..Mods::default() };
     match action {
-        Action::Start { .. } | Action::OpenGifs { .. } => {}
+        Action::Start { .. } | Action::OpenGifs { .. } | Action::OpenNotes { .. } => {}
+        Action::HoverMessage { text, bubbles } => first_bar_x = Some(toolbar::hover(rt, &text, bubbles)),
         Action::Resize { width, height } => {
             rt.set_viewport((width as f32, height as f32), 1.0);
             *size = (width, height);
@@ -163,9 +175,10 @@ fn apply(window: &mut Option<Runtime<Teams>>, size: &mut (u32, u32), action: Act
     for _ in 0..30 {
         rt.frame(1.0 / 60.0);
     }
+    first_bar_x
 }
 
-fn snapshot(window: &Option<Runtime<Teams>>, size: (u32, u32)) -> Snap {
+fn snapshot(window: &Option<Runtime<Teams>>, size: (u32, u32), first_bar_x: Option<f32>) -> Snap {
     let Some(rt) = window else { return Snap::default() };
     let composer = rt.state.composer(Pane::Main);
     let elements = rt.elements();
@@ -180,6 +193,8 @@ fn snapshot(window: &Option<Runtime<Teams>>, size: (u32, u32)) -> Snap {
         pane: rect(&|e| e.key.as_deref() == Some("pane-main")),
         field: rect(&|e| e.key.as_deref() == Some("scroll") && e.path.contains("composer")),
         gifs: gifs::grid(rt, &elements),
+        first_bar_x,
+        bar_x: first_bar_x.and_then(|_| rt.find(&format!("bar-{}", toolbar::MESSAGE)).map(|(x, _)| x)),
     }
 }
 
@@ -189,8 +204,8 @@ fn run(actions: Receiver<Action>, answers: Sender<Result<Snap, String>>, bug: Op
     for action in actions {
         let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let clip = bug.as_deref() == Some(CLIP_BOX) && matches!(action, Action::Resize { .. });
-            apply(&mut window, &mut size, action, bug.as_deref());
-            let mut snap = snapshot(&window, size);
+            let first_bar_x = apply(&mut window, &mut size, action, bug.as_deref());
+            let mut snap = snapshot(&window, size, first_bar_x);
             // Simulate the measured field extending a point past the pane
             // after a resize, without changing the app's layout code.
             if clip && let (Some(pane), Some(field)) = (snap.pane, &mut snap.field) {
@@ -355,7 +370,7 @@ fn main() {
             *said = info.to_string();
         }
     }));
-    let tests: Vec<Box<dyn ErasedTest>> = vec![Box::new(DraftBox), Box::new(gifs::GifSearch), Box::new(feed::DraftFeed)];
+    let tests: Vec<Box<dyn ErasedTest>> = vec![Box::new(DraftBox), Box::new(gifs::GifSearch), Box::new(feed::DraftFeed), Box::new(toolbar::ReactionBar)];
     if let Err(error) = serve_tests(tests) {
         eprintln!("tear host: {error}");
         std::process::exit(1);

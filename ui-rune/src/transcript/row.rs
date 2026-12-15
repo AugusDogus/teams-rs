@@ -509,7 +509,17 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
         let spoken = if t.streamer { crate::streamer::scramble_names(&body, known_slice) } else { body };
         let mut c = col().w_full().items_center().arrives_whole().role("article").label(format!("{author}, {}. {spoken}", m.display_time()));
         if let Some(day) = day.as_deref() {
-            c = c.child(col().w_full().max_w(MAX_W).child(parts::day_divider(day, in_channel, &t)));
+            // An instant scroll can cross the pin threshold without changing
+            // visible rows. Refresh TopDay::pinned on that crossing even when
+            // no hovered message asks for a second layout.
+            let spec = rune::IntersectionSpec::new().root("transcript").root_margin([super::DAY_PIN, 0.0, 0.0, 0.0]).threshold(1.0);
+            let key = row.key.clone();
+            let divider = parts::day_divider(day, in_channel, &t).on_intersection(spec, move |s: &mut Teams, _, tx| {
+                if s.ui.transcript.top_day[pane.ix()].as_ref().and_then(|day| day.divider.as_deref()) != Some(key.as_str()) {
+                    tx.live_only();
+                }
+            });
+            c = c.child(col().w_full().max_w(MAX_W).child(divider));
         }
         if unread {
             c = c.child(col().w_full().max_w(MAX_W).child(parts::divider("New messages", t.accent_text, "new-messages")));

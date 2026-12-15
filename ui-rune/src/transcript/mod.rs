@@ -43,6 +43,9 @@ use crate::sync::OLDER_WITHIN;
 const ROW_H: f32 = 64.0;
 /// How far under the header what scrolls up fades out.
 const TOP_FADE: f32 = 20.0;
+/// How far the day's divider can move before the floating date takes over.
+const DAY_PIN: f32 = 4.0;
+const _: () = assert!(DAY_PIN > 0.0 && DAY_PIN < TOP_FADE);
 
 type CopyBooks = RefCell<[Option<(BookKey, Rc<CopyBook>)>; Pane::COUNT]>;
 
@@ -472,7 +475,7 @@ impl TopDay {
         if let Some(key) = &self.divider {
             // Observe only the crossing, not every pixel of a long message.
             let top = rune::memo::window_layout_with(pane.key(), |r| r[1])?;
-            if !rune::memo::window_layout_in_with(pane.key(), key, move |r| r[1] < top - 4.0)? {
+            if !rune::memo::window_layout_in_with(pane.key(), key, move |r| r[1] < top - DAY_PIN)? {
                 return None;
             }
         }

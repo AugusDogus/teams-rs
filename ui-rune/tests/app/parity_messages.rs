@@ -892,8 +892,15 @@ fn a_short_list_in_the_flat_column_has_its_hover_bar_by_its_words() {
     reveal(&mut rt, LIST);
     let body = part_of(&rt, LIST, "b0.0");
     assert!(body.rect[3] < 30.0, "the item fits on one line");
-    hover(&mut rt, &body);
-    let bar = element(&rt, &format!("bar-{LIST}"));
+    rt.pointer_move(body.rect[0] + 4.0, body.rect[1] + 4.0);
+    let key = format!("bar-{LIST}");
+    let first = (0..5).find_map(|_| {
+        rt.frame(1.0 / 60.0);
+        rt.find(&key).map(|_| element(&rt, &key).rect)
+    }).expect("bar on hover");
+    settle(&mut rt);
+    let bar = element(&rt, &key);
+    assert_eq!(first, bar.rect, "the toolbar must be in place on its first frame");
     assert!((bar.rect[0] - body.rect[0]).abs() < 24.0, "bar {:?} over the list {:?}", bar.rect, body.rect);
 }
 

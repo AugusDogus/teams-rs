@@ -25,8 +25,6 @@ use crate::state::{Pane, Teams};
 
 /// How long the bar outlasts the pointer (the GPUI app's hover grace).
 pub const GRACE: Duration = Duration::from_millis(250);
-/// A button's side: the kit's Regular icon button.
-const BUTTON: f32 = 24.0;
 
 /// Where the pointer is over a pane's hovered message.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -37,9 +35,6 @@ pub struct MsgHover {
     pub bubble: bool,
     /// On its bar.
     pub bar: bool,
-    /// The bubble's width as last laid out, for which edge the bar hangs
-    /// from.
-    pub width: Option<f32>,
 }
 
 /// The bar as a message row draws it: everything its memo hashes.
@@ -49,8 +44,8 @@ pub struct Bar {
     pub faces: Vec<(String, bool)>,
     /// The message is ours: it can be edited.
     pub own: bool,
-    /// The bar hangs from the bubble's right edge.
-    pub from_right: bool,
+    /// A right-aligned bubble can always overhang to its left.
+    pub right_bubble: bool,
     /// A layer is open over the window (the message's own menu or
     /// picker): the bar stays put under it, as the GPUI app's does, and
     /// is not lifted over what is drawn after it.
@@ -67,11 +62,8 @@ impl Teams {
             return None;
         }
         let top = self.m.read().emoji.top();
-        let buttons = top.len() + 3 + usize::from(m.from_me);
-        let bar_w = buttons as f32 * BUTTON + buttons.saturating_sub(1) as f32 + 8.0;
         let right_bubble = m.from_me && self.m.read().prefs.own_bubbles.unwrap_or(false)
             && !(pane == Pane::Main && m.thread_root.as_deref() == Some(m.id.as_str()));
-        let from_right = right_bubble || hover.width.unwrap_or(f32::MAX) >= bar_w;
         let faces = top
             .into_iter()
             .map(|k| {
@@ -79,7 +71,7 @@ impl Teams {
                 (k, mine)
             })
             .collect();
-        Some(Bar { faces, own: m.from_me, from_right, under_layer: self.ui.layers.top().is_some() })
+        Some(Bar { faces, own: m.from_me, right_bubble, under_layer: self.ui.layers.top().is_some() })
     }
 
     /// Whether a layer the bar opened for `msg` is open over it.
@@ -95,7 +87,7 @@ impl Teams {
         let slot = &mut self.ui.reacts.hover[pane.ix()];
         match slot {
             Some(h) if h.msg == msg => h.bubble = inside,
-            _ if inside => *slot = Some(MsgHover { msg: msg.to_owned(), bubble: true, bar: false, width: None }),
+            _ if inside => *slot = Some(MsgHover { msg: msg.to_owned(), bubble: true, bar: false }),
             _ => return,
         }
         self.drop_hover_if_gone(pane);
@@ -107,17 +99,6 @@ impl Teams {
             h.bar = inside;
         }
         self.drop_hover_if_gone(pane);
-    }
-
-    /// The hovered bubble's width, as laid out.
-    fn note_bubble_width(&mut self, pane: Pane, msg: &str, width: f32, tx: &mut Tx) {
-        if let Some(h) = self.ui.reacts.hover[pane.ix()].as_mut().filter(|h| h.msg == msg && h.width.is_none_or(|w| (w - width).abs() > 0.5)) {
-            h.width = Some(width);
-        } else {
-            // Scrolling moves the bubble every frame. Only a change in
-            // width can move the bar to the other edge.
-            tx.live_only();
-        }
     }
 
     /// The pointer is on neither the bubble nor its bar, and nothing pins
@@ -159,8 +140,7 @@ pub fn wrap(content: El, pane: Pane, msg: &str, bar: Option<&Bar>, book: &EmojiB
         .on_hover_change(move |s: &mut Teams, inside, _| s.note_bubble_hover(pane, &id, inside))
         .hover_delays(Duration::ZERO, GRACE);
     if let Some(bar) = bar {
-        let id = msg.to_owned();
-        content = content.on_layout_tx(move |s: &mut Teams, [_, _, w, _], tx| s.note_bubble_width(pane, &id, w, tx)).child(view(pane, msg, bar, book, media, t));
+        content = content.child(view(pane, msg, bar, book, media, t));
     }
     content
 }
@@ -199,7 +179,6 @@ fn view(pane: Pane, msg: &str, bar: &Bar, book: &EmojiBook, media: &Media, t: &L
         r = r.raise();
     }
     r = chrome::transcript_chip(t, r);
-    r = if bar.from_right { r.pin(None, Some(-22.0), Some(0.0), None) } else { r.pin(Some(0.0), Some(-22.0), None, None) };
     for (i, (key, mine)) in bar.faces.iter().enumerate() {
         let (m, kk, on_now) = (msg.to_owned(), key.clone(), *mine);
         let cell = IconButton::from_el(face(key, 16.0, book, media))
@@ -229,5 +208,13 @@ fn view(pane: Pane, msg: &str, bar: &Bar, book: &EmojiBook, media: &Media, t: &L
     if bar.own {
         r = r.child(button(&icons::PENCIL, "Edit", "bar-edit".into(), Box::new(on(msg, Teams::start_edit))));
     }
-    r.child(button(&icons::MORE_HORIZONTAL, "More options", format!("bar-more-{msg}"), Box::new(on(msg, Teams::more_from_bar))))
+    r = r.child(button(&icons::MORE_HORIZONTAL, "More options", format!("bar-more-{msg}"), Box::new(on(msg, Teams::more_from_bar))));
+    if bar.right_bubble {
+        return r.pin(None, Some(-22.0), Some(0.0), None);
+    }
+    // The spacer takes only the width left over after the real buttons.
+    // A short message starts the bar at its left edge on the first layout.
+    row().pin(Some(0.0), Some(-22.0), Some(0.0), None)
+        .child(rune::el().grow(1.0).min_w(0.0))
+        .child(r.shrink_by(0.0))
 }

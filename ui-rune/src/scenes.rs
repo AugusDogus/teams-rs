@@ -437,7 +437,7 @@ pub fn reacted() -> Teams {
     let mut s = with_pictures(pictures(), reaction_art());
     s.m.write().emoji.recent = vec!["heart".to_owned(), "laugh".to_owned(), "like".to_owned()];
     s.jump_to_message(Pane::Main, first);
-    s.ui.reacts.hover[Pane::Main.ix()] = Some(crate::reactions::MsgHover { msg: first.to_owned(), bubble: true, bar: false, width: None });
+    s.ui.reacts.hover[Pane::Main.ix()] = Some(crate::reactions::MsgHover { msg: first.to_owned(), bubble: true, bar: false });
     s.ui.reacts.people =
         crate::reactions::PeopleHover { pane: Some(Pane::Main), msg: first.to_owned(), key: "like".to_owned(), chip: true, list: false, last_closed: None };
     s
@@ -449,7 +449,7 @@ pub fn emoji_picker(query: &str) -> Teams {
     let msg = "1761750900000";
     let mut s = notes_shown();
     s.m.write().emoji.recent = vec!["heart".to_owned(), "laugh".to_owned(), "like".to_owned(), "fire".to_owned()];
-    s.ui.reacts.hover[Pane::Main.ix()] = Some(crate::reactions::MsgHover { msg: msg.to_owned(), bubble: true, bar: false, width: None });
+    s.ui.reacts.hover[Pane::Main.ix()] = Some(crate::reactions::MsgHover { msg: msg.to_owned(), bubble: true, bar: false });
     s.open_reaction_picker(Pane::Main, crate::layers::PickerFor::Message(msg.to_owned()), crate::reactions::toolbar::react_key(msg));
     s.ui.reacts.picker.search = rune::TextEdit::new(query);
     s.ui.reacts.picker.search.focused = true;
