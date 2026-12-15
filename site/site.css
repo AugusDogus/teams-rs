@@ -552,6 +552,9 @@ dialog .pill { font-size: 16px; height: 42px; }
 .downloads span { margin-left: auto; font-size: 13px; font-weight: 480; opacity: .76; }
 .downloads a::after { content: "↓"; font-size: 19px; line-height: 1; }
 .downloads a:is(:hover, :focus-visible) { background: var(--ink); color: var(--paper); outline-color: var(--ink); }
+.install { margin: -8px 0 14px; }
+.install summary { cursor: pointer; padding-block: 10px; font-weight: 550; }
+.install code { font-size: .9em; overflow-wrap: anywhere; }
 .choices { gap: 5px; flex-wrap: wrap; }
 .choices button { padding: 9px 15px; border-radius: 50px; min-height: 44px; }
 .choices [aria-pressed="true"] { background: var(--tint); }
@@ -646,6 +649,7 @@ pre {
 @media (max-width: 370px) {
   #explore svg:first-child, .actions .primary svg { display: none; }
   .actions .pill { font-size: 14px; }
+  .choices button { padding-inline: 10px; font-size: 15px; }
   #download p { font-size: 14px; margin-bottom: 12px; }
   .downloads { margin: 12px 0; }
   .downloads a { gap: 6px; padding: 10px; font-size: 15px; min-height: 44px; }

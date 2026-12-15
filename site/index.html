@@ -4,13 +4,16 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>teams.rs</title>
-  <meta name="description" content="An independent, open source Microsoft Teams client for Linux, macOS and Windows, written in Rust.">
+  <meta name="description" content="An independent, open source Microsoft Teams client for Linux and macOS, with a Windows preview. Try it in your browser.">
   <link rel="icon" type="image/webp" href="glass/chat.webp">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://teams.rs/">
   <meta property="og:title" content="teams.rs">
-  <meta property="og:description" content="A native Microsoft Teams client for Linux, macOS and Windows, written in Rust.">
+  <meta property="og:description" content="A native Microsoft Teams client written in Rust. Available for Linux and macOS, with a Windows preview.">
   <meta property="og:image" content="https://teams.rs/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="The teams.rs demo showing a suggested edit and a draft reply in Design review.">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="stylesheet" href="site.css">
   <link rel="stylesheet" href="stories.css">
@@ -147,13 +150,19 @@
   <section class="chapter week" aria-labelledby="week-title">
     <div class="story">
       <h2 id="week-title">From calendar to call.</h2>
-      <p>Check your week, then join a meeting straight from the event.</p>
+      <p>Plan your week on a 12-hour or 24-hour clock. Join a meeting right from the event.</p>
       <button class="jump" data-jump="calendar-week">Explore the calendar</button>
       <button class="jump" data-jump="call-6">Try a sample call</button>
     </div>
     <div class="planner">
       <div class="rings" aria-hidden="true"></div>
-      <div class="month">October <span>2026</span></div>
+      <div class="month">
+        <div>October <span>2026</span></div>
+        <div class="clock" role="radiogroup" aria-label="Sample calendar time format">
+          <label><input type="radio" name="clock" value="12" aria-label="12-hour clock" checked>12h</label>
+          <label><input type="radio" name="clock" value="24" aria-label="24-hour clock">24h</label>
+        </div>
+      </div>
       <div class="days" role="group" aria-label="Choose a day in October 2026">
         <button aria-pressed="false">Mon<b>26</b></button>
         <button aria-pressed="false">Tue<b>27</b></button>
@@ -212,7 +221,7 @@
     </button>
     <pre id="prompt" tabindex="0" hidden>Help me connect you to teams.rs, my desktop Teams client, through its local MCP server.
 
-Check that teams.rs is running on this computer. Use the local URL in Settings → Agents in place of the default below if the port has changed. Check for an existing connection before adding one. Configure only the client I’m using.
+Check that I’m signed in to teams.rs on this computer. In Settings → Agents, have me confirm the MCP server shows Listening. Use the address shown there in place of the default below. Check for an existing connection before adding one. Configure only the client I’m using.
 
 For Claude Code, run `claude mcp add --transport http teams http://127.0.0.1:7325/mcp` and guide me through /mcp to sign in. For Codex, run `codex mcp add teams --url http://127.0.0.1:7325/mcp` followed by `codex mcp login teams`. If the client needs a restart, tell me when.
 
@@ -268,17 +277,25 @@ Explain what the connection can access, then wait for me to approve it in teams.
         <p>teams.rs draws its own interface in Rust. The browser window closes after sign-in, and the app handles your messages, calls and desktop notifications directly.</p>
       </details>
       <details>
+        <summary>How can I try a custom emoji?</summary>
+        <p>In the desktop app, right-click a message and choose <strong>Preview local emoji</strong>. Pick a GIF, PNG or JPEG from a folder to see it at reaction size. The preview stays on your computer. To share the emoji with everyone in your organization, choose <strong>Upload to org</strong> and confirm.</p>
+      </details>
+      <details>
+        <summary>How do I review a suggested reaction?</summary>
+        <p>If you use a draft feed, open a suggestion in Drafts to jump to the message. Hover over the outlined emoji to see any notes. Click the emoji to react or the × to dismiss it.</p>
+      </details>
+      <details>
         <summary>How do I join a meeting?</summary>
-        <p>Open the event in Calendar and choose Join. You can check your camera, pick a microphone and set your background before you enter.</p>
+        <p>Open the event in Calendar and choose Join. Check your camera, pick a microphone and set your background before you enter.</p>
       </details>
       <details>
         <summary>Where do my recordings go?</summary>
-        <p>Turn on recording in Settings under Calls. The app saves recordings and makes transcripts on your computer. In Recordings, select a timestamp to play from that moment.</p>
+        <p>Turn on recording in Settings → Calls. Look for <strong>Recording locally</strong> at the top of the call. The app saves audio, shared screens and transcripts on your computer. In Recordings, select a timestamp to play from that moment.</p>
       </details>
       <details>
         <summary>What can an agent access?</summary>
         <p>While teams.rs runs, an approved agent can read chats, channels, calendar events, email and files. It can also read transcripts and view shared screens from local recordings.</p>
-        <p>Agents can create and edit email drafts, move or delete mail, and manage inbox rules. They can’t send email or Teams messages. Revoke access in Settings under Agents.</p>
+        <p>Agents can create and edit email drafts, move or delete mail, and manage inbox rules. You handle sending email and Teams messages. Review connected agents and revoke access in Settings → Agents.</p>
       </details>
       <details>
         <summary>How do updates work?</summary>
@@ -326,6 +343,12 @@ Explain what the connection can access, then wait for me to approve it in teams.
     <a href="https://github.com/AugusDogus/teams-rs/releases/download/v0.1.4/Teams-0.1.4-macos-x64.dmg">macOS Intel <span>DMG</span></a>
     <a href="https://github.com/AugusDogus/teams-rs/releases/download/v0.1.4/Teams-0.1.4-windows-x64.zip">Windows x64 <span>ZIP</span></a>
   </div>
+  <details class="install">
+    <summary>First launch</summary>
+    <p><strong>Linux x64</strong> · Run <code>chmod +x teams.AppImage</code>, then <code>./teams.AppImage</code>. Without FUSE, use <code>./teams.AppImage --appimage-extract-and-run</code>.</p>
+    <p><strong>macOS 14+</strong> · Open the DMG and drag Teams to Applications. Both builds are signed ad hoc and lack Apple notarization.</p>
+    <p><strong>Windows 11 x64 preview</strong> · Extract the entire ZIP, then open <code>Teams/teams.exe</code>. This preview is unsigned.</p>
+  </details>
   <button class="pill" data-open="build" aria-haspopup="dialog">Build from source</button>
 </dialog>
 
@@ -338,14 +361,14 @@ Explain what the connection can access, then wait for me to approve it in teams.
     <button aria-pressed="false" aria-controls="windows">Windows</button>
   </div>
   <div id="linux">
-    <p>Install rustup, Python 3.11 or newer, patch, Clang, libva headers and the other <a href="https://github.com/AugusDogus/teams-rs/blob/main/scripts/remote-build.Dockerfile">Linux build dependencies</a>. Rustup fetches the pinned nightly toolchain.</p>
+    <p>Install Git, Bash, rustup, Python 3.11+, patch, Clang, libva headers and the other <a href="https://github.com/AugusDogus/teams-rs/blob/main/scripts/remote-build.Dockerfile">Linux build dependencies</a>. The build script prepares Anomaly UI and applies the Linux window patches.</p>
 <pre tabindex="0">git clone https://github.com/AugusDogus/teams-rs
 cd teams-rs
 python3 scripts/rune-linux.py build --release --locked --manifest-path ui-rune/Cargo.toml
 TEAMS_RUNE_LIVE=1 ui-rune/target/release/teams</pre>
   </div>
   <div id="mac" hidden>
-    <p>Use macOS 14 or later with Xcode, Python 3, Homebrew and rustup. The <a href="https://github.com/AugusDogus/teams-rs/blob/main/ui-rune/docs/platforms.md#macos">build guide</a> covers Apple silicon and Intel. The app and disk image land in <code>ui-rune/target/release</code>. Local builds are signed ad hoc and aren’t notarized.</p>
+    <p>Use macOS 14 or later with Xcode, Git, Bash, Python 3, Homebrew and rustup. The <a href="https://github.com/AugusDogus/teams-rs/blob/main/ui-rune/docs/platforms.md#macos">build guide</a> covers Apple silicon and Intel. The app and disk image land in <code>ui-rune/target/release</code>. Local builds are signed ad hoc and aren’t notarized.</p>
 <pre tabindex="0">brew install cmake pkg-config meson ninja dav1d
 export MACOSX_DEPLOYMENT_TARGET=14.0
 export CMAKE_POLICY_VERSION_MINIMUM=3.5
@@ -354,7 +377,7 @@ cd teams-rs
 scripts/bundle-macos.sh release</pre>
   </div>
   <div id="windows" hidden>
-    <p>Install the <a href="https://github.com/AugusDogus/teams-rs/blob/main/ui-rune/docs/platforms.md#windows-x64">Windows build dependencies</a>, including static dav1d, then use an x64 Visual Studio developer shell.</p>
+    <p>On Windows 11, install rustup, Python 3.11+ and <a href="https://github.com/AugusDogus/teams-rs/blob/main/ui-rune/docs/platforms.md#windows-x64">the x64 build dependencies</a>, including static dav1d. Put Git for Windows on PATH so the build can find Git Bash. Run these commands in an x64 Visual Studio developer shell.</p>
 <pre tabindex="0">git clone https://github.com/AugusDogus/teams-rs
 cd teams-rs
 python scripts/bundle-windows.py release</pre>
