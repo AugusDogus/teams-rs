@@ -68,8 +68,7 @@ pub enum EmojiError {
 
 fn normalize_name(input: &str) -> String {
     let mut name = String::with_capacity(input.len());
-    for c in input.chars() {
-        // A previous space may already be a hyphen from the last keystroke.
+    for c in input.trim().chars() {
         match c {
             ' ' if name.ends_with('-') => continue,
             ' ' => name.push('-'),
@@ -145,7 +144,7 @@ impl Teams {
     /// The dialog's Add: the name checked, the picture read, both sent
     /// up; the dialog waits for the answer.
     pub fn add_custom_emoji(&mut self) {
-        let name = self.ui.reacts.new_emoji_name.text.clone();
+        let name = self.ui.reacts.new_emoji_name.text.trim().to_owned();
         let Some(new) = self.ui.reacts.new_emoji.as_mut() else { return };
         if new.busy {
             return;
@@ -271,18 +270,36 @@ pub fn view(s: &Teams) -> Option<El> {
     };
     let name_error = match &new.error {
         Some(EmojiError::Name(why)) => Some(*why),
-        _ => name_problem(&s.ui.reacts.new_emoji_name.text),
+        _ => name_problem(s.ui.reacts.new_emoji_name.text.trim()),
     };
     let field = TextInput::new(&s.ui.reacts.new_emoji_name)
         .label("Name").placeholder("name").width(None).invalid(name_error.is_some())
         .on_edit(|s: &mut Teams| &mut s.ui.reacts.new_emoji_name)
+        .on_input_paste(|s: &mut Teams, content, _| {
+            let name = &mut s.ui.reacts.new_emoji_name;
+            let text = content.text();
+            if name.range().1 != name.text.len() || text.trim_end() == text {
+                return false;
+            }
+            name.paste(text.trim_end());
+            true
+        })
         .on_change(|s: &mut Teams, _| {
             let name = &mut s.ui.reacts.new_emoji_name;
-            name.amend_text(normalize_name(&name.text));
+            let mut normalized = normalize_name(&name.text);
+            // A space at the caret only becomes a hyphen once another word follows.
+            if name.text.ends_with(' ') && !normalized.is_empty() {
+                normalized.push(' ');
+            }
+            name.amend_text(normalized);
             if let Some(new) = &mut s.ui.reacts.new_emoji
                 && matches!(new.error, Some(EmojiError::Name(_))) {
                 new.error = None;
             }
+        })
+        .on_blur(|s: &mut Teams, _| {
+            let name = &mut s.ui.reacts.new_emoji_name;
+            name.amend_text(name.text.trim().to_owned());
         })
         .build(k).key("new-emoji-name");
     let name = Field::new().label("Name").suffix("Type :name: in a message.")

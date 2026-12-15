@@ -7,6 +7,9 @@ fn suggestions_lowercase_and_replace_spaces_with_hyphens() {
     assert_eq!(suggested_name(Path::new("Party_Parrot 2.gif")), "party_parrot-2");
     assert_eq!(suggested_name(Path::new("Agent-On-It.GIF")), "agent-on-it");
     assert_eq!(suggested_name(Path::new("Agent   On  It--2.gif")), "agent-on-it--2");
+    assert_eq!(suggested_name(Path::new("  Agent   On It  .gif")), "agent-on-it");
+    assert_eq!(suggested_name(Path::new("  -Agent--  .gif")), "-agent--");
+    assert_eq!(suggested_name(Path::new("    .png")), "");
     let stem = "a".repeat(48);
     assert_eq!(suggested_name(Path::new(&format!("{stem}   B.png"))), format!("{stem}-b"));
     assert_eq!(suggested_name(Path::new(&format!("{}.jpg", "a".repeat(51)))), "a".repeat(50));
