@@ -210,13 +210,12 @@ impl Teams {
         let pending = self.show_pending(pane, &html, &images, &files);
         let outgoing = Outgoing { conv_id: conv.clone(), html, images, files, mentions, pending_id: pending };
         let suggestion = self.m.read().compose.suggested.submission(&conv, &unsent);
-        self.composer_mut(pane).sending = Some(Sending::Message { outgoing: outgoing.clone(), unsent, suggestion });
         {
             let mut model = self.m.write();
             model.compose.drafts.forget(&conv);
             model.compose.note_reply(&conv, None);
         }
-        self.refresh_team_drafts();
+        self.begin_send(pane, &outgoing, unsent, suggestion);
         self.restyle_composer(pane);
         #[cfg(target_arch = "wasm32")]
         if !self.svc.online() {
@@ -225,6 +224,17 @@ impl Teams {
         }
         self.deliver(pane, outgoing);
         true
+    }
+
+    /// The pending message replaces its draft immediately, including on retry.
+    fn begin_send(&mut self, pane: Pane, outgoing: &Outgoing, unsent: Unsent, suggestion: Option<super::suggested::Submission>) {
+        if let Some(draft) = &suggestion {
+            draft.start(&mut self.m.write().compose.suggested);
+            self.refresh_sidebar();
+        } else {
+            self.refresh_team_drafts();
+        }
+        self.composer_mut(pane).sending = Some(Sending::Message { outgoing: outgoing.clone(), unsent, suggestion });
     }
 
     /// Hand `outgoing` to the client; its answer comes to
@@ -294,6 +304,12 @@ impl Teams {
         let prefix = upload_key(pending, "");
         c.uploads.retain(|key, _| !key.starts_with(&prefix));
         self.sending_landed(pane);
+        if let Some(draft) = &suggestion {
+            draft.finish(&mut self.m.write().compose.suggested);
+            if result.is_err() {
+                self.refresh_sidebar();
+            }
+        }
         match result {
             // A send that failed before stays offered for Retry: this one
             // isn't it (a retry takes it), so it is still unsent.
@@ -385,7 +401,7 @@ impl Teams {
         let Some(FailedSend { outgoing, unsent, suggestion }) = c.failed.take() else { return };
         c.toast = None;
         c.clear_wait_note();
-        c.sending = Some(Sending::Message { outgoing: outgoing.clone(), unsent, suggestion });
+        self.begin_send(pane, &outgoing, unsent, suggestion);
         // Its copy is a message of ours later than any the service has
         // given by now (one sent from elsewhere since it failed is not it).
         if let Some(conv) = self.m.write().conv_mut(pane)

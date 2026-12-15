@@ -22,14 +22,42 @@ fn send(s: &mut Teams) -> String {
     outgoing.pending_id.clone()
 }
 
+fn listed(s: &Teams) -> usize {
+    s.m.read().sidebar.rows.iter().find_map(|row| match row {
+        teams_model::SideRow::Draft(d) if d.conversation == DESIGN_REVIEW => Some(d.count),
+        _ => None,
+    }).unwrap_or_default()
+}
+
+#[test]
+fn a_send_hides_only_its_own_draft_in_a_group() {
+    let (mut s, mut feed) = chat();
+    let mut other = feed.drafts[0].clone();
+    other.id = "other".into();
+    other.text = "I can bring the sketches.".into();
+    feed.drafts.push(other.clone());
+    s.receive_draft_feed(feed.clone());
+    s.insert_suggestion(PANE, &feed.drafts[0].id);
+    assert_eq!(listed(&s), 2);
+    let pending = send(&mut s);
+    s.receive_draft_feed(feed);
+    assert_eq!(listed(&s), 1);
+    assert_eq!(s.suggestion_list(PANE), [other]);
+    assert!(s.on_sent(PANE, &pending, Ok(DESIGN_REVIEW.into())));
+    assert_eq!(listed(&s), 1);
+}
+
 #[test]
 fn retry_completes_only_the_sent_draft_and_keeps_the_new_one() {
     let (mut s, mut feed) = chat();
     let first = feed.drafts[0].id.clone();
     s.insert_suggestion(PANE, &first);
     s.composer_mut(PANE).replace_text("I rewrote this before sending.");
+    assert_eq!(listed(&s), 1);
     let pending = send(&mut s);
+    assert_eq!(listed(&s), 0, "the pending message takes the draft's place immediately");
     assert!(s.on_sent(PANE, &pending, Err(anyhow::anyhow!("temporary failure"))));
+    assert_eq!(listed(&s), 1, "a failed send restores the draft");
     assert!(s.m.read().compose.suggested.settled.is_empty());
 
     let mut next = feed.drafts[0].clone();
@@ -39,6 +67,8 @@ fn retry_completes_only_the_sent_draft_and_keeps_the_new_one() {
     s.receive_draft_feed(feed);
     s.insert_suggestion(PANE, &next.id);
     s.retry_failed_send(PANE);
+    assert_eq!(listed(&s), 1);
+    assert!(s.suggestion_list(PANE).is_empty(), "only the next draft is in the box");
     assert!(!s.on_sent(PANE, "unrelated", Ok(DESIGN_REVIEW.into())));
     assert!(s.on_sent(PANE, &pending, Ok(DESIGN_REVIEW.into())));
     assert!(!s.on_sent(PANE, &pending, Ok(DESIGN_REVIEW.into())));
@@ -59,6 +89,9 @@ fn a_poll_during_delivery_cannot_leave_a_change_prompt_or_revive_the_draft() {
     let pending = send(&mut s);
     feed.drafts[0].text = "New wording while Teams was sending.".into();
     s.receive_draft_feed(feed.clone());
+    assert_eq!(listed(&s), 0);
+    assert!(s.m.read().compose.suggested.changes.is_empty());
+    assert!(s.m.read().compose.suggested.settled.is_empty(), "the feed still awaits confirmation");
     assert!(s.on_sent(PANE, &pending, Ok(DESIGN_REVIEW.into())));
     s.receive_draft_feed(feed);
     assert!(s.suggestion_list(PANE).is_empty());

@@ -529,6 +529,11 @@ pub const SCENES: &[crate::testing::Scene] = &[
         s.open(Pane::Main, DESIGN_REVIEW, None);
     }),
     ("suggested-draft", |s| *s = draft_scene()),
+    ("suggested-expanded", |s| {
+        *s = draft_scene();
+        s.composer_mut(Pane::Main).previewed_suggestion = Some("design-review-next-steps".into());
+        s.show_draft_feedback(Pane::Main, true, "");
+    }),
     // Three drafts for one chat: two answering messages, one answering
     // none and bringing a file; and the line that takes a note for the
     // writer of one just dismissed.

@@ -20,6 +20,13 @@ const PREVIEW_MAX_H: f32 = 180.0;
 /// A placeholder laid out like the composer, with Tab in the text flow.
 pub fn hint(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
     let draft = s.suggested_hint(pane)?;
+    // The disclosure already shows the formatted message. Only suppress
+    // the placeholder here so Tab still accepts the draft.
+    if (draft.reply_to.is_none() || pane == Pane::Thread)
+        && s.composer(pane).previewed_suggestion.as_deref() == Some(draft.id.as_str())
+    {
+        return None;
+    }
     let words = draft.text.trim().to_owned();
     let end = words.len();
     let label = format!("{words}. Press Tab to insert the suggested draft.");
@@ -65,7 +72,7 @@ pub fn card(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
     let inbox = &model.compose.suggested;
     let composer = s.composer(pane);
     let drafts = s.suggestion_list(pane);
-    let warning = inbox.changes.get(id);
+    let warning = inbox.changes.get(id).filter(|_| !inbox.in_box.get(id).is_some_and(|held| inbox.applying.contains(held)));
     let source = inbox.feed.as_ref().filter(|feed| !t.streamer && !feed.source.is_empty()).map_or("Draft feed", |feed| feed.source.as_str());
     let feedback = composer
         .draft_feedback
@@ -143,7 +150,7 @@ fn insert_button(s: &Teams, pane: Pane, draft: &SuggestedDraft, t: &Look) -> El 
     let id = draft.id.clone();
     let button = Action::new(waiting.unwrap_or("Insert"))
         .size(ButtonSize::Small)
-        .disabled(waiting.is_some())
+        .disabled(waiting.is_some() || s.composer(pane).sending.is_some())
         .help("Put this draft in your message to read and edit. Nothing is sent until you send it.")
         .on_press(move |s: &mut Teams| s.insert_suggestion(pane, &id))
         .label(format!("Insert the suggested draft into your message: {}", summary(draft, t)))
@@ -277,8 +284,13 @@ fn draft_preview(s: &Teams, pane: Pane, draft: &SuggestedDraft, label: String, t
         .title_with(move |_, _| title.w_full().shrink().min_w(0.0))
         .trailing(action)
         .trailing(dismiss)
-        .on_toggle(move |s: &mut Teams| {
+        .on_toggle_tx(move |s: &mut Teams, tx| {
             s.composer_mut(pane).previewed_suggestion = (!open).then(|| id.clone());
+            // Clicking the header should leave Tab ready to insert. Keyboard
+            // users can still tab through the disclosure and its actions.
+            if !tx.focus_visible() && s.suggested_hint(pane).is_some() {
+                s.focus_composer(pane);
+            }
         });
     if open {
         item = item.child(preview(s, draft, t).pl(24.0).pr(8.0).pb(6.0));

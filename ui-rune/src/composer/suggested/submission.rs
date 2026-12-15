@@ -12,6 +12,21 @@ pub struct Submission {
     source: Option<Source>,
 }
 
+impl Submission {
+    /// Local visibility only. The feed is told only after Teams accepts the message.
+    pub(in crate::composer) fn start(&self, inbox: &mut Suggested) {
+        if self.source == inbox.source {
+            inbox.applying.insert(self.id.clone());
+        }
+    }
+
+    pub(in crate::composer) fn finish(&self, inbox: &mut Suggested) {
+        if self.source == inbox.source {
+            inbox.applying.remove(&self.id);
+        }
+    }
+}
+
 impl Suggested {
     pub(in crate::composer) fn submission(&self, conversation: &str, unsent: &Unsent) -> Option<Submission> {
         let id = match self.in_box.get(conversation) {

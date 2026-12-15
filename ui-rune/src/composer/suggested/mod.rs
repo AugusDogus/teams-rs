@@ -115,6 +115,10 @@ impl Suggested {
         }
     }
 
+    fn available(&self, id: &str) -> bool {
+        !self.settled.contains(id) && !self.applying.contains(id)
+    }
+
     fn find(&self, id: &str) -> Option<&SuggestedDraft> {
         self.feed
             .as_ref()?
@@ -125,7 +129,7 @@ impl Suggested {
 
     fn waiting<'a>(&'a self, conversation: &'a str) -> impl Iterator<Item = &'a SuggestedDraft> {
         self.feed.iter().flat_map(|feed| &feed.drafts).filter(move |draft| {
-            draft.is_for(conversation) && !self.settled.contains(&draft.id) && !self.in_box.values().any(|placed| placed == &draft.id)
+            draft.is_for(conversation) && self.available(&draft.id) && !self.in_box.values().any(|placed| placed == &draft.id)
         })
     }
 
@@ -133,7 +137,7 @@ impl Suggested {
     /// Home and Activity keep the full feed, grouped by conversation.
     fn listed_drafts<'a>(&'a self, feed: &'a Feed, model: &'a Model) -> impl Iterator<Item = &'a SuggestedDraft> {
         let team = model.sidebar.shown_team(&model.prefs).is_some();
-        feed.drafts.iter().filter(|draft| !self.settled.contains(&draft.id)).filter(move |draft| {
+        feed.drafts.iter().filter(|draft| self.available(&draft.id)).filter(move |draft| {
             !team || !self.in_box.iter().any(|(conv, id)| {
                 *id == draft.id && draft.is_for(conv) && model.compose.drafts.get(conv).is_some()
             })
@@ -291,6 +295,10 @@ impl Teams {
     pub fn receive_draft_feed(&mut self, feed: Feed) {
         let in_box = self.m.read().compose.suggested.in_box.clone();
         for (conversation, id) in in_box {
+            // The outgoing message owns these words and files until delivery.
+            if self.m.read().compose.suggested.applying.contains(&id) {
+                continue;
+            }
             let new = feed.drafts.iter().find(|draft| draft.id == id && draft.is_for(&conversation));
             self.reconcile_draft(&conversation, &id, new);
         }
@@ -399,8 +407,12 @@ impl Teams {
         let Some(conversation) = model.open_id(pane) else { return Vec::new() };
         let inbox = &model.compose.suggested;
         let mut drafts: Vec<SuggestedDraft> = inbox.waiting(conversation).cloned().collect();
-        if !drafts.is_empty() {
-            drafts.extend(inbox.in_box.get(conversation).and_then(|id| inbox.find(id)).filter(|draft| draft.is_for(conversation)).cloned());
+        if !drafts.is_empty()
+            && let Some(id) = inbox.in_box.get(conversation)
+            && !inbox.applying.contains(id)
+            && let Some(draft) = inbox.find(id).filter(|draft| draft.is_for(conversation))
+        {
+            drafts.push(draft.clone());
         }
         drafts.sort_by_key(|draft| (draft.reply_to.is_none(), draft.reply_to.as_deref().and_then(|id| id.parse::<u64>().ok()).unwrap_or(u64::MAX)));
         drafts
@@ -807,6 +819,7 @@ impl Teams {
             composer.context = Context::Reply(reply);
         }
         composer.suggestions_folded = true;
+        composer.previewed_suggestion = None;
         composer.unreached_suggestion = None;
         {
             let mut model = self.m.write();

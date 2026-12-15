@@ -1,7 +1,7 @@
 use rune::{Key, Mods, Runtime};
 use teams_model::suggested::Feed;
 
-use crate::testing::{DESIGN_REVIEW, element, fixtures, press, runtime_sized, settle};
+use crate::testing::{DESIGN_REVIEW, element, fixtures, press, runtime_sized, settle, tap};
 use crate::{Pane, Teams};
 
 fn long_hint(size: (f32, f32)) -> (Runtime<Teams>, String) {
@@ -19,6 +19,21 @@ fn long_hint(size: (f32, f32)) -> (Runtime<Teams>, String) {
     let mut rt = runtime_sized(teams, size);
     settle(&mut rt);
     (rt, words)
+}
+
+#[test]
+fn expanding_the_formatted_preview_replaces_the_hint_and_keeps_tab() {
+    let (mut rt, words) = long_hint((980.0, 680.0));
+    let heading = "suggestion-design-review-next-steps";
+    for open in [true, false, true] {
+        tap(&mut rt, heading);
+        settle(&mut rt);
+        assert_eq!(rt.find("suggested-preview").is_some(), open);
+        assert_eq!(rt.find("suggested-hint").is_none(), open);
+        assert!(rt.state.composer(Pane::Main).text().is_empty());
+    }
+    press(&mut rt, Key::Tab, Mods::default());
+    assert_eq!(rt.state.composer(Pane::Main).text(), words);
 }
 
 #[test]
