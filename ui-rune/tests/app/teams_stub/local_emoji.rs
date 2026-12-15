@@ -165,7 +165,14 @@ async fn only_explicit_confirmation_uploads_the_exact_preview_to_loopback() {
     testing::press(&mut rt, rune::Key::Command('a'), crate::PRIMARY);
     testing::press(&mut rt, rune::Key::Text("Agent".into()), rune::Mods::default());
     assert_eq!(rt.state.ui.reacts.new_emoji_name.text, "agent");
-    testing::press(&mut rt, rune::Key::Text(" ".into()), rune::Mods::default());
+    for _ in 0..3 {
+        testing::press(&mut rt, rune::Key::Text(" ".into()), rune::Mods::default());
+        assert_eq!(rt.state.ui.reacts.new_emoji_name.text, "agent-");
+    }
+    rt.paste("  ON   It");
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.reacts.new_emoji_name.text, "agent-on-it");
+    testing::press(&mut rt, rune::Key::Command('z'), crate::PRIMARY);
     assert_eq!(rt.state.ui.reacts.new_emoji_name.text, "agent-");
     rt.paste("ON It");
     settle(&mut rt);
