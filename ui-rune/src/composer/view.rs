@@ -666,18 +666,19 @@ pub fn drop_zone(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
 pub fn toast(s: &Teams, pane: Pane, bottom: f32, t: &Look) -> Option<El> {
     let c = s.composer(pane);
     let toast = c.toast.as_ref()?;
+    let shown = toast.masked.as_deref().filter(|_| t.streamer).unwrap_or(&toast.text);
     let k = &t.kit;
     // Its words as the notice's (`notice::words`): a failed request said
     // as what failed, why and the service's codes.
-    let mut body = row().gap(10.0).items_center().child(crate::notice::words(&toast.text, "toast-text", t));
+    let mut body = row().gap(10.0).items_center().child(crate::notice::words(shown, "toast-text", t));
     if c.failed.is_some() {
         let retry = Button::new("Retry").tone(ButtonTone::Ghost).size(ButtonSize::Small).on_press(move |s: &mut Teams| s.retry_failed_send(pane)).build(t.paint());
         body = body.child(chrome::keeps_focus(retry.key("toast-retry")));
     }
     // A failure, or words too long for a glance: a button copies them
     // whole.
-    if crate::notice::long(&toast.text) {
-        let copy = crate::notice::copy_button(&toast.text, &toast.copy, move |s| s.composer_mut(pane).toast.as_mut().map(|t| &mut t.copy))
+    if crate::notice::long(shown) {
+        let copy = crate::notice::copy_button(shown, &toast.copy, move |s| s.composer_mut(pane).toast.as_mut().map(|t| &mut t.copy))
             .build(k).key("toast-copy");
         body = body.child(chrome::keeps_focus(copy));
     }

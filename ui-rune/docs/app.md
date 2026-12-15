@@ -308,10 +308,17 @@ Other custom targets are content. Event and scheduling grids, the theme gallery 
 
 - Appearance offers a 24-hour clock. The default is 12 hours. Display
   formatting leaves saved message times and cache comparisons intact.
-  Calendar help groups the keys for each shortcut separately.
+  Calendar help separates alternative shortcuts with “or” and uses
+  platform modifier order. Calendar search shows an Anomaly empty state
+  when neither a date nor a meeting matches.
 - Recording rows and cards share compact status pills. Hover or open a
   recording for the full progress or failure. Streamer mode hides media
-  titles, forwarding errors, feed settings and feed error details.
+  titles, forwarding errors, feed settings, feed names and edit reasons.
+  It removes chat names from draft update notices and hides sensitive
+  errors in messages, files, meeting notes, recaps and setup dialogs.
+  Composer notices also hide file and feed names and service responses.
+  Switching modes updates both the notice and its copy action. Retry
+  remains available after a failed send.
 - Draft feed errors appear on the status row with a copy action. An
   invalid address shows a field error and keeps Save disabled.
   Forwarding errors use the same copy feedback. The theme search uses

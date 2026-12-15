@@ -159,6 +159,8 @@ pub enum Note {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Toast {
     pub text: String,
+    /// Selected at render time, including Copy, if streamer mode changes.
+    masked: Option<String>,
     /// When it showed, on the poll clock.
     pub at: f64,
     pub copy: rune_kit::CopyButtonState,

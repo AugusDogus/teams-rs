@@ -122,7 +122,8 @@ impl Teams {
             Some((name, bytes))
         }));
         if !skipped.is_empty() {
-            self.show_toast(pane, format!("Couldn't stage {}: unreadable, or over 250 MB (the limit here for now). Nothing else changed.", skipped.join(", ")));
+            self.show_toast(pane, format!("Couldn't stage {}: unreadable, or over 250 MB (the limit here for now). Nothing else changed.", skipped.join(", ")),
+                Some("Could not stage some files. Check that they are readable and under 250 MB."));
         }
     }
 
@@ -385,7 +386,8 @@ impl Teams {
                 Ok(_) => {}
                 Err(e) => {
                     log::warn!("attach: the file picker didn't open: {e}");
-                    s.show_toast(pane, format!("The file picker didn't open ({e}); nothing was staged. A file can be pasted instead."));
+                    s.show_toast(pane, format!("The file picker didn't open ({e}); nothing was staged. A file can be pasted instead."),
+                        Some("The file picker did not open. You can paste a file instead."));
                 }
             });
         }

@@ -323,10 +323,8 @@ impl Teams {
             }
         }
         self.persist_drafts();
-        self.notify(format!(
-            "A draft for {name} was {}.",
-            if draft.is_some() { "updated" } else { "withdrawn" }
-        ));
+        let change = if draft.is_some() { "updated" } else { "withdrawn" };
+        self.notify_private(format!("A draft for {name} was {change}."), format!("A draft was {change}."));
     }
 
     fn persist_suggested(&mut self) {
@@ -475,6 +473,7 @@ impl Teams {
             self.show_toast(
                 pane,
                 "Could not load the message this draft replies to. Choose Insert again to write a new message.".into(),
+                None,
             );
             true
         } else {
@@ -516,6 +515,7 @@ impl Teams {
                     Err(error) => s.show_toast(
                         pane,
                         format!("Could not insert the draft. Its attachment could not be fetched ({error})."),
+                        Some("Could not insert the draft because its attachment could not be fetched."),
                     ),
                 }
                 true
@@ -608,7 +608,8 @@ impl Teams {
                         let at = s.ui.clock.now();
                         let first = s.m.write().compose.suggested.files_refused.insert(asked_of.clone(), (draft.id.clone(), draft.attachments.clone(), at)).is_none();
                         if first {
-                            s.show_toast(pane, format!("The draft's attachments are not in your message yet: they could not be fetched ({error}). Trying again."));
+                            s.show_toast(pane, format!("The draft's attachments are not in your message yet: they could not be fetched ({error}). Trying again."),
+                                Some("The draft’s attachments could not be fetched. Retrying automatically."));
                         }
                     }
                 }
@@ -754,7 +755,7 @@ impl Teams {
         let Some(conversation) = self.open_id(pane) else { return };
         let composer = self.composer(pane);
         if composer.sending.is_some() || matches!(composer.context, Context::Edit(_)) {
-            self.show_toast(pane, "Finish the current edit or send before inserting the draft.".into());
+            self.show_toast(pane, "Finish the current edit or send before inserting the draft.".into(), None);
             return;
         }
         // Another draft in the box, as it was put there: this one takes
@@ -1028,18 +1029,20 @@ impl Teams {
                                 s.composer_mut(pane).draft_feedback = None;
                                 s.focus_composer(pane);
                             }
-                            s.show_toast(pane, format!("Your feedback was sent to {name}."));
+                            s.show_toast(pane, format!("Your feedback was sent to {name}."), Some("Your feedback was sent to the draft feed."));
                         }
                         Err(error) => {
                             let kept = if standing { "It is still where you typed it; Send feedback tries again." } else { "It was not kept." };
                             if let Some(note) = s.composer_mut(pane).draft_feedback.as_mut().filter(|note| note.id == id) {
                                 note.sending = false;
                             }
-                            s.show_toast(pane, format!("Your feedback was not sent to {name}: {error}.\n{kept}"));
+                            s.show_toast(pane, format!("Your feedback was not sent to {name}: {error}.\n{kept}"),
+                                Some(&format!("Your feedback was not sent.\n{kept}")));
                         }
                     }
                 } else if let Err(error) = result {
-                    s.show_toast(pane, format!("Could not report the draft outcome to its feed ({error})."));
+                    s.show_toast(pane, format!("Could not report the draft outcome to its feed ({error})."),
+                        Some("Could not report the draft outcome to its feed."));
                 }
                 true
             },

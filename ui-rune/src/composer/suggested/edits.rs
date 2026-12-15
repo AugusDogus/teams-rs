@@ -243,7 +243,7 @@ pub fn view(pane: Pane, message: &MessageVm, proposal: &Proposal, t: &Look) -> E
                 .gap(8.0)
                 .items_center()
                 .child(text(label).font(t.kit.ty.text_xsmall_medium).color(t.text))
-                .child(text(proposal.reason.as_deref().unwrap_or_default())
+                .child(text(proposal.reason.as_deref().filter(|_| !t.streamer).unwrap_or_default())
                     .font(t.kit.ty.text_xsmall).color(t.secondary).truncate().grow(1.0).min_w(0.0))
                 .child(apply)
                 .child(dismiss),

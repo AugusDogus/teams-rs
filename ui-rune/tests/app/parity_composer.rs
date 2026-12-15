@@ -62,7 +62,7 @@ fn streamer_mode_hides_a_single_drafts_words_and_offers_no_hint() {
     assert!(rt.find("suggested-hint").is_none(), "no hint while the screen is shown");
     let all = drawn(&rt);
     assert!(all.contains("Suggested message"), "{all}");
-    for words in ["Share next steps", "updated comparison", "Thursday afternoon"] {
+    for words in ["Share next steps", "updated comparison", "Thursday afternoon", "Design Assistant"] {
         assert!(!all.contains(words), "{words:?} is drawn in streamer mode");
     }
     // The sidebar's Drafts row says nothing of it either.
@@ -142,6 +142,7 @@ fn streamer_mode_hides_a_suggested_edits_words() {
     assert!(rt.find("suggested-edit-words").is_none());
     assert_eq!(element(&rt, "suggested-edit-hidden").text.as_deref(), Some("Hidden while the screen is being shown."));
     assert!(!drawn(&rt).contains("mobile layouts"));
+    assert!(!drawn(&rt).contains("Clarify what will be ready"));
     assert!(rt.state.m.read().sidebar.rows.iter().any(|row| matches!(row, teams_model::SideRow::Draft(draft) if draft.line == "Suggested edit")));
 }
 
@@ -393,6 +394,9 @@ fn a_failed_send_is_said_as_what_failed_why_and_its_codes_with_copy() {
     rt.frame(1.6);
     settle(&mut rt);
     assert_eq!(element(&rt, "toast-copy").label.as_deref(), Some("Copy"));
+    streamer(&mut rt);
+    assert_eq!(text_of(&rt, "toast-text"), "Send failed. Details hidden in streamer mode.");
+    assert!(rt.find("toast-copy").is_none() && !drawn(&rt).contains("AclCheckFailed"));
     assert!(rt.find("toast-retry").is_some(), "and Retry is still offered");
 }
 
@@ -464,6 +468,11 @@ fn the_files_tabs_failure_is_whole_and_copies() {
     assert!(said.contains(answer) && said.contains("Nothing changed"), "the whole of it: {said}");
     tap(&mut rt, "files-note-copy");
     assert_eq!(clipboard.text().map(|t| t.to_string()).unwrap_or_default(), said);
+    streamer(&mut rt);
+    let masked = text_of(&rt, "files-note-text");
+    assert!(masked.contains("hidden in streamer mode") && !drawn(&rt).contains(answer));
+    tap(&mut rt, "files-note-copy");
+    assert_eq!(clipboard.text().as_deref(), Some(&masked));
 }
 
 // C11: a draft's files and the "new post" note.

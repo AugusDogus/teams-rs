@@ -162,6 +162,7 @@ impl Teams {
                 self.show_toast(
                     pane,
                     format!("Could not stash the message ({error}). Its text and attachments are still in the composer."),
+                    Some("Could not stash the message. Its text and attachments are still in the composer."),
                 );
                 return;
             }
@@ -173,6 +174,7 @@ impl Teams {
                     "The oldest message was removed. The stash holds up to {} messages.",
                     Stash::MAX_ENTRIES
                 ),
+                None,
             );
         }
         let composer = self.composer_mut(pane);
@@ -188,7 +190,7 @@ impl Teams {
 
     fn restore_stashed(&mut self, pane: Pane, id: &str) {
         if !self.can_use_stash(pane) {
-            self.show_toast(pane, "Finish the edit or send before restoring a message from the stash.".into());
+            self.show_toast(pane, "Finish the edit or send before restoring a message from the stash.".into(), None);
             return;
         }
         let mut next = self.m.read().compose.message_stash.entries.clone();
@@ -234,6 +236,7 @@ impl Teams {
                     "Restored the message without {}. Attach those files again before sending.",
                     missing.join(", ")
                 ),
+                Some("Restored the message without some files. Attach them again before sending."),
             );
         }
     }
@@ -252,6 +255,7 @@ impl Teams {
             self.show_toast(
                 pane,
                 format!("Could not update the stash ({error}). The saved message is still there."),
+                Some("Could not update the stash. The saved message is still there."),
             );
             return false;
         }

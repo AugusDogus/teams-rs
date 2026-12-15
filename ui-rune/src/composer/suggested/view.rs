@@ -66,7 +66,7 @@ pub fn card(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
     let composer = s.composer(pane);
     let drafts = s.suggestion_list(pane);
     let warning = inbox.changes.get(id);
-    let source = inbox.feed.as_ref().map_or("Draft feed", |feed| feed.source.as_str());
+    let source = inbox.feed.as_ref().filter(|feed| !t.streamer && !feed.source.is_empty()).map_or("Draft feed", |feed| feed.source.as_str());
     let feedback = composer
         .draft_feedback
         .as_ref()
@@ -528,7 +528,7 @@ fn config_field(
     lens: fn(&mut crate::settings::SettingsUi) -> &mut TextEdit,
 ) -> El {
     if t.streamer {
-        return text("Hidden in streamer mode").font(t.kit.ty.ui).color(t.tertiary);
+        return text("Hidden in streamer mode").font(t.kit.ty.ui).color(t.tertiary).w(260.0);
     }
     let field = TextInput::new(edit)
         .width(Some(260.0))
@@ -575,7 +575,7 @@ impl Teams {
             Some(Source { url, token })
         };
         if let Err(error) = Source::save(source.as_ref()) {
-            self.notify(format!("Could not save the draft feed settings ({error})."));
+            self.notify_private(format!("Could not save the draft feed settings ({error})."), "Could not save the draft feed settings.");
             return;
         }
         self.m.write().compose.suggested = super::Suggested {

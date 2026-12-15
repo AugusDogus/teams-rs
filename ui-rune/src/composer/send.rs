@@ -326,7 +326,7 @@ impl Teams {
                 let text = format!("Send failed: {}", crate::status::whole(&e));
                 let c = self.composer_mut(pane);
                 c.failed = Some(FailedSend { outgoing, unsent, suggestion });
-                self.show_toast(pane, text);
+                self.show_toast(pane, text, Some("Send failed. Details hidden in streamer mode."));
             }
         }
         true
@@ -418,10 +418,10 @@ impl Teams {
 
     /// Show `text` in `pane`'s toast for a while: [`TOAST_FOR`], or
     /// longer where it takes reading (`notice::shown_for`).
-    pub(super) fn show_toast(&mut self, pane: Pane, text: String) {
+    pub(super) fn show_toast(&mut self, pane: Pane, text: String, masked: Option<&str>) {
         let now = self.ui.clock.now();
         let shown_for = crate::notice::shown_for(&text).max(TOAST_FOR);
-        self.composer_mut(pane).toast = Some(Toast { text, at: now, copy: rune_kit::CopyButtonState::new() });
+        self.composer_mut(pane).toast = Some(Toast { text, masked: masked.map(str::to_owned), at: now, copy: rune_kit::CopyButtonState::new() });
         self.ui.timers.arm(now + shown_for + 0.05, Timer::ToastOver(pane));
     }
 
@@ -523,7 +523,8 @@ impl Teams {
                     Some(refused) => self.say_refused(pane, &refused),
                     None => {
                         log::warn!("edit of {id} failed: {e:#}");
-                        self.show_toast(pane, format!("Edit failed: {}\nYour edit is back in the box.", crate::status::whole(&e)));
+                        self.show_toast(pane, format!("Edit failed: {}\nYour edit is back in the box.", crate::status::whole(&e)),
+                            Some("Edit failed. Your edit is back in the box."));
                     }
                 }
             }
@@ -681,7 +682,8 @@ impl Teams {
             }
             Err(e) => {
                 log::warn!("delete of {id} in {conv} failed: {e:#}");
-                self.show_toast(pane, format!("Delete failed: {}", crate::status::whole(&e)));
+                self.show_toast(pane, format!("Delete failed: {}", crate::status::whole(&e)),
+                    Some("Delete failed. Details hidden in streamer mode."));
             }
         }
         self.load_messages(pane, true);
