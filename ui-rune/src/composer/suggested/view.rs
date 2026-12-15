@@ -396,12 +396,23 @@ fn feedback_row(pane: Pane, note: &super::Feedback, edit: &TextEdit, source: &st
         FeedbackFor::ReactionDismissed => ("Reaction feedback", "reaction"),
     };
     let (ready, long) = (!written.is_empty() && !note.sending, written.chars().count() > teams_core::draft_feed::FEEDBACK_LIMIT);
+    // Count the pane gutters and the banner inset as well as the outcome
+    // and both actions. A thread can be narrow even in a large window.
+    let width = rune::memo::layout_size(pane.key()).map_or(0.0, |[w, _]| w);
+    let stacked = width < 700.0;
+    let prompt = if width < 340.0 {
+        "Feedback (optional)"
+    } else if width < 420.0 && !matches!(note.kind, FeedbackFor::Draft(Outcome::Dismissed)) {
+        "What should change? (optional)"
+    } else {
+        asks
+    };
     let field = TextInput::new(edit)
         .label(field_label)
-        .plain()
+        .description(asks)
         .width(None)
         .text_style(k.ty.ui)
-        .placeholder(asks)
+        .placeholder(prompt)
         .on_key(move |s: &mut Teams, key, _| match key.key {
             Key::Escape => {
                 s.composer_mut(pane).draft_feedback = None;
@@ -414,7 +425,6 @@ fn feedback_row(pane: Pane, note: &super::Feedback, edit: &TextEdit, source: &st
         .on_submit(move |s: &mut Teams, _| s.send_draft_feedback(pane))
         .build(k)
         .key("draft-feedback-text")
-        .grow(1.0)
         .min_w(0.0);
     let submit = Action::new(if note.sending { "Sending…" } else { "Send feedback" })
         .tone(ButtonTone::GhostMuted)
@@ -437,7 +447,18 @@ fn feedback_row(pane: Pane, note: &super::Feedback, edit: &TextEdit, source: &st
         Pane::Meeting => "meeting-draft-feedback",
         Pane::Forward => "forward-draft-feedback",
     };
-    row()
+    let status = row().items_center().gap(6.0)
+        .child(icon(mark, 14.0).color(t.secondary))
+        .child(text(label).font(k.ty.text_xsmall_medium).color(t.text));
+    let actions = row().items_center().gap(6.0).shrink_by(0.0).child(submit).child(close);
+    let line = row().w_full().items_center().gap(6.0);
+    let content = if stacked {
+        col().w_full().gap(4.0).child(field.w_full())
+            .child(line.flex_wrap().child(status.grow(1.0)).child(actions))
+    } else {
+        line.child(status).child(field.grow(1.0)).child(actions)
+    };
+    col()
         .key(scope)
         .on_key_preview(move |_: &mut Teams, event: &rune::KeyEvent, tx: &mut rune::Tx| {
             if event.key != Key::Tab { return false; }
@@ -448,18 +469,13 @@ fn feedback_row(pane: Pane, note: &super::Feedback, edit: &TextEdit, source: &st
             }
             true
         })
-        .min_h(24.0)
+        .w_full()
         .pl(6.0)
-        .gap(6.0)
-        .items_center()
-        .child(icon(mark, 14.0).color(t.secondary))
-        .child(text(label).font(k.ty.text_xsmall_medium).color(t.text).shrink_by(0.0))
-        .child(field)
+        .gap(2.0)
+        .child(content)
         .children(long.then(|| {
-            text(format!("Only the first {} characters are sent", teams_core::draft_feed::FEEDBACK_LIMIT)).key("draft-feedback-limit").font(k.ty.text_xsmall).color(t.secondary).shrink_by(0.0)
+            text(format!("Only the first {} characters are sent", teams_core::draft_feed::FEEDBACK_LIMIT)).key("draft-feedback-limit").font(k.ty.text_xsmall).color(t.secondary).wrap()
         }))
-        .child(submit)
-        .child(close)
 }
 
 /// What Settings, Agents shows of the draft feed, as the GPUI app's rows

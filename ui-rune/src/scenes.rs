@@ -537,7 +537,9 @@ pub const SCENES: &[crate::testing::Scene] = &[
         s.receive_draft_feed(review_drafts());
     }),
     ("draft-feedback", |s| {
-        *s = draft_scene();
+        *s = signed_in();
+        s.open(Pane::Main, DESIGN_REVIEW, None);
+        s.focus_composer(Pane::Main);
         s.show_draft_feedback(Pane::Main, false, "");
     }),
     ("suggested-updated", |s| {

@@ -587,11 +587,20 @@ fn the_feedback_line_asks_by_outcome_and_says_what_its_buttons_do() {
     assert_eq!(send.help.as_deref(), Some("Send this note to Design Assistant. Nothing is posted in the chat."));
     assert_eq!(send.label.as_deref(), Some("Send your feedback on this draft to Design Assistant"));
     assert_eq!(element(&rt, "draft-feedback-close").help.as_deref(), Some("Close without sending feedback"));
-    // More than a feed takes: said beside the field.
+    rt.set_viewport((720.0, 480.0), 1.0);
+    settle(&mut rt);
+    let field = element(&rt, "draft-feedback-text").rect;
+    assert!(field[2] >= 230.0, "the whole prompt should fit: {field:?}");
+    // The limit must not crowd out the field or the actions.
     assert!(rt.find("draft-feedback-limit").is_none());
     rt.update(|s, _| s.composer_mut(Pane::Main).draft_feedback_text = rune::TextEdit::new("long ".repeat(1100)));
     settle(&mut rt);
     assert_eq!(text_of(&rt, "draft-feedback-limit"), "Only the first 5000 characters are sent");
+    let [x, _, w, _] = element(&rt, "draft-feedback").rect;
+    for key in ["draft-feedback-text", "draft-feedback-limit", "draft-feedback-send", "draft-feedback-close"] {
+        let [left, _, width, _] = element(&rt, key).rect;
+        assert!(left >= x && left + width <= x + w && width > 0.0, "{key} clipped");
+    }
     tap(&mut rt, "draft-feedback-text");
     for _ in 0..2 {
         teams_rune::testing::press(&mut rt, rune::Key::Tab, rune::Mods::default());
