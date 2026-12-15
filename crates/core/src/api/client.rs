@@ -2661,11 +2661,14 @@ impl TeamsClient {
             "permissions": { format!("*:tid:{tenant}"): ["read"] },
             "sharingMode": "Unknown",
         });
-        let url = "https://us-prod.asyncgw.teams.microsoft.com/v1/objects/";
-        trace_request("POST", url);
+        let gateway = "https://us-prod.asyncgw.teams.microsoft.com";
+        #[cfg(feature = "test-service")]
+        let gateway = self.test_service.as_deref().unwrap_or(gateway);
+        let url = format!("{gateway}/v1/objects/");
+        trace_request("POST", &url);
         let resp = self
             .http
-            .post(url)
+            .post(&url)
             .bearer_auth(&token)
             .header("x-ms-client-version", "1415/26080200620")
             .header(reqwest::header::USER_AGENT, BROWSER_UA)
@@ -2682,7 +2685,7 @@ impl TeamsClient {
             .ok()
             .and_then(|v| v.get("id")?.as_str().map(str::to_string))
             .context("emoji object response carried no id")?;
-        let url = format!("https://us-prod.asyncgw.teams.microsoft.com/v1/objects/{document_id}/content/imgpsh");
+        let url = format!("{gateway}/v1/objects/{document_id}/content/imgpsh");
         trace_request("PUT", &url);
         let resp = self
             .http

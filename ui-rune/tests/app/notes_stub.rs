@@ -35,6 +35,7 @@ pub struct Asked {
     pub target: String,
     pub headers: Vec<(String, String)>,
     pub body: String,
+    pub binary: Option<Vec<u8>>,
 }
 
 impl Asked {
@@ -219,8 +220,10 @@ pub(super) async fn read_request(stream: &mut TcpStream) -> Option<Asked> {
         }
         bytes.extend_from_slice(&buf[..n]);
     }
-    let body = String::from_utf8_lossy(&bytes[end..(end + length).min(bytes.len())]).to_string();
-    Some(Asked { method, target, headers, body })
+    let payload = &bytes[end..(end + length).min(bytes.len())];
+    let binary = headers.iter().any(|(k, v)| k.eq_ignore_ascii_case("content-type") && v == "application/octet-stream").then(|| payload.to_vec());
+    let body = String::from_utf8_lossy(payload).to_string();
+    Some(Asked { method, target, headers, body, binary })
 }
 
 /// The push service's socket, as the web client's driver meets it: the

@@ -4,6 +4,7 @@
 mod files;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use rune::{El, FileDialogOptions, Pixels, ScrollSpec, SurfaceFit, TextEdit, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant};
@@ -49,6 +50,8 @@ struct Preview {
     pane: Pane,
     conversation: String,
     message: String,
+    name: String,
+    bytes: Arc<[u8]>,
     pixels: Pixels,
     play: Option<Play>,
 }
@@ -196,7 +199,7 @@ impl Teams {
         let Entry { file, pixels } = entries.swap_remove(index);
         let play = (file.decoded.frames.len() > 1).then(|| Play::new(file.decoded, &pixels));
         local.preview =
-            Some(Preview { generation, pane, conversation, message: message.clone(), pixels, play });
+            Some(Preview { generation, pane, conversation, message: message.clone(), name: file.name, bytes: file.bytes, pixels, play });
         self.close_layer(Layer::ReactionPicker);
         tx.instant();
         tx.focus("clear-local-preview", tx.focus_visible());
@@ -229,6 +232,9 @@ impl Teams {
         }
     }
 
+    fn can_upload_preview(&self) -> bool {
+        self.svc.live() && self.svc.permits(teams_core::api::Change::Other) && !self.m.read().prefs.streamer_mode
+    }
 }
 
 pub(super) fn grid(s: &Teams, t: &Look) -> El {
@@ -301,8 +307,30 @@ pub(crate) fn chip(s: &Teams, pane: Pane, message: &str, t: &Look) -> Option<El>
             false
         });
     let clear = super::chips::style(clear, true, t);
+    // Leave room for the pill's keyboard focus ring without moving the
+    // upload icon outside a narrow thread.
     let marker = text("Local preview").font(META).color(t.secondary).ml(7.0);
-    Some(row().key("local-preview").items_center().child(clear).child(marker))
+    let mut group = row().key("local-preview").items_center().child(clear).child(marker);
+    if s.can_upload_preview() {
+        let upload = IconButton::new(&crate::icons::UPLOAD)
+            .variant(IconButtonVariant::GhostMuted)
+            .side(20.0)
+            .help("Upload to org…")
+            .on_press(move |s: &mut Teams| {
+                if s.can_upload_preview()
+                    && let Some(p) = &s.ui.reacts.local.preview
+                    && p.generation == generation
+                {
+                    let (name, bytes, pixels) = (p.name.clone(), p.bytes.clone(), p.pixels.clone());
+                    s.confirm_local_upload(&name, bytes, pixels);
+                }
+            })
+            .build(k)
+            .key("upload-local-preview")
+            .press_on_return();
+        group = group.child(upload);
+    }
+    Some(group)
 }
 
 #[cfg(test)]

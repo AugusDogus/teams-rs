@@ -14,6 +14,7 @@
 //! copy (AGENTS.md: every test emoji is a real one for everybody).
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use rune::{El, FileDialogOptions, FileDialogResult, SurfaceFit, TextEdit, Tx, col, el, row, text};
 use anomaly_rune_ui::{Button, ButtonTone, ModalPanel, ModalWidth};
@@ -35,14 +36,19 @@ const WHAT: &str = "Making a custom emoji";
 
 /// A custom emoji being made: its picture, and how its making stands. Its
 /// name is `ReactUi::new_emoji_name`, the dialog's field.
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewEmoji {
-    pub path: PathBuf,
+    source: Source,
     /// The picture and the name are on their way to the service: the
     /// dialog waits, and stays.
     pub busy: bool,
     /// Why the last Add didn't go, or what the service said.
     pub error: Option<EmojiError>,
+}
+
+enum Source {
+    File(PathBuf),
+    // The precise bytes the user saw, even if the file is replaced.
+    Preview { bytes: Arc<[u8]>, pixels: rune::Pixels },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -97,7 +103,7 @@ impl Teams {
             Ok(Some(path)) => {
                 self.ui.reacts.new_emoji_name = TextEdit::new(suggested_name(&path));
                 self.want_picture(&Pic::Local(path.to_string_lossy().into_owned()));
-                self.ui.reacts.new_emoji = Some(NewEmoji { path, busy: false, error: None });
+                self.ui.reacts.new_emoji = Some(NewEmoji { source: Source::File(path), busy: false, error: None });
             }
             Ok(None) => {}
             Err(e) => {
@@ -105,6 +111,11 @@ impl Teams {
                 self.notify_private(format!("The file picker didn't open ({e}); no custom emoji was made."), "The file picker did not open. No custom emoji was made.");
             }
         }
+    }
+
+    pub(super) fn confirm_local_upload(&mut self, filename: &str, bytes: Arc<[u8]>, pixels: rune::Pixels) {
+        self.ui.reacts.new_emoji_name = TextEdit::new(suggested_name(Path::new(filename)));
+        self.ui.reacts.new_emoji = Some(NewEmoji { source: Source::Preview { bytes, pixels }, busy: false, error: None });
     }
 
     /// The dialog's Add: the name checked, the picture read, both sent
@@ -123,7 +134,17 @@ impl Teams {
         if !self.svc.online() {
             return self.save_demo_emoji(name);
         }
-        let bytes = match picture_bytes(std::fs::read(&new.path)) {
+        let read = match &new.source {
+            Source::File(path) => std::fs::read(path),
+            Source::Preview { bytes, .. } => {
+                if !self.svc.live() || self.m.read().prefs.streamer_mode {
+                    new.error = Some(EmojiError::Upload("Upload requires the live app with streamer mode off.".into()));
+                    return;
+                }
+                Ok(bytes.to_vec())
+            }
+        };
+        let bytes = match picture_bytes(read) {
             Ok(bytes) => bytes,
             Err(why) => {
                 new.error = Some(EmojiError::Upload(why));
@@ -141,11 +162,27 @@ impl Teams {
         self.svc.spawn(
             move |client| async move {
                 let id = client.create_custom_emoji(&name, bytes).await?;
-                let catalog = client.custom_emoji().await?;
-                anyhow::Ok((id, catalog))
+                anyhow::Ok((id, client.custom_emoji().await))
             },
-            |s: &mut Teams, result, _| s.on_custom_emoji_made(result),
+            |s: &mut Teams, result, _| match result {
+                Ok((id, Ok(catalog))) => s.on_custom_emoji_made(Ok((id, catalog))),
+                Ok((_, Err(error))) => {
+                    // It is already published. Never offer to upload it twice.
+                    s.finish_emoji_upload();
+                    s.on_custom_emoji(Err(error));
+                    s.notify("Added the emoji. The picker could not refresh. Restart Teams to reload it.");
+                    true
+                }
+                Err(error) => s.on_custom_emoji_made(Err(error)),
+            },
         );
+    }
+
+    fn finish_emoji_upload(&mut self) {
+        if self.ui.reacts.new_emoji.take().is_some_and(|new| matches!(new.source, Source::Preview { .. })) {
+            self.ui.reacts.local.clear();
+        }
+        self.ui.reacts.new_emoji_name = TextEdit::new("");
     }
 
     /// The service's answer to Add: made, the dialog closes, the emoji
@@ -154,7 +191,7 @@ impl Teams {
     pub fn on_custom_emoji_made(&mut self, result: anyhow::Result<(String, EmojiCatalog)>) -> bool {
         match result {
             Ok((id, catalog)) => {
-                self.ui.reacts.new_emoji = None;
+                self.finish_emoji_upload();
                 self.on_custom_emoji(Ok(catalog));
                 self.notify_private(format!("Added :{}:", id.split(';').next().unwrap_or(&id)), "Custom emoji added.");
             }
@@ -174,7 +211,7 @@ impl Teams {
     pub fn cancel_new_custom_emoji(&mut self) {
         if self.ui.reacts.new_emoji.as_ref().is_some_and(|n| !n.busy) {
             self.ui.reacts.new_emoji = None;
-            self.ui.reacts.new_emoji_name.focused = false;
+            self.ui.reacts.new_emoji_name = TextEdit::new("");
         }
     }
 }
@@ -188,8 +225,20 @@ pub fn view(s: &Teams) -> Option<El> {
     let new = s.ui.reacts.new_emoji.as_ref()?;
     let t = Look::current();
     let k = &t.kit;
-    let picture = match s.m.read().media.picture(&Pic::Local(new.path.to_string_lossy().into_owned())) {
-        Some(p) => el().key("new-emoji-picture").role("image").size(64.0, 64.0).radius(k.radius.lg).clip_rounded(k.radius.lg).pixels_fit(p.pixels(), SurfaceFit::Fit),
+    let preview = matches!(new.source, Source::Preview { .. });
+    if preview && t.streamer {
+        let close = Button::new("Close").on_press(Teams::cancel_new_custom_emoji).build(t.paint()).key("new-emoji-cancel");
+        let panel = ModalPanel::new("new-emoji-dialog", "Custom emoji", ModalWidth::Narrow)
+            .body(text("Upload details are hidden in streamer mode.").font(k.ty.small).color(t.secondary).wrap())
+            .button(close);
+        return Some(chrome::form_with(&t, "new-emoji", panel, Teams::cancel_new_custom_emoji));
+    }
+    let pixels = match &new.source {
+        Source::File(path) => s.m.read().media.picture(&Pic::Local(path.to_string_lossy().into_owned())).map(|p| p.pixels().clone()),
+        Source::Preview { pixels, .. } => Some(pixels.clone()),
+    };
+    let picture = match pixels {
+        Some(p) => el().key("new-emoji-picture").role("image").size(64.0, 64.0).radius(k.radius.lg).clip_rounded(k.radius.lg).pixels_fit(&p, SurfaceFit::Fit),
         None => el().key("new-emoji-picture").size(64.0, 64.0).radius(k.radius.lg).fill(k.c.bg_deep),
     };
     let name_error = match &new.error {
@@ -216,15 +265,22 @@ pub fn view(s: &Teams) -> Option<El> {
         _ => None,
     };
     let cancel = Button::new("Cancel").tone(ButtonTone::Ghost).on_press(Teams::cancel_new_custom_emoji).build(t.paint());
-    let add = Button::new(if new.busy { "Adding…" } else { "Add" })
+    let add = Button::new(if new.busy { "Adding…" } else if preview { "Upload to org" } else { "Add" })
         .tone(ButtonTone::Primary).disabled(new.busy)
         .on_press(|s: &mut Teams| s.add_custom_emoji()).build(t.paint());
+    let warning = if preview {
+        "Everyone in your organization will see this emoji. You may need an admin to delete it."
+    } else if cfg!(target_arch = "wasm32") {
+        "Available in this demo until you exit."
+    } else {
+        "Everyone in the organization gets it, in their picker and reactions."
+    };
     let body = col().w_full()
         .gap(12.0)
         .child(row().gap(14.0).items_center().child(picture).child(name))
-        .child(text(if cfg!(target_arch = "wasm32") { "Available in this demo until you exit." } else { "Everyone in the organization gets it, in their picker and reactions." }).font(k.ty.text_xsmall).color(t.tertiary).wrap().w_full())
+        .child(text(warning).font(k.ty.text_xsmall).color(t.tertiary).wrap().w_full())
         .children(failure);
-    let panel = ModalPanel::new("new-emoji-dialog", "New custom emoji", ModalWidth::Narrow)
+    let panel = ModalPanel::new("new-emoji-dialog", if preview { "Upload to your organization?" } else { "New custom emoji" }, ModalWidth::Narrow)
         .body(body).button(cancel.key("new-emoji-cancel")).button(add.key("new-emoji-add"));
     Some(chrome::form_with(&t, "new-emoji", panel, Teams::cancel_new_custom_emoji))
 }
