@@ -51,8 +51,16 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     s.tell_sibling();
     let t = window_appearance(s, cx);
     let shell = &s.ui.shell;
-    // The window's size, for what is laid out against it.
-    let [width, height] = cx.layout_size("root").or_else(|| cx.layout_size("settings")).unwrap_or([1100.0, 760.0]);
+    // Use the viewport on the first frame, then the root inside the Linux resize edges.
+    let [width, height] = cx.layout_size("root").unwrap_or_else(|| cx.window_size().into());
+    #[cfg(target_arch = "wasm32")]
+    let compact = crate::web::compact(s.ui.web.width);
+    #[cfg(not(target_arch = "wasm32"))]
+    let compact = false;
+    let show_spaces = !compact && !s.m.read().prefs.teams_in_sidebar.unwrap_or(false);
+    let rail = if show_spaces { crate::spaces::WIDTH } else { 0.0 };
+    let drawer = shell.layout_sidebar(width - rail, compact);
+    let main_w = width - rail - if drawer { 0.0 } else { shell.pane.shown_width() };
     // Keep the window laid out behind Settings so Rune retains each list's scroll position.
     // What kit overlays the views build (a Select's or a Combobox's list,
     // a PopupList) go into, mounted over everything else (`chrome`).
@@ -61,16 +69,6 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         Some((page, floating)) => (Some(page), floating),
         None => (None, Vec::new()),
     };
-    // The main pane sits flush against the sidebar and the window edges.
-    // Keep the transcript at its full width under a phone's sidebar.
-    #[cfg(target_arch = "wasm32")]
-    let drawer = crate::web::compact(s.ui.web.width);
-    #[cfg(not(target_arch = "wasm32"))]
-    let drawer = false;
-    let shown = if drawer { 0.0 } else { shell.pane.shown_width() };
-    let show_spaces = !drawer && !s.m.read().prefs.teams_in_sidebar.unwrap_or(false);
-    let rail = if show_spaces { crate::spaces::WIDTH } else { 0.0 };
-    let main_w = width - shown - rail;
     // Under a call's surface (or its pre-join screen) the window takes
     // neither the pointer nor the keyboard, and the notice is drawn over
     // the call (the GPUI app's call has a window of its own, the main
@@ -96,7 +94,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     // page or a call's surface.
     let mut chat_floating = Vec::new();
     let chat = crate::threads::chat_area(s, main_w, &mut chat_floating);
-    let chat_visible = over.is_none() && settings.is_none() && !covered && s.ui.files.is_none();
+    let chat_visible = over.is_none() && settings.is_none() && !covered && s.ui.files.is_none() && !shell.drawer_open();
     if chat_visible {
         floating.extend(chat_floating);
     }
@@ -136,6 +134,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     } else {
         let side = col().child(panel().pin(Some(0.0), Some(sidebar_top), Some(0.0), Some(0.0)));
         split.sidebar(&shell.pane, |s: &mut Teams| &mut s.ui.shell.pane, side)
+            .main_min_width(crate::shell::MIN_MAIN)
     };
     let split = split
         .toolbar(topbar::view(s, &t, main_w, cx, &mut bar_floating))
@@ -145,30 +144,31 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .titlebar_inset(inset)
         .reduced_motion(cx.is_reduced_motion())
         .build(&t.kit);
-    let split = if drawer && !shell.collapsed() {
-        let close = el().grow(1.0).h_full().fill(rune::Color::BLACK.alpha(0.5))
+    let overlay = shell.drawer_open().then(|| {
+        let close = el().key("sidebar-dismiss").grow(1.0).h_full().fill(rune::Color::BLACK.alpha(0.5))
             .role("button").label("Hide sidebar")
             .on_press(|s: &mut Teams, tx: &mut Tx| s.set_sidebar_collapsed(true, tx));
-        let panel = panel().w((cx.window_size().0 - 54.0).clamp(240.0, 350.0)).h_full();
-        col().w_full().h_full().child(split.inert())
-            .child(row().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).child(panel).child(close))
-    } else {
-        split
-    };
+        let panel = panel().w(shell.sidebar_w()).h_full().pt(if inset > 0.0 { TOOLBAR_HEIGHT } else { 0.0 });
+        row().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).child(panel).child(close)
+    });
+    let split = if overlay.is_some() { split.inert() } else { split };
+    let split = col().w_full().h_full().child(split).children(overlay);
     let under = covered || settings.is_some();
-    if !under {
+    if !under && !shell.drawer_open() {
         floating.extend(bar_floating);
     }
     let split = if show_spaces {
         // The split clips its contents at the rail. Keep the shared footer
         // outside it and leave room for the last tile in the scrolling rail.
         let spaces = crate::spaces::view(s, &t).pb(if shell.collapsed() { 0.0 } else { sidebar::FOOTER_HEIGHT });
-        let width = rail + shell.sidebar_w();
-        let footer = sidebar::footer(s, &t).w(width)
-            .pin(Some(if shell.collapsed() { -width } else { 0.0 }), None, None, Some(0.0))
-            .motion(t.kit.motion.disclosure);
-        let footer = if shell.collapsed() { footer.inert().a11y_hidden() } else { footer };
-        row().w_full().h_full().child(spaces).child(col().grow(1.0).min_w(0.0).h_full().child(split)).child(footer)
+        let footer = (!drawer || shell.drawer_open()).then(|| {
+            let width = rail + shell.sidebar_w();
+            let footer = sidebar::footer(s, &t).w(width)
+                .pin(Some(if shell.collapsed() { -width } else { 0.0 }), None, None, Some(0.0))
+                .motion(t.kit.motion.disclosure);
+            if shell.collapsed() { footer.inert().a11y_hidden() } else { footer }
+        });
+        row().w_full().h_full().child(spaces).child(col().grow(1.0).min_w(0.0).h_full().child(split)).children(footer)
     } else {
         split
     };

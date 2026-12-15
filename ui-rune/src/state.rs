@@ -375,6 +375,9 @@ impl Teams {
     /// [`Teams::select`], titled `title` when the sidebar doesn't list it
     /// (a person's new 1:1, a found message's chat).
     pub fn select_titled(&mut self, pane: Pane, id: &str, title: Option<String>, tx: &mut Tx) {
+        if pane == Pane::Main {
+            self.ui.shell.dismiss_drawer();
+        }
         self.focus_composer(pane);
         if self.open_id(pane).as_deref() == Some(id) {
             return;

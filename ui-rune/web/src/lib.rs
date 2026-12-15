@@ -119,7 +119,7 @@ impl Teams {
 
     fn resize_demo(&mut self, width: f32) {
         if compact(width) != compact(self.ui.web.width) {
-            self.ui.shell.pane.set_open(!compact(width));
+            self.ui.shell.dismiss_drawer();
             self.m.write().prefs.teams_in_sidebar = Some(compact(width));
             self.refresh_sidebar();
         }
@@ -134,9 +134,7 @@ impl Teams {
     }
 
     fn navigate(&mut self, page: &str) {
-        if compact(self.ui.web.width) {
-            self.ui.shell.pane.set_open(false);
-        }
+        self.ui.shell.dismiss_drawer();
         if self.search_open() {
             self.close_search();
         }

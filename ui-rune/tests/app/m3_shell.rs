@@ -308,6 +308,65 @@ fn resize_settings() {
 }
 
 #[test]
+fn narrow_chat_keeps_the_composer_clear_and_restores_the_sidebar() {
+    let mut s = fixtures();
+    s.open(Pane::Main, DESIGN_REVIEW, None);
+    let saved = s.ui.shell.sidebar_w();
+    let mut rt = testing::runtime_sized(s, (432.0, 760.0));
+    let check = |rt: &Runtime<Teams>| {
+        let mut right = 0.0;
+        for key in ["composer-attach", "composer-emoji", "composer-gif", "composer-send"] {
+            let button = element(rt, key);
+            let [x, _, w, _] = button.rect;
+            assert!(x >= right && button.visible[2] >= w - 0.5, "{key} at {x} after {right}");
+            right = x + w;
+        }
+        assert_eq!(element(rt, "sidebar-toggle").label.as_deref(), Some("Show sidebar"));
+    };
+    check(&rt);
+    let [x, _, width, _] = element(&rt, "heading").rect;
+    assert!(x + width <= element(&rt, "group-call-btn").rect[0]);
+    #[cfg(target_os = "linux")]
+    {
+        let [x, _, width, _] = element(&rt, "members-count").rect;
+        assert!(x + width <= element(&rt, "window-controls").rect[0]);
+    }
+    tap(&mut rt, "sidebar-toggle");
+    settle(&mut rt);
+    assert!(element(&rt, "main").inert);
+    tap(&mut rt, &format!("c-{MIRA}"));
+    settle(&mut rt);
+    assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some(MIRA));
+    check(&rt);
+    press(&mut rt, Key::Command('e'), CTRL);
+    settle(&mut rt);
+    assert!(filter_focused(&rt));
+    press(&mut rt, Key::Command('b'), Mods { shift: true, ..CTRL });
+    settle(&mut rt);
+    check(&rt);
+    rt.set_viewport((1100.0, 760.0), 1.0);
+    settle(&mut rt);
+    assert_eq!(element(&rt, "sidebar-pane").rect[2], saved);
+
+    // A supported desktop window can be just as tight at 150% interface zoom.
+    rt.update(|s, _| {
+        s.m.write().prefs.teams_in_sidebar = Some(false);
+        s.m.write().prefs.interface_zoom = 150;
+        s.refresh_sidebar();
+    });
+    rt.set_viewport((720.0, 480.0), 1.0);
+    settle(&mut rt);
+    check(&rt);
+    assert!(rt.overflow_warnings().is_empty(), "{:?}", rt.overflow_warnings());
+    tap(&mut rt, "space-home");
+    settle(&mut rt);
+    assert!(element(&rt, "act-calendar").visible[2] > 0.0);
+    press(&mut rt, Key::Escape, Mods::default());
+    settle(&mut rt);
+    check(&rt);
+}
+
+#[test]
 fn the_sidebar_slides_away_and_back_on_its_toggle_and_ctrl_shift_b() {
     let mut rt = testing::runtime(fixtures());
     let w = rt.state.ui.shell.sidebar_w();

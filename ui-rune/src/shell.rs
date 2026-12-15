@@ -11,6 +11,8 @@
 //! on (`Teams::prefs_changed`: the live copy saves it, an observer
 //! doesn't). The kit tells no drag's end (gap G11), so the poll watches.
 
+use std::cell::Cell;
+
 use rune::{Key, KeyEvent, TextEdit, Tx};
 use rune_kit::shell::PaneState;
 use teams_model::resize::SidePanel;
@@ -21,6 +23,15 @@ use crate::state::{Pane, Teams};
 
 /// The window's smallest size, the GPUI app's `window_min_size`.
 pub const MIN_SIZE: (f32, f32) = (720.0, 480.0);
+
+/// Leave room for the title bar actions and the composer's four buttons.
+pub(crate) const MIN_MAIN: f32 = 320.0;
+
+#[derive(Clone, Copy)]
+struct Drawer {
+    width: f32,
+    open: bool,
+}
 
 /// The shell's own state.
 pub struct Shell {
@@ -33,6 +44,8 @@ pub struct Shell {
     /// dragged here) and whether it is folded away. `SplitView`'s grip and
     /// toggle change it.
     pub pane: PaneState,
+    // The temporary overlay never changes the docked pane's width or open state.
+    drawer: Cell<Option<Drawer>>,
     /// The width last kept in prefs.json (or read from it): the pane's,
     /// once it differs and no drag is on, is kept in its place.
     pub saved_w: f32,
@@ -66,6 +79,7 @@ impl Shell {
             reset_sidebar_scroll: false,
             pinned_section: None,
             pane,
+            drawer: Cell::new(None),
             filter: TextEdit::new(""),
             filter_ix: 0,
             reduced_motion: false,
@@ -77,25 +91,40 @@ impl Shell {
         self.filter.text.trim()
     }
 
-    /// The sidebar's width when open, which what is laid out against it
-    /// reads (the settings page's list, the calendar's month).
+    /// Record the current layout for keyboard commands as well as the view.
+    pub(crate) fn layout_sidebar(&self, available: f32, compact: bool) -> bool {
+        let narrow = compact || available - self.pane.width() < MIN_MAIN;
+        self.drawer.set(narrow.then(|| Drawer {
+            width: (available - 54.0).clamp(self.pane.min_width(), 350.0),
+            open: self.drawer_open(),
+        }));
+        narrow
+    }
+
+    pub(crate) fn drawer_open(&self) -> bool {
+        self.drawer.get().is_some_and(|d| d.open)
+    }
+
+    pub(crate) fn dismiss_drawer(&mut self) {
+        if let Some(drawer) = self.drawer.get_mut() {
+            drawer.open = false;
+        }
+    }
+
     pub fn sidebar_w(&self) -> f32 {
-        self.pane.width()
+        self.drawer.get().map_or(self.pane.width(), |d| d.width)
     }
 
     /// The sidebar is folded away.
     pub fn collapsed(&self) -> bool {
-        !self.pane.is_open()
+        !self.drawer.get().map_or(self.pane.is_open(), |d| d.open)
     }
 }
 
 impl Teams {
     /// A view's sidebar button selects that page.
     pub fn view_button(&mut self, view: AppView) {
-        #[cfg(target_arch = "wasm32")]
-        if crate::web::compact(self.ui.web.width) {
-            self.ui.shell.pane.set_open(false);
-        }
+        self.ui.shell.dismiss_drawer();
         self.leave_settings();
         if self.ui.shell.view != view {
             self.ui.shell.view = view;
@@ -106,6 +135,7 @@ impl Teams {
     /// Show `view` (the GPUI app's `show_activity`, `show_chat`,
     /// `show_calendar`: a shortcut, the palette).
     pub fn show_view(&mut self, view: AppView) {
+        self.ui.shell.dismiss_drawer();
         self.leave_settings();
         self.ui.shell.view = view;
         self.view_shown();
@@ -152,7 +182,11 @@ impl Teams {
     /// Fold the sidebar away, or bring it back, on the pane's spring (the
     /// kit's disclosure, as its toggle does).
     pub fn set_sidebar_collapsed(&mut self, collapsed: bool, tx: &mut Tx) {
-        self.ui.shell.pane.set_open(!collapsed);
+        if let Some(drawer) = self.ui.shell.drawer.get_mut() {
+            drawer.open = !collapsed;
+        } else {
+            self.ui.shell.pane.set_open(!collapsed);
+        }
         tx.animated();
     }
 
@@ -196,10 +230,6 @@ impl Teams {
     /// Enter, Alt+Up/Down): the chat view shows it.
     pub fn open_from_sidebar(&mut self, id: &str, tx: &mut Tx) {
         self.show_chat_titled(id, None, tx);
-        #[cfg(target_arch = "wasm32")]
-        if crate::web::compact(self.ui.web.width) {
-            self.set_sidebar_collapsed(true, tx);
-        }
     }
 
     /// The filter's text changed: the list shows its matches, the keyboard
@@ -249,7 +279,10 @@ impl Teams {
         let filtering = !self.ui.shell.filter_text().is_empty();
         match ev.key {
             Key::Escape if !self.ui.shell.filter.text.is_empty() => self.clear_filter(),
-            Key::Escape => tx.blur(),
+            Key::Escape => {
+                self.ui.shell.dismiss_drawer();
+                tx.blur();
+            }
             Key::Up if filtering => self.ui.shell.filter_ix = self.ui.shell.filter_ix.saturating_sub(1),
             Key::Down if filtering => {
                 let n = self.m.read().sidebar.rows.iter().filter(|r| matches!(r, SideRow::Conv(_) | SideRow::Channel(_))).count();

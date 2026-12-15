@@ -106,8 +106,10 @@ fn narrow_messages_keep_the_ghost_beside_real_reactions_and_both_actions_togethe
 fn the_first_ghost_uses_the_reserved_space_and_overflow_wraps_whole_pills() {
     let mut s = fixtures();
     s.open(Pane::Main, DESIGN_REVIEW, None);
-    let mut rt = runtime_sized(s, (560.0, 680.0));
+    // Exercise a 280 pt transcript even when the sidebar floats over it.
+    let mut rt = runtime_sized(s, (280.0, 680.0));
     settle(&mut rt);
+    assert_eq!(element(&rt, "transcript").rect[2], 280.0);
     let top = element(&rt, "m-1793185380031").rect[1];
     let mut feed = Feed::parse(FEED).unwrap();
     rt.update(|s, _| s.receive_draft_feed(feed.clone()));
@@ -129,7 +131,7 @@ fn the_first_ghost_uses_the_reserved_space_and_overflow_wraps_whole_pills() {
     for id in ["design-review-like", "heart", "laugh", "sad"] {
         let pill = element(&rt, &format!("suggested-reaction-pane-main-{id}"));
         assert_eq!(pill.visible, pill.rect);
-        assert!(pill.rect[0] + pill.rect[2] <= 560.0);
+        assert!(pill.rect[0] + pill.rect[2] <= 280.0);
     }
 }
 

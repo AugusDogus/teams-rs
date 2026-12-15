@@ -33,6 +33,8 @@ pub enum Escape {
     Layer(Layer),
     /// The search palette.
     Search,
+    /// The sidebar covering a narrow chat.
+    SidebarDrawer,
     /// The open channel's Files panel.
     ChannelFiles(Pane),
     /// A video playing inline in a transcript.
@@ -70,6 +72,8 @@ impl Teams {
             Some(Escape::Layer(layer))
         } else if self.search_open() {
             Some(Escape::Search)
+        } else if !meeting && self.ui.shell.drawer_open() {
+            Some(Escape::SidebarDrawer)
         } else if pane == Pane::Main && self.channel_files_open(Pane::Main) {
             Some(Escape::ChannelFiles(Pane::Main))
         } else if self.ui.layers.video_player.as_ref().is_some_and(|v| matches!(v.source, crate::video::Source::Share { .. })) {
@@ -92,6 +96,7 @@ impl Teams {
         match target {
             Escape::Layer(layer) => self.close_layer(layer),
             Escape::Search => self.close_search(),
+            Escape::SidebarDrawer => self.ui.shell.dismiss_drawer(),
             Escape::ChannelFiles(pane) => self.close_channel_files(pane),
             Escape::InlineVideo => self.close_layer(Layer::VideoPlayer),
             Escape::ComposeContext(pane) => self.cancel_compose_context(pane),
