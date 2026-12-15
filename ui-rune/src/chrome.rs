@@ -233,11 +233,9 @@ pub(crate) fn mount_sheet(t: &Look, key: &str, panel: El, close: fn(&mut Teams),
     sheet.children(layers)
 }
 
-/// A dialog as rune_kit::Dialog draws one (a stand-in: G14, no header or
-/// footer slots and no height cap with a scrolling body; and the kit's
-/// builds nothing until `.open(true)`): the scrim over the window and the
-/// panel centred on it, its title (and description) over its body with a
-/// Close button, all fading on the kit's overlay spring. Escape, Close
+/// An Anomaly sheet for wide workspaces with their own scrolling regions
+/// and, for recap, a masked title. Keep those out of ModalPanel's scroller.
+/// Escape, Close
 /// and a press off the panel (unless [`Dialog::keep`]) call `close`, which
 /// clears the dialog's own state: [`Teams::dismiss_top_layer`] for a
 /// layer, its own close for one that isn't.
@@ -320,29 +318,14 @@ impl Dialog {
         if let Some(d) = self.description {
             title = title.child(text(d).font(k.ty.ui.lh(20.0)).color(k.c.text_muted).wrap().w_full());
         }
-        let panel = overlay(
-            t,
-            col().key(format!("{}-dialog", self.key)).role("dialog").label(self.title).w_full().max_w(self.width).radius(6.0),
-        )
-        .child(row().key("header").w_full().padding(16.0).items_start().child(title).child(dismiss))
-        .child(col().key("body").w_full().children(self.body))
-        .modal(!self.keep, close)
-        .modal_scope("interaction-scope");
+        let panel = col().key(format!("{}-dialog", self.key)).role("dialog").label(self.title).w_full().max_w(self.width).radius(anomaly_rune_ui::modal::MODAL_RADIUS)
+            .child(row().key("header").w_full().padding(16.0).items_start().child(title).child(dismiss))
+            .child(col().key("body").w_full().children(self.body));
         let panel = match self.keys {
             Some(keys) => panel.on_key(move |s: &mut Teams, ev: &KeyEvent, _: &mut rune::Tx| keys(s, ev)),
             None => panel,
         };
-        // Over glass, what is behind is blurred as well (T3 Code's backdrop).
-        let scrim = el().key(format!("{}-scrim", self.key)).absolute(0.0, 0.0).w_full().h_full().fill(t.scrim);
-        let scrim = if t.glass { scrim.backdrop_blur(teams_model::theme::BACKDROP_BLUR) } else { scrim };
-        el().key(format!("{}-layer", self.key))
-            .absolute(0.0, 0.0)
-            .w_full()
-            .h_full()
-            .transition(Transition::opacity())
-            .motion(k.motion.overlay)
-            .child(scrim)
-            .child(el().absolute(0.0, 0.0).w_full().h_full().padding(16.0).center().child(panel))
+        mount_sheet(t, &self.key, panel, close, !self.keep, false)
     }
 }
 

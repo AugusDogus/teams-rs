@@ -282,7 +282,7 @@ fn item_row(item: &AgendaItem, t: &Look) -> El {
     let mut second = row().gaps(1.0, 8.0).items_center().flex_wrap();
     if item.now {
         // On now: said, not left to a colour.
-        second = second.child(text("Now").key("agenda-now").font(look::XSMALL_MEDIUM).color(t.accent_text).shrink_by(0.0));
+        second = second.child(anomaly_rune_ui::StatusPill::new("Now").key("agenda-now").tone(anomaly_rune_ui::Tone::Accent).compact(true).build(t.paint()).shrink_by(0.0));
     }
     if !item.when.is_empty() {
         second = second.child(text(&item.when).font(look::XSMALL).color(t.secondary).wrap().shrink().min_w(0.0));

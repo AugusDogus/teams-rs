@@ -544,6 +544,10 @@ fn k2_delete_on_the_focused_event_asks_once_then_does_it() {
     settle(&mut rt);
     let asked = rt.state.notice_text().unwrap_or_default().to_owned();
     assert!(asked.starts_with("Press Delete again to delete \u{201c}Pairing\u{201d}."), "{asked}");
+    rt.update(|s, _| s.m.write().prefs.streamer_mode = true);
+    settle(&mut rt);
+    let shown = says(&rt, "notice").join(" ");
+    assert!(shown.contains("delete this event") && !shown.contains("Pairing"), "{shown}");
     assert!(rt.state.m.read().calendar.events.iter().any(|e| e.id == "fx-ev-pairing"));
     press(&mut rt, Key::Delete, Mods::default());
     settle(&mut rt);

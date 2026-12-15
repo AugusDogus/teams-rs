@@ -241,6 +241,22 @@ fn download_saves_the_file_where_this_copy_writes_files_and_is_held_elsewhere() 
 }
 
 #[test]
+fn streamer_mode_hides_file_download_errors_in_the_header_and_body() {
+    let mut s = shared();
+    s.m.write().previews.insert(PLAN_URL, FilePreview::Unavailable("Could not download private.md".into()));
+    let mut rt = runtime(s);
+    settle(&mut rt);
+    assert!(texts_under(&rt, &card_key(0)).iter().any(|text| text.contains("private.md")));
+    rt.update(|s, _| s.m.write().prefs.streamer_mode = true);
+    settle(&mut rt);
+    for e in rt.elements() {
+        for value in [e.text, e.label, e.description, e.accessible_name, e.help].into_iter().flatten() {
+            assert!(!value.contains("private.md"), "{value}");
+        }
+    }
+}
+
+#[test]
 fn the_file_header_opens_from_the_keyboard_and_loading_reserves_the_preview_height() {
     let mut s = shared();
     s.m.write().previews.insert(PLAN_URL, FilePreview::Loading);

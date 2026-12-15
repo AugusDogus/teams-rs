@@ -1,5 +1,6 @@
 use rune::{El, Span, TextStyle, col, row, text};
-use rune_kit::{Callout, IconButton, IconButtonVariant};
+use anomaly_rune_ui::Callout;
+use rune_kit::{IconButton, IconButtonVariant};
 use teams_core::api::Change;
 use teams_core::draft_feed::{Outcome, Told};
 use teams_model::MessageVm;
@@ -249,7 +250,7 @@ pub fn view(pane: Pane, message: &MessageVm, proposal: &Proposal, t: &Look) -> E
         )
         .child(col().px(12.0).py(8.0).border_sides([1.0, 0.0, 0.0, 0.0], t.border).child(preview))
         .children((!named.is_empty()).then(|| {
-            Callout::warning().banner().description(format!("Applying this notifies {} again.", named.join(", ")))
-                .build(k).key("suggested-edit-named")
+            Callout::warning("suggested-edit-named", format!("Applying this notifies {} again.", named.join(", ")))
+                .build(t.paint())
         }))
 }

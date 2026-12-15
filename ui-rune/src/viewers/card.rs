@@ -70,7 +70,10 @@ pub(crate) fn preview_body() -> El {
 /// transcript, no wider than `room` (a narrow pane's: the GPUI app's
 /// `card_room`).
 pub fn card(s: &Teams, pane: Pane, file: &FileCard, n: usize, msg: &str, room: f32, t: &Look) -> El {
-    let preview = s.file_preview(file);
+    let preview = match s.file_preview(file) {
+        Some(FilePreview::Unavailable(_)) if t.streamer => Some(FilePreview::Unavailable("Preview unavailable".into())),
+        other => other,
+    };
     let ext = file.ext.to_uppercase();
     let kind = match &preview {
         Some(FilePreview::Loading) => "Loading preview…".to_owned(),

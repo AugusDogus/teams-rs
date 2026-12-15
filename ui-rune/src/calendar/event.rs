@@ -206,7 +206,8 @@ impl Teams {
         };
         if !ours {
             self.ui.cal.delete_asked = None;
-            self.notify(format!("\u{201c}{}\u{201d} isn't yours to delete: only its organizer can.", e.subject));
+            self.notify_private(format!("\u{201c}{}\u{201d} isn't yours to delete: only its organizer can.", e.subject),
+                "Only the organizer can delete this event.");
             return;
         }
         let asked = self.ui.cal.delete_asked.take();
@@ -217,13 +218,15 @@ impl Teams {
             return;
         }
         self.ensure_event_detail(&e.id);
-        let said = if self.event_has_people(&e) {
-            format!("Press Delete again to cancel \u{201c}{}\u{201d} for everyone.\nEveryone invited is told, and it leaves every calendar. It can't be undone here.", e.subject)
+        let shared = self.event_has_people(&e);
+        let message = |subject: &str| if shared {
+            format!("Press Delete again to cancel {subject} for everyone.\nEveryone invited is told, and it leaves every calendar. It can't be undone here.")
         } else {
-            format!("Press Delete again to delete \u{201c}{}\u{201d}.\nIt is taken off your calendar. It can't be undone here.", e.subject)
+            format!("Press Delete again to delete {subject}.\nIt is taken off your calendar. It can't be undone here.")
         };
+        let said = message(&format!("“{}”", e.subject));
         self.ui.cal.delete_asked = Some((e.id, said.clone()));
-        self.notify(said);
+        self.notify_private(said, message("this event"));
     }
 
     /// Take one of the user's events off the calendar (its invited are

@@ -65,6 +65,17 @@ fn a_folder_opens_in_place_and_the_path_goes_back_up() {
 }
 
 #[test]
+fn empty_folder_keeps_its_path_and_announces_the_empty_state() {
+    let mut rt = shown(files_folder());
+    rt.update_if(|s, _| s.on_folder_listed(INCIDENTS, "fx-folder-postmortems", Ok(Vec::new())));
+    settle(&mut rt);
+    assert_eq!(element(&rt, "files-note").role, "status");
+    assert!(keys(&rt, "file-").is_empty());
+    tap(&mut rt, "files-crumb-0");
+    assert_eq!(path(&rt), ["Incidents"]);
+}
+
+#[test]
 fn a_listing_for_a_folder_the_tab_has_left_is_ignored() {
     let mut rt = shown(files_folder());
     assert_eq!(path(&rt), ["Incidents", "Postmortems"]);

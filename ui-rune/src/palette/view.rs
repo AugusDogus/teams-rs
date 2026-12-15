@@ -2,13 +2,13 @@
 //! near the window's top over the scrim, ours on rune-kit's tokens as
 //! deadbolt draws its own (the kit's dialog surface, glass while it is on),
 //! its kit plain text field after the
-//! submenu's crumb (a kit `Badge`), the people picked for a new group, the
+//! submenu's crumb (an Anomaly status pill), the people picked for a new group, the
 //! rows by group (the highlighted one lit, the words searched for standing
 //! out in a row's second line, a shortcut as a kit keycap), and the keys
 //! along its foot as keycaps.
 
 use rune::{El, ScrollSpec, Span, col, el, icon, rich, row, text};
-use rune_kit::{Badge, BadgeVariant, ControlSize, ListRow, TextInput};
+use rune_kit::{ControlSize, ListRow, TextInput};
 
 use super::{Item, Leading, SearchMode};
 use crate::chrome;
@@ -37,12 +37,16 @@ pub fn view(s: &Teams) -> Option<El> {
 
     let mut rows = col().key("palette-rows").role("listbox").label("Search results").w_full().padding(6.0).gap(1.0);
     let mut flat = 0usize;
+    let mut active = None;
     for (g, group) in groups.into_iter().enumerate() {
         if group.items.is_empty() {
             continue;
         }
         rows = rows.child(col().key(format!("palette-group-{g}")).px(8.0).pt(8.0).pb(2.0).child(text(group.label).font(t.kit.ty.small_medium).color(t.kit.c.text_faint)));
         for item in group.items {
+            if flat == highlighted {
+                active = Some(item.key.clone());
+            }
             rows = rows.child(item_view(s, item, flat == highlighted, &query, &t));
             flat += 1;
         }
@@ -76,10 +80,18 @@ pub fn view(s: &Teams) -> Option<El> {
         .on_secondary_press(field_menu)
         .build(k)
         .key("palette-field")
+        .role("combobox")
+        .label("Search people and chats")
+        .expanded(true)
+        .controls("palette-rows")
         .on_secondary_press(field_menu)
         .grow(1.0)
         .min_w(0.0);
-    let crumb = crumb.map(|c| Badge::new(c).variant(BadgeVariant::Subtle).build(k).key("palette-crumb"));
+    let field = match active {
+        Some(key) => field.active_descendant(key),
+        None => field,
+    };
+    let crumb = crumb.map(|c| anomaly_rune_ui::StatusPill::new(c).key("palette-crumb").build(t.paint()));
     let header = row()
         .w_full()
         .px(12.0)

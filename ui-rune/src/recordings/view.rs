@@ -269,13 +269,9 @@ fn card_status(s: &Teams, entry: &Entry, t: &Look) -> Option<(String, Color)> {
     Some((status, color))
 }
 
-/// Where a recording is: its directory, which is named for its title, so
-/// in streamer mode with that name scrambled as the title is.
+/// Both the home directory and the recording name can identify people.
 fn shown_dir(e: &Entry, t: &Look) -> String {
-    match (e.dir.parent(), e.dir.file_name()) {
-        (Some(parent), Some(name)) if t.streamer => parent.join(t.shown(&name.to_string_lossy()).as_ref()).display().to_string(),
-        _ => e.dir.display().to_string(),
-    }
+    if t.streamer { "Local recording".into() } else { e.dir.display().to_string() }
 }
 
 /// The open recording: Back, its title and where it is, the Transcribe
@@ -301,7 +297,7 @@ fn recording(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
         .gap(10.0)
         .items_center()
         .child(back)
-        .child(t.name(&e.title).font(HEAD_TITLE).color(t.text))
+        .child(t.name(&e.title).font(HEAD_TITLE).color(t.text).truncate().shrink().min_w(0.0))
         .child(text(shown_dir(e, t)).font(PATH).color(t.tertiary).truncate().grow(1.0).shrink().min_w(0.0));
     let id = e.id.clone();
     header = match progress.filter(|p| running(Some(p))) {
@@ -348,7 +344,7 @@ fn recording(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
     let controls = match (player, &r.player_error) {
         (Some(v), _) => crate::video::controls(v.controls_state(), false, s.m.read().prefs.video_volume, t),
         (None, Some((_, why))) => {
-            let message = format!("Cannot play this recording: {why}");
+            let message = if t.streamer { "Cannot play this recording. Details hidden in streamer mode.".to_owned() } else { format!("Cannot play this recording: {why}") };
             let copy = rune_kit::CopyButton::new(&message).label("Copy playback error").help("Copy playback error")
                 .control_size(ControlSize::Small).build(k).key("rec-error-copy");
             crate::notice::dialog_error(&message, "rec-error", t).trailing(copy).build(k)
@@ -381,8 +377,12 @@ fn transcript(s: &Teams, e: &Entry, progress: Option<&Progress>, t: &Look) -> El
     let line = |what: String, color: Color| text(what).font(NOTE).color(color).wrap().w_full();
     let current = s.recording_cue(&e.id);
     match (s.ui.recordings.transcripts.get(&e.id), progress) {
-        (_, Some(Progress::Failed(why))) => list = list.child(crate::notice::error_callout(why, "rec-transcript-error", "rec-transcript-copy", t)),
-        (Some(cues), _) if cues.is_empty() => list = list.child(line("Nothing was said that the model could make out.".to_owned(), t.tertiary)),
+        (_, Some(Progress::Failed(why))) => {
+            let why = if t.streamer { "Transcript failed. Details hidden in streamer mode." } else { why };
+            list = list.child(crate::notice::error_callout(why, "rec-transcript-error", "rec-transcript-copy", t));
+        }
+        (Some(cues), _) if cues.is_empty() => list = list.child(anomaly_rune_ui::EmptyState::new("rec-empty", &icons::NOTEBOOK_PEN, "Empty transcript")
+            .description("Nothing was said that the model could make out.").build(t.paint())),
         (Some(cues), _) => {
             for (n, cue) in cues.iter().enumerate() {
                 let lit = current == Some(n);
@@ -391,7 +391,8 @@ fn transcript(s: &Teams, e: &Entry, progress: Option<&Progress>, t: &Look) -> El
             }
         }
         (None, Some(_)) => list = list.child(line("The transcript shows here when it is made.".to_owned(), t.tertiary)),
-        (None, None) => list = list.child(line("No transcript yet. Transcribe makes one on this computer.".to_owned(), t.tertiary)),
+        (None, None) => list = list.child(anomaly_rune_ui::EmptyState::new("rec-empty", &icons::NOTEBOOK_PEN, "No transcript yet.")
+            .description("Transcribe makes one on this computer.").build(t.paint())),
     }
     list
 }

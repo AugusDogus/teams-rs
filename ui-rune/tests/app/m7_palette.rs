@@ -58,6 +58,7 @@ fn ctrl_k_opens_the_palette_on_actions_and_recent_chats() {
     ctrl(&mut rt, 'k');
     assert!(rt.state.search_open() && rt.find("palette").is_some());
     assert_eq!(rt.state.ui.palette.mode, SearchMode::All);
+    assert_eq!(testing::element(&rt, "palette-field").role, "combobox");
     // The kit field's own input, inside the box keyed `palette-field`.
     assert!(rt.elements().iter().any(|e| e.path.ends_with("palette-field/value/input") && e.focused), "typing goes to its field");
     assert_eq!(labels(&rt), ["Actions", "Recent chats"]);

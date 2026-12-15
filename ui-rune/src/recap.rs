@@ -297,7 +297,8 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
         (Load::Loaded, Some(cues)) => {
             let shown: Vec<(usize, &VttCue)> = cues.iter().enumerate().filter(|(_, c)| matches(c, &query)).collect();
             if shown.is_empty() {
-                list = list.child(line(if cues.is_empty() { "The transcript is empty." } else { "Nothing matches." }, t.tertiary));
+                let message = if cues.is_empty() { "The transcript is empty." } else { "Nothing matches." };
+                list = list.child(anomaly_rune_ui::EmptyState::new("recap-empty", &icons::NOTEBOOK_PEN, message).build(t.paint()));
             }
             for (n, cue) in shown {
                 list = list.child(cue_row(s, n, cue, &t));
@@ -305,6 +306,7 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
         }
     }
     let search = TextInput::new(&s.ui.recaps.search)
+        .label("Search transcript")
         .leading_icon(k.glyph.search)
         .width(None)
         .placeholder("Search transcript")

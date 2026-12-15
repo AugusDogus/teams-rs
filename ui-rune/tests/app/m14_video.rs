@@ -253,6 +253,13 @@ fn copying_a_video_error_leaves_the_failed_player_in_place() {
         tap(&mut rt, "video-copy-error");
         assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(expected.as_str()));
         assert!(rt.find("video-status").is_some());
+        rt.update(|s, _| s.m.write().prefs.streamer_mode = true);
+        settle(&mut rt);
+        assert!(!rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|text| text.contains("decoder stopped"))));
+        tap(&mut rt, "video-copy-error");
+        assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("Video playback failed. Details hidden in streamer mode."));
+        rt.update(|s, _| s.m.write().prefs.streamer_mode = false);
+        settle(&mut rt);
     }
 }
 

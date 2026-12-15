@@ -65,7 +65,7 @@ pub fn card(s: &Teams, pane: Pane, msg: &str, n: usize, file: &FileCard, room: f
     };
     let preview = preview.unwrap_or_else(|| {
         let poster = s.m.read().media.picture(&Pic::VideoPoster(file.url.clone()));
-        tile(poster.as_ref().map(|p| p.pixels()), size)
+        tile(poster.as_ref().filter(|_| !t.streamer).map(|p| p.pixels()), size)
     });
     col().key(format!("file-{msg}-{n}")).mt(6.0).w(card_w).radius(k.radius.lg).fill(t.raised).border(1.0, k.c.border_muted)
         .child(header.build(k))
@@ -116,7 +116,7 @@ fn inline(v: &VideoPlayer, media: &Media, volume: f32, size: (f32, f32), t: &Loo
 /// else the poster faded; what is on its way or failed over it.
 fn picture(v: &VideoPlayer, media: &Media, t: &Look) -> El {
     let mut p = col().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).center();
-    match v.poster.as_ref().filter(|pic| !t.streamer || !matches!(pic, Pic::RecordingThumb(_))).and_then(|pic| media.picture(pic)) {
+    match v.poster.as_ref().filter(|_| !t.streamer).and_then(|pic| media.picture(pic)) {
         Some(poster) if !v.shown.pictured => p = p.child(el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).opacity(0.6).pixels_fit(poster.pixels(), SurfaceFit::Fit)),
         _ => {}
     }
@@ -127,6 +127,7 @@ fn picture(v: &VideoPlayer, media: &Media, t: &Look) -> El {
     match &v.phase {
         Phase::Fetching => p = p.child(note().child(text("Fetching the video…").font(look::NOTE).color(Color::WHITE).wrap())),
         Phase::Failed(why) => {
+            let why = if t.streamer { "Video playback failed. Details hidden in streamer mode." } else { why.as_str() };
             // The reason can be longer than the tile. Keep Copy in reach
             // beside the scrolling text, clear of the inline control strip.
             let k = rune_theme_opencode::kit(true);
@@ -238,7 +239,7 @@ pub fn layer_view(s: &Teams, height: f32) -> Option<El> {
     let panel = col()
         .key("video-panel")
         .w_full()
-        .max_h((height - 32.0 - 50.0).max(0.0))
+        .max_h((height - 2.0 * anomaly_rune_ui::MODAL.margin - 50.0).max(0.0))
         .child(actions)
         .child(picture)
         .child(controls(v.controls_state(), false, s.m.read().prefs.video_volume, &t));

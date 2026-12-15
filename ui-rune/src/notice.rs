@@ -199,7 +199,6 @@ impl Teams {
         self.show_notice(text.into(), None);
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn notify_private(&mut self, text: String, masked: impl Into<String>) {
         self.show_notice(text, Some(masked.into()));
     }

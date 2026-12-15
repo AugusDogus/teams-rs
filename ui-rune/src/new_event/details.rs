@@ -5,7 +5,7 @@
 use chrono::Duration;
 use rune::{Color, Cursor, El, Key, ScrollSpec, Tx, col, el, icon, row, text};
 use anomaly_rune_ui::{Button as Action, ButtonSize, ButtonTone};
-use rune_kit::{Button, ButtonVariant, Callout, ControlSize, IconButton, IconButtonVariant, Kit, Placement, Switch, TextArea, TextInput};
+use rune_kit::{Button, ButtonVariant, Callout, ControlSize, IconButton, IconButtonVariant, Placement, Switch, TextArea, TextInput};
 use teams_core::api::models::Person;
 use teams_model::calendar::{format_hour, minutes_into};
 use teams_model::new_event::{EventPicker, EventView, NewEventDraft, PREVIEW_SLOT_H, Repeat, Standing};
@@ -35,10 +35,10 @@ pub fn compact(s: &Teams, form: &NewEventForm, width: f32, anchor: &str, side: r
         .build(k)
         .key("ev-title");
     let times = row().w_full().px(14.0).py(6.0).gap(6.0).items_center().flex_wrap()
-        .child(quick_picker("quick-day", draft.start.format("%a, %b %-d").to_string(), EventPicker::StartDate, k))
-        .child(quick_picker("quick-start", draft.start.format("%-I:%M %p").to_string(), EventPicker::StartTime, k))
+        .child(quick_picker("quick-day", draft.start.format("%a, %b %-d").to_string(), EventPicker::StartDate, &t))
+        .child(quick_picker("quick-start", draft.start.format("%-I:%M %p").to_string(), EventPicker::StartTime, &t))
         .child(text("to").font(k.ty.ui_compact).color(t.tertiary))
-        .child(quick_picker("quick-end", draft.end.format("%-I:%M %p").to_string(), EventPicker::EndTime, k));
+        .child(quick_picker("quick-end", draft.end.format("%-I:%M %p").to_string(), EventPicker::EndTime, &t));
     let online = switch("Teams meeting", draft.online, |d| d.online = !d.online)
         .disabled(form.sending).build(k).key("quick-online");
     let options = Action::new("More options").tone(ButtonTone::GhostMuted).size(ButtonSize::Small)
@@ -62,10 +62,8 @@ pub fn compact(s: &Teams, form: &NewEventForm, width: f32, anchor: &str, side: r
     rune_kit::popover::anchored(k, crate::chrome::overlay(&t, panel), anchor, placement, 4.0)
 }
 
-fn quick_picker(key: &'static str, label: String, picker: EventPicker, k: &Kit) -> El {
-    let button = Button::new(label.clone()).variant(ButtonVariant::Outline)
-        .label_with(move |_, ink| text(label).font(rune::TextStyle { size: 13.0, weight: 400.0, ..crate::look::LABEL }).color(ink))
-        .build(k).key(key).h(28.0).px(8.0);
+fn quick_picker(key: &'static str, label: String, picker: EventPicker, t: &Look) -> El {
+    let button = Action::new(label).size(ButtonSize::Small).key(key).build(t.paint());
     crate::menus::opens_on_press_down(
         button,
         move |s: &mut Teams, at| s.open_event_picker_at(picker, key, at),
@@ -156,6 +154,7 @@ pub fn primary_button(form: &NewEventForm, t: &Look) -> El {
     }
     button
         .tone(ButtonTone::Primary)
+        .disabled(form.sending)
         .rolling("ev-send-label")
         .on_press(|s: &mut Teams| s.send_new_event())
         .build(t.paint())
@@ -165,7 +164,7 @@ pub fn primary_button(form: &NewEventForm, t: &Look) -> El {
 /// One of the form's fields, a kit text field: Escape goes up the
 /// window's chain (a picker, then the form).
 pub fn field(edit: &rune::TextEdit, placeholder: &str, lens: fn(&mut Teams) -> &mut rune::TextEdit, t: &Look) -> TextInput {
-    TextInput::new(edit).placeholder(placeholder).width(None).on_edit(lens).on_key(|s: &mut Teams, ev: &rune::KeyEvent, tx: &mut Tx| ev.key == Key::Escape && s.escape(tx)).text_style(t.kit.ty.ui)
+    TextInput::new(edit).label(placeholder).placeholder(placeholder).width(None).on_edit(lens).on_key(|s: &mut Teams, ev: &rune::KeyEvent, tx: &mut Tx| ev.key == Key::Escape && s.escape(tx)).text_style(t.kit.ty.ui)
 }
 
 /// An attendee field: suggestions as typed, Enter takes the first.
@@ -362,6 +361,7 @@ fn details(s: &Teams, form: &NewEventForm, t: &Look) -> El {
     // Five lines, growing to twenty, then scrolling inside (the GPUI app's
     // `auto_grow(5, 20)`).
     let description = TextArea::new(&s.ui.new_event.body)
+        .label("Type details for this new meeting")
         .placeholder("Type details for this new meeting")
         .width(None)
         .auto_grow(5, 20)

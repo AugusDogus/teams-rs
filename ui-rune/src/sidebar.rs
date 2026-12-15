@@ -50,11 +50,9 @@ pub fn view(s: &Teams, t: &Look) -> El {
         agenda
     } else if empty && !s.svc.online() {
         col().key("sidebar-note").w_full().grow(1.0).px(8.0).py(12.0).child(
-            text("No cached chats to show. The sidebar.json file is missing or unreadable. Open the live app to refresh it.")
-            .font(look::NOTE)
-            .color(t.secondary)
-            .wrap()
-            .w_full(),
+            anomaly_rune_ui::Callout::warning("sidebar-cache", "No cached chats to show")
+                .description("The sidebar.json file is missing or unreadable. Open the live app to refresh it.")
+                .build(t.paint()),
         )
     } else if first_loading {
         first_load(s, model.sync.updates.fetch != crate::sync::Fetch::Idle, t)

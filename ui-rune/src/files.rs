@@ -196,7 +196,6 @@ pub fn view(s: &Teams, t: &Look) -> El {
             button.variant(ButtonVariant::GhostMuted).control_size(ControlSize::Regular).on_press(move |s: &mut Teams| s.open_files_folder(depth + 1, None)).build(k).key(key)
         });
     }
-    let note = |what: &str, color: rune::Color| col().key("files-note").px(10.0).py(12.0).child(text(what).font(k.ty.ui).color(color).wrap().w_full());
     let mut list = col().key("files-list").role("list").label("Files and folders").w_full().px(8.0).py(6.0);
     match &panel.listing {
         // What failed, whole (the service's answer with it), wrapped and
@@ -209,7 +208,9 @@ pub fn view(s: &Teams, t: &Look) -> El {
             let spinner = crate::sidebar::loader(s, "files-loading", 13.0, t);
             list = list.child(row().px(10.0).py(12.0).gap(8.0).items_center().child(spinner).child(text("Listing files…").font(k.ty.ui).color(k.c.text_faint)));
         }
-        Listing::Listed if panel.entries.is_empty() => list = list.child(note("This folder is empty.", k.c.text_faint)),
+        Listing::Listed if panel.entries.is_empty() => {
+            list = list.child(anomaly_rune_ui::EmptyState::new("files-note", &icons::FOLDER, "This folder is empty.").build(t.paint()));
+        }
         _ => {}
     }
     if !matches!(panel.listing, Listing::Failed(_)) {
