@@ -488,6 +488,18 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### cb74073, 2026-12-15
+
+[Rune dev](https://github.com/anomalyco/rune/compare/4e62763...cb74073)
+advanced 15 commits to `cb74073de7548a4071110c3f9eca239acdc4507c`.
+Desktop, web and the Anomaly UI showcase share this pin. Anomaly UI
+remains at `56c3552`. Both Linux window patches apply unchanged.
+
+Rune changed scroll anchoring, virtual list overscan, text shaping caches
+and macOS accessibility. Check the `team-drafts` and `draft-feedback`
+scenes in a narrow window. The web renderer can release idle Chromium
+swap buffers. Desktop GPU release on minimize remains opt-in.
+
 ### 4e62763, 2026-12-15
 
 [Rune dev](https://github.com/anomalyco/rune/compare/06c5118...4e62763)
