@@ -617,7 +617,7 @@ pub fn all_day_chip(s: &Teams, e: &EventVm, before: bool, after: bool, key: &str
     if after {
         chip = chip.child(text("›").font(ts(11.0, 400.0)).color(t.tertiary));
     }
-    pressable(s, chip, e, key)
+    pressable(s, chip, e, key, t)
 }
 
 /// A row in a month's day, as Google's month reads (and the GPUI app's):
@@ -695,17 +695,18 @@ pub fn month_row(s: &Teams, e: &EventVm, day: chrono::NaiveDate, dow: i64, width
             chip = chip.help_row(detail);
         }
     }
-    pressable(s, chip, e, &key)
+    pressable(s, chip, e, &key, t)
 }
 
 /// `chip` (keyed `key`) opening `e`'s sheet on a press.
-fn pressable(s: &Teams, chip: El, e: &EventVm, key: &str) -> El {
+fn pressable(s: &Teams, chip: El, e: &EventVm, key: &str, t: &Look) -> El {
     let (ev, ev2, k, k2) = (e.clone(), e.clone(), key.to_owned(), key.to_owned());
     let chip = if s.ui.cal.focus.as_deref() == Some(e.id.as_str()) {
-        chip.outline(2.0, -2.0, Look::current().accent)
+        chip.outline(2.0, -2.0, t.accent)
     } else {
         chip
     };
+    let chip = chip.role("button").label(t.shown(shown_subject(e)).into_owned());
     chip.on_drag(move |s: &mut Teams, d: &mut Drag, _: &mut Tx| {
         if d.phase == Phase::Down {
             // A press of its own: whatever a gesture before it let go of

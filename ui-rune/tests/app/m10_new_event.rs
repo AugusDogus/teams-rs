@@ -343,6 +343,7 @@ fn narrow_event_keeps_controls_in_the_dialog_and_preview_below_the_form() {
         for key in ["ev-send", "ev-title", "ev-att-field", "ev-when", "ev-scheduler", "ev-preview-day"] {
             inside(&rt, key);
         }
+        assert_eq!(testing::element(&rt, "ev-att-x-fx-lena").label.as_deref(), Some("Remove Clara Whitmore"));
         let [_, y, _, h] = testing::element(&rt, "ev-body").rect;
         assert!(testing::element(&rt, "ev-preview-day").rect[1] >= y + h);
         rt.update(|s, _| s.set_event_view(EventView::Scheduler));
@@ -351,5 +352,9 @@ fn narrow_event_keeps_controls_in_the_dialog_and_preview_below_the_form() {
             inside(&rt, key);
         }
         assert!(testing::element(&rt, "ev-sched-scroll").rect[3] > 100.0);
+        rt.update(|s, _| s.m.write().prefs.streamer_mode = true);
+        settle(&mut rt);
+        let label = testing::element(&rt, "ev-srm-fx-lena").label.expect("masked remove action");
+        assert_eq!(label, format!("Remove {}", teams_model::streamer::scramble("Clara Whitmore")));
     }
 }

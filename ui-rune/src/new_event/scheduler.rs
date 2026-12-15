@@ -193,7 +193,7 @@ fn sheet(s: &Teams, draft: &NewEventDraft<String>, label_w: f32, t: &Look) -> El
                 IconButton::new(t.kit.glyph.close)
                     .variant(IconButtonVariant::GhostMuted)
                     .control_size(ControlSize::Regular)
-                    .label("Remove")
+                    .label(format!("Remove {}", t.shown(name)))
                     .help("Remove")
                     .on_press(move |s: &mut Teams| s.remove_event_attendee(&rid))
                     .build(&t.kit)

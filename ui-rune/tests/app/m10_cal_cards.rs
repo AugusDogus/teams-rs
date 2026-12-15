@@ -141,6 +141,7 @@ fn the_all_day_bars_take_their_calendars_colour_without_its_name() {
     let rt = shown(CalView::WorkWeek);
     let t = Look::current();
     let holiday = element(&rt, "eva-fx-ev-holiday-4");
+    assert_eq!((holiday.role, holiday.label.as_deref()), ("button", Some("Holiday")));
     assert!(is(holiday.fill, t.success, 0.18), "the shared calendar's colour: {:?}", holiday.fill);
     assert!(is(element(&rt, "eva-fx-ev-holiday-4-edge").fill, t.success, 1.0));
     assert_eq!(texts(&rt, "eva-fx-ev-holiday-4"), ["Holiday"], "without the calendar's name after it");
@@ -158,6 +159,7 @@ fn the_month_leads_each_day_with_the_users_own_calendar() {
     let y = |id: &str| element(&rt, &format!("evm-{id}-2026-10-30")).rect[1];
     assert!(y("fx-ev-offsite") < y("fx-ev-demo") && y("fx-ev-demo") < y("fx-ev-holiday"), "{} {} {}", y("fx-ev-offsite"), y("fx-ev-demo"), y("fx-ev-holiday"));
     // A timed event its colour's dot and start, an all-day one a bar.
+    assert_eq!(element(&rt, "evm-fx-ev-demo-2026-10-30").role, "button");
     let demo = inside(&rt, "evm-fx-ev-demo-2026-10-30");
     assert!(demo.iter().any(|e| (e.rect[2] - 6.0).abs() < 0.5 && (e.rect[3] - 6.0).abs() < 0.5 && is(e.fill, t.accent, 1.0)), "its dot");
     assert!(demo.iter().any(|e| e.text.as_deref() == Some("4:00")), "its start");

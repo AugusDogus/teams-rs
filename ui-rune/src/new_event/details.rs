@@ -424,7 +424,7 @@ fn chips(s: &Teams, draft: &NewEventDraft<String>, people: &[Person], optional: 
         let remove = IconButton::new(k.glyph.close)
             .variant(IconButtonVariant::GhostMuted)
             .control_size(ControlSize::Small)
-            .label("Remove")
+            .label(format!("Remove {}", t.shown(&p.display_name)))
             .help("Remove")
             .on_press(move |s: &mut Teams| s.remove_event_attendee(&id))
             .build(k)
