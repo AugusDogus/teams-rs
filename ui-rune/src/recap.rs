@@ -248,6 +248,7 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
     let k = &t.kit;
     let card = &r.card;
     let width = (size[0] - 48.0).clamp(320.0, 1140.0);
+    let stacked = width < 600.0;
     let href = card.href.clone();
     let open_in_browser = move |_: &mut Teams, tx: &mut Tx| {
         if let Err(e) = tx.open_url(&href) {
@@ -265,17 +266,20 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
     let player = Button::new("Watch in browser").variant(ButtonVariant::Ghost)
         .label_with(move |_, _| player)
         .on_press(open_in_browser.clone())
-        .build(k).key("recap-player").w_full().px(0.0).grow(1.0).min_h(0.0).max_h(420.0);
+        .build(k).key("recap-player").w_full().px(0.0);
+    let player = if stacked {
+        player.h(((width - 32.0) * 9.0 / 16.0).min(240.0))
+    } else {
+        player.grow(1.0).min_h(0.0).max_h(420.0)
+    };
     let player = crate::chrome::keeps_focus(player);
     let (c_here, c_video, c_vtt) = (card.clone(), card.clone(), card.clone());
     let note = match &card.duration {
         Some(d) => format!("Recorded {} · {d} · Playback runs in your browser.", r.when),
         None => format!("Recorded {} · Playback runs in your browser.", r.when),
     };
-    let video_side = col()
-        .h_full()
-        .grow(1.0)
-        .shrink()
+    let video_side = if stacked { col().w_full() } else { col().h_full().grow(1.0).shrink() };
+    let video_side = video_side
         .min_w(0.0)
         .gap(14.0)
         .child(player)
@@ -329,9 +333,12 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
                 .child(Action::new("Download").icon(&icons::DOWNLOAD).tone(ButtonTone::GhostMuted).size(ButtonSize::Small).on_press(move |s: &mut Teams| s.download_transcript(&c_vtt)).build(t.paint()).key("recap-dl-vtt")),
         )
         .child(search);
-    let transcript_side = col()
-        .w((width * 0.42).clamp(240.0, 400.0))
-        .h_full()
+    let transcript_side = if stacked {
+        col().w_full().h(360.0)
+    } else {
+        col().w((width * 0.42).clamp(240.0, 400.0)).h_full()
+    };
+    let transcript_side = transcript_side
         .radius(k.radius.lg)
         .clip_rounded(k.radius.lg)
         .border(1.0, k.c.border_muted)
@@ -341,8 +348,13 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
         .child(crate::scrollbar::watch(s, crate::scrollbar::Surface::Plain(crate::scrollbar::Plain::Recap), col().key("recap-scroll").w_full().grow(1.0).min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(list)));
     // As tall as the GPUI app's 700 point panel, less the dialog's header,
     // within the window.
-    let height = 700.0_f32.min(size[1] - 48.0).max(200.0) - 72.0;
-    let body = row().key("recap-body").w_full().h(height).px(16.0).pb(16.0).gap(18.0).items_start().child(video_side).child(transcript_side);
+    let height = 700.0_f32.min(size[1] - 48.0).max(200.0) - 76.0;
+    let panes = if stacked {
+        col().scroll(rune::ScrollSpec { stick_bottom: false })
+    } else {
+        row()
+    };
+    let body = panes.key("recap-body").w_full().h(height).px(16.0).pb(16.0).gap(18.0).items_start().child(video_side).child(transcript_side);
     let title = card.title.clone();
     let known = t.streamer.then(|| s.known_names(Pane::Main));
     Some(crate::chrome::Dialog::new("recap", t.shown(&title).into_owned(), Teams::dismiss_top_layer)

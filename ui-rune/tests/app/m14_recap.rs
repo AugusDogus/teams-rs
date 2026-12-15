@@ -45,6 +45,22 @@ fn the_card_opens_the_recap_whose_transcript_says_why_it_isnt_there_offline() {
 }
 
 #[test]
+fn narrow_recap_stacks_the_transcript_below_video_actions_and_scrolls_to_search() {
+    let mut rt = testing::runtime_sized(recap(), (432.0, 480.0));
+    settle(&mut rt);
+    let [left, top, width, height] = element(&rt, "recap-body").rect;
+    let [_, search, ..] = element(&rt, "recap-search").rect;
+    for key in ["recap-player", "recap-play", "recap-watch", "recap-dl-video"] {
+        let [x, y, w, h] = element(&rt, key).rect;
+        assert!(h > 0.0 && x >= left && x + w <= left + width && y + h <= search, "{key}");
+    }
+    rt.update(|_, tx| tx.scroll_into_view("recap-search"));
+    settle(&mut rt);
+    let [_, y, _, h] = element(&rt, "recap-search").rect;
+    assert!(y >= top && y + h <= top + height + 1.0);
+}
+
+#[test]
 fn the_transcript_read_lists_its_lines_and_the_search_finds_words_or_a_speaker() {
     let mut rt = shown(recap());
     assert_eq!(keys(&rt, "recap-cue-"), ["recap-cue-0", "recap-cue-1", "recap-cue-2"]);
