@@ -42,7 +42,7 @@ fn texts_in(rt: &Runtime<Teams>, key: &str) -> Vec<String> {
 /// A card's status line.
 fn status(rt: &Runtime<Teams>, id: &str) -> String {
     let card = element(rt, &card_key(id)).path;
-    rt.elements().into_iter().find(|e| e.path.starts_with(&card) && e.key.as_deref() == Some("rec-status")).and_then(|e| e.text).unwrap_or_default()
+    rt.elements().into_iter().find(|e| e.path.starts_with(&card) && e.key.as_deref() == Some("rec-status")).and_then(|e| e.label).unwrap_or_default()
 }
 
 fn ticks(rt: &mut Runtime<Teams>, n: usize) {

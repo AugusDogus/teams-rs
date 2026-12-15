@@ -3,7 +3,7 @@
 //! recording's stage, controls and transcript.
 
 use rune::{Color, El, ScrollSpec, SurfaceFit, TextStyle, col, el, icon, memo, row, text};
-use anomaly_rune_ui::{Button as Action, ButtonTone, Segmented};
+use anomaly_rune_ui::{Button as Action, ButtonTone, Segmented, StatusPill, Tone};
 use rune_kit::{Button, ButtonVariant, ControlSize, ListRow, Progress as Bar};
 use chrono::Datelike;
 use teams_call::call::record::Entry;
@@ -92,7 +92,7 @@ fn list(s: &Teams, entries: &[Entry], t: &Look, width: f32) -> El {
             list = list.child(text(group.to_uppercase()).font(crate::look::SECTION).color(t.tertiary).px(10.0).pt(if previous.is_empty() { 0.0 } else { 18.0 }).pb(6.0));
             previous = group;
         }
-        let date = at.map(|date| (date.format("%a, %b %-d").to_string(), date.format("%-I:%M %p").to_string())).unwrap_or_default();
+        let date = at.map(|date| (date.format("%a, %b %-d").to_string(), date.format(teams_core::clock::time()).to_string())).unwrap_or_default();
         list = list.child(list_row(s, entry, date, t, width));
     }
     list
@@ -124,10 +124,10 @@ fn list_row(s: &Teams, entry: &Entry, (date, time): (String, String), t: &Look, 
         None => thumb.children(people.iter().take(2).map(|name| face(name, 20.0))),
     };
     let details = format!("{} · {with}", short_duration(entry.seconds));
-    let label = t.shown(&entry.title);
+    let mut label = t.shown(&entry.title).into_owned();
     let id = entry.id.clone();
     let title = t.name(&entry.title);
-    let status = transcript_status(s, entry, t).map(|status| status.max_w(220.0).truncate());
+    let status = transcript_status(s, entry, t, &mut label);
     if width < 600.0 {
         let mut item = ListRow::new(label).key(card_key(&id))
             .title_with(move |font, ink| col().w_full().child(title.font(font).color(ink).truncate().w_full()).children(status))
@@ -171,7 +171,7 @@ pub fn card_key(id: &str) -> String {
 
 /// When a recording started, as a card says it ("Oct 28, 9:30 AM").
 fn started(e: &Entry) -> String {
-    chrono::DateTime::parse_from_rfc3339(&e.started).map(|d| d.with_timezone(&chrono::Local).format("%b %-d, %-I:%M %p").to_string()).unwrap_or_default()
+    chrono::DateTime::parse_from_rfc3339(&e.started).map(|d| d.with_timezone(&chrono::Local).format(teams_core::clock::dated()).to_string()).unwrap_or_default()
 }
 
 /// "24 min", "1 h 2 min", "45 sec": a recording's length as the list
@@ -222,16 +222,13 @@ fn card(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
     let k = &t.kit;
     let details = format!("{} · {length}{people}", started(e));
     let mut label = format!("{}, {details}", t.shown(&e.title));
-    let status = card_status(s, e, t).map(|(words, color)| {
-        label.push_str(&format!(", {words}"));
-        text(words).key("rec-status").font(CARD_LINE).color(color)
-    });
+    let status = transcript_status(s, e, t, &mut label);
     let body = col().w_full().child(picture).child(
         col().w_full().padding(12.0).gap(4.0)
             .child(t.name(&e.title).font(CARD_TITLE).color(t.text).truncate())
             .child(text(details).font(CARD_LINE).color(t.secondary))
             // Keep the grid aligned as transcription starts and finishes.
-            .child(status.unwrap_or_else(|| el().h(CARD_LINE.line_height))),
+            .child(status.unwrap_or_else(|| el().h(anomaly_rune_ui::status_pill::COMPACT_H))),
     );
     Button::new(label).variant(ButtonVariant::Outline).press_on_return(true)
         .label_with(move |_, _| body)
@@ -239,34 +236,28 @@ fn card(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
         .build(k).key(card_key(&e.id)).w(width).h_fit().px(0.0).radius(k.radius.xl).clip_rounded(k.radius.xl)
 }
 
-/// What a list's row says of a recording's transcript, where it is not
-/// simply there (the GPUI app's `render_recordings` list): that it
-/// failed and why in the danger ink, how far it is, or that there is
-/// none.
-fn transcript_status(s: &Teams, entry: &Entry, t: &Look) -> Option<El> {
-    let (status, color) = match (s.ui.recordings.queue.get(&entry.id), entry.has_transcript) {
-        (Some(Progress::Failed(_)), _) if t.streamer => ("Transcript failed".to_owned(), t.danger),
-        (Some(Progress::Failed(why)), _) => (format!("Transcript failed: {why}"), t.danger),
-        (Some(progress), _) => (progress_label(progress), t.secondary),
-        (None, true) => return None,
-        (None, false) => ("No transcript".to_owned(), t.tertiary),
-    };
-    Some(text(status).key("rec-status").font(CARD_LINE).color(color))
-}
-
-/// The same on a grid's card (the GPUI app's `recording_card`): its
-/// progress's own words, a failure's too ("Failed: why", in the danger
-/// ink), under the card's two lines in the quiet ink.
-fn card_status(s: &Teams, entry: &Entry, t: &Look) -> Option<(String, Color)> {
+/// Keep pills short. The complete status belongs in the accessible name
+/// and tooltip, with the selectable failure in the transcript pane.
+fn transcript_status(s: &Teams, entry: &Entry, t: &Look, label: &mut String) -> Option<El> {
     let progress = s.ui.recordings.queue.get(&entry.id);
-    let status = match (progress, entry.has_transcript) {
-        (Some(Progress::Failed(_)), _) if t.streamer => "Transcript failed".to_owned(),
-        (Some(progress), _) => progress_label(progress),
-        (None, true) => return None,
-        (None, false) => "No transcript".to_owned(),
+    let (words, tone) = match progress {
+        Some(Progress::Failed(_)) => ("Transcript failed".to_owned(), Tone::Danger),
+        Some(Progress::Downloading(..)) => ("Downloading model".to_owned(), Tone::Accent),
+        Some(Progress::Paused(percent)) => (format!("Paused, {percent}%"), Tone::Warning),
+        Some(p) => (progress_label(p), Tone::Accent),
+        None if entry.has_transcript => return None,
+        None => ("No transcript".to_owned(), Tone::Muted),
     };
-    let color = if matches!(progress, Some(Progress::Failed(_))) { t.danger } else { t.tertiary };
-    Some((status, color))
+    let detail = match progress {
+        Some(Progress::Failed(_)) if t.streamer => words.clone(),
+        Some(Progress::Failed(why)) => format!("Transcript failed: {why}"),
+        Some(p) => progress_label(p),
+        None => words.clone(),
+    };
+    label.push_str(", ");
+    label.push_str(&detail);
+    Some(StatusPill::new(words).key("rec-status").tone(tone).tabular(true).compact(true)
+        .build(t.paint()).label(detail.clone()).help(detail))
 }
 
 /// Both the home directory and the recording name can identify people.
@@ -340,14 +331,17 @@ fn recording(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
     } else {
         grid
     };
-    stage = stage.child(tiles).on_press(|s: &mut Teams| s.toggle_video()).cursor(rune::Cursor::Default);
+    stage = stage.child(tiles);
+    if player.is_some() {
+        stage = stage.on_press(|s: &mut Teams| s.toggle_video()).cursor(rune::Cursor::Default);
+    }
     let controls = match (player, &r.player_error) {
         (Some(v), _) => crate::video::controls(v.controls_state(), false, s.m.read().prefs.video_volume, t),
         (None, Some((_, why))) => {
             let message = if t.streamer { "Cannot play this recording. Details hidden in streamer mode.".to_owned() } else { format!("Cannot play this recording: {why}") };
             let copy = crate::notice::error_copy(s, &message, "rec-error-copy").label("Copy playback error")
                 .build(t.paint()).help("Copy playback error");
-            crate::notice::dialog_error(&message, "rec-error", t).trailing(copy).build(k)
+            col().w_full().padding(padding).child(crate::notice::dialog_error(&message, "rec-error", t).trailing(copy).build(k))
         },
         (None, None) => col(),
     };

@@ -100,6 +100,18 @@ fn a_meeting_that_is_on_has_join_on_its_card() {
 }
 
 #[test]
+fn switching_clocks_refreshes_calendar_times_and_ranges() {
+    let mut rt = shown(CalView::WorkWeek);
+    rt.update(|s, tx| s.flip(teams_rune::Toggle::Clock24, tx));
+    settle(&mut rt);
+    assert_eq!(tooltip(&mut rt, "evb-fx-ev-lunch").as_deref(), Some("Lunch talk\n12:00 – 13:00 · Canceled"));
+    assert_eq!(teams_model::calendar::format_hour(0), "00:00");
+    rt.update(|s, tx| s.flip(teams_rune::Toggle::Clock24, tx));
+    settle(&mut rt);
+    assert_eq!(tooltip(&mut rt, "evb-fx-ev-lunch").as_deref(), Some("Lunch talk\n12:00 – 1:00 PM · Canceled"));
+}
+
+#[test]
 fn a_card_says_its_whole_name_time_and_answer_under_the_pointer() {
     let mut rt = shown(CalView::WorkWeek);
     assert_eq!(tooltip(&mut rt, "evb-fx-ev-pairing").as_deref(), Some("Pairing\n10:00 – 10:45 AM · Your meeting"));
@@ -469,7 +481,9 @@ fn a_question_mark_opens_the_sheet_of_keys_and_what_a_cards_look_means() {
     settle(&mut rt);
     assert_eq!(label_of(&rt, "cal-help-dialog"), "Calendar shortcuts");
     let last = rt.elements().into_iter().find(|e| e.label.as_deref().is_some_and(|l| l.starts_with("Undo, redo a move,"))).unwrap();
-    assert!(last.label.as_deref().unwrap().contains(super::shortcut("Ctrl+Shift+Z", "⇧⌘Z")));
+    assert!(last.label.as_deref().unwrap().contains(super::shortcut("Ctrl+Shift+Z", "⌘⇧Z")));
+    let redo = rt.elements().into_iter().filter(|e| e.path.starts_with(&last.path) && e.path.contains("keys-1")).filter_map(|e| e.text).collect::<Vec<_>>();
+    assert_eq!(redo, [super::shortcut("Ctrl", "⌘"), super::shortcut("Shift", "⇧"), "Z"]);
     assert!((last.visible[3] - last.rect[3]).abs() < 0.5, "all shortcuts fit at the default window size");
     let said = texts(&rt);
     for words in [
@@ -478,7 +492,6 @@ fn a_question_mark_opens_the_sheet_of_keys_and_what_a_cards_look_means() {
         "Show / hide agenda",
         "This sheet",
         "Change its start",
-        super::shortcut("Ctrl+Shift+Z", "⇧⌘Z"),
         "Delete or cancel it (asks again)",
         "Five-minute steps",
         "Open, cancel or delete",
@@ -707,11 +720,9 @@ fn accept_leads_an_invitation_until_it_is_time_to_join_and_an_answer_given_is_on
     }
 }
 
-/// The Recordings view's cards say a transcript's progress in its own
-/// words, a failure's too, where the list's rows name it a transcript's.
 #[cfg(feature = "calls")]
 #[test]
-fn a_recordings_card_says_a_failed_transcript_as_its_progress_and_a_row_names_it() {
+fn recording_pills_keep_full_progress_and_error_details_in_both_layouts() {
     use std::cell::RefCell;
     use std::collections::HashMap;
     use std::path::PathBuf;
@@ -722,7 +733,9 @@ fn a_recordings_card_says_a_failed_transcript_as_its_progress_and_a_row_names_it
     const STANDUP: &str = "2026-10-27 14.00 Standup";
     let status = |rt: &Runtime<Teams>| {
         let card = element(rt, &card_key(STANDUP)).path;
-        rt.elements().into_iter().find(|e| e.path.starts_with(&card) && e.key.as_deref() == Some("rec-status")).map(|e| (e.text.unwrap_or_default(), e.text_color))
+        let pill = rt.elements().into_iter().find(|e| e.path.starts_with(&card) && e.key.as_deref() == Some("rec-status"))?;
+        let words = rt.elements().into_iter().find(|e| e.path.starts_with(&pill.path) && e.text.is_some())?;
+        Some((words.text?, pill.label?, pill.help?))
     };
     // The view in `layout` ("List" or "Grid", its switch's words) with the
     // standup's transcript at `progress`.
@@ -738,13 +751,14 @@ fn a_recordings_card_says_a_failed_transcript_as_its_progress_and_a_row_names_it
         }
         rt
     };
-    let t = Look::current();
-    let failed = || Progress::Failed("no audio".into());
-    assert_eq!(status(&shown("Grid", failed())), Some(("Failed: no audio".to_owned(), Some(t.danger))));
-    assert_eq!(status(&shown("List", failed())), Some(("Transcript failed: no audio".to_owned(), Some(t.danger))));
-    // Under way: the card's line in the quiet ink, the row's a step up.
-    assert_eq!(status(&shown("Grid", Progress::Paused(40))), Some(("Paused for the call, 40%".to_owned(), Some(t.tertiary))));
-    assert_eq!(status(&shown("List", Progress::Paused(40))), Some(("Paused for the call, 40%".to_owned(), Some(t.secondary))));
+    for layout in ["List", "Grid"] {
+        let failed = shown(layout, Progress::Failed("no audio".into()));
+        let detail = "Transcript failed: no audio".to_owned();
+        assert_eq!(status(&failed), Some(("Transcript failed".into(), detail.clone(), detail)));
+        let paused = shown(layout, Progress::Paused(40));
+        let detail = "Paused for the call, 40%".to_owned();
+        assert_eq!(status(&paused), Some(("Paused, 40%".into(), detail.clone(), detail)));
+    }
 }
 
 /// The call screens where a state had been missed (the parity pass's

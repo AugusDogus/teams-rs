@@ -307,7 +307,7 @@ pub fn view(s: &Teams, pre: &PreJoin, [width, height]: [f32; 2], t: &Look, float
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(4.0)
-                .child(text(t.shown(&pre.title).into_owned()).key("prejoin-title").font(title_font).color(k.c.text_base).truncate())
+                .child(t.name(&pre.title).key("prejoin-title").font(title_font).color(k.c.text_base).truncate())
                 .child(text(subtitle).key("prejoin-subtitle").font(k.ty.ui.lh(20.0)).color(k.c.text_muted).wrap().w_full()),
         )
         .child(crate::chrome::keeps_focus(close.key("close").size(20.0, 20.0).mt(-2.0).mr(-2.0)));

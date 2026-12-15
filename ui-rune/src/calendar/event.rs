@@ -12,13 +12,13 @@
 //! handed to the browser.
 
 use rune::{Align, Drag, El, Phase, ScrollSpec, Side, Tx, col, el, icon, row, text};
-use anomaly_rune_ui::{Button, ButtonSize, ButtonTone};
+use anomaly_rune_ui::{Button, ButtonSize, ButtonTone, StatusPill, Tone};
 use rune_kit::{Callout, Collapsible, ControlSize, DescriptionList, IconButton, IconButtonVariant, ListRow, MenuItem};
 use teams_core::api::Change;
 use teams_core::api::models::{GraphAttendee, GraphEvent};
 use teams_model::EventVm;
 use teams_model::calendar::{self as cal, ANSWERS};
-use teams_model::vm::{response_group, response_label};
+use teams_model::vm::response_group;
 
 use super::ts;
 use crate::avatar;
@@ -288,9 +288,9 @@ pub fn when_line(e: &EventVm, today: chrono::NaiveDate) -> String {
     match (e.start, e.end) {
         (Some(s), Some(en)) => {
             let same_half = s.format("%p").to_string() == en.format("%p").to_string();
-            format!("{} · {} – {}", day(&s), s.format(if same_half { "%-I:%M" } else { "%-I:%M %p" }), en.format("%-I:%M %p"))
+            format!("{} · {} – {}", day(&s), s.format(if same_half { teams_core::clock::compact() } else { teams_core::clock::time() }), en.format(teams_core::clock::time()))
         }
-        (Some(s), None) => format!("{} · {}", day(&s), s.format("%-I:%M %p")),
+        (Some(s), None) => format!("{} · {}", day(&s), s.format(teams_core::clock::time())),
         _ => String::new(),
     }
 }
@@ -458,7 +458,6 @@ pub fn modal_view(s: &Teams, m: &EventModal, size: [f32; 2]) -> El {
     let k = &t.kit;
     let e = &m.event;
     let now = s.ui.cal.now;
-    let (resp, resp_ok) = response_label(e.response.as_deref());
     let model = s.m.read();
     let detail = model.calendar.details.get(&e.id);
 
@@ -515,11 +514,7 @@ pub fn modal_view(s: &Teams, m: &EventModal, size: [f32; 2]) -> El {
     // Your answer and its choices, the row under the meeting's own.
     let mut toolbar = row().key("ev-dlg-toolbar").w_full().flex_wrap().gap(8.0).items_center().px(16.0).py(10.0);
     if e.response.as_deref() == Some("Organizer") {
-        let mut label = row().key("ev-dlg-organizer").gap(6.0).items_center().px(10.0).h(28.0).radius(k.radius.lg).border(1.0, k.c.border_muted);
-        if resp_ok {
-            label = label.child(icon(&icons::CHECK, 13.0).color(t.accent_text));
-        }
-        toolbar = toolbar.child(label.child(text(resp).font(k.ty.ui).color(if resp_ok { t.accent_text } else { k.c.text_muted })));
+        toolbar = toolbar.child(StatusPill::new("Organizer").tone(Tone::Accent).dot(true).key("ev-dlg-organizer").build(t.paint()));
     } else {
         // How you've answered, then the answers, as the web client's event
         // view offers them; a press sends it to the organizer. A meeting
@@ -591,7 +586,7 @@ pub fn modal_view(s: &Teams, m: &EventModal, size: [f32; 2]) -> El {
         let heading = if overlaps.len() == 1 { "Conflicts with another meeting" } else { "Conflicts with other meetings" };
         let mut block = col().role("list").label("Conflicting meetings").w_full().gap(2.0);
         for (n, other) in overlaps.into_iter().enumerate() {
-            let range = other.start.zip(other.end).map(|(from, to)| format!("{} – {}", from.format("%-I:%M"), to.format("%-I:%M %p")));
+            let range = other.start.zip(other.end).map(|(from, to)| format!("{} – {}", from.format(teams_core::clock::compact()), to.format(teams_core::clock::time())));
             let open = other.clone();
             let subject = t.name(&other.subject);
             let mut meeting = ListRow::new(t.shown(&other.subject).into_owned())

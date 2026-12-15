@@ -247,7 +247,10 @@ pub fn layer_view(s: &Teams, height: f32) -> Option<El> {
     // The dialog's Close takes the keyboard as it opens (rune focuses a
     // modal's first control), and Space would press it: Space anywhere in
     // the dialog plays or pauses, as the GPUI app's player has it.
-    let dialog = Dialog::new("video", t.shown(&v.title), Teams::dismiss_top_layer).width(960.0).keys(|s: &mut Teams, ev: &rune::KeyEvent| is_space(ev) && s.video_key());
+    let title = t.name(&v.title);
+    let dialog = Dialog::new("video", t.shown(&v.title), Teams::dismiss_top_layer)
+        .title_with(move |font, ink| title.font(font).color(ink).truncate())
+        .width(960.0).keys(|s: &mut Teams, ev: &rune::KeyEvent| is_space(ev) && s.video_key());
     Some(dialog.child(panel).build(&t))
 }
 
