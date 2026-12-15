@@ -264,6 +264,7 @@ pub fn view(s: &Teams) -> Option<El> {
         .label("Name").placeholder("name").width(None).invalid(name_error.is_some())
         .on_edit(|s: &mut Teams| &mut s.ui.reacts.new_emoji_name)
         .on_change(|s: &mut Teams, _| {
+            s.ui.reacts.new_emoji_name.text.make_ascii_lowercase();
             if let Some(new) = &mut s.ui.reacts.new_emoji
                 && matches!(new.error, Some(EmojiError::Name(_))) {
                 new.error = None;
