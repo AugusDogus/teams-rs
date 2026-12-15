@@ -161,7 +161,7 @@ pub struct Decoded {
 }
 
 impl Decoded {
-    fn bytes(&self) -> usize {
+    pub(crate) fn bytes(&self) -> usize {
         self.frames.iter().map(|(rgba, _)| rgba.len()).sum()
     }
 }
@@ -194,10 +194,18 @@ pub fn decode(kind: Kind, bytes: &[u8], limit: usize, frame_box: u32) -> Result<
         }
         Kind::Strip => return strip(bytes, limit),
     };
+    let decoded = decode_frames(frames, limit, frame_box)?;
+    if decoded.frames.len() < 2 {
+        return Err(Still::OneFrame);
+    }
+    Ok(decoded)
+}
+
+pub(crate) fn decode_frames(frames: image::Frames<'_>, limit: usize, frame_box: u32) -> Result<Decoded, Still> {
     let mut out = Decoded { width: 0, height: 0, frames: Vec::new(), frame_box, cut: false };
     let mut held = 0;
     for frame in frames {
-        let frame = frame.map_err(|e| failed("a frame didn't decode", e))?;
+        let frame = frame.map_err(|e| Still::Failed(format!("a frame didn't decode: {e}")))?;
         let (numer, denom) = frame.delay().numer_denom_ms();
         let delay = (f64::from(numer) / f64::from(denom.max(1)) / 1000.0).max(MIN_DELAY);
         let buffer = frame.into_buffer();
@@ -210,7 +218,7 @@ pub fn decode(kind: Kind, bytes: &[u8], limit: usize, frame_box: u32) -> Result<
         (out.width, out.height) = rgba.dimensions();
         out.frames.push((rgba.into_raw(), delay));
     }
-    if out.frames.len() < 2 {
+    if out.frames.is_empty() {
         return Err(Still::OneFrame);
     }
     Ok(out)
@@ -279,13 +287,45 @@ enum State {
     Still,
 }
 
-struct Play {
+pub(crate) struct Play {
     decoded: Decoded,
     /// The frame shown.
     at: usize,
     /// When it began showing, on the poll clock; `None` while paused, as
     /// gpui forgets its last frame time when a picture stops playing.
     since: Option<f64>,
+}
+
+impl Play {
+    pub(crate) fn new(decoded: Decoded, pixels: &Pixels) -> Self {
+        pixels.set(decoded.width, decoded.height, decoded.frames[0].0.clone());
+        Self { decoded, at: 0, since: None }
+    }
+
+    pub(crate) fn pause(&mut self) {
+        self.since = None;
+    }
+
+    pub(crate) fn advance(&mut self, now: f64, pixels: &Pixels) -> f64 {
+        let frames = &self.decoded.frames;
+        let total: f64 = frames.iter().map(|(_, d)| d).sum();
+        let mut since = *self.since.get_or_insert(now);
+        // Whole loops gone by while nothing drew are skipped.
+        if now - since > total {
+            since += ((now - since) / total).floor() * total;
+        }
+        let mut at = self.at;
+        while now - since >= frames[at].1 - EPSILON {
+            since += frames[at].1;
+            at = (at + 1) % frames.len();
+        }
+        if at != self.at {
+            pixels.set(self.decoded.width, self.decoded.height, frames[at].0.clone());
+            self.at = at;
+        }
+        self.since = Some(since);
+        since + frames[at].1
+    }
 }
 
 impl Anims {
@@ -358,9 +398,8 @@ impl Anims {
             Ok(decoded) => {
                 let (w, h) = (decoded.width, decoded.height);
                 log::info!("an animation is ready: {} frames, {w}x{h}, {} KiB", decoded.frames.len(), decoded.bytes() >> 10);
-                anim.pixels.set(w, h, decoded.frames[0].0.clone());
                 self.bytes += decoded.bytes();
-                anim.state = State::Ready { source, play: Play { decoded, at: 0, since: None } };
+                anim.state = State::Ready { source, play: Play::new(decoded, &anim.pixels) };
                 true
             }
             Err(Still::OneFrame) => false,
@@ -446,28 +485,11 @@ impl Anims {
         for (pic, anim) in &mut self.entries {
             let State::Ready { play, .. } = &mut anim.state else { continue };
             if !playing || !shown.contains(pic) || (!animate_media && !matches!(pic, Pic::CallReaction(..))) {
-                play.since = None;
+                play.pause();
                 continue;
             }
             played += 1;
-            let frames = &play.decoded.frames;
-            let total: f64 = frames.iter().map(|(_, d)| d).sum();
-            let mut since = *play.since.get_or_insert(now);
-            // Whole loops gone by while nothing drew are skipped.
-            if now - since > total {
-                since += ((now - since) / total).floor() * total;
-            }
-            let mut at = play.at;
-            while now - since >= frames[at].1 - EPSILON {
-                since += frames[at].1;
-                at = (at + 1) % frames.len();
-            }
-            if at != play.at {
-                anim.pixels.set(play.decoded.width, play.decoded.height, frames[at].0.clone());
-                play.at = at;
-            }
-            play.since = Some(since);
-            let due = since + frames[at].1;
+            let due = play.advance(now, &anim.pixels);
             next = Some(next.map_or(due, |n: f64| n.min(due)));
         }
         if played != self.playing {

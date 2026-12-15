@@ -23,6 +23,14 @@ use crate::state::{Pane, Teams};
 const OPEN_AFTER: Duration = Duration::from_millis(350);
 const GRACE: Duration = Duration::from_millis(80);
 
+pub(super) const FACE: f32 = 15.0;
+
+pub(super) fn style(chip: El, mine: bool, t: &Look) -> El {
+    chip.fill(t.kit.c.layer_01)
+        .gap(3.0).px(6.0).h(22.0).radius(10.0).clip_x()
+        .border(1.0, if mine { t.accent_edge } else { t.kit.c.border_base })
+}
+
 /// The chip of reaction `key` on message `msg`: what its list is anchored
 /// to.
 pub fn chip_key(msg: &str, key: &str) -> String {
@@ -75,18 +83,15 @@ pub fn view(pane: Pane, m: &MessageVm, me: &str, book: &EmojiBook, media: &Media
             .variant(ButtonVariant::Ghost)
             .control_size(ControlSize::Mini)
             .pressed(*mine)
-            .leading(face(key, 15.0, book, media))
+            .leading(face(key, FACE, book, media))
             .label_with(move |_, _| digits)
             .on_press(move |s: &mut Teams, tx: &mut rune::Tx| {
                 tx.instant();
                 s.toggle_reaction(pane, &msg, &k, !was_mine);
             })
             .build(kit)
-            .key(chip_key(&m.id, key))
-            .fill(kit.c.layer_01)
-            .gap(3.0).px(6.0).h(22.0).radius(10.0).clip_x()
-            .border(1.0, if *mine { t.accent_edge } else { kit.c.border_base });
-        let mut chip = crate::chrome::keeps_focus(chip);
+            .key(chip_key(&m.id, key));
+        let mut chip = crate::chrome::keeps_focus(style(chip, *mine, t));
         // Nothing to learn from a list of just us.
         if m.reaction_users.get(key).is_some_and(|ids| ids.iter().any(|id| id != me)) {
             let (msg, k) = (m.id.clone(), key.clone());

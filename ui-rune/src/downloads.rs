@@ -15,13 +15,18 @@ use crate::notice::Held;
 use crate::state::Teams;
 
 /// Use the system's Downloads folder, including redirected Windows folders.
-fn start_download() -> anyhow::Result<tempfile::TempPath> {
+pub(crate) fn downloads_dir() -> anyhow::Result<PathBuf> {
     let dir = if let Some(dirs) = rune::dirs::AppDirs::new("teams-client").filter(|d| d.is_rooted()) {
         dirs.downloads().ok_or_else(|| anyhow::anyhow!("isolated Downloads folder unavailable"))?.to_owned()
     } else {
         let dirs = directories::UserDirs::new().ok_or_else(|| anyhow::anyhow!("could not find the user profile"))?;
         dirs.download_dir().map(Path::to_owned).unwrap_or_else(|| dirs.home_dir().join("Downloads"))
     };
+    Ok(dir)
+}
+
+fn start_download() -> anyhow::Result<tempfile::TempPath> {
+    let dir = downloads_dir()?;
     std::fs::create_dir_all(&dir)?;
     Ok(tempfile::Builder::new().prefix(".teams-").suffix(".part").tempfile_in(dir)?.into_temp_path())
 }
