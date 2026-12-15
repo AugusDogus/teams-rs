@@ -43,8 +43,10 @@ pub fn card(s: &Teams, pane: Pane, msg: &str, n: usize, file: &FileCard, room: f
     let download = chrome::keeps_focus(crate::viewers::card::download(file, msg, n, t));
     let played = file.clone();
     let msg_id = msg.to_owned();
-    let play = move |s: &mut Teams| {
+    let play = move |s: &mut Teams, tx: &mut rune::Tx| {
         if !s.ui.layers.video_player.as_ref().is_some_and(|v| v.plays(&played.url) && !matches!(v.phase, Phase::Failed(_))) {
+            // Release Rune's keyboard focus as well as the composer model so Space reaches the player.
+            tx.blur();
             s.open_video(pane, &msg_id, &played, true);
         }
     };
