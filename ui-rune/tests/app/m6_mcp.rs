@@ -99,13 +99,41 @@ fn the_card_asks_of_the_first_agent_waiting_and_its_buttons_answer() {
     assert!(rt.state.settings_open(), "answering it leaves the page as it was");
 }
 
-/// Allow lets an agent into the user's Teams, calendar and mail, so only a
-/// press of the pointer on it answers (kit-plan critique 8): it is never
-/// focused, first or later, Tab walks every control in the window without
-/// reaching it, and Return or Space, meant for whatever has the keyboard,
-/// never answers. Deny likewise stays out of the keyboard's way.
 #[test]
-fn allow_takes_a_press_of_the_pointer_and_never_the_keyboard() {
+fn keyboard_review_starts_on_deny_and_resets_between_agents() {
+    let mut rt = testing::runtime(testing::notes());
+    let (first, mut one) = asking("First agent");
+    let (second, mut two) = asking("Second agent");
+    rt.update(move |s, _| {
+        s.on_focus(true);
+        s.on_mcp_approval(first);
+        s.on_mcp_approval(second);
+    });
+    settle(&mut rt);
+    rt.update(|_, tx| tx.focus("mcp-review", true));
+    settle(&mut rt);
+    assert!(element(&rt, "mcp-review").focused);
+    testing::at_rest(&mut rt, 0.6);
+    press(&mut rt, Key::Enter, Mods::default());
+    settle(&mut rt);
+    assert!(element(&rt, "deny").focused);
+    assert!(one.try_recv().is_err());
+    press(&mut rt, Key::Tab, Mods::default());
+    settle(&mut rt);
+    assert!(element(&rt, "approve").focused);
+    press(&mut rt, Key::Text(" ".into()), Mods::default());
+    settle(&mut rt);
+    assert_eq!(one.try_recv(), Ok(true));
+    assert!(!element(&rt, "mcp-allow").focusable && two.try_recv().is_err());
+    tap(&mut rt, "mcp-review");
+    settle(&mut rt);
+    press(&mut rt, Key::Escape, Mods::default());
+    settle(&mut rt);
+    assert_eq!(two.try_recv(), Ok(false));
+}
+
+#[test]
+fn tab_and_typing_cannot_answer_without_explicit_review() {
     let mut rt = testing::runtime(testing::notes());
     rt.update(|s, _| s.on_focus(true));
     let (request, mut answer) = asking("Fixture Agent");

@@ -532,6 +532,7 @@ impl Teams {
         // A click that brings this window back must never approve a request.
         #[cfg(not(target_arch = "wasm32"))]
         if !focused {
+            self.svc.mcp.keyboard_review = false;
             self.svc.mcp.guard.reset();
         }
         self.report_activity(false);

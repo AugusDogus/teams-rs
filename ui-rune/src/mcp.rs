@@ -32,6 +32,7 @@ pub struct Mcp {
     /// Agents asking to be let in, oldest first: the card asks of the
     /// first, and says how many more wait.
     pub approvals: VecDeque<ApprovalRequest>,
+    pub(crate) keyboard_review: bool,
     pub(crate) guard: anomaly_rune_ui::SettleGuard,
 }
 
@@ -150,6 +151,7 @@ impl Teams {
             log::info!("mcp: stopped from Settings");
         }
         self.svc.mcp.approvals.clear();
+        self.svc.mcp.keyboard_review = false;
         self.svc.mcp.guard.reset();
     }
 
@@ -182,6 +184,7 @@ impl Teams {
     pub(crate) fn poll_approval(&mut self, tx: &mut rune::Tx) -> bool {
         let mcp = &mut self.svc.mcp;
         if mcp.approvals.is_empty() || !self.ui.focused || self.m.read().prefs.streamer_mode {
+            mcp.keyboard_review = false;
             mcp.guard.reset();
             return false;
         }
@@ -197,6 +200,7 @@ impl Teams {
             return;
         }
         if let Some(request) = self.svc.mcp.approvals.pop_front() {
+            self.svc.mcp.keyboard_review = false;
             self.svc.mcp.guard.reset();
             log::info!("mcp: {} {}", request.client_name, if allow { "allowed in" } else { "denied" });
             let _client_may_have_disconnected = request.reply.send(allow);
@@ -224,18 +228,14 @@ pub(crate) fn waiting(s: &mut Teams, names: &[&str]) {
     }
 }
 
-/// Use extra actions so neither choice is a tab stop. A keystroke meant
-/// for the composer must never grant an agent access or reject its request.
+/// Tab can reach Review. Only deliberate entry enables the card's keyboard
+/// actions, starting on Deny. Never steal focus from the composer.
 pub fn approval_card(s: &Teams) -> Option<El> {
     let request = s.svc.mcp.approvals.front()?;
     let t = Look::current();
     let more = s.svc.mcp.approvals.len() - 1;
     let kicker = if more > 0 { format!("An agent wants in · {more} more waiting") } else { "An agent wants in".to_owned() };
-    let deny = Button::new("Deny").key("mcp-deny").focusable(false)
-        .on_press(|s: &mut Teams| s.decide_mcp_approval(false)).build(t.paint());
     let ready = s.ui.focused && !t.streamer && s.svc.mcp.guard.is_ready();
-    let allow = Button::new("Allow").key("mcp-allow").tone(ButtonTone::Primary).focusable(false).disabled(!ready)
-        .on_press(|s: &mut Teams| s.decide_mcp_approval(true)).build(t.paint());
     let identity = if t.streamer {
         "Turn off streamer mode to see who is requesting access before you allow it.".to_owned()
     } else {
@@ -245,8 +245,30 @@ pub fn approval_card(s: &Teams) -> Option<El> {
         .width(ModalWidth::Medium).icon(&crate::icons::SHIELD, Tone::Accent)
         .subtitle("This agent can read chats, calendar, mail, files and recordings, write drafts, move or delete mail and manage inbox rules. It cannot send messages. Revoke access in Settings.")
         .unverified_note("Agent name · Unverified", identity)
-        .settle_ready(ready)
-        .extra_action(deny).extra_action(allow).build(t.paint());
+        .settle_ready(ready);
+    let card = if s.svc.mcp.keyboard_review {
+        card.approve_label("Allow")
+            .on_deny(|s: &mut Teams, _| s.decide_mcp_approval(false))
+            .on_approve(|s: &mut Teams, _| s.decide_mcp_approval(true))
+            .build(t.paint())
+            .on_key_preview(|_: &mut Teams, ev, tx| tx.key_repeat() && matches!(ev.key, rune::Key::Enter | rune::Key::Escape | rune::Key::Text(_)))
+            .on_focus_within_change(|s: &mut Teams, within, _| {
+                if !within { s.svc.mcp.keyboard_review = false; }
+            })
+    } else {
+        let review = Button::new("Review").key("mcp-review").tone(ButtonTone::GhostMuted)
+            .on_press(|s: &mut Teams, tx: &mut rune::Tx| {
+                if !tx.key_repeat() && s.ui.focused && !s.m.read().prefs.streamer_mode {
+                    s.svc.mcp.keyboard_review = true;
+                    tx.focus("deny", true);
+                }
+            }).disabled(t.streamer).build(t.paint()).press_on_return().label("Review agent request with the keyboard");
+        let deny = Button::new("Deny").key("mcp-deny").focusable(false)
+            .on_press(|s: &mut Teams| s.decide_mcp_approval(false)).build(t.paint());
+        let allow = Button::new("Allow").key("mcp-allow").tone(ButtonTone::Primary).focusable(false).disabled(!ready)
+            .on_press(|s: &mut Teams| s.decide_mcp_approval(true)).build(t.paint());
+        card.extra_action(review).extra_action(deny).extra_action(allow).build(t.paint())
+    };
     Some(row().pin(Some(0.0), Some(14.0), Some(0.0), None).justify_center().child(card.on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default)))
 }
 
