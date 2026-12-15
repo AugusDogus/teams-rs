@@ -160,6 +160,30 @@ fn space_after_a_click_on_mute_leaves_the_microphone_as_the_click_left_it() {
 }
 
 #[test]
+fn duplicate_cameras_stay_distinct_through_prejoin() {
+    use teams_rune::call::link::{Device, FakeDialer};
+    let (mut s, _) = calls::calling(2);
+    let mut devices = calls::fixture_devices();
+    devices.cameras.push(Device { id: "second".into(), name: "HD Camera".into() });
+    let dialer = std::sync::Arc::new(FakeDialer { devices, ..Default::default() });
+    s.m.write().call.dialer = Some(Box::new(dialer.clone()));
+    s.open_settings_at(teams_rune::SettingsPage::Calls);
+    let mut rt = shown(s);
+    tap(&mut rt, "camera-select-trigger");
+    settle(&mut rt);
+    tap_label(&mut rt, "option", "HD Camera (2)");
+    settle(&mut rt);
+    assert_eq!(rt.state.preferred_camera_here().as_deref(), Some("second"));
+    rt.update(|s, _| {
+        s.close_settings();
+        s.start_call(calls::MEETING_URL, None);
+    });
+    settle(&mut rt);
+    tap(&mut rt, "prejoin-join");
+    assert_eq!(dialer.choices()[0].1.camera_device.as_deref(), Some("second"));
+}
+
+#[test]
 fn the_bars_menus_close_by_their_own_close_on_escape_and_a_press_off_them() {
     let (s, _) = calls::call_of(3);
     let mut rt = shown(s);

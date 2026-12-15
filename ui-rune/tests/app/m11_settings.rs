@@ -649,6 +649,10 @@ fn an_observers_changes_apply_in_the_window_and_never_reach_prefs_json() {
     assert_eq!(rt.state.m.read().prefs.imported_themes.len(), 1, "the theme imported, in the window");
     let id = rt.state.m.read().prefs.imported_themes[0].id.clone();
     tap_shown(&mut rt, &format!("rm-{id}"));
+    settle(&mut rt);
+    assert_eq!(rt.state.m.read().prefs.imported_themes.len(), 1, "first press only arms removal");
+    assert!(element(&rt, &format!("rm-{id}")).label.as_deref().is_some_and(|l| l.starts_with("Confirm removal")));
+    tap_shown(&mut rt, &format!("rm-{id}"));
     assert!(rt.state.m.read().prefs.imported_themes.is_empty(), "and removed");
     tap(&mut rt, "settings-close");
     rt.update(|s, _| s.toggle_theme());
@@ -1015,4 +1019,19 @@ fn system_preview_combines_the_two_selected_palettes() {
     tap_scheme(&mut rt, "Light");
     settle(&mut rt);
     assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Light · in use")));
+}
+
+#[test]
+fn missing_fonts_are_explained_without_changing_the_saved_choice() {
+    let _fonts = own_fonts();
+    let mut rt = review(fixtures());
+    rt.update(|s, _| {
+        s.ui.settings.fonts = Some(vec!["Other Sans".into()]);
+        s.m.write().prefs.ui_font = Some("Absent Sans".into());
+        s.open_settings_at(SettingsPage::Appearance);
+    });
+    settle(&mut rt);
+    reveal(&mut rt, "row-ui-font");
+    assert!(rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|line| line.contains("Absent Sans isn’t installed"))));
+    assert_eq!(rt.state.m.read().prefs.ui_font.as_deref(), Some("Absent Sans"));
 }

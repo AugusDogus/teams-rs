@@ -362,7 +362,7 @@ impl Teams {
         // offers the others for this one call.
         pre.mic_device = m.prefs.mic_device.as_ref().filter(|d| pre.devices.inputs.iter().any(|i| i.id == d.id)).map(|d| d.id.clone());
         pre.speaker_device = m.prefs.speaker_device.as_ref().filter(|d| pre.devices.outputs.iter().any(|o| o.id == d.id)).map(|d| d.id.clone());
-        pre.camera_device = crate::call::devices::preferred_camera(m.prefs.camera_device.as_deref(), &pre.devices.cameras);
+        pre.camera_device = crate::call::devices::preferred_camera(&m.prefs, &pre.devices.cameras);
         m.call.prejoin = Some(pre);
         drop(g);
         self.restart_preview();

@@ -91,6 +91,7 @@ pub struct SettingsUi {
     pub page: Option<SettingsPage>,
     /// The sidebar's search field.
     pub search: anomaly_rune_ui::SettingsSearchState,
+    remove_theme: std::collections::HashMap<String, anomaly_rune_ui::ConfirmState>,
     remove: std::collections::HashMap<Agent, anomaly_rune_ui::ConfirmState>,
     pub(crate) toasts: anomaly_rune_ui::ToastHost,
     prefs_error: Option<u64>,
@@ -108,6 +109,7 @@ pub struct SettingsUi {
     /// The font families fontconfig lists, read when Appearance first
     /// shows.
     pub fonts: Option<Vec<String>>,
+    fonts_loading: bool,
     /// The family lists this window last asked rune to draw in
     /// (`Teams::follow_fonts`).
     pub fonts_drawn: Option<(String, String)>,
@@ -134,6 +136,10 @@ impl SettingsUi {
         {
             changed |= self.audio.error_copy.poll(now);
         }
+        self.remove_theme.retain(|_, state| {
+            changed |= state.tick(now);
+            state.is_armed()
+        });
         self.remove.retain(|_, state| {
             changed |= state.tick(now);
             state.is_armed()
@@ -205,6 +211,7 @@ impl Teams {
         let ui = &mut self.ui.settings;
         ui.page = Some(page);
         ui.remove.clear();
+        ui.remove_theme.clear();
         ui.shortcut_filter = TextEdit::default();
         ui.key_edit = None;
         ui.ui_font.close();
@@ -215,13 +222,16 @@ impl Teams {
             ui.camera = None;
         }
         match page {
-            SettingsPage::Appearance if ui.fonts.is_none() => {
+            SettingsPage::Appearance if ui.fonts.is_none() && !ui.fonts_loading => {
                 if let crate::services::Backend::Online(online) = &self.svc.backend {
-                    ui.fonts = Some(Vec::new());
+                    ui.fonts_loading = true;
                     let app = online.app.clone();
                     online.rt.spawn_blocking(move || {
                         let fonts = crate::fonts::installed_families();
-                        app.update(move |s, _| s.ui.settings.fonts = Some(fonts));
+                        app.update(move |s, _| {
+                            s.ui.settings.fonts_loading = false;
+                            s.ui.settings.fonts = Some(fonts);
+                        });
                     });
                 } else {
                     ui.fonts = Some(crate::fonts::installed_families());
@@ -254,6 +264,7 @@ impl Teams {
         ui.toasts = Default::default();
         ui.prefs_error = None;
         ui.remove.clear();
+        ui.remove_theme.clear();
         ui.shortcut_filter = TextEdit::default();
         ui.key_edit = None;
         ui.search.query_mut().focused = false;

@@ -144,6 +144,9 @@ pub struct Prefs {
     /// app's field, written only once chosen.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub camera_device: Option<String>,
+    /// Only disambiguates cameras with identical names. Never match an ID alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub camera_device_id: Option<String>,
     /// The width of the panel beside a call's stage (its chat, people or
     /// notes).
     pub call_panel_w: f32,
@@ -251,6 +254,7 @@ impl Default for Prefs {
             mic_device: None,
             speaker_device: None,
             camera_device: None,
+            camera_device_id: None,
             call_panel_w: crate::call::CALL_PANEL_W,
             camera_background: teams_model::call::Background::Off,
             camera_pictures: Vec::new(),

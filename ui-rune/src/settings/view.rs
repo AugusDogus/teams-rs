@@ -27,7 +27,7 @@ pub fn page(s: &Teams, page: SettingsPage, [width, height]: [f32; 2], t: &Look) 
         SettingsPage::Keybindings => super::keybindings::view(s, t),
         SettingsPage::Calls => calls(s, t, &mut floating),
         SettingsPage::Agents => agents_page(s, t),
-        SettingsPage::About => super::about::view(s, t),
+        SettingsPage::About => highlight(s, t, "version-line", super::about::view(s, t)),
     };
     let note = match s.prefs_keep() {
         Keep::Saved => None,
@@ -144,6 +144,11 @@ pub(super) fn section(t: &Look, label: &str, rows: Vec<El>) -> El {
 
 pub(super) fn heading(t: &Look, label: &str) -> El {
     anomaly_rune_ui::settings::section_header(t.paint(), label, None)
+}
+
+/// Custom search targets share the wash used by Anomaly SettingsRow.
+pub(super) fn highlight(s: &Teams, t: &Look, key: &str, item: El) -> El {
+    if s.ui.settings.search.is_highlighted(key) { item.fill(t.kit.c.bg_accent.alpha(0.12)) } else { item }
 }
 
 pub(super) fn setting_row(s: &Teams, t: &Look, key: &str, title: impl Into<String>, description: impl Into<String>, control: El) -> El {
@@ -424,7 +429,7 @@ fn agents_page(s: &Teams, t: &Look) -> El {
         )
     };
     settings::page(t.paint(), "agents", [section(t, "Server", server_rows)]).w_full()
-        .child(col().w_full().gap(8.0).child(heading(t, "Connected agents").key("connected-agents")).child(connected))
+        .child(col().w_full().gap(8.0).child(highlight(s, t, "connected-agents", heading(t, "Connected agents").key("connected-agents"))).child(connected))
         .child(section(t, "Draft feed", {
             let feed = crate::composer::suggested::settings(s, t);
             vec![

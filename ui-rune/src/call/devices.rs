@@ -111,31 +111,56 @@ impl Teams {
         m.call.camera_select = true;
     }
 
-    /// The camera list's choices after the default: the cameras there
-    /// are, by name, then the preferred one when it is away (the GPUI
-    /// app's `refresh_device_selects`). Until something has been listed,
-    /// the preferred camera is shown as it was saved.
-    pub fn camera_choices(&self) -> Vec<String> {
+    /// Labels are display-only. The picker retains the name and optional
+    /// disambiguating ID from the same snapshot, even during hotplug.
+    fn camera_options(&self) -> (Vec<CameraChoice>, usize) {
         let m = self.m.read();
         let listed = &m.call.listed;
-        let any = !listed.inputs.is_empty() || !listed.outputs.is_empty() || !listed.cameras.is_empty();
-        let mut names: Vec<String> = listed.cameras.iter().map(|c| c.name.clone()).collect();
-        if let Some(p) = m.prefs.camera_device.as_ref().filter(|p| !names.contains(p)) {
-            names.push(if any { format!("{p}{AWAY}") } else { p.clone() });
+        let cameras = &listed.cameras;
+        let current = preferred_camera(&m.prefs, cameras);
+        let mut selected = 0;
+        let mut options = vec![CameraChoice { label: DEVICE_DEFAULT.into(), name: None, id: None }];
+        for (camera, option) in cameras.iter().zip(device_options(DEVICE_DEFAULT, cameras).into_iter().skip(1)) {
+            if current.as_ref() == Some(&camera.id) {
+                selected = options.len();
+            }
+            let ambiguous = cameras.iter().any(|c| c.name == camera.name && c.id != camera.id);
+            options.push(CameraChoice {
+                label: option.label,
+                name: Some(camera.name.clone()),
+                id: ambiguous.then(|| camera.id.clone()),
+            });
         }
-        names
+        if let Some(name) = m.prefs.camera_device.as_ref().filter(|_| selected == 0) {
+            let known = !listed.inputs.is_empty() || !listed.outputs.is_empty() || !cameras.is_empty();
+            let mut label = if known { format!("{name}{AWAY}") } else { name.clone() };
+            while options.iter().any(|c| c.label == label) { label.push_str(" (saved)"); }
+            selected = options.len();
+            options.push(CameraChoice { label, name: Some(name.clone()), id: m.prefs.camera_device_id.clone() });
+        }
+        (options, selected)
     }
 
-    /// `name` picked from the camera's list: kept as the preferred one
-    /// (the default's none, the first camera). A preview that is on would
-    /// still show the camera it began on, so it stops, as the GPUI app's.
-    pub fn choose_preferred_camera(&mut self, name: &str) {
-        self.m.write().call.camera_select = false;
-        let chosen = (name != DEVICE_DEFAULT).then(|| name.trim_end_matches(AWAY).to_owned());
-        if self.m.read().prefs.camera_device == chosen {
-            return;
+    pub fn camera_choices(&self) -> Vec<String> {
+        self.camera_options().0.into_iter().skip(1).map(|c| c.label).collect()
+    }
+
+    pub fn choose_preferred_camera(&mut self, label: &str) {
+        if let Some(choice) = self.camera_options().0.iter().find(|c| c.label == label) {
+            self.set_camera_choice(choice);
         }
-        self.m.write().prefs.camera_device = chosen;
+    }
+
+    fn set_camera_choice(&mut self, choice: &CameraChoice) {
+        {
+            let mut m = self.m.write();
+            m.call.camera_select = false;
+            if m.prefs.camera_device == choice.name && m.prefs.camera_device_id == choice.id {
+                return;
+            }
+            m.prefs.camera_device.clone_from(&choice.name);
+            m.prefs.camera_device_id.clone_from(&choice.id);
+        }
         self.stop_settings_camera();
         self.prefs_changed();
     }
@@ -144,7 +169,7 @@ impl Teams {
     pub fn preferred_camera_here(&self) -> Option<String> {
         let m = self.m.read();
         let cameras = m.call.dialer.as_ref().map(|d| d.devices().cameras).unwrap_or_default();
-        preferred_camera(m.prefs.camera_device.as_deref(), &cameras)
+        preferred_camera(&m.prefs, &cameras)
     }
 
     /// A list's choices after the default: what is plugged in, then the
@@ -187,12 +212,15 @@ impl Teams {
     }
 }
 
-/// The camera chosen in settings, where it is among `cameras`: its id
-/// now (a camera's index changes between boots; its name doesn't), as the
-/// GPUI app's `preferred_camera`.
-pub fn preferred_camera(name: Option<&str>, cameras: &[Device]) -> Option<String> {
-    let name = name?;
-    cameras.iter().find(|c| c.name == name).map(|c| c.id.clone())
+struct CameraChoice {
+    label: String,
+    name: Option<String>,
+    id: Option<String>,
+}
+
+pub fn preferred_camera(prefs: &crate::prefs::Prefs, cameras: &[Device]) -> Option<String> {
+    let name = prefs.camera_device.as_ref()?;
+    cameras.iter().find(|c| c.name == *name && prefs.camera_device_id.as_ref().is_none_or(|id| *id == c.id)).map(|c| c.id.clone())
 }
 
 /// The camera's picker, keyed `key`, as the microphone's: the first
@@ -203,18 +231,15 @@ pub fn camera_select(s: &Teams, key: &str, t: &Look, floating: &mut Vec<El>) -> 
     if !s.devices_choosable() {
         return Select::new(key, &[current]).label("Camera").current(Some(current)).appearance(SelectAppearance::Field).width(260.0).disabled(true).build(&t.kit, floating);
     }
-    let choices = s.camera_choices();
-    let selected = choices.iter().position(|c| Some(c.trim_end_matches(AWAY)) == preferred.as_deref()).map_or(0, |i| i + 1);
-    let names = std::iter::once(DEVICE_DEFAULT).chain(choices.iter().map(String::as_str)).collect::<Vec<_>>();
-    anomaly_rune_ui::SettingsSelect::new(key, "Camera", &names, selected)
+    let (choices, selected) = s.camera_options();
+    let labels = choices.iter().map(|c| c.label.clone()).collect::<Vec<_>>();
+    anomaly_rune_ui::SettingsSelect::new(key, "Camera", &labels, selected)
         .open(s.m.read().call.camera_select, |s: &mut Teams, open| {
             if open { s.toggle_camera_select() } else { s.m.write().call.camera_select = false }
         })
         .on_select(move |s, i| {
-            if i == 0 {
-                s.choose_preferred_camera(DEVICE_DEFAULT);
-            } else if let Some(name) = choices.get(i - 1) {
-                s.choose_preferred_camera(name);
+            if let Some(choice) = choices.get(i) {
+                s.set_camera_choice(choice);
             }
         })
         .build(t.paint(), floating)

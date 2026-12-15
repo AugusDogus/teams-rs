@@ -3,11 +3,11 @@
 
 use rune::{El, TextEdit, Tx, col, el, icon, row, text};
 use anomaly_rune_ui::{Button as Action, ButtonSize, ButtonTone, Segmented, SettingsDisclosure, settings};
-use rune_kit::{Button, ButtonVariant, ColorPicker, Combobox, ComboboxOption, ControlSize, Hsv, IconButton, IconButtonVariant};
+use rune_kit::{Button, ButtonVariant, ColorPicker, Combobox, ComboboxOption, Hsv};
 use teams_model::theme::{self as model, Theme, ThemePreference};
 
 use super::{Dial, Toggle};
-use super::view::{section, setting_row, slider, slider_held, toggle, toggle_row};
+use super::view::{highlight, section, setting_row, slider, slider_held, toggle, toggle_row};
 use crate::icons;
 use crate::look::{self, Look, color};
 use crate::prefs::{INTERFACE_ZOOMS, MessageSpacing};
@@ -50,7 +50,7 @@ fn scheme(s: &Teams, t: &Look) -> El {
     let group = col().key("row-appearance").w_full().gap(10.0)
         .child(super::view::heading(t, "Color scheme"))
         .child(row().key("scheme").role("radiogroup").label("Color scheme").directional_focus().w_full().gap(10.0).children(cards));
-    if s.ui.settings.search.is_highlighted("row-appearance") { group.radius(10.0).fill(t.accent.alpha(0.1)) } else { group }
+    highlight(s, t, "row-appearance", group.radius(10.0))
 }
 
 /// Keep the two choices independent. Only the palette currently on screen
@@ -77,17 +77,17 @@ fn themes(s: &Teams, t: &Look) -> El {
         let id = imported.id.clone();
         let theme = Theme::from_palette(&imported.colors, imported.dark);
         let choice = swatch(t, &id, &imported.name, &theme, Some(id.clone()), selected(imported.dark) == Some(&id));
-        let remove = IconButton::new(&icons::TRASH_2)
-            .variant(IconButtonVariant::GhostMuted)
-            .control_size(ControlSize::Small)
-            .label(format!("Remove {}", imported.name))
-            .help(format!("Remove {}", imported.name))
-            .on_press(move |s: &mut Teams, tx: &mut Tx| {
+        let state = s.ui.settings.remove_theme.get(&id).copied().unwrap_or_default();
+        let target = id.clone();
+        let remove = anomaly_rune_ui::ConfirmButton::new(format!("rm-{id}"), "Remove", state,
+            move |s: &mut Teams| s.ui.settings.remove_theme.entry(id.clone()).or_default())
+            .confirm_label("Confirm?")
+            .on_confirm(move |s, tx| {
                 tx.instant();
-                s.remove_imported_theme(&id);
+                s.remove_imported_theme(&target);
             })
-            .build(&t.kit)
-            .key(format!("rm-{}", imported.id));
+            .build(t.paint())
+            .label(format!("{} {}", if state.is_armed() { "Confirm removal of" } else { "Remove" }, imported.name));
         tiles.push(tile(t, &imported.id, &imported.name, [choice], Some(remove)));
     }
     let add = Action::new("Add theme")
@@ -98,9 +98,9 @@ fn themes(s: &Teams, t: &Look) -> El {
         .build(t.paint())
         .key("add-theme");
     col().key("section-Theme").w_full().gap(8.0)
-        .child(settings::section_header(t.paint(), "Themes", Some(add)))
+        .child(settings::section_header(t.paint(), "Themes", Some(highlight(s, t, "add-theme", add))))
         .child(settings::caption(t.paint(), "Pick one palette for Light and one for Dark.").px(16.0).wrap().w_full())
-        .child(row().key("palettes").directional_focus().w_full().gap(12.0).flex_wrap().children(tiles))
+        .child(highlight(s, t, "palettes", row().key("palettes").directional_focus().w_full().gap(12.0).flex_wrap().children(tiles)))
 }
 
 fn tile(t: &Look, id: &str, name: &str, choices: impl IntoIterator<Item = El>, remove: Option<El>) -> El {
@@ -112,7 +112,7 @@ fn tile(t: &Look, id: &str, name: &str, choices: impl IntoIterator<Item = El>, r
     }).unwrap_or(232.0);
     col().key(format!("palette-{id}")).w(width).px(12.0).py(8.0).gap(6.0)
         .radius(12.0).fill(t.kit.c.layer_01).border(1.0, t.border)
-        .child(row().w_full().h(22.0).items_center().child(title).children(remove))
+        .child(row().w_full().min_h(22.0).items_center().child(title).children(remove))
         .child(row().w_full().gap(10.0).justify_center().children(choices))
 }
 
@@ -243,8 +243,9 @@ fn layout(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
         .open(s.ui.settings.zoom_open, |s: &mut Teams, open| s.ui.settings.zoom_open = open)
         .min_width(110.0)
         .on_select_tx(|s, index, tx| {
+            let Some(&zoom) = INTERFACE_ZOOMS.get(index) else { return };
             tx.instant();
-            s.m.write().prefs.interface_zoom = INTERFACE_ZOOMS[index];
+            s.m.write().prefs.interface_zoom = zoom;
             s.prefs_changed();
         })
         .build(t.paint(), floating);
@@ -307,6 +308,17 @@ fn interface(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
         .search_placeholder("Search fonts")
         .on_choose(|s: &mut Teams, id: &str, _| s.set_mono_font((!id.is_empty()).then(|| id.to_owned())))
         .build(&t.kit, floating);
+    let font_row = |key: &str, title: &str, description: &str, chosen: &Option<String>, control: El| {
+        use anomaly_rune_ui::Tone;
+        if ui.fonts_loading {
+            return setting_row(s, t, key, title, "Loading installed fonts…", crate::sidebar::loader(s, &format!("{key}-loading"), 16.0, t));
+        }
+        if let Some(name) = chosen.as_ref().filter(|name| !fonts.contains(name)) {
+            let why = format!("{} isn’t installed. Using the fallback font until you install it or choose another.", t.shown(name));
+            return super::view::setting_row_marked(s, t, key, title, None, (why, Tone::Warning), control);
+        }
+        setting_row(s, t, key, title, description, control)
+    };
     let glass = toggle_row(
         s, t,
         "glass-toggle",
@@ -342,8 +354,8 @@ fn interface(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
             "Typography",
             vec![
                 setting_row(s, t, "row-message-text-size", "Message text size", "Resize message text and the composer independently of interface zoom.", slider(s, Dial::MessageTextSize, t)),
-                setting_row(s, t, "row-ui-font", "Interface font", "Everything outside code blocks, in front of Inter.", ui_font),
-                setting_row(s, t, "row-mono-font", "Monospace font", "Code blocks, diffs and file previews, in front of IBM Plex Mono.", mono_font),
+                font_row("row-ui-font", "Interface font", "Everything outside code blocks, in front of Inter.", &s.m.read().prefs.ui_font, ui_font),
+                font_row("row-mono-font", "Monospace font", "Code blocks, diffs and file previews, in front of IBM Plex Mono.", &s.m.read().prefs.mono_font, mono_font),
             ],
         ),
     ]).w_full()

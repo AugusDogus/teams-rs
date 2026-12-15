@@ -144,10 +144,10 @@ pub(super) fn view(s: &Teams, t: &Look) -> El {
         Some(CameraHeld::Window(_)) => "This copy cannot open the camera. Preview it in the live app.",
     };
     let mut rows = vec![
-        col().key("row-background").w_full().padding(12.0).gap(8.0)
+        super::view::highlight(s, t, "row-background", col().key("row-background").w_full().padding(12.0).gap(8.0)
             .child(text("Background").font(look::LABEL_STRONG).color(t.text))
             .child(text("Blur what is behind you on camera, or put a picture there. Pictures you add stay here to pick again. The pre-join screen and the call's camera menu share this choice.").font(look::SMALL).color(t.secondary).wrap())
-            .child(crate::call::backgrounds::gallery(s, "settings-bg", 96.0, t)),
+            .child(crate::call::backgrounds::gallery(s, "settings-bg", 96.0, t))),
         setting_row(s, t, "row-camera-preview", "Preview", note, switch),
     ];
     #[cfg(feature = "calls")]
