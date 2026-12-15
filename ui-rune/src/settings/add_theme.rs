@@ -246,25 +246,10 @@ pub fn view(s: &Teams, d: &AddThemeDialog) -> El {
         .on_press(|s: &mut Teams, tx: &mut Tx| s.import_theme_file(tx))
         .build(t.paint())
         .key("import-theme");
-    let files = row()
-        .key("theme-files")
-        .w_full()
-        .padding(14.0)
-        .gap(12.0)
-        .items_center()
-        .justify_between()
-        .radius(k.radius.lg)
-        .border(1.0, c.border_base)
-        .border_dash(4.0, 3.0)
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(2.0)
-                .child(text("Theme files").font(k.ty.ui_medium).color(c.text_base))
-                .child(text("VS Code JSON or JSONC, up to 1 MB, one file at a time.").font(k.ty.caption()).color(c.text_muted).wrap().w_full()),
-        )
-        .child(import);
+    let files = anomaly_rune_ui::SettingsRow::new("theme-files", "Theme files")
+        .description("VS Code JSON or JSONC, up to 1 MB, one file at a time.")
+        .control(import)
+        .build(t.paint());
     let message = match &d.message {
         Some(Ok(words)) => text(words).key("add-theme-message").font(k.ty.ui).color(c.text_muted).wrap().w_full(),
         other => field_error(t.paint(), "add-theme-message", other.as_ref().and_then(|result| result.as_ref().err()).map(String::as_str)),

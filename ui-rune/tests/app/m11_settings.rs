@@ -922,6 +922,16 @@ fn search_reveals_settings_and_filters_live_shortcuts() {
     press(&mut rt, Key::Escape, Mods::default());
     settle(&mut rt);
     assert!(rt.find(&format!("keybind-{}-0-change", Command::SidebarSearch as usize)).is_some());
+    press(&mut rt, Key::Text("zzzzzz".into()), Mods::default());
+    settle(&mut rt);
+    assert_eq!(element(&rt, "shortcuts-empty").role, "status");
+    tap_shown(&mut rt, "shortcut-clear");
+    settle(&mut rt);
+    assert!(rt.find(&change).is_some(), "Clear restores the list");
+    press(&mut rt, Key::Text("f6".into()), Mods::default());
+    settle(&mut rt);
+    assert!(rt.find(&change).is_some());
+    assert!(rt.find(&format!("keybind-{}-0-change", Command::SidebarSearch as usize)).is_none(), "typing resumes in the filter");
 }
 
 #[test]

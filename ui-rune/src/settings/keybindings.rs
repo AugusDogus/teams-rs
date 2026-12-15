@@ -1,4 +1,4 @@
-use rune::{El, Key, KeyEvent, Tx, icon, row, text};
+use rune::{El, Key, KeyEvent, Tx, icon, row};
 use anomaly_rune_ui::{StatusPill, Tone};
 use rune_kit::{Button, ButtonVariant, ControlSize, TextInput};
 use teams_model::keymap::{Command, Group, Keymap, Shortcut};
@@ -15,6 +15,11 @@ pub(super) struct Edit {
 }
 
 impl Teams {
+    fn clear_shortcut_filter(&mut self) {
+        self.ui.settings.shortcut_filter = rune::TextEdit::default();
+        self.ui.settings.shortcut_filter.focused = true;
+    }
+
     fn start_shortcut(&mut self, command: Command, slot: Option<usize>, tx: &mut Tx) {
         self.ui.settings.key_edit = Some(Edit { command, slot, shortcut: None });
         tx.focus("shortcut-capture", true);
@@ -65,8 +70,7 @@ pub(super) fn view(s: &Teams, t: &Look) -> El {
         .on_edit(|s: &mut Teams| &mut s.ui.settings.shortcut_filter)
         .on_key(|s: &mut Teams, ev, _| {
             if ev.key != Key::Escape || s.ui.settings.shortcut_filter.text.is_empty() { return false; }
-            s.ui.settings.shortcut_filter = rune::TextEdit::default();
-            s.ui.settings.shortcut_filter.focused = true;
+            s.clear_shortcut_filter();
             true
         }).build(&t.kit).key("shortcut-filter");
     let mut page = anomaly_rune_ui::settings::page(t.paint(), "keybindings", [search]).w_full();
@@ -102,13 +106,19 @@ pub(super) fn view(s: &Teams, t: &Look) -> El {
                 // Another command on the same keys is said beside them, as
                 // the GPUI app's row warns of it (its tip the same words).
                 let conflicts = keymap.conflicts(command, key);
-                let conflict = (!conflicts.is_empty()).then(|| {
+                let warning = (!conflicts.is_empty()).then(|| {
                     let names: Vec<&str> = conflicts.iter().take(3).map(|other| other.title()).collect();
-                    let tip = format!("Also the shortcut for {}{}. One you set wins over a default.", names.join(", "), if conflicts.len() > 3 { ", and more" } else { "" });
-                    row().key(format!("{id}-conflict")).role("image").label(tip.clone()).help(tip).size(24.0, 24.0).center().child(icon(&crate::icons::TRIANGLE_ALERT, 14.0).color(t.warning))
+                    format!("Also the shortcut for {}{}. One you set wins over a default.", names.join(", "), if conflicts.len() > 3 { ", and more" } else { "" })
+                });
+                let conflict = warning.as_ref().map(|tip| {
+                    row().key(format!("{id}-conflict")).role("image").label(tip.clone()).help(tip.clone()).size(24.0, 24.0).center().child(icon(&crate::icons::TRIANGLE_ALERT, 14.0).color(t.warning))
                 });
                 let controls = row().gap(4.0).items_center().flex_wrap().children(conflict).child(change).children(add).children(remove).children(reset);
-                rows.push(setting_row_marked(s, t, &id, command.title(), custom, command.description(), controls));
+                let line = match warning {
+                    Some(why) => (format!("{} {why}", command.description()), Tone::Warning),
+                    None => (command.description().to_owned(), Tone::Muted),
+                };
+                rows.push(setting_row_marked(s, t, &id, command.title(), custom, line, controls));
             }
         }
         if !rows.is_empty() {
@@ -117,7 +127,8 @@ pub(super) fn view(s: &Teams, t: &Look) -> El {
         }
     }
     if empty {
-        page = page.child(text("No matching shortcuts").font(t.kit.ty.ui).color(t.secondary));
+        let clear = action("Clear search").key("shortcut-clear").on_press(Teams::clear_shortcut_filter).build(t.paint());
+        page = page.child(anomaly_rune_ui::EmptyState::new("shortcuts-empty", t.kit.glyph.search, "No matching shortcuts").action(clear).build(t.paint()));
     }
     page
 }
@@ -127,18 +138,18 @@ fn action(label: &str) -> anomaly_rune_ui::Button {
 }
 
 impl Edit {
-    fn description(&self, keymap: &Keymap, current: &Shortcut) -> String {
+    fn description(&self, keymap: &Keymap, current: &Shortcut) -> (String, Tone) {
         if let Some(shortcut) = &self.shortcut {
             let conflicts = keymap.conflicts(self.command, shortcut);
             if !conflicts.is_empty() {
                 let names: Vec<_> = conflicts.into_iter().map(Command::title).collect();
-                return format!("Also assigned to {}", names.join(", "));
+                return (format!("Also assigned to {}", names.join(", ")), Tone::Warning);
             }
         }
         if self.slot.is_some() {
-            format!("Replace {}", current.label())
+            (format!("Replace {}", current.label()), Tone::Muted)
         } else {
-            "Add another shortcut".to_owned()
+            ("Add another shortcut".to_owned(), Tone::Muted)
         }
     }
 

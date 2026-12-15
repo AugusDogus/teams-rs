@@ -251,6 +251,7 @@ fn m11_a_command_off_its_defaults_is_marked_and_a_shared_shortcut_warned_of() {
     assert!(rt.find(&format!("keybind-{new_chat}-0-custom")).is_none(), "only the command changed is marked");
     let warn = element(&rt, &format!("keybind-{search}-0-conflict"));
     assert_eq!(warn.label.as_deref(), Some("Also the shortcut for New chat. One you set wins over a default."));
+    assert!(texts_in(&rt, &format!("keybind-{search}-0")).iter().any(|line| line.contains("Also the shortcut for New chat")));
     assert!(rt.find(&format!("keybind-{new_chat}-0-conflict")).is_some(), "said on both rows that share the keys");
     // Reset takes both marks away.
     tap(&mut rt, &format!("keybind-{search}-0-reset"));

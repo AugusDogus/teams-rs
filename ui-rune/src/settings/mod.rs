@@ -130,6 +130,10 @@ impl SettingsUi {
         let mut changed = self.search.tick(now);
         changed |= self.address_copy.poll(now);
         changed |= self.version_copy.poll(now);
+        #[cfg(feature = "calls")]
+        {
+            changed |= self.audio.error_copy.poll(now);
+        }
         self.remove.retain(|_, state| {
             changed |= state.tick(now);
             state.is_armed()

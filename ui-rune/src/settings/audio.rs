@@ -4,10 +4,10 @@ use rune::El;
 #[cfg(feature = "calls")]
 use rune::{el, row};
 #[cfg(feature = "calls")]
-use anomaly_rune_ui::{Button, ButtonSize};
+use anomaly_rune_ui::{Button, ButtonSize, CopyButton, Tone};
 
 #[cfg(feature = "calls")]
-use super::view::setting_row;
+use super::view::setting_row_marked;
 
 use crate::look::Look;
 use crate::state::Teams;
@@ -20,9 +20,8 @@ use teams_call::transcribe::{self, ModelState};
 #[cfg(feature = "calls")]
 #[derive(Default)]
 pub struct Audio {
-    #[cfg(feature = "calls")]
+    pub(super) error_copy: anomaly_rune_ui::CopyButtonState,
     test: Option<MicTest>,
-    #[cfg(feature = "calls")]
     model: Option<ModelState>,
 }
 
@@ -74,7 +73,11 @@ impl Teams {
                 };
                 self.ui.settings.audio.model = Some(state);
                 if let Some(notice) = notice {
-                    self.notify(notice);
+                    if matches!(self.ui.settings.audio.model, Some(ModelState::Failed(_))) {
+                        self.notify_private(notice, "Could not download the speech model. Recordings are still available.");
+                    } else {
+                        self.notify(notice);
+                    }
                 }
                 changed = true;
             }
@@ -156,7 +159,12 @@ pub(super) fn mic_test(s: &Teams, t: &Look) -> Option<El> {
         .build(t.paint())
         .key("mic-test-button");
     let control = row().gap(12.0).items_center().children(meter).child(button);
-    Some(setting_row(s, t, "row-mic-test", "Test microphone and speaker", mic_test_says(held, phase), control))
+    let tone = match (held, phase) {
+        (None, Some(MicTestPhase::Silent)) => Tone::Warning,
+        (None, Some(MicTestPhase::Failed)) => Tone::Danger,
+        _ => Tone::Muted,
+    };
+    Some(setting_row_marked(s, t, "row-mic-test", "Test microphone and speaker", None, (mic_test_says(held, phase), tone), control))
 }
 
 #[cfg(not(feature = "calls"))]
@@ -200,8 +208,8 @@ pub(super) fn model_status(s: &Teams, t: &Look) -> Option<El> {
         return None;
     }
     let state = s.ui.settings.audio.model.clone().unwrap_or(ModelState::Missing);
-    let (title, description) = model_says(&state)?;
-    let bar = |share: f32| el().w(140.0).child(rune_kit::Progress::new(Some(share.clamp(0.0, 1.0))).label("Speech model download").build(&t.kit)).key("speech-model-bar");
+    let (title, mut description) = model_says(&state)?;
+    let bar = |share| el().w(140.0).child(rune_kit::Progress::new(share).label("Speech model download").build(&t.kit)).key("speech-model-bar");
     let again = |label: &'static str| {
         Button::new(label)
             .size(ButtonSize::Small)
@@ -212,12 +220,22 @@ pub(super) fn model_status(s: &Teams, t: &Look) -> Option<El> {
     };
     let control = match &state {
         ModelState::Here => return None,
-        ModelState::Fetching(got, all) => bar(if *all > 0 { *got as f32 / *all as f32 } else { 0.0 }),
-        ModelState::Waiting => bar(0.0),
-        ModelState::Failed(_) => again("Try again"),
+        ModelState::Fetching(got, all) => bar((*all > 0).then(|| (*got as f32 / *all as f32).clamp(0.0, 1.0))),
+        ModelState::Waiting => bar(None),
+        ModelState::Failed(why) => {
+            if t.streamer {
+                description = "Details hidden in streamer mode. Calls are still recorded.".into();
+                again("Try again")
+            } else {
+                let copy = CopyButton::new("speech-model-copy", why, &s.ui.settings.audio.error_copy, |s: &mut Teams| &mut s.ui.settings.audio.error_copy)
+                    .label("Copy error").build(t.paint());
+                row().gap(4.0).items_center().child(copy).child(again("Try again"))
+            }
+        }
         ModelState::Missing => again("Download"),
     };
-    Some(setting_row(s, t, "speech-model", title, description, control))
+    let tone = if matches!(state, ModelState::Failed(_)) { Tone::Danger } else { Tone::Muted };
+    Some(setting_row_marked(s, t, "speech-model", title, None, (description, tone), control))
 }
 
 #[cfg(not(feature = "calls"))]
@@ -240,6 +258,22 @@ pub(super) fn recording_note() -> String {
 #[cfg(all(test, feature = "calls"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn streamer_mode_hides_speech_download_details_and_their_copy_action() {
+        let mut s = crate::testing::fixtures();
+        s.open_settings_at(crate::SettingsPage::Calls);
+        s.m.write().prefs.record_calls = true;
+        s.ui.settings.audio.model = Some(ModelState::Failed("Larkspur download directory".into()));
+        let mut rt = crate::testing::runtime(s);
+        crate::testing::settle(&mut rt);
+        let disclosed = |rt: &rune::Runtime<Teams>| rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|line| line.contains("Larkspur download directory")));
+        assert!(disclosed(&rt) && rt.find("speech-model-copy").is_some());
+        rt.update(|s, _| s.m.write().prefs.streamer_mode = true);
+        crate::testing::settle(&mut rt);
+        assert!(!disclosed(&rt) && rt.find("speech-model-copy").is_none());
+        assert!(rt.find("speech-model-fetch").is_some());
+    }
 
     #[test]
     fn the_mic_tests_row_says_what_the_gpui_apps_does() {

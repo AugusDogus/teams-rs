@@ -1,7 +1,7 @@
 //! Anomaly settings controls in the shared, resizable Teams window.
 use anomaly_rune_ui::{Callout, CopyButton, FactRow, NavItem, SettingsCard, SettingsRow, SettingsSection, SettingsShell, ShellLayout, ShellStyle, StatusPill, Tone, settings};
 use rune::{El, Tx, col, el, row, text};
-use rune_kit::{Badge, ControlSize, IconButton, IconButtonVariant, SidebarRow, Slider, Switch, TextInput};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant, SidebarRow, Slider, Switch, TextInput};
 
 use super::{Agents, Dial, Keep, SettingsPage, Toggle, agents, visible_pages};
 use crate::icons;
@@ -86,6 +86,8 @@ pub fn page(s: &Teams, page: SettingsPage, [width, height]: [f32; 2], t: &Look) 
             .selected(!has_results && target == page)
             .on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
                 tx.instant();
+                s.ui.scrollbars.stop(crate::scrollbar::Surface::Settings);
+                tx.scroll_key_to("settings-scroll", 0.0);
                 s.show_settings_page(target);
             })
             .build(p)
@@ -145,14 +147,14 @@ pub(super) fn heading(t: &Look, label: &str) -> El {
 }
 
 pub(super) fn setting_row(s: &Teams, t: &Look, key: &str, title: impl Into<String>, description: impl Into<String>, control: El) -> El {
-    setting_row_marked(s, t, key, title, None, description, control)
+    setting_row_marked(s, t, key, title, None, (description, Tone::Muted), control)
 }
 
-pub(super) fn setting_row_marked(s: &Teams, t: &Look, key: &str, title: impl Into<String>, mark: Option<El>, description: impl Into<String>, control: El) -> El {
+pub(super) fn setting_row_marked(s: &Teams, t: &Look, key: &str, title: impl Into<String>, mark: Option<El>, (line, tone): (impl Into<String>, Tone), control: El) -> El {
     let mut p = t.paint();
     p.layout.stacked_rows = rune::memo::layout_with("settings-page", |r| r[2] < anomaly_rune_ui::ShellLayout::STACKED_ROW_WIDTH)
         .unwrap_or(false) && !key.ends_with("-toggle");
-    let mut item = SettingsRow::new(key, title).highlighted(s.ui.settings.search.is_highlighted(key)).description(description).control(control);
+    let mut item = SettingsRow::new(key, title).highlighted(s.ui.settings.search.is_highlighted(key)).status(line, tone).control(control);
     if let Some(mark) = mark {
         item = item.tag(mark);
     }
@@ -216,8 +218,8 @@ pub(super) fn slider_held(s: &Teams, dial: Dial, t: &Look, held: bool) -> El {
             .build(k)
             .key(format!("{key}-reset"))
     });
-    let label = Badge::new(dial.label(value)).standard().mono().build(k)
-        .key(format!("{key}-value")).min_w(48.0).a11y_hidden();
+    let label = StatusPill::new(dial.label(value)).key(format!("{key}-value")).tabular(true)
+        .build(t.paint()).min_w(48.0).a11y_hidden();
     let rail = Slider::new(key, f32::from(value))
         .range(f32::from(lo)..=f32::from(hi))
         .step(f32::from(step))
