@@ -34,6 +34,8 @@ pub const MAX_BYTES: usize = 2 << 20;
 /// What the dialog is called by while its making is held or fails.
 const WHAT: &str = "Making a custom emoji";
 
+pub(super) const PREVIEW_SIDE: f32 = 64.0;
+
 /// A custom emoji being made: its picture, and how its making stands. Its
 /// name is `ReactUi::new_emoji_name`, the dialog's field.
 pub struct NewEmoji {
@@ -43,6 +45,12 @@ pub struct NewEmoji {
     pub busy: bool,
     /// Why the last Add didn't go, or what the service said.
     pub error: Option<EmojiError>,
+}
+
+impl NewEmoji {
+    pub(super) fn confirms(&self, original: &Arc<[u8]>) -> bool {
+        matches!(&self.source, Source::Preview { bytes, .. } if Arc::ptr_eq(bytes, original))
+    }
 }
 
 enum Source {
@@ -238,8 +246,8 @@ pub fn view(s: &Teams) -> Option<El> {
         Source::Preview { pixels, .. } => Some(pixels.clone()),
     };
     let picture = match pixels {
-        Some(p) => el().key("new-emoji-picture").role("image").size(64.0, 64.0).radius(k.radius.lg).clip_rounded(k.radius.lg).pixels_fit(&p, SurfaceFit::Fit),
-        None => el().key("new-emoji-picture").size(64.0, 64.0).radius(k.radius.lg).fill(k.c.bg_deep),
+        Some(p) => el().key("new-emoji-picture").role("image").size(PREVIEW_SIDE, PREVIEW_SIDE).radius(k.radius.lg).clip_rounded(k.radius.lg).pixels_fit(&p, SurfaceFit::Fit),
+        None => el().key("new-emoji-picture").size(PREVIEW_SIDE, PREVIEW_SIDE).radius(k.radius.lg).fill(k.c.bg_deep),
     };
     let name_error = match &new.error {
         Some(EmojiError::Name(why)) => Some(*why),

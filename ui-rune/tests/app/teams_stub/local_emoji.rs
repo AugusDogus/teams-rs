@@ -16,6 +16,12 @@ async fn window() -> (rune::Runtime<Teams>, Service) {
         rune::col().w_full().h_full().child(chat).children(floating).children(teams_rune::layers::view(s, [SIZE.0, SIZE.1], Vec::new(), cx))
     });
     spec.fonts = rune_theme_opencode::FONTS;
+    // Drive the real animation clock without polling the account.
+    spec.poll = Some(|s, now, tx| {
+        s.ui.clock.polled(now);
+        s.play_media(tx);
+        false
+    });
     let app = rune::App::new(spec);
     let handle = tokio::runtime::Handle::current();
     let online = Online::new(app.handle(), handle.clone(), client.into(), Role::Live);
@@ -46,7 +52,10 @@ async fn preview(rt: &mut rune::Runtime<Teams>) -> Vec<u8> {
     tap(rt, "local-emoji-folder");
     rt.resolve_file_dialog(Some(folder.path().to_owned())).unwrap();
     wait_for(rt, "local GIF", |rt| rt.find("local-emoji-0").is_some()).await;
-    settle(rt);
+    rt.update(|s, _| s.ui.focused = true);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.next_wake().is_some_and(|wait| wait <= Duration::from_millis(81)));
+    testing::at_rest(rt, 1.0);
     tap(rt, "local-emoji-0");
     settle(rt);
     assert!(rt.find("clear-local-preview").is_some());

@@ -11,14 +11,16 @@ use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant
 
 use crate::layers::{Layer, PickerFor};
 use crate::look::{Look, META};
-use crate::media::anim::Play;
+use crate::media::anim::{Decoded, Play};
 use crate::state::{Pane, Teams};
+use crate::timers::LOCAL_EMOJI_WAKE;
 
-use self::files::{Candidate, Collection};
+use self::files::Collection;
 
 const SIDE: f32 = 38.0;
+const ART: f32 = 26.0;
 const COLUMNS: usize = 8;
-const _: () = assert!(SIDE * COLUMNS as f32 <= super::picker::PANEL_W - 16.0);
+const _: () = assert!(ART <= SIDE && SIDE * COLUMNS as f32 <= super::picker::PANEL_W - 16.0);
 
 #[derive(Default)]
 pub(crate) struct Local {
@@ -26,6 +28,7 @@ pub(crate) struct Local {
     gallery: Gallery,
     generation: u64,
     preview: Option<Preview>,
+    wake_armed: bool,
 }
 
 #[derive(Default)]
@@ -41,8 +44,11 @@ enum Gallery {
 }
 
 struct Entry {
-    file: Candidate,
-    pixels: Pixels,
+    name: String,
+    bytes: Arc<[u8]>,
+    grid: Art,
+    chip: Decoded,
+    cover: Decoded,
 }
 
 struct Preview {
@@ -52,8 +58,38 @@ struct Preview {
     message: String,
     name: String,
     bytes: Arc<[u8]>,
+    cover: Art,
+    art: Art,
+}
+
+struct Art {
     pixels: Pixels,
     play: Option<Play>,
+}
+
+impl Art {
+    fn new(decoded: Decoded) -> Self {
+        let pixels = Pixels::new();
+        let animated = decoded.frames.len() > 1;
+        let play = Play::new(decoded, &pixels);
+        Self { pixels, play: animated.then_some(play) }
+    }
+
+    fn advance(&mut self, now: f64, playing: bool) -> Option<f64> {
+        let play = self.play.as_mut()?;
+        if playing {
+            Some(play.advance(now, &self.pixels))
+        } else {
+            play.pause();
+            None
+        }
+    }
+}
+
+impl Entry {
+    fn matches(&self, query: &str) -> bool {
+        query.is_empty() || self.name.to_lowercase().contains(query)
+    }
 }
 
 impl Local {
@@ -76,7 +112,7 @@ impl Local {
             _ => &[],
         };
         let query = query.trim().to_lowercase();
-        entries.iter().enumerate().filter(move |(_, entry)| entry.file.name.to_lowercase().contains(&query))
+        entries.iter().enumerate().filter(move |(_, entry)| entry.matches(&query))
     }
 
     fn loaded(&mut self, generation: u64, result: Result<Collection, &'static str>) -> bool {
@@ -90,12 +126,7 @@ impl Local {
                 let entries = files
                     .entries
                     .into_iter()
-                    .map(|file| {
-                        let pixels = Pixels::new();
-                        let decoded = &file.decoded;
-                        pixels.set(decoded.width, decoded.height, decoded.frames[0].0.clone());
-                        Entry { file, pixels }
-                    })
+                    .map(|file| Entry { name: file.name, bytes: file.bytes, grid: Art::new(file.grid), chip: file.chip, cover: file.cover })
                     .collect();
                 Gallery::Ready { entries, skipped: files.skipped }
             }
@@ -130,13 +161,13 @@ impl Teams {
             crate::downloads::downloads_dir().ok().map(|dir| dir.join("teams-emoji-candidates"))
         });
         if let Some(folder) = folder {
-            self.load_local_emoji(folder);
+            self.load_local_emoji(folder, tx.scale());
         } else {
             self.ui.reacts.local.gallery = Gallery::Note("Choose a folder of GIF or PNG files.");
         }
     }
 
-    fn load_local_emoji(&mut self, folder: PathBuf) {
+    fn load_local_emoji(&mut self, folder: PathBuf, scale: f32) {
         let local = &mut self.ui.reacts.local;
         local.folder = Some(folder.clone());
         local.generation += 1;
@@ -146,13 +177,13 @@ impl Teams {
         if let crate::Backend::Online(online) = &self.svc.backend {
             let app = online.app.clone();
             online.rt.spawn_blocking(move || {
-                let result = files::read(&folder);
+                let result = files::read(&folder, scale);
                 app.update_if(move |s, _| s.ui.reacts.local.loaded(generation, result));
             });
             return;
         }
         // Deterministic offline scenes only read an explicitly chosen directory.
-        local.loaded(generation, files::read(&folder));
+        local.loaded(generation, files::read(&folder, scale));
     }
 
     fn choose_emoji_folder(&mut self, tx: &mut Tx) {
@@ -165,7 +196,7 @@ impl Teams {
             match answer {
                 Ok(Some(folder)) => {
                     s.ui.reacts.picker.search = TextEdit::new("");
-                    s.load_local_emoji(folder);
+                    s.load_local_emoji(folder, tx.scale());
                 }
                 Ok(None) => {}
                 Err(_) => s.ui.reacts.local.gallery = Gallery::Note("Could not open the folder picker. Try again."),
@@ -196,18 +227,48 @@ impl Teams {
         if generation != local.generation || index >= entries.len() {
             return;
         }
-        let Entry { file, pixels } = entries.swap_remove(index);
-        let play = (file.decoded.frames.len() > 1).then(|| Play::new(file.decoded, &pixels));
-        local.preview =
-            Some(Preview { generation, pane, conversation, message: message.clone(), name: file.name, bytes: file.bytes, pixels, play });
+        let Entry { name, bytes, cover, chip, .. } = entries.swap_remove(index);
+        local.preview = Some(Preview {
+            generation,
+            pane,
+            conversation,
+            message: message.clone(),
+            name,
+            bytes,
+            cover: Art::new(cover),
+            art: Art::new(chip),
+        });
         self.close_layer(Layer::ReactionPicker);
         tx.instant();
         tx.focus("clear-local-preview", tx.focus_visible());
     }
 
-    pub(crate) fn play_local_emoji(&mut self, now: f64, playing: bool) -> Option<f64> {
+    pub(crate) fn poll_local_emoji(&mut self, now: f64, playing: bool, tx: &mut Tx) {
+        let due = self.play_local_emoji(now, playing);
+        let local = &mut self.ui.reacts.local;
+        if let Some(due) = due {
+            tx.wake_after_key(LOCAL_EMOJI_WAKE, std::time::Duration::from_secs_f64((due - now).max(0.0)));
+        } else if local.wake_armed {
+            tx.cancel_wake(LOCAL_EMOJI_WAKE);
+        }
+        local.wake_armed = due.is_some();
+    }
+
+    fn play_local_emoji(&mut self, now: f64, playing: bool) -> Option<f64> {
+        let mut due = self.play_local_preview(now, playing);
+        if let Gallery::Ready { entries, .. } = &mut self.ui.reacts.local.gallery {
+            let query = self.ui.reacts.picker.search.text.trim().to_lowercase();
+            for entry in entries {
+                if let Some(next) = entry.grid.advance(now, playing && entry.matches(&query)) {
+                    due = Some(due.map_or(next, |d| d.min(next)));
+                }
+            }
+        }
+        due
+    }
+
+    fn play_local_preview(&mut self, now: f64, playing: bool) -> Option<f64> {
         let preview = self.ui.reacts.local.preview.as_mut()?;
-        let play = preview.play.as_mut()?;
         let ix = preview.pane.ix();
         let model = self.m.read();
         let visible = playing
@@ -218,11 +279,10 @@ impl Teams {
                 c.id == preview.conversation
                     && messages[rows.start.min(messages.len())..rows.end.min(messages.len())].iter().any(|m| m.id == preview.message)
             });
-        if !visible {
-            play.pause();
-            return None;
-        }
-        Some(play.advance(now, &preview.pixels))
+        let confirming = !model.prefs.streamer_mode && self.ui.reacts.new_emoji.as_ref().is_some_and(|n| n.confirms(&preview.bytes));
+        let chip = preview.art.advance(now, visible && !confirming);
+        let cover = preview.cover.advance(now, playing && confirming);
+        chip.or(cover)
     }
 
     fn remove_local_preview(&mut self, generation: u64, tx: &mut Tx) {
@@ -247,14 +307,14 @@ pub(super) fn grid(s: &Teams, t: &Look) -> El {
         .build(k)
         .key("local-emoji-folder")
         .press_on_return();
-    let mut cells = col().w_full().items_center().key("local-emoji-cells");
+    let mut cells = col().w_full().items_center().py(4.0).key("local-emoji-cells");
     let matches: Vec<_> = local.matches(&s.ui.reacts.picker.search.text).collect();
     let generation = local.generation;
     for (index, group) in matches.chunks(COLUMNS).enumerate() {
         let mut line = row().key(format!("local-line-{index}")).w(SIDE * COLUMNS as f32);
         for &(i, entry) in group {
-            let name = if t.streamer { format!("Local emoji {}", i + 1) } else { entry.file.name.clone() };
-            let art = el().size(26.0, 26.0).pixels_fit(&entry.pixels, SurfaceFit::Fit);
+            let name = if t.streamer { format!("Local emoji {}", i + 1) } else { entry.name.clone() };
+            let art = el().size(ART, ART).pixels_fit(&entry.grid.pixels, SurfaceFit::Fit);
             let button = IconButton::from_el(art)
                 .side(SIDE)
                 .variant(IconButtonVariant::Ghost)
@@ -287,7 +347,7 @@ pub(crate) fn chip(s: &Teams, pane: Pane, message: &str, t: &Look) -> Option<El>
     let preview = local.preview.as_ref()?;
     let generation = local.version(pane, s.m.read().open_id(pane)?, message)?;
     let k = &t.kit;
-    let art = el().key("local-preview-art").size(super::chips::FACE, super::chips::FACE).pixels_fit(&preview.pixels, SurfaceFit::Fit);
+    let art = el().key("local-preview-art").size(super::chips::FACE, super::chips::FACE).pixels_fit(&preview.art.pixels, SurfaceFit::Fit);
     let count = text("1").font(META).color(t.text);
     let clear = Button::new("Remove local emoji preview")
         .variant(ButtonVariant::Ghost)
@@ -321,7 +381,7 @@ pub(crate) fn chip(s: &Teams, pane: Pane, message: &str, t: &Look) -> Option<El>
                     && let Some(p) = &s.ui.reacts.local.preview
                     && p.generation == generation
                 {
-                    let (name, bytes, pixels) = (p.name.clone(), p.bytes.clone(), p.pixels.clone());
+                    let (name, bytes, pixels) = (p.name.clone(), p.bytes.clone(), p.cover.pixels.clone());
                     s.confirm_local_upload(&name, bytes, pixels);
                 }
             })

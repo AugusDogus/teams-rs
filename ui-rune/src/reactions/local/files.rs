@@ -5,19 +5,20 @@ use std::io::{Cursor, Read};
 use std::path::Path;
 use std::sync::Arc;
 
-use image::AnimationDecoder;
+use image::{AnimationDecoder, RgbaImage, imageops};
 
-use crate::media::anim::{Decoded, decode_frames};
+use crate::media::anim::{Decoded, frame_delay};
 
 const MAX_FILES: usize = 64;
 const BUDGET: usize = 64 << 20;
 const MAX_SIDE: u32 = 512;
-const BOX: u32 = 96;
 
 pub(super) struct Candidate {
     pub name: String,
     pub bytes: Arc<[u8]>,
-    pub decoded: Decoded,
+    pub grid: Decoded,
+    pub chip: Decoded,
+    pub cover: Decoded,
 }
 
 pub(super) struct Collection {
@@ -25,7 +26,7 @@ pub(super) struct Collection {
     pub skipped: bool,
 }
 
-pub(super) fn read(folder: &Path) -> Result<Collection, &'static str> {
+pub(super) fn read(folder: &Path, scale: f32) -> Result<Collection, &'static str> {
     let files = std::fs::read_dir(folder).map_err(|_| "Choose a folder of GIF or PNG files.")?;
     let mut paths = Vec::new();
     let mut skipped = false;
@@ -49,8 +50,8 @@ pub(super) fn read(folder: &Path) -> Result<Collection, &'static str> {
     let mut entries = Vec::new();
     let mut room = BUDGET;
     for path in paths {
-        if let Some(candidate) = load(&path, room) {
-            room -= candidate.bytes.len() + candidate.decoded.bytes();
+        if let Some(candidate) = load(&path, room, scale) {
+            room -= candidate.bytes.len() + candidate.grid.bytes() + candidate.chip.bytes() + candidate.cover.bytes();
             entries.push(candidate);
         } else {
             skipped = true;
@@ -59,7 +60,7 @@ pub(super) fn read(folder: &Path) -> Result<Collection, &'static str> {
     Ok(Collection { entries, skipped })
 }
 
-fn load(path: &Path, room: usize) -> Option<Candidate> {
+fn load(path: &Path, room: usize, scale: f32) -> Option<Candidate> {
     let name = path.file_name()?.to_str()?.to_owned();
     let mut bytes = Vec::new();
     let limit = room.min(super::super::new_emoji::MAX_BYTES);
@@ -92,10 +93,59 @@ fn load(path: &Path, room: usize) -> Option<Candidate> {
         _ => return None,
     };
     let max_frames = (BUDGET / (w * h * 4) as usize).min(512);
-    let frames = image::Frames::new(Box::new(frames.take(max_frames + 1)));
-    let decoded = decode_frames(frames, (room - bytes.len()).min(12 << 20), BOX).ok()?;
-    if decoded.frames.len() > max_frames {
+    let mut remaining = (room - bytes.len()).min(12 << 20);
+    let scale = if scale.is_finite() { scale.clamp(1.0, 4.0) } else { 1.0 };
+    let stream = |points: f32| {
+        let frame_box = (points * scale).round() as u32;
+        Decoded { width: 0, height: 0, frames: Vec::new(), frame_box, cut: w.max(h) > frame_box }
+    };
+    let mut grid = stream(super::ART);
+    let mut chip = stream(super::super::chips::FACE);
+    let mut cover = stream(super::super::new_emoji::PREVIEW_SIDE);
+    for (index, frame) in frames.enumerate() {
+        if index >= max_frames {
+            return None;
+        }
+        let frame = frame.ok()?;
+        let delay = frame_delay(&frame);
+        let mut source = frame.into_buffer();
+        if source.dimensions() != (w, h) {
+            return None;
+        }
+        // Pixels::set streams without mipmaps. Filter each size directly from
+        // the composited frame on the worker, once, with transparent edges
+        // premultiplied so invisible RGB cannot bleed into a small face.
+        for p in source.pixels_mut() {
+            let alpha = u16::from(p[3]);
+            for c in &mut p.0[..3] {
+                *c = ((u16::from(*c) * alpha + 127) / 255) as u8;
+            }
+        }
+        for stream in [&mut grid, &mut chip, &mut cover] {
+            let image = thumbnail(&source, stream.frame_box);
+            remaining = remaining.checked_sub(image.len())?;
+            (stream.width, stream.height) = image.dimensions();
+            stream.frames.push((image.into_raw(), delay));
+        }
+    }
+    if grid.frames.is_empty() {
         return None;
     }
-    Some(Candidate { name, bytes: bytes.into(), decoded })
+    Some(Candidate { name, bytes: bytes.into(), grid, chip, cover })
+}
+
+fn thumbnail(source: &RgbaImage, side: u32) -> RgbaImage {
+    let (w, h) = source.dimensions();
+    let factor = (side as f32 / w.max(h) as f32).min(1.0);
+    let size = |n| ((n as f32 * factor).round() as u32).max(1);
+    let mut image = imageops::resize(source, size(w), size(h), imageops::FilterType::Lanczos3);
+    for p in image.pixels_mut() {
+        let alpha = u16::from(p[3]);
+        if alpha != 0 && alpha < 255 {
+            for c in &mut p.0[..3] {
+                *c = ((u16::from(*c) * 255 + alpha / 2) / alpha).min(255) as u8;
+            }
+        }
+    }
+    image
 }

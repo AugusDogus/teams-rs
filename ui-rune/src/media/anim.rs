@@ -201,13 +201,17 @@ pub fn decode(kind: Kind, bytes: &[u8], limit: usize, frame_box: u32) -> Result<
     Ok(decoded)
 }
 
-pub(crate) fn decode_frames(frames: image::Frames<'_>, limit: usize, frame_box: u32) -> Result<Decoded, Still> {
+pub(crate) fn frame_delay(frame: &image::Frame) -> f64 {
+    let (numer, denom) = frame.delay().numer_denom_ms();
+    (f64::from(numer) / f64::from(denom.max(1)) / 1000.0).max(MIN_DELAY)
+}
+
+fn decode_frames(frames: image::Frames<'_>, limit: usize, frame_box: u32) -> Result<Decoded, Still> {
     let mut out = Decoded { width: 0, height: 0, frames: Vec::new(), frame_box, cut: false };
     let mut held = 0;
     for frame in frames {
         let frame = frame.map_err(|e| Still::Failed(format!("a frame didn't decode: {e}")))?;
-        let (numer, denom) = frame.delay().numer_denom_ms();
-        let delay = (f64::from(numer) / f64::from(denom.max(1)) / 1000.0).max(MIN_DELAY);
+        let delay = frame_delay(&frame);
         let buffer = frame.into_buffer();
         out.cut |= buffer.width() > frame_box || buffer.height() > frame_box;
         let rgba = fit(buffer, frame_box);

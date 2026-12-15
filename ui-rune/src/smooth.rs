@@ -375,7 +375,7 @@ impl Teams {
                 let interval = GLIDE_INTERVAL.get().as_secs_f64();
                 let now = tx.clock();
                 *at = if *at > 0.0 && now - *at < interval * 0.5 { *at + interval } else { now + interval };
-                tx.wake_at_key(rune::WakeKey::new(2), *at);
+                tx.wake_at_key(crate::timers::GLIDE_WAKE, *at);
             }
             return;
         }

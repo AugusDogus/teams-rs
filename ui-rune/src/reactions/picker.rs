@@ -217,11 +217,10 @@ pub fn view(s: &Teams, _size: [f32; 2]) -> Option<El> {
         .key("emoji-search");
     let header = row().px(2.0).py(2.0).items_center().child(search);
     let grid = if local { super::local::grid(s, &t) } else { teams_grid(s, open) };
-    let panel = popup::surface(&t, col().key("reaction-picker").w(PANEL_W), k.radius.lg)
-        .children(tabs)
-        .child(header)
-        .child(rune_kit::Divider::horizontal().build(k))
-        .child(grid);
+    // Avoid re-blurring the transcript on every local animation frame.
+    let panel = col().key("reaction-picker").w(PANEL_W);
+    let panel = if local { rune_kit::popover::raised(k, panel, k.radius.lg) } else { popup::surface(&t, panel, k.radius.lg) };
+    let panel = panel.children(tabs).child(header).child(rune_kit::Divider::horizontal().build(k)).child(grid);
     let panel = popup::raised_at(&t, panel, &open.anchor, Side::Bottom, Align::Start, 4.0);
     let popover = popup::picker_backdrop("reaction-picker-scrim", Layer::ReactionPicker, panel);
     // Opened at a point: the point it hangs from, drawn before it.

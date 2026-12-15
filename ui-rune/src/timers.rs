@@ -13,6 +13,12 @@ use rune::Tx;
 
 use crate::state::{Pane, Teams};
 
+// Keyed wakes share one namespace per window. A replacement or cancellation
+// must never disarm a different feature (in particular a stalled video tick).
+pub(crate) const VIDEO_WAKE: rune::WakeKey = rune::WakeKey::new(1);
+pub(crate) const GLIDE_WAKE: rune::WakeKey = rune::WakeKey::new(2);
+pub(crate) const LOCAL_EMOJI_WAKE: rune::WakeKey = rune::WakeKey::new(3);
+
 /// The poll clock, as of the last poll.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Clock {

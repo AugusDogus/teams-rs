@@ -61,7 +61,7 @@ use teams_model::resize::SidePanel;
 use crate::notice::Held;
 use crate::services::Backend;
 use crate::state::Teams;
-use crate::timers::Timer;
+use crate::timers::{Timer, VIDEO_WAKE};
 use window::Tick;
 
 pub use link::{CallLink, CallStatus, Device, Devices, Dialer, JoinChoice, JoinTarget, MicLook, Participant, PeekAt, Peeked, Preview};
@@ -72,7 +72,6 @@ pub const TICK: f64 = 0.05;
 /// Coalesce a state check with a nearby video frame, within one 60 Hz
 /// refresh either side. A stalled feed must still observe hang-up.
 const VIDEO_SLACK: f64 = 1.0 / 60.0;
-const VIDEO_WAKE: rune::WakeKey = rune::WakeKey::new(1);
 /// How long a reaction we sent floats over the stage.
 pub const REACTION_SHOWN: f64 = 3.0;
 /// How long a share asked for has to start before the button gives up on
