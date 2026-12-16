@@ -188,6 +188,52 @@ fn over_the_window_space_plays_and_pauses_whatever_button_was_pressed() {
 }
 
 #[test]
+fn holding_the_picture_speeds_up_until_release_or_cancel_without_toggling() {
+    let (mut rt, clock) = playing(video_inline_fake(Duration::from_secs(1), true));
+    for mode in ["inline", "dialog", "fullscreen"] {
+        let key = match mode {
+            "inline" => "inline-video-picture",
+            "dialog" => {
+                tap(&mut rt, "video-expand");
+                "video-picture"
+            }
+            _ => {
+                tap(&mut rt, "video-fullscreen");
+                "video-picture"
+            }
+        };
+        settle(&mut rt);
+        let [x, y, w, h] = element(&rt, key).rect;
+        let (x, y) = (x + w / 2.0, y + h / 2.0);
+        rt.pointer_move(x, y);
+        ticks(&mut rt, 6);
+        assert!(rt.find("video-center").is_none(), "hover in {mode}");
+        for cancel in [false, true] {
+            rt.pointer_down(x, y);
+            ticks(&mut rt, 2);
+            assert!(!clock.state().double_speed);
+            ticks(&mut rt, 5);
+            assert!(clock.state().double_speed && rt.find("video-speed").is_some(), "{mode}");
+            if cancel {
+                rt.cancel_pointer();
+            } else {
+                rt.pointer_up(x, y);
+            }
+            ticks(&mut rt, 1);
+            assert!(!clock.state().double_speed && clock.state().playing);
+            assert!(rt.find("video-speed").is_none());
+        }
+        tap(&mut rt, key);
+        ticks(&mut rt, 1);
+        assert!(!clock.state().playing && rt.find("video-center").is_some());
+        ticks(&mut rt, 5);
+        assert!(rt.find("video-center").is_none());
+        tap(&mut rt, key);
+        assert!(clock.state().playing);
+    }
+}
+
+#[test]
 fn video_actions_and_full_screen_keep_the_same_player() {
     let (mut rt, clock) = playing(video_inline_fake(Duration::from_secs(1), false));
     tap(&mut rt, "video-expand");
@@ -207,14 +253,14 @@ fn video_actions_and_full_screen_keep_the_same_player() {
             assert_eq!(rt.cursor(), rune::Cursor::Pointer, "{key}");
         }
     }
-    tap(&mut rt, "video-center");
+    tap(&mut rt, "video-picture");
     assert!(clock.state().playing);
     tap(&mut rt, "video-fullscreen");
     settle(&mut rt);
     assert!(rt.find("video-dialog").is_none());
     assert_eq!(element(&rt, "video-picture").rect[2], 1100.0);
     assert!(clock.state().playing);
-    tap(&mut rt, "video-center");
+    tap(&mut rt, "video-picture");
     assert!(!clock.state().playing);
     press(&mut rt, Key::Escape, Mods::default());
     settle(&mut rt);

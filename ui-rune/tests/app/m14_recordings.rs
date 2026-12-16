@@ -304,6 +304,20 @@ fn the_synthetic_clip_plays_its_pictures_to_the_surface_as_nv12() {
     assert!((2_900..=3_100).contains(&(player.duration().as_millis() as u64)), "{:?}", player.duration());
     std::thread::sleep(Duration::from_millis(600));
     assert!(player.position() >= Duration::from_millis(300), "the clock moved: {:?}", player.position());
+
+    // This undrawn surface is throttled by now. The one picture from a
+    // paused seek still has to reach it, or it will keep the old frame.
+    player.pause();
+    let before = v.pictured.count();
+    player.seek(Duration::from_millis(2150));
+    let started = std::time::Instant::now();
+    while v.pictured.count() == before && started.elapsed() < Duration::from_secs(3) {
+        assert_eq!(player.error(), None);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(v.pictured.count() > before, "the paused preview reached the surface");
+    assert!(!player.is_playing());
+    assert_eq!(player.position(), Duration::from_millis(2150));
 }
 
 #[test]

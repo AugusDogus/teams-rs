@@ -6,7 +6,7 @@ use rune::{Color, Cursor, El, SurfaceFit, Tx, col, el, icon, row, text};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Slider};
 use teams_core::util::FileCard;
 
-use super::{CardState, Phase, Presentation, Shown, VideoPlayer};
+use super::{CardState, Feedback, Phase, Presentation, Shown, VideoPlayer};
 use crate::chrome::{self, Dialog};
 use crate::icons;
 use crate::look::{self, Look};
@@ -84,14 +84,37 @@ fn tile(poster: Option<&rune::Pixels>, size: (f32, f32)) -> El {
     t.child(col().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).center().child(play_mark(false)))
 }
 
-fn play_mark(playing: bool) -> El {
+fn play_mark(pause: bool) -> El {
     col()
         .size(56.0, 56.0)
         .radius(28.0)
         .fill(Color::BLACK.alpha(0.55))
         .border(2.0, Color::WHITE.alpha(0.9))
         .center()
-        .child(icon(if playing { &icons::PAUSE } else { &icons::PLAY }, 22.0).color(Color::WHITE))
+        .child(icon(if pause { &icons::PAUSE } else { &icons::PLAY }, 22.0).color(Color::WHITE))
+}
+
+/// A short click toggles playback. Rune captures the hold and sends Up
+/// on release or cancellation, suppressing the click in both cases.
+pub(crate) fn playback_surface(mut surface: El, v: &VideoPlayer, t: &Look) -> El {
+    surface = surface.on_press(Teams::toggle_video).cursor(Cursor::Pointer);
+    if v.shown.playing {
+        surface = surface.on_long_press_drag(|s: &mut Teams, d, _| match d.phase {
+            rune::Phase::Down => s.hold_video(true),
+            rune::Phase::Up => s.hold_video(false),
+            rune::Phase::Move => {}
+        });
+    }
+    match v.shown.feedback {
+        Some(Feedback::Toggle { paused, .. }) => surface.child(
+            col().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).center()
+                .child(play_mark(paused).key("video-center"))),
+        Some(Feedback::DoubleSpeed) => surface.child(
+            row().pin(Some(0.0), Some(12.0), Some(0.0), None).center()
+                .child(rune_kit::Badge::new("2× speed").standard().colors(Color::BLACK.alpha(0.75), Color::WHITE, None)
+                    .build(&t.kit).key("video-speed").role("status").label("Playing at double speed"))),
+        None => surface,
+    }
 }
 
 /// The video playing in its card: the picture at the tile's size (the
@@ -141,13 +164,8 @@ fn picture(v: &VideoPlayer, media: &Media, t: &Look) -> El {
             p = p.child(col().pin(Some(0.0), Some(0.0), Some(0.0), Some(bottom)).center().child(note().w_full().min_h(0.0).shrink().child(error)));
         }
         Phase::Ready(_) => {
-            // Restrict the pause overlay to the center so a parked pointer
-            // elsewhere on the video never obscures the picture.
-            let playing = v.shown.playing;
-            let mark = play_mark(playing).key("video-center").group_opacity(if playing { 0.0 } else { 1.0 }, 1.0);
-            p = p.role("button").label(if playing { "Pause" } else { "Play" })
-                .on_press(Teams::toggle_video).cursor(Cursor::Pointer)
-                .child(col().hover_group_pointer().child(mark));
+            let label = if v.shown.playing { "Pause" } else { "Play" };
+            p = playback_surface(p.role("button").label(label), v, t);
         }
     }
     p

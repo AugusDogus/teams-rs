@@ -41,6 +41,8 @@ use teams_core::api::TeamsClient;
 use teams_core::util::FileCard;
 
 pub use view::{card, controls, layer_view};
+#[cfg(feature = "calls")]
+pub(crate) use view::playback_surface;
 
 use crate::media::Pic;
 use crate::state::{Pane, Teams};
@@ -73,6 +75,7 @@ pub trait Playback {
     fn play(&mut self);
     fn pause(&mut self);
     fn seek(&mut self, to: Duration);
+    fn set_double_speed(&mut self, enabled: bool);
     fn set_muted(&mut self, muted: bool);
     /// Loudness, 0 (silent) to 1.
     fn set_volume(&mut self, volume: f32);
@@ -101,6 +104,12 @@ pub enum Phase {
     Failed(String),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Feedback {
+    Toggle { paused: bool, until: Duration },
+    DoubleSpeed,
+}
+
 /// What the controls draw of the player, as the poll last read it: the
 /// view runs again when it changes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -112,6 +121,7 @@ pub struct Shown {
     pub muted: bool,
     /// A picture has reached the surface.
     pub pictured: bool,
+    feedback: Option<Feedback>,
 }
 
 impl Shown {
@@ -220,6 +230,7 @@ impl VideoPlayer {
                 ended: p.has_ended(),
                 muted: p.is_muted(),
                 pictured,
+                feedback: self.shown.feedback,
             },
             _ => Shown { pictured, ..Shown::default() },
         }
@@ -357,9 +368,25 @@ impl Teams {
         let Some(v) = self.ui.layers.video_player.as_mut() else { return };
         v.focused = true;
         if let Some(p) = v.playback() {
+            let paused = p.is_playing();
+            p.set_double_speed(false);
             p.toggle();
+            v.shown.feedback = Some(Feedback::Toggle { paused, until: Duration::from_secs_f64(self.ui.clock.now() + 0.4) });
         }
         self.refresh_video();
+    }
+
+    fn hold_video(&mut self, held: bool) {
+        let Some(v) = self.ui.layers.video_player.as_mut() else { return };
+        if !held && v.shown.feedback != Some(Feedback::DoubleSpeed) {
+            return;
+        }
+        if let Some(p) = v.playback() {
+            let fast = held && p.is_playing();
+            p.set_double_speed(fast);
+            v.shown.feedback = fast.then_some(Feedback::DoubleSpeed);
+            v.focused = true;
+        }
     }
 
     /// Seek to `fraction` of the way through (a press on the scrub bar).
@@ -508,7 +535,24 @@ impl Teams {
             v.phase = Phase::Failed(format!("The video stopped: {why}"));
             changed = true;
         }
-        let now = v.read();
+        let mut now = v.read();
+        match now.feedback {
+            Some(Feedback::Toggle { until, .. }) => {
+                let remaining = until.saturating_sub(Duration::from_secs_f64(self.ui.clock.now()));
+                if remaining.is_zero() {
+                    now.feedback = None;
+                } else {
+                    tx.wake_after(remaining);
+                }
+            }
+            Some(Feedback::DoubleSpeed) if !now.playing => {
+                if let Some(p) = v.playback() {
+                    p.set_double_speed(false);
+                }
+                now.feedback = None;
+            }
+            _ => {}
+        }
         changed |= now != v.shown;
         if now.ended && !v.shown.ended {
             log::info!(
@@ -601,6 +645,7 @@ pub struct FakeState {
     pub ended: bool,
     pub muted: bool,
     pub volume: f32,
+    pub double_speed: bool,
     pub error: Option<String>,
     /// Every seek asked for, in order.
     pub seeks: Vec<Duration>,
@@ -632,6 +677,9 @@ impl Fake {
 }
 
 impl Playback for Fake {
+    fn set_double_speed(&mut self, enabled: bool) {
+        self.clock.set(|s| s.double_speed = enabled);
+    }
     fn position(&self) -> Duration {
         self.clock.state().position
     }

@@ -16,6 +16,9 @@ use teams_call::player::{Nv12Frame, Nv12Sink, Player};
 use super::{Handed, Playback};
 
 impl Playback for Player {
+    fn set_double_speed(&mut self, enabled: bool) {
+        Player::set_double_speed(self, enabled)
+    }
     fn position(&self) -> Duration {
         Player::position(self)
     }
@@ -85,7 +88,7 @@ fn sink(surface: NativeSurface, pictured: Handed) -> Nv12Sink {
         let drawn = surface.counts().0;
         match seen {
             // Not drawn for a while: nobody sees it.
-            Some((at, since)) if at == drawn && since.elapsed() > UNSEEN => return,
+            Some((at, since)) if at == drawn && since.elapsed() > UNSEEN && !frame.seek_preview => return,
             Some((at, _)) if at == drawn => {}
             _ => seen = Some((drawn, Instant::now())),
         }

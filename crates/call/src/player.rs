@@ -16,12 +16,20 @@ use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(test)]
+use std::time::Instant;
 
 use anyhow::{bail, Context, Result};
 use symphonia::core::codecs::CODEC_TYPE_NULL;
-use symphonia::core::formats::{FormatReader, SeekMode, SeekTo};
-use symphonia::core::units::Time;
+use symphonia::core::formats::FormatReader;
+
+mod seek;
+mod speed;
+#[cfg(test)]
+mod speed_tests;
+
+use speed::{Sound, WallClock};
 
 use crate::call::media::{VideoFrame, SAMPLE_RATE};
 
@@ -34,6 +42,7 @@ struct Shared {
     playing: AtomicBool,
     /// File playback is requested, but the first sound and pictures aren't ready together yet.
     buffering: AtomicBool,
+    double_speed: AtomicBool,
     ended: AtomicBool,
     muted: AtomicBool,
     /// Loudness 0..=1, as f32 bits.
@@ -59,6 +68,8 @@ pub struct Nv12Frame {
     pub uv: Vec<u8>,
     /// Counts up from 1 with each picture shown.
     pub seq: u64,
+    /// A paused seek may deliver only one picture. Always show it.
+    pub seek_preview: bool,
 }
 
 /// Where the pictures go as their time comes, called on the player's
@@ -106,9 +117,12 @@ impl Output {
     }
 
     /// Show `picture`: kept for the UI to read, or handed to the sink.
-    fn show(&mut self, shared: &Shared, picture: Picture) {
+    fn show(&mut self, shared: &Shared, picture: Picture, seek_preview: bool) {
         match (self, picture) {
-            (Output::Nv12(sink), Picture::Nv12(frame)) => sink(Some(frame)),
+            (Output::Nv12(sink), Picture::Nv12(mut frame)) => {
+                frame.seek_preview = seek_preview;
+                sink(Some(frame));
+            }
             (_, Picture::Bgra(frame)) => *shared.frame.lock().unwrap_or_else(|p| p.into_inner()) = Some(frame),
             // A picture made for the other output: none is.
             (Output::Bgra, Picture::Nv12(_)) => {}
@@ -249,7 +263,17 @@ impl Player {
     }
 
     pub fn seek(&mut self, to: Duration) {
-        let _ = self.ctrl.send(Ctrl::Seek(to.as_millis() as u64));
+        let duration = self.duration();
+        let ms = if duration.is_zero() { to } else { to.min(duration) }.as_millis() as u64;
+        // A slider release immediately reads the position again, before
+        // the worker has necessarily received the command.
+        self.shared.position_ms.store(ms, Ordering::Relaxed);
+        self.shared.ended.store(false, Ordering::Relaxed);
+        let _ = self.ctrl.send(Ctrl::Seek(ms));
+    }
+
+    pub fn set_double_speed(&self, enabled: bool) {
+        self.shared.double_speed.store(enabled, Ordering::Relaxed);
     }
 
     pub fn set_muted(&self, muted: bool) {
@@ -380,7 +404,7 @@ fn i420_to_nv12(w: usize, h: usize, (py, pu, pv): (&[u8], &[u8], &[u8]), (ys, us
             uv.push(*r);
         }
     }
-    Some(Nv12Frame { width: w as u32, height: h as u32, y, uv, seq })
+    Some(Nv12Frame { width: w as u32, height: h as u32, y, uv, seq, seek_preview: false })
 }
 
 /// [`i420_to_nv12`] of a tightly packed picture, `y` taken as NV12's luma
@@ -398,13 +422,13 @@ fn tight_i420_to_nv12(w: usize, h: usize, y: Vec<u8>, u: &[u8], v: &[u8], seq: u
         uv.push(*b);
         uv.push(*r);
     }
-    Some(Nv12Frame { width: w as u32, height: h as u32, y, uv, seq })
+    Some(Nv12Frame { width: w as u32, height: h as u32, y, uv, seq, seek_preview: false })
 }
 
 /// Decoded sound on its way to the device: interleaved at the device's
 /// rate and channel count; the callback counts what it played.
 struct AudioOut {
-    ring: Mutex<VecDeque<f32>>,
+    ring: Mutex<Sound>,
     played_frames: AtomicU64,
     channels: usize,
     rate: u32,
@@ -511,7 +535,7 @@ fn open_output(shared: &Arc<Shared>, in_rate: u32, in_channels: usize) -> Option
     let config = device.default_output_config().ok()?;
     let channels = config.channels() as usize;
     let rate = config.sample_rate();
-    let audio_out = Arc::new(AudioOut { ring: Mutex::new(VecDeque::new()), played_frames: AtomicU64::new(0), channels, rate });
+    let audio_out = Arc::new(AudioOut { ring: Mutex::new(Sound::default()), played_frames: AtomicU64::new(0), channels, rate });
     let cb = audio_out.clone();
     let shared_cb = shared.clone();
     let built = device.build_output_stream(
@@ -526,18 +550,7 @@ fn open_output(shared: &Arc<Shared>, in_rate: u32, in_channels: usize) -> Option
                 return;
             }
             let mut ring = cb.ring.lock().unwrap_or_else(|p| p.into_inner());
-            let mut played = 0u64;
-            for frame in buf.chunks_mut(cb.channels) {
-                if ring.len() >= cb.channels {
-                    for slot in frame.iter_mut() {
-                        let s = ring.pop_front().unwrap_or(0.0);
-                        *slot = s * gain;
-                    }
-                    played += 1;
-                } else {
-                    frame.fill(0.0);
-                }
-            }
+            let played = ring.render(buf, cb.channels, cb.rate, gain, shared_cb.double_speed.load(Ordering::Relaxed));
             cb.played_frames.fetch_add(played, Ordering::Relaxed);
         },
         |e| log::warn!("video player audio stream: {e}"),
@@ -560,9 +573,10 @@ fn open_output(shared: &Arc<Shared>, in_rate: u32, in_channels: usize) -> Option
 /// startup on both tracks for files with uneven packet interleaving.
 const AUDIO_LEAD_MS: u64 = 180;
 const MAX_AUDIO_MS: u64 = 500;
+const MAX_PICTURES: usize = 8;
 
 fn ready_to_start(video: bool, pictures: usize, audio_ms: Option<u64>, eof: bool) -> bool {
-    eof || pictures >= 8 || match audio_ms {
+    eof || pictures >= MAX_PICTURES || match audio_ms {
         Some(ms) => ms >= MAX_AUDIO_MS || (ms >= AUDIO_LEAD_MS && (!video || pictures >= 2)),
         None => pictures >= 3,
     }
@@ -630,21 +644,15 @@ fn run(bytes: Vec<u8>, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>, mut outp
     // The clock: `base` (the last seek) plus what has played since, in
     // audio frames or wall time.
     let mut base_ms: u64 = 0;
-    let mut wall_start: Option<Instant> = None;
-    let mut wall_elapsed_ms: u64 = 0;
-    let clock_ms = |base_ms: u64, out: &Option<(Arc<AudioOut>, cpal::Stream, Resampler)>, wall_start: &Option<Instant>, wall_elapsed_ms: u64| -> u64 {
-        match out {
-            Some((audio_out, _, _)) => base_ms + audio_out.played_frames.load(Ordering::Relaxed) * 1000 / audio_out.rate as u64,
-            None => base_ms + wall_elapsed_ms + wall_start.map(|s| s.elapsed().as_millis() as u64).unwrap_or(0),
-        }
-    };
+    let mut wall = WallClock::default();
     let mut ended = false;
     let mut at_eof = false;
-    let mut decoding = Decoding { decoder, audio_decoder, out, reorder, ready, need_parameter_sets, peeked: None, preroll_until: None };
+    let mut decoding = Decoding { decoder, audio_decoder, out, reorder, ready, need_parameter_sets };
+    let mut preview = false;
 
     loop {
         let playing = shared.playing.load(Ordering::Relaxed);
-        let request = if playing && !ended { ctrl.try_recv().ok() } else { ctrl.recv_timeout(Duration::from_millis(200)).ok() };
+        let request = if preview || (playing && !ended) { ctrl.try_recv().ok() } else { ctrl.recv_timeout(Duration::from_millis(200)).ok() };
         match request {
             Some(Ctrl::Stop) => return Ok(()),
             Some(Ctrl::Play) => {
@@ -652,46 +660,57 @@ fn run(bytes: Vec<u8>, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>, mut outp
                     shared.buffering.store(true, Ordering::Relaxed);
                     decoding.seek_to(&mut *format, 0, video_id, audio_id, avc.as_ref())?;
                     base_ms = 0;
-                    wall_elapsed_ms = 0;
+                    wall = WallClock::default();
                     ended = false;
                     at_eof = false;
                     shared.ended.store(false, Ordering::Relaxed);
                 }
                 shared.playing.store(true, Ordering::Relaxed);
                 if !has_audio && !shared.buffering.load(Ordering::Relaxed) {
-                    wall_start = Some(Instant::now());
+                    wall.start(shared.double_speed.load(Ordering::Relaxed));
                 }
             }
             Some(Ctrl::Pause) => {
                 shared.playing.store(false, Ordering::Relaxed);
-                if let Some(start) = wall_start.take() {
-                    wall_elapsed_ms += start.elapsed().as_millis() as u64;
-                }
+                wall.pause();
             }
             Some(Ctrl::Seek(ms)) => {
                 shared.buffering.store(true, Ordering::Relaxed);
+                shared.position_ms.store(ms, Ordering::Relaxed);
+                preview = video_id.is_some();
                 decoding.seek_to(&mut *format, ms, video_id, audio_id, avc.as_ref())?;
                 base_ms = ms;
-                wall_elapsed_ms = 0;
-                wall_start = None;
+                wall = WallClock::default();
                 ended = false;
                 at_eof = false;
                 shared.ended.store(false, Ordering::Relaxed);
-                shared.position_ms.store(ms, Ordering::Relaxed);
             }
             None => {}
         }
-        if !shared.playing.load(Ordering::Relaxed) || ended {
+        // Discard preroll in display order. Keep the frame covering the
+        // requested instant, even at the end or when playback is paused.
+        if preview {
+            while decoding.ready.get(1).is_some_and(|(t, _)| *t <= base_ms) {
+                decoding.ready.pop_front();
+            }
+            if at_eof || decoding.ready.len() > 1 || decoding.ready.front().is_some_and(|(t, _)| *t >= base_ms) {
+                if let Some((_, picture)) = decoding.ready.pop_front() {
+                    output.show(&shared, picture, true);
+                }
+                preview = false;
+            }
+        }
+        if !preview && (!shared.playing.load(Ordering::Relaxed) || ended) {
             continue;
         }
 
         let audio_ms = decoding.out.as_ref().map(|(a, _, _)| {
-            let samples = a.ring.lock().unwrap_or_else(|p| p.into_inner()).len();
+            let samples = a.ring.lock().unwrap_or_else(|p| p.into_inner()).samples.len();
             (samples / a.channels) as u64 * 1000 / u64::from(a.rate)
         });
-        if shared.buffering.load(Ordering::Relaxed) && ready_to_start(video_id.is_some(), decoding.ready.len(), audio_ms, at_eof) {
+        if !preview && shared.buffering.load(Ordering::Relaxed) && ready_to_start(video_id.is_some(), decoding.ready.len(), audio_ms, at_eof) {
             if !has_audio {
-                wall_start = Some(Instant::now());
+                wall.start(shared.double_speed.load(Ordering::Relaxed));
             }
             shared.buffering.store(false, Ordering::Relaxed);
         }
@@ -699,18 +718,29 @@ fn run(bytes: Vec<u8>, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>, mut outp
         // Pictures and sound start together after decoding ahead, including
         // after a seek. Don't sleep on a timestamp while the clock is held.
         if let Some((pts, _)) = decoding.ready.front().filter(|_| !shared.buffering.load(Ordering::Relaxed)) {
-            let now = clock_ms(base_ms, &decoding.out, &wall_start, wall_elapsed_ms);
-            // The sound's clock stands still once its sound runs out, so a
-            // picture not yet due must not keep the file from being read
-            // then: it would wait for sound never decoded.
-            let starved = !at_eof && audio_ms.is_some_and(|ms| ms < AUDIO_LEAD_MS);
+            // Decode ahead for sound, but don't queue an entire silent
+            // tail after a seek past the last audio packet. Let wall time
+            // carry the clock while there are only pictures to play.
+            let fast = shared.double_speed.load(Ordering::Relaxed);
+            let can_read = !at_eof && decoding.ready.len() < MAX_PICTURES;
+            let mut now = base_ms;
+            if let Some((a, _, _)) = &decoding.out {
+                now += a.played_frames.load(Ordering::Relaxed) * 1000 / u64::from(a.rate);
+                if audio_ms != Some(0) {
+                    wall.pause();
+                } else if !can_read {
+                    wall.start(fast);
+                }
+            }
+            now += wall.millis(fast);
+            let starved = can_read && audio_ms.is_some_and(|ms| ms < AUDIO_LEAD_MS);
             if *pts > now + 2 && !starved {
                 std::thread::sleep(Duration::from_millis((*pts - now).min(15)));
                 continue;
             }
             if *pts <= now + 2 {
                 if let Some((pts, picture)) = decoding.ready.pop_front() {
-                    output.show(&shared, picture);
+                    output.show(&shared, picture, false);
                     shared.position_ms.store(pts, Ordering::Relaxed);
                 }
                 continue;
@@ -718,13 +748,13 @@ fn run(bytes: Vec<u8>, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>, mut outp
         }
 
         // Sound buffered well ahead: let it drain before decoding on.
-        if audio_ms.is_some_and(|ms| ms >= MAX_AUDIO_MS) {
+        if !preview && audio_ms.is_some_and(|ms| ms >= MAX_AUDIO_MS) {
             std::thread::sleep(Duration::from_millis(8));
             continue;
         }
 
         if at_eof {
-            let drained = decoding.out.as_ref().is_none_or(|(a, _, _)| a.ring.lock().map(|r| r.is_empty()).unwrap_or(true));
+            let drained = decoding.out.as_ref().is_none_or(|(a, _, _)| a.ring.lock().map(|r| r.samples.is_empty()).unwrap_or(true));
             if !drained {
                 std::thread::sleep(Duration::from_millis(20));
                 continue;
@@ -737,7 +767,7 @@ fn run(bytes: Vec<u8>, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>, mut outp
             continue;
         }
 
-        let packet = match decoding.peeked.take().map(Ok).unwrap_or_else(|| format.next_packet()) {
+        let packet = match format.next_packet() {
             Ok(p) => p,
             Err(symphonia::core::errors::Error::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
                 decoding.reorder.flush(&mut decoding.ready);
@@ -754,12 +784,12 @@ fn run(bytes: Vec<u8>, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>, mut outp
 
         if Some(packet.track_id()) == audio_id {
             let (Some(dec), Some((audio_out, _, resampler))) = (decoding.audio_decoder.as_mut(), decoding.out.as_mut()) else { continue };
-            if let Some(target) = decoding.preroll_until {
+            if base_ms > 0 {
                 let ts = audio.as_ref().and_then(|(_, p)| p.time_base).map(|tb| {
                     let t = tb.calc_time(packet.ts());
                     (t.seconds as f64 * 1000.0 + t.frac * 1000.0) as u64
                 });
-                if ts.is_some_and(|ts| ts < target) {
+                if ts.is_some_and(|ts| ts < base_ms) {
                     continue;
                 }
             }
@@ -772,7 +802,7 @@ fn run(bytes: Vec<u8>, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>, mut outp
                     resampled.clear();
                     resampler.push(sb.samples(), &mut resampled);
                     if let Ok(mut ring) = audio_out.ring.lock() {
-                        ring.extend(resampled.iter().copied());
+                        ring.samples.extend(resampled.iter().copied());
                     }
                 }
                 Err(symphonia::core::errors::Error::DecodeError(e)) => log::debug!("aac: {e}"),
@@ -797,9 +827,7 @@ fn run(bytes: Vec<u8>, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>, mut outp
                 decoding.reorder.flush(&mut decoding.ready);
             }
             match dec.decode(&annexb) {
-                Ok(Some(_)) if decoding.preroll_until.is_some_and(|target| pts_ms < target) => {}
                 Ok(Some(yuv)) => {
-                    decoding.preroll_until = None;
                     decoding.reorder.times.push_back(pts_ms);
                     seq += 1;
                     match output.tight_picture(yuv.width, yuv.height, yuv.y, &yuv.u, &yuv.v, seq) {
@@ -834,54 +862,13 @@ struct Decoding {
     /// Pictures in display order, not yet due.
     ready: VecDeque<(u64, Picture)>,
     need_parameter_sets: bool,
-    /// A seek lands on whatever sample is nearest; the decoder needs an IDR
-    /// to start from. So a seek backs up to one and decodes forward without
-    /// showing anything until `preroll_until`; the packet it peeked at to
-    /// find the IDR waits in `peeked`.
-    peeked: Option<symphonia::core::formats::Packet>,
-    preroll_until: Option<u64>,
 }
 
 impl Decoding {
     /// Jump to `ms`: the demuxer to the sample, the decoders fresh, held
     /// pictures and buffered sound dropped.
     fn seek_to(&mut self, format: &mut dyn FormatReader, ms: u64, video_id: Option<u32>, audio_id: Option<u32>, avc: Option<&AvcConfig>) -> Result<()> {
-        let track = video_id.or(audio_id);
-        let seek = |format: &mut dyn FormatReader, at: u64| {
-            let time = Time::new(at / 1000, (at % 1000) as f64 / 1000.0);
-            format.seek(SeekMode::Coarse, SeekTo::Time { time, track_id: track }).context("seeking")
-        };
-        self.peeked = None;
-        self.preroll_until = None;
-        match (video_id, avc) {
-            (Some(vid), Some(avc)) => {
-                // Back up until the first video sample found is an IDR, then
-                // decode forward to `ms` without showing.
-                let mut scratch = Vec::new();
-                for back in [0u64, 1000, 2500, 5000, 10000, 20000, u64::MAX] {
-                    let at = ms.saturating_sub(back);
-                    seek(format, at)?;
-                    let first_video = loop {
-                        match format.next_packet() {
-                            Ok(p) if p.track_id() == vid => break Some(p),
-                            Ok(_) => continue,
-                            Err(_) => break None,
-                        }
-                    };
-                    let Some(packet) = first_video else { break };
-                    scratch.clear();
-                    let idr = annex_b(packet.buf(), avc.length_size, &mut scratch);
-                    if idr || at == 0 {
-                        self.peeked = Some(packet);
-                        self.preroll_until = (at < ms).then_some(ms);
-                        break;
-                    }
-                }
-            }
-            _ => {
-                seek(format, ms)?;
-            }
-        }
+        seek::to_keyframe(format, ms, video_id, audio_id, avc)?;
         if self.decoder.is_some() {
             self.decoder = Some(rusty_h264_decoder::Decoder::new());
             self.need_parameter_sets = true;
@@ -973,7 +960,7 @@ struct ShareVideo {
 
 impl ShareVideo {
     /// Decode every block up to `ms` and show the last picture.
-    fn show_until(&mut self, ms: u64, shared: &Shared, output: &mut Output) {
+    fn show_until(&mut self, ms: u64, shared: &Shared, output: &mut Output, seek_preview: bool) {
         use openh264::formats::YUVSource as _;
         let Some(decoder) = self.decoder.as_mut() else { return };
         let mut annex = Vec::new();
@@ -1005,7 +992,7 @@ impl ShareVideo {
                         Output::Nv12(_) => i420_to_nv12(w, h, (yuv.y(), yuv.u(), yuv.v()), yuv.strides(), self.seq).map(Picture::Nv12),
                     };
                     if let Some(picture) = picture {
-                        output.show(shared, picture);
+                        output.show(shared, picture, seek_preview);
                     }
                 }
                 Ok(_) => {}
@@ -1025,7 +1012,7 @@ impl ShareVideo {
                 output.clear(shared);
             }
         }
-        self.show_until(ms, shared, output);
+        self.show_until(ms, shared, output, true);
     }
 }
 
@@ -1037,8 +1024,7 @@ fn run_recording(mut recording: Recording, shared: Arc<Shared>, ctrl: mpsc::Rece
     // The clock, as the file player's: the last seek plus what has played
     // since, in sound or (with no device) wall time.
     let mut base_ms = 0u64;
-    let mut wall_start: Option<Instant> = None;
-    let mut wall_elapsed_ms = 0u64;
+    let mut wall = WallClock::default();
     let mut at_eof = false;
     let mut ended = false;
     let mut mixed = Vec::new();
@@ -1054,14 +1040,12 @@ fn run_recording(mut recording: Recording, shared: Arc<Shared>, ctrl: mpsc::Rece
                 }
                 shared.playing.store(true, Ordering::Relaxed);
                 if out.is_none() {
-                    wall_start = Some(Instant::now());
+                    wall.start(shared.double_speed.load(Ordering::Relaxed));
                 }
             }
             Some(Ctrl::Pause) => {
                 shared.playing.store(false, Ordering::Relaxed);
-                if let Some(start) = wall_start.take() {
-                    wall_elapsed_ms += start.elapsed().as_millis() as u64;
-                }
+                wall.pause();
             }
             Some(Ctrl::Seek(ms)) => seek_to = Some(ms.min(duration_ms)),
             None => {}
@@ -1077,9 +1061,9 @@ fn run_recording(mut recording: Recording, shared: Arc<Shared>, ctrl: mpsc::Rece
                 resampler.clear();
             }
             base_ms = ms;
-            wall_elapsed_ms = 0;
+            wall = WallClock::default();
             if out.is_none() && shared.playing.load(Ordering::Relaxed) {
-                wall_start = Some(Instant::now());
+                wall.start(shared.double_speed.load(Ordering::Relaxed));
             }
             at_eof = false;
             ended = false;
@@ -1091,13 +1075,13 @@ fn run_recording(mut recording: Recording, shared: Arc<Shared>, ctrl: mpsc::Rece
         }
         let now = match &out {
             Some((audio_out, _, _)) => base_ms + audio_out.played_frames.load(Ordering::Relaxed) * 1000 / u64::from(audio_out.rate),
-            None => base_ms + wall_elapsed_ms + wall_start.map(|s| s.elapsed().as_millis() as u64).unwrap_or(0),
+            None => base_ms + wall.millis(shared.double_speed.load(Ordering::Relaxed)),
         };
         shared.position_ms.store(now.min(duration_ms), Ordering::Relaxed);
-        share.show_until(now, &shared, &mut output);
+        share.show_until(now, &shared, &mut output, false);
         match out.as_mut() {
             Some((audio_out, _, resampler)) => {
-                let buffered = audio_out.ring.lock().map(|r| r.len()).unwrap_or(0) / audio_out.channels.max(1);
+                let buffered = audio_out.ring.lock().map(|r| r.samples.len()).unwrap_or(0) / audio_out.channels.max(1);
                 if at_eof {
                     if buffered == 0 {
                         ended = true;
@@ -1112,7 +1096,7 @@ fn run_recording(mut recording: Recording, shared: Arc<Shared>, ctrl: mpsc::Rece
                         resampled.clear();
                         resampler.push(&mixed, &mut resampled);
                         if let Ok(mut ring) = audio_out.ring.lock() {
-                            ring.extend(resampled.iter().copied());
+                            ring.samples.extend(resampled.iter().copied());
                         }
                     }
                 } else {
@@ -1213,6 +1197,47 @@ mod tests {
         // its length (it was half, taken in pairs).
         assert_eq!(out.len(), 1023 * 2);
         assert_eq!(&out[..4], &[0.0, 0.0, 1.0, 1.0]);
+    }
+
+    #[test]
+    fn seeking_a_paused_file_shows_the_target_frame_and_resumes_there() {
+        let clip = include_bytes!("../../../ui-rune/tests/fixtures/test-clip.mp4");
+        let (tx, rx) = mpsc::channel();
+        let mut player = Player::open_bytes_nv12(clip.to_vec(), Box::new(move |picture| {
+            if let Some(frame) = picture {
+                let _ = tx.send(frame);
+            }
+        })).unwrap();
+        player.set_muted(true);
+        let wait = Duration::from_secs(3);
+        let first = rx.recv_timeout(wait).unwrap();
+        player.pause();
+        let start = Instant::now();
+        while player.is_playing() && start.elapsed() < wait {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!player.is_playing());
+        let mut before = first.seq;
+        while let Ok(frame) = rx.try_recv() {
+            before = frame.seq;
+        }
+        player.seek(Duration::from_millis(2150));
+        let later = rx.recv_timeout(wait).expect("a paused seek should show the new frame");
+        assert!(later.seek_preview && first.y != later.y);
+        // The clip has an IDR at 2 s. Don't decode all 64 preceding frames.
+        assert!(later.seq - before < 30, "decoded {} frames", later.seq - before);
+        assert!(!player.is_playing());
+        player.play();
+        rx.recv_timeout(wait).unwrap();
+        assert!(player.position() >= Duration::from_secs(2));
+        player.seek(Duration::from_millis(450));
+        let start = Instant::now();
+        while !rx.recv_timeout(wait).unwrap().seek_preview {
+            assert!(start.elapsed() < wait, "backward seek never landed");
+        }
+        rx.recv_timeout(wait).expect("playing continues after the backward seek");
+        assert!((400..900).contains(&player.position().as_millis()), "{:?}", player.position());
+        assert!(player.is_playing());
     }
 
     #[test]

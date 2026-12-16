@@ -25,6 +25,8 @@ mod feed;
 mod gifs;
 #[path = "tear/toolbar.rs"]
 mod toolbar;
+#[path = "tear/video.rs"]
+mod video;
 
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Mutex, OnceLock};
@@ -69,6 +71,10 @@ enum Action {
     OpenGifs { width: u32, height: u32 },
     SearchGifs { text: String },
     GifReply { seq: u64 },
+    OpenVideo,
+    VideoToggle,
+    VideoSeek,
+    VideoHold { cancel: bool },
 }
 
 /// The window at rest, as a step leaves it.
@@ -88,6 +94,7 @@ struct Snap {
     gifs: Option<gifs::Grid>,
     first_bar_x: Option<f32>,
     bar_x: Option<f32>,
+    video: Option<(bool, u64, bool)>,
 }
 
 /// One window, on a thread of its own (rune's runtime stays on the thread
@@ -150,10 +157,17 @@ fn apply(window: &mut Option<Runtime<Teams>>, size: &mut (u32, u32), action: Act
         *window = Some(testing::runtime_sized(testing::notes(), (width as f32, height as f32)));
         *size = (width, height);
     }
+    if let Action::OpenVideo = action {
+        *window = Some(video::open());
+        *size = (900, 600);
+    }
     let rt = window.as_mut()?;
     let end = Mods { ctrl: true, cmd: true, ..Mods::default() };
     match action {
-        Action::Start { .. } | Action::OpenGifs { .. } | Action::OpenNotes { .. } => {}
+        Action::Start { .. } | Action::OpenGifs { .. } | Action::OpenNotes { .. } | Action::OpenVideo => {}
+        Action::VideoToggle => testing::tap(rt, "video-picture"),
+        Action::VideoSeek => testing::tap(rt, "video-scrub"),
+        Action::VideoHold { cancel } => video::hold(rt, cancel),
         Action::HoverMessage { text, bubbles } => first_bar_x = Some(toolbar::hover(rt, &text, bubbles)),
         Action::LateRecents => rt.update(|s, _| {
             s.on_user_properties(Ok(serde_json::json!({ "recentReactions": r#"["heart","laugh","party"]"# })));
@@ -211,6 +225,7 @@ fn snapshot(window: &Option<Runtime<Teams>>, size: (u32, u32), first_bar_x: Opti
         field: rect(&|e| e.key.as_deref() == Some("scroll") && e.path.contains("composer")),
         gifs: gifs::grid(rt, &elements),
         first_bar_x,
+        video: rt.state.ui.layers.video_player.as_ref().map(|v| (v.shown.playing, v.shown.position_ms, rt.find("video-speed").is_some())),
         bar_x: first_bar_x.and_then(|_| rt.find(&format!("bar-{}", toolbar::MESSAGE)).map(|(x, _)| x)),
     }
 }
@@ -397,7 +412,7 @@ fn main() {
             *said = info.to_string();
         }
     }));
-    let tests: Vec<Box<dyn ErasedTest>> = vec![Box::new(DraftBox), Box::new(gifs::GifSearch), Box::new(feed::DraftFeed), Box::new(toolbar::ReactionBar)];
+    let tests: Vec<Box<dyn ErasedTest>> = vec![Box::new(DraftBox), Box::new(gifs::GifSearch), Box::new(feed::DraftFeed), Box::new(toolbar::ReactionBar), Box::new(video::Video)];
     if let Err(error) = serve_tests(tests) {
         eprintln!("tear host: {error}");
         std::process::exit(1);

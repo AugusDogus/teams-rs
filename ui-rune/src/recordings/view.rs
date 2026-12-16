@@ -333,8 +333,8 @@ fn recording(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
         grid
     };
     stage = stage.child(tiles);
-    if player.is_some() {
-        stage = stage.on_press(|s: &mut Teams| s.toggle_video()).cursor(rune::Cursor::Default);
+    if let Some(v) = player {
+        stage = crate::video::playback_surface(stage, v, t);
     }
     let controls = match (player, &r.player_error) {
         (Some(v), _) => crate::video::controls(v.controls_state(), false, s.m.read().prefs.video_volume, t),

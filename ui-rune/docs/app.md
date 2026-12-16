@@ -414,6 +414,7 @@ The following negative controls intentionally fail. Replay with the same `--bug-
 | `draft-box` | Insert a five-picture draft, lose and restore staged files, move the caret, paste and resize. The editor stays in its pane and picture tokens have files or a pending recovery. | `clip-box` or `drop-picture` |
 | `reaction-bar` | Hover short and long messages in both layouts across resizes. The first toolbar frame must line up with the settled one. All three faces stay visible as recents and pictures arrive in either order. | None |
 | `gif-search` | Replace trending results with a search over the same visible rows. The new GIFs need their own previews. | `skip-previews` |
+| `video` | Seek, pause, resume, resize and hold for 2×. Releasing or cancelling a hold keeps the playback state and position intact. | None |
 | `draft-feed` | A real HTTP client polls tear's loopback service. Tab inserts a draft. New lists update the editor. Unchanged, invalid, unauthorized and failed responses preserve the last accepted list and validator. | `forget-etag` |
 
 At Rune `fac59e4`, `draft-box` found the December 11 panic in all eleven seeds that ran. It reproduced at 720×562 and 560×547 as well as 640 pt wide. Losing staged pictures was sufficient. Receiving their replacements was optional. The action models the restart transition in memory. The separate `picture_draft_survives_process_restart` test quits before the next save tick, drains the disk writer and restores the draft in a second process with a private profile.
@@ -423,14 +424,19 @@ At Rune `fac59e4`, `draft-box` found the December 11 panic in all eleven seeds t
 Keep the sidebar at the top when a new draft arrives there. Rune’s
 `scroll_anchor_off_top` keeps the same row in view once you scroll down.
 
-Shared videos show Play on the paused picture and Pause when you hover
-over the center during playback. Press anywhere on the picture or press
-Space to toggle playback. The timeline and volume show a pointing hand.
+Click the picture or press Space to play or pause. The center icon
+briefly confirms the action and stays hidden on hover. Hold a playing
+picture for half a second for 2× playback. Rune's long press gesture
+restores normal speed on release or cancellation without toggling
+playback. A Kit badge shows the speed over the picture. The timeline
+and volume show a pointing hand.
 In the expanded player, Open in browser, Download and Full screen sit
 beside the playback controls. At narrow widths the timeline gets its own
 row. Escape leaves full screen first, then closes the dialog. The player
 keeps its decoder and position throughout. After opening or seeking,
 the file player buffers sound and reordered frames before starting its clock.
+A seek starts decoding at the preceding keyframe and shows the requested
+frame even when paused.
 
 Opening a reply in Activity shows its post and highlights the reply in the
 thread. An unread channel with one notification target opens it directly.
