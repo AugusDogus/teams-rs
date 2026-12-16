@@ -23,17 +23,25 @@ def run(*args, **kwargs):
     return subprocess.run(args, check=True, **kwargs)
 
 
-def verify_image(image: Path) -> None:
-    # A newly created DMG can still be busy when hdiutil returns.
-    for delay in (1, 2, 4, 0):
-        try:
-            run("hdiutil", "verify", str(image), stderr=subprocess.PIPE, text=True)
-            return
-        except subprocess.CalledProcessError as error:
-            print(error.stderr, file=sys.stderr, end="")
-            if not delay or "Resource temporarily unavailable" not in error.stderr:
-                raise
-            time.sleep(delay)
+def build_image(contents: Path, image: Path) -> None:
+    # Hosted Macs can report contention during creation or for several
+    # seconds after it returns. Retry each operation independently.
+    create = ("create", "-volname", APP_NAME, "-srcfolder", str(contents), "-format", "UDZO")
+    for command in (create, ("verify",)):
+        for delay in (1, 2, 4, 8, 15, 30, 0):
+            try:
+                run("hdiutil", *command, str(image), stderr=subprocess.PIPE, text=True)
+                break
+            except subprocess.CalledProcessError as error:
+                print(error.stderr, file=sys.stderr, end="")
+                busy = ("Resource busy", "Resource temporarily unavailable")
+                if not delay or not error.stderr.rstrip().endswith(busy):
+                    raise
+                print(f"Retrying hdiutil {command[0]} in {delay}s", file=sys.stderr)
+                time.sleep(delay)
+                if command == create:
+                    # Only the private staging path can contain a partial DMG.
+                    image.unlink(missing_ok=True)
 
 
 def source_revision() -> str:
@@ -191,8 +199,7 @@ def package(profile: str, dmg: bool) -> None:
             app = app.rename(contents / app_name)
             artifacts[0] = (app, output / app_name)
             (contents / "Applications").symlink_to("/Applications")
-            run("hdiutil", "create", "-volname", APP_NAME, "-srcfolder", str(contents), "-format", "UDZO", str(image))
-            verify_image(image)
+            build_image(contents, image)
             checksum = stage / (name + ".sha256")
             digest = hashlib.sha256()
             with image.open("rb") as source:

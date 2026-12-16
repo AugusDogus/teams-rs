@@ -27,6 +27,53 @@ libraries = load_script("bundle-macos-libs")
 
 
 class PackagingTests(unittest.TestCase):
+    def test_busy_image_retries_only_the_interrupted_step(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            image = root / "Teams.dmg"
+            contents = root / "dmg"
+            contents.mkdir()
+            attempts = []
+
+            def hdiutil(tool, operation, *args, **kwargs):
+                self.assertEqual(tool, "hdiutil")
+                self.assertEqual(args[-1], str(image))
+                attempts.append(operation)
+                if operation == "create":
+                    self.assertFalse(image.exists())
+                    if len(attempts) == 1:
+                        image.write_bytes(b"partial")
+                        raise subprocess.CalledProcessError(1, operation, stderr="hdiutil: create failed - Resource busy\n")
+                    image.write_bytes(b"complete")
+                else:
+                    self.assertEqual(image.read_bytes(), b"complete")
+                    if attempts.count("verify") <= 4:
+                        raise subprocess.CalledProcessError(1, operation, stderr="hdiutil: verify failed - Resource temporarily unavailable\n")
+
+            with (
+                patch.object(packaging, "run", side_effect=hdiutil),
+                patch.object(packaging.time, "sleep") as sleep,
+                patch("sys.stderr", io.StringIO()),
+            ):
+                packaging.build_image(contents, image)
+            self.assertEqual(attempts, ["create"] * 2 + ["verify"] * 5)
+            self.assertEqual(sleep.call_count, 5)
+
+    def test_image_corruption_is_fatal_and_busy_retries_are_bounded(self):
+        for reason, retries in (("invalid checksum", 0), ("Resource busy", 6)):
+            failure = subprocess.CalledProcessError(1, "verify", stderr=f"hdiutil: verify failed - {reason}\n")
+            with (
+                self.subTest(reason=reason),
+                patch.object(packaging, "run", side_effect=[None] + [failure] * (retries + 1)) as run,
+                patch.object(packaging.time, "sleep") as sleep,
+                patch("sys.stderr", io.StringIO()),
+            ):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    packaging.build_image(Path("dmg"), Path("Teams.dmg"))
+                self.assertEqual(run.call_count, 2 + retries)
+                self.assertEqual(sleep.call_count, retries)
+                self.assertLessEqual(sum(call.args[0] for call in sleep.call_args_list), 60)
+
     def test_package_architecture_comes_from_the_compiled_binary(self):
         binary = Path("target/x86_64-apple-darwin/release/teams")
         for architecture in ("x86_64", "arm64"):
