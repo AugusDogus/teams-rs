@@ -124,11 +124,11 @@
   update();
 })();
 
-// Summaries of stories/linux.json in chart order, rounded for display.
+// The chart uses the client order in scripts/bench-site.mjs.
 (() => {
   function resources({ ram, cpu, gpu, vram, wakes }) {
     return [
-      ['RAM', 'Resident anonymous memory per app', ' MiB', ram],
+      ['RAM', 'Resident memory with shared pages split across processes (PSS)', ' MiB', ram],
       ['CPU', 'Average CPU use as a share of one core', '%', cpu],
       ['3D', 'GPU 3D engine busy time, excluding video engines', '%', gpu],
       ['VRAM', 'Dedicated video memory', ' MiB', vram],
@@ -139,17 +139,18 @@
   const data = linuxReadings;
   const changes = data.change.map(n => n.toLocaleString('en-US', { signDisplay: 'exceptZero' }));
   const workloads = {
-    'At idle': [
+    'Idle': [
       ...resources(data.idle),
-      ['2 hr', 'RAM after two hours and change since start', ' MiB', data.after, changes],
+      ['2 hr', 'RAM (PSS) after two hours and change since start', ' MiB', data.after, changes],
     ],
-    'In chat': [
+    'Chat': [
       ['Launch', 'From launch to a message and composer', ' s', data.launch],
       ['Switch', 'From reopening a chat to seeing its messages', ' ms', data.switch],
       ['Typing', 'From pressing a key to seeing the letter', ' ms', data.typing],
       ['Scroll', 'From a wheel step to the first visible movement', ' ms', data.wheel],
-      ['Gaps', '95th percentile gap between scroll updates', ' ms', data.gaps],
+      ['Gaps', '95th percentile wait for a visible scroll update', ' ms', data.gaps],
     ],
+    'Scrolling': resources(data.scrolling),
     'Video call': resources(data.call),
   };
   const chart = document.querySelector('.readings');
@@ -174,6 +175,7 @@
   const activities = Object.keys(workloads);
   choices(document.querySelector('.workloads'), 'activity', activities, index => {
     const metrics = workloads[activities[index]];
+    document.querySelector('.call-layout').hidden = activities[index] !== 'Video call';
     choices(metricGroup, 'metric', metrics.map(([label]) => label), selected => {
       const [, caption, unit, values, changes] = metrics[selected];
       chart.querySelector('figcaption').textContent = caption;

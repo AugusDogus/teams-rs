@@ -18,8 +18,10 @@ Install @hona/strobe or pass --strobe /path/to/strobe. Run on the host so
 Strobe can see all three process trees. Keep its recordings private. Only
 the resource measurements on stdout are intended for publication.
 
-With --growth, leave all three clients alone for two hours. Sample the
-same Linux resident anonymous pages directly every minute.
+RAM is proportional set size (PSS) across the process tree. Linux divides
+shared resident pages between mappings. Keep Strobe's anonymous memory for
+comparison with earlier runs. With --growth, leave all three clients alone
+for two hours and sample both counters directly every minute.
 """
 
 from __future__ import annotations
@@ -79,17 +81,21 @@ def record(strobe: str, pid: int, name: str) -> dict[str, int | float]:
             or (name != "teams" and len(processes) < 2)):
         sys.exit(f"Incomplete process tree for {name}. Check the main process ID.")
     metrics = result["values"]
+    refused = result.get("refused") or {}
+    if "cpu.app.total" in refused:
+        sys.exit(f"CPU recording incomplete for {name}: {refused['cpu.app.total']}")
     required = [metrics.get("cpu.app.total"), *(p.get("private_working_set") for p in processes)]
     if any(value is None or not isfinite(value) or value < 0 for value in required):
         sys.exit(f"Invalid CPU or memory reading for {name}.")
     sample = {
         "processes": len(processes),
+        "pss_bytes": memory_snapshot(pid, name)["pss_bytes"],
         "private_bytes": sum(p["private_working_set"] for p in processes),
         "cpu_percent": metrics["cpu.app.total"],
     }
     # Some drivers expose no per-process counters. Missing is distinct from idle.
     for key, field, _ in OPTIONAL_COUNTERS:
-        if metrics.get(key) is not None and isfinite(metrics[key]) and metrics[key] >= 0:
+        if key not in refused and metrics.get(key) is not None and isfinite(metrics[key]) and metrics[key] >= 0:
             sample[field] = metrics[key]
         else:
             print(f"Strobe could not read {key} for {name}. Omitting this metric.", file=sys.stderr)
@@ -108,27 +114,42 @@ def process_tree() -> dict[int, list[int]]:
     return children
 
 
-def private_bytes(pid: int, children: dict[int, list[int]]) -> int:
-    """Sum the same anonymous resident pages as Strobe's Linux private working set."""
-    totals = Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines()
-    resident = next(line for line in totals if line.startswith("Anonymous:"))
-    return int(resident.split()[1]) * 1024 + sum(private_bytes(child, children) for child in children.get(pid, []))
+def read_memory(pid: int, name: str) -> dict[str, int]:
+    children = process_tree()
+    check_tree(pid, name, children)
+    values = {"pss_bytes": 0, "private_bytes": 0}
+    pending = [pid]
+    while pending:
+        current = pending.pop()
+        lines = Path(f"/proc/{current}/smaps_rollup").read_text().splitlines()
+        kib = {key: int(value) for key, value, *_ in map(str.split, lines)
+               if key in ("Pss:", "Anonymous:")}
+        values["pss_bytes"] += kib["Pss:"] * 1024
+        values["private_bytes"] += kib["Anonymous:"] * 1024
+        pending.extend(children.get(current, []))
+    return values
+
+
+def memory_snapshot(pid: int, name: str) -> dict[str, int]:
+    try:
+        return read_memory(pid, name)
+    except (FileNotFoundError, ProcessLookupError):
+        # A short-lived helper may exit mid-snapshot. Recheck the whole tree.
+        return read_memory(pid, name)
 
 
 def growth(pids: dict[str, int]) -> None:
     start = time.monotonic()
     for minute in range(121):
         time.sleep(max(0, start + minute * 60 - time.monotonic()))
-        values = {}
-        children = process_tree()
-        for name, pid in pids.items():
-            check_tree(pid, name, children)
-            # A short-lived browser helper may exit during the walk.
-            try:
-                values[name] = private_bytes(pid, children)
-            except (FileNotFoundError, ProcessLookupError):
-                values[name] = private_bytes(pid, process_tree())
-        print(json.dumps({"minute": minute, "private_bytes": values}), flush=True)
+        elapsed = time.monotonic() - start
+        samples = {name: memory_snapshot(pid, name) for name, pid in pids.items()}
+        print(json.dumps({
+            "minute": minute,
+            "elapsed_seconds": round(elapsed, 3),
+            "pss_bytes": {name: row["pss_bytes"] for name, row in samples.items()},
+            "private_bytes": {name: row["private_bytes"] for name, row in samples.items()},
+        }), flush=True)
 
 
 def main() -> None:
@@ -159,6 +180,7 @@ def main() -> None:
     for client, rows in samples.items():
         results[client] = {
             "samples": rows,
+            "median_pss_mib": round(median(row["pss_bytes"] for row in rows) / 2**20, 1),
             "median_private_mib": round(median(row["private_bytes"] for row in rows) / 2**20, 1),
             "median_cpu_percent": round(median(row["cpu_percent"] for row in rows), 2),
         }

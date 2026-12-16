@@ -377,7 +377,7 @@
   cursor: pointer;
   border-radius: inherit;
 }
-.workloads label { padding-inline: 1.35em; }
+.workloads label { padding-inline: clamp(10px, 1.5vw, 22px); white-space: nowrap; }
 .benchmarks input, .clock input {
   position: absolute;
   inset: 0;
@@ -407,6 +407,7 @@
   font-variant-numeric: tabular-nums;
 }
 .readings figcaption { color: var(--secondary); text-wrap: balance; }
+.call-layout { color: var(--secondary); font-size: .9em; margin-top: 1em; }
 .meter {
   --fill: linear-gradient(#7684a0, #7684a0);
   margin-top: 1em;
@@ -428,11 +429,10 @@
 .meter:first-of-type {
   --fill: linear-gradient(95deg, #00aea0, #3785ff 43%, #9953fd 78%, #e66da7);
 }
-.method, .benchmarks .story .recheck { font-size: clamp(16px, 1.25vw, 19px); text-align: left; }
-.benchmarks .story .recheck { color: var(--secondary); line-height: 1.5; margin-bottom: .45em; }
+.method { font-size: clamp(16px, 1.25vw, 19px); text-align: left; }
 .method summary { display: inline-flex; gap: .6em; align-items: center; min-height: 44px; font-weight: 540; cursor: pointer; }
 .method p { color: var(--secondary); line-height: 1.5; margin-top: 1em; }
-.method a, .recheck a, .faq a { color: var(--ink); text-underline-offset: .18em; }
+.method a, .faq a { color: var(--ink); text-underline-offset: .18em; }
 .faq .story { max-width: 830px; }
 .faq h2 { margin-bottom: .8em; }
 .faq details { text-align: left; border-top: 1px solid color-mix(in srgb, var(--ink) 19%, transparent); }
@@ -510,14 +510,14 @@
 @media (max-width: 600px) {
   .chapter { padding-inline: 6vw; }
   .workloads { margin-block: 20px 8px; }
-  .workloads label { padding-inline: clamp(14px, 4vw, 22px); }
+  .workloads label { padding-inline: clamp(8px, 3vw, 18px); }
   .metrics { gap: 0; justify-content: space-between; margin-bottom: .65em; }
   .readings { font-size: clamp(15px, 4.4vw, 17px); }
   .story h2, #agent-title { font-size: clamp(36px, 10.6vw, 52px); }
   .story > p { font-size: 17px; margin-top: 15px; }
   .jump { margin-top: 12px; }
-  .week .jump { display: flex; margin: 3px auto 0; }
-  .week .jump:first-of-type { margin-top: 16px; }
+  :is(.week, #stash) .jump { display: flex; margin: 3px auto 0; }
+  :is(.week, #stash) .jump:first-of-type { margin-top: 16px; }
   .week::before { inset: 25% 0 0; }
   .planner { padding: 2.2em 1.4em 1.35em; margin-top: 52px; }
   .transcript button { padding: .9em .75em; gap: .75em; align-items: start; }
