@@ -84,6 +84,7 @@ pub fn list(s: &Teams) -> El {
         .label(if unread_only { "Unread chats and channels" } else { "Chats and channels" })
         .w_full()
         .growth(GrowthSpec::default())
+        .scroll_anchor_off_top()
         .virtual_rows(row_count, ROW_H, |s: &Teams, i| row_key_cow(s, i), move |s: &Teams, i| build_row(s, i, &ctx))
         .virtual_rows_version(rev)
         .on_visible_rows(|s: &mut Teams, rows| {

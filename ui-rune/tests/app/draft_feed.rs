@@ -17,6 +17,28 @@ fn composer() -> Runtime<Teams> {
 }
 
 #[test]
+fn incoming_drafts_show_at_the_top_without_moving_a_reader_further_down() {
+    for offset in [0.0, 460.0] {
+        let mut rt = runtime(teams_rune::testing::sidebar_of(60));
+        settle(&mut rt);
+        rt.update(move |_, tx| tx.scroll_to_y("sidebar", offset));
+        settle(&mut rt);
+        let top = element(&rt, "sidebar").rect[1];
+        let chat = format!("c-{}", teams_rune::testing::chat_id(11));
+        let before = (offset > 0.0).then(|| element(&rt, &chat).rect[1]);
+        rt.update(|s, _| s.receive_draft_feed(feed()));
+        settle(&mut rt);
+        let after = element(&rt, "sidebar-rows").rect[1];
+        if let Some(y) = before {
+            assert_eq!(element(&rt, &chat).rect[1], y, "keep the same chat under the reader");
+        } else {
+            assert_eq!(after, top, "the new section should be visible");
+            assert!(element(&rt, &format!("draft-{DESIGN_REVIEW}")).rect[1] >= top);
+        }
+    }
+}
+
+#[test]
 fn tab_inserts_a_suggestion_and_undo_restores_the_hint() {
     let mut rt = composer();
     let feed = feed();
