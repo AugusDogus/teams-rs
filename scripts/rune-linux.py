@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build with the Linux window and renderer patches against the locked Rune sources."""
+"""Build with the Linux window patches against the locked Rune sources."""
 import json
 import os
 import subprocess

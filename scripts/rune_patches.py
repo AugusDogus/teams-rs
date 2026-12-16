@@ -49,11 +49,11 @@ def prepare(rev, source, target, names, patches):
 
 def patched_config(packages, platform):
     if platform == "linux":
-        names = ("rune", "rune-window", "rune-render", "rune-gpu")
-        patches = [PATCHES / name for name in ("alpha.patch", "pipeline.patch", "viewport.patch", "x11-state.patch")]
+        names = ("rune", "rune-window")
+        patches = [PATCHES / name for name in ("alpha.patch", "x11-state.patch")]
     elif platform == "macos":
-        names = ("rune-gpu",)
-        patches = [PATCHES / "metal.patch"]
+        names = ("rune-staging",)
+        patches = [PATCHES / "metal-staging.patch"]
     elif platform == "windows":
         names = ("rune-render",)
         patches = [PATCHES / "pipeline.patch"]

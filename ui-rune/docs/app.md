@@ -473,7 +473,7 @@ work and video memory.
 
 ## Desktop updates
 
-Desktop packages use [Rune’s updater](https://github.com/anomalyco/rune/tree/6b841d5394d7a07c0e3fc25b37ca02dbd5ee43ec/crates/rune-update) at the same revision as the UI. The live window checks the [beta feed](https://teams.rs/updates/teams-beta.json) after ten seconds and normally every ten minutes. Rune verifies each newer release against the embedded Ed25519 public key, stores the highest accepted sequence and verifies the download size and digest. The app stages updates in the background and installs on normal quit, without a forced restart. Sign-out and failed window exits skip installation.
+Desktop packages use [Rune’s updater](https://github.com/anomalyco/rune/tree/defec10c6909f3b217abce10e8055ba8404adeb4/crates/rune-update) at the same revision as the UI. The live window checks the [beta feed](https://teams.rs/updates/teams-beta.json) after ten seconds and normally every ten minutes. Rune verifies each newer release against the embedded Ed25519 public key, stores the highest accepted sequence and verifies the download size and digest. The app stages updates in the background and installs on normal quit, without a forced restart. Sign-out and failed window exits skip installation.
 
 Once a package is ready, **Restart to update** in the sidebar or **Settings → About** asks Rune to install it and reopen Teams. A call, call preview, pending or failed send, message edit or unsaved attachment holds the action until you press it again after resolving the issue. Both windows recheck at quit consent. Rune’s supervisor launches the replacement without replaying meeting links. The replacement enters Rune’s handover before acquiring the live lock. The `update-ready` fixture in a `desktop-launch` build shows the sidebar action without starting an updater.
 
@@ -498,10 +498,10 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
-### 6b841d5, 2026-12-15
+### defec10, 2026-12-15
 
-[Rune dev](https://github.com/anomalyco/rune/compare/cb74073...6b841d5)
-advanced 71 commits to `6b841d5394d7a07c0e3fc25b37ca02dbd5ee43ec`.
+[Rune dev](https://github.com/anomalyco/rune/compare/cb74073...defec10)
+advanced 82 commits to `defec10c6909f3b217abce10e8055ba8404adeb4`.
 Desktop, web and the Anomaly UI showcase share the pin and the wgpu,
 wgpu-hal and naga patches. Anomaly UI stays at `56c3552`. The showcase
 lockfile now includes ash and libloading for Rune’s Vulkan backend.
@@ -515,24 +515,25 @@ position, player shortcuts and narrow popovers when updating the pin.
 Rune now selects direct Vulkan, DX12 and Metal at build time. The web
 demo keeps WebGL enabled. Windows needs the wheel cache fix in `1ca6306`.
 
-The direct Vulkan renderer crashed on a headless chat in Mesa lavapipe.
-Validation reported an unbound descriptor set at draw time. Vulkan and
-DX12 both reject bindings before the first pipeline, and DX12 reads
-vertex strides from that pipeline. [The renderer patch](../../build/rune/pipeline.patch)
-sets the pipeline first for ordinary draws and backdrop blur. Linux also
-needs [the viewport patch](../../build/rune/viewport.patch) to align the
-draw with the clip rectangle ([Rune issue 8056](https://github.com/anomalyco/rune/issues/8056)).
-Negative viewport height requires Vulkan 1.1 or VK_KHR_maintenance1.
+The direct Vulkan renderer initially crashed on a headless chat in Mesa
+lavapipe. Validation reported an unbound descriptor set. Rune `8e102fc`
+defers Vulkan bindings until draw time and flips the viewport to match
+the clip rectangle. Recheck text placement and a blurred overlay with
+Vulkan validation. On Windows, DX12 still needs the pipeline before
+the bindings and vertex buffers. The [renderer patch](../../build/rune/pipeline.patch)
+orders those calls for ordinary draws and backdrop blur.
 
-The [Metal patch](../../build/rune/metal.patch) sets the optional
-adapter limit bucket to `None`, as Rune does in `AdapterInfo::new`.
-Without it both Mac targets fail to compile.
+Rune `5ceff9c` fixes the missing Metal adapter limit bucket. Both Mac
+packages also failed the offline chat check because direct Metal rejects
+a mapped copy source when recording the command. The [staging patch](../../build/rune/metal-staging.patch)
+finishes each upload batch and unmaps its buffers before encoding the
+copies. This can use more staging chunks per frame. Recheck both Mac
+architectures with the packaged chat snapshot and native surface readback
+before dropping it. [scripts/rune_patches.py](../../scripts/rune_patches.py)
+applies only the patches for the target platform in a private build tree.
 
-[scripts/rune_patches.py](../../scripts/rune_patches.py) applies the
-patches in private build directories. Recheck chat and a blurred overlay
-with Vulkan validation, including text position, before dropping a renderer
-patch. Check native presentation on Linux and Windows and read back
-the chat surface on both Mac architectures.
+The pin also changes inline line breaks, CJK punctuation fallback and
+caret scrolling on resize. Check narrow drafts and composer reflow.
 
 ### cb74073, 2026-12-15
 

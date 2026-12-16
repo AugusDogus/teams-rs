@@ -1,0 +1,57 @@
+diff --git a/crates/rune-staging/src/lib.rs b/crates/rune-staging/src/lib.rs
+index 27cb08f4..94a49d17 100644
+--- a/crates/rune-staging/src/lib.rs
++++ b/crates/rune-staging/src/lib.rs
+@@ -435,20 +435,8 @@ impl Staging {
+     }
+
+-    /// Records the pending copies into `encoder` but leaves their chunks mapped, so later writes
+-    /// share them: one chunk unmapped and remapped per frame instead of one per write. The next
+-    /// `flush` unmaps them and must be into the same encoder (or one submitted after it); a
+-    /// `submit` before then would remap them before `encoder` copies out of them.
++    /// Direct Metal validates copy sources at encode time. Finish this batch
++    /// so later writes use a fresh chunk until these buffers are recycled.
+     pub fn record(&self, encoder: &mut rune_gpu::CommandEncoder) {
+-        if !self.busy() { return; }
+-        let mut s = self.lock();
+-        if s.pending.is_empty() { return; }
+-        let copy_only = s.active.is_empty();
+-        s.copy(encoder);
+-        if copy_only {
+-            let mut guard = LostGuard { ran: false, atomics: Arc::clone(&self.shared.atomics), in_flight_size: 0 };
+-            encoder.on_submitted_work_done(move || guard.complete());
+-            self.shared.atomics.busy.store(false, Ordering::Release);
+-        }
+-        s.stats.flushes += 1;
++        self.flush(encoder);
+     }
+
+@@ -705,4 +693,8 @@ impl Inner {
+     ) {
+         let had_pending = !self.pending.is_empty();
++        for chunk in &mut self.active {
++            chunk.view = None;
++            chunk.buffer.unmap();
++        }
+         self.copy(encoder);
+         if had_pending && self.active.is_empty() {
+@@ -728,11 +720,9 @@ impl Inner {
+         }
+         let mut had_oversized = false;
+-        for mut chunk in self.active.drain(..) {
++        for chunk in self.active.drain(..) {
+             let size = chunk.buffer.size();
+             let is_oversized = size > KEEP_CHUNK_MAX;
+             had_oversized |= is_oversized && size <= oversized::OVERSIZED_KEEP_BYTES;
+             let recycle = chunk.recyclable && (is_oversized || size <= normal_keep_chunk_max);
+-            chunk.view = None;
+-            chunk.buffer.unmap();
+             atomics.counters.in_flight_bytes.fetch_add(size, Ordering::Relaxed);
+             atomics.counters.in_flight_chunks.fetch_add(1, Ordering::Relaxed);
+@@ -779,5 +769,5 @@ impl Inner {
+     }
+
+-    /// Records the pending copies; their chunks stay mapped and active.
++    /// Records the pending copies; their chunks are now unmapped.
+     fn copy(&mut self, encoder: &mut rune_gpu::CommandEncoder) {
+         for p in self.pending.drain(..) {
