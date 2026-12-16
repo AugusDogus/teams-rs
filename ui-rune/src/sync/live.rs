@@ -40,27 +40,41 @@ impl Teams {
 
     /// Register this copy as a presence endpoint on the push channel's
     /// endpoint id, so the service counts the user online here. Only the
-    /// live copy, once its push channel runs; again every heartbeat.
+    /// live copy, on call transitions and again every heartbeat.
     pub fn register_presence_endpoint(&mut self) {
+        // The main window owns the endpoint even when the meeting window closes.
+        if self.m.win() != crate::host::Win::Main {
+            self.in_main(|s, _| s.register_presence_endpoint());
+            return;
+        }
         let Backend::Online(online) = &self.svc.backend else { return };
         if online.client.mode() != &Mode::Live {
             return;
         }
         let Some(epid) = online.push_endpoint.clone() else { return };
-        // Busy while a call is up, as the GPUI app's heartbeat says.
+        if !self.m.write_here().sync.presence_endpoint.ask() {
+            return;
+        }
         let (availability, activity) = if self.m.read().call.call.is_some() { ("Busy", "InACall") } else { ("Available", "Available") };
-        self.svc.spawn(
+        if self.svc.spawn(
             move |client| async move { client.register_presence_endpoint(&epid, availability, activity).await },
             |s: &mut Teams, result, _| s.on_presence_endpoint(result),
-        );
+        ) {
+            self.m.write_here().sync.presence_endpoint = super::Fetch::Busy;
+        }
     }
 
     /// The presence endpoint's registration answered: presence is read
     /// again, which now counts this copy. Whether the view changed.
     pub fn on_presence_endpoint(&mut self, result: anyhow::Result<()>) -> bool {
-        match result {
-            Ok(()) => self.refresh_presence(),
-            Err(e) => log::warn!("presence endpoint not registered: {e:#}; the account may read as Away until the next try in five minutes"),
+        let again = self.m.write_here().sync.presence_endpoint.landed();
+        if let Err(e) = &result {
+            log::warn!("presence endpoint not registered: {e:#}. The account status may be stale.");
+        }
+        if again {
+            self.register_presence_endpoint();
+        } else if result.is_ok() {
+            self.refresh_presence();
         }
         false
     }

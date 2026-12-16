@@ -106,7 +106,7 @@ impl Service {
                         // Chat service requests use redirectAs404. The media
                         // gateway and custom emoji catalog use ordinary HTTP.
                         let emoji = path.starts_with("/v1/objects/") || path.ends_with("/customemoji/metadata");
-                        assert_eq!(request.header("behavioroverride"), (!emoji).then_some("redirectAs404"));
+                        assert_eq!(request.header("behavioroverride"), (!emoji && !path.starts_with("/ups/")).then_some("redirectAs404"));
                         let (status, body) = respond(path, &request);
                         let response = format!(
                             "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -167,6 +167,35 @@ async fn the_proxy_intercepts_other_origins_and_redirects_are_not_followed() {
     let (result, _) = tokio::join!(client.get_messages_delta(&url), service.answer_url("GET", &url, "307 Temporary Redirect\r\nLocation: /elsewhere", ""));
     let error = result.expect_err("the client must stop at the redirect");
     assert!(error.to_string().contains("307"), "{error:#}");
+}
+
+#[tokio::test]
+async fn leaving_before_the_busy_update_lands_publishes_available_last() {
+    let (service, client) = Service::start(Mode::Live).await;
+    let (mut rt, handle) = headless_online("Call presence", || testing::calls::prejoin().0, client, Role::Live);
+    rt.update(|s, _| {
+        if let teams_rune::Backend::Online(online) = &mut s.svc.backend {
+            online.push_endpoint = Some("fx-endpoint".into());
+        }
+        s.join_from_prejoin();
+        s.end_call();
+    });
+    let mut updates = Vec::new();
+    service.drive(&mut rt, &handle, |path, request| {
+        match path {
+            "/ups/noam/v1/me/endpoints/" => {
+                assert_eq!(request.method, "PUT");
+                let body: Value = serde_json::from_str(&request.body).expect("endpoint");
+                assert_eq!(body["id"], "fx-endpoint");
+                updates.push((body["availability"].clone(), body["activity"].clone()));
+                ("200 OK", String::new())
+            }
+            "/ups/noam/v1/presence/getpresence/" => ("200 OK", "[]".into()),
+            _ if path.contains("/profilepicture") => ("404 Not Found", String::new()),
+            _ => panic!("unexpected request {path}"),
+        }
+    }).await;
+    assert_eq!(updates, [(json!("Busy"), json!("InACall")), (json!("Available"), json!("Available"))]);
 }
 
 #[tokio::test]

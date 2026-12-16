@@ -477,6 +477,7 @@ impl Teams {
             camera_device: choice.camera_device.clone(),
             video: None,
         });
+        self.register_presence_endpoint();
         self.start_video();
         if self.call_drawn_here() {
             self.call_took_keyboard();
@@ -509,6 +510,7 @@ impl Teams {
     /// that one, which closes it as it lets the call go, its unsent text
     /// and staged files kept with the chat (`sync_call_home`).
     fn call_closed(&mut self) {
+        self.register_presence_endpoint();
         self.m.write().call.ui = Default::default();
         self.sync_call_pane();
         self.m.write().media.show(Region::CallParticipants, Vec::new());

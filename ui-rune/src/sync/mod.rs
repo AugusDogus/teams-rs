@@ -43,6 +43,8 @@ pub struct SyncState {
     pub names_asked: HashSet<String>,
     /// The poll's count of 3 s ticks.
     pub ticks: u64,
+    /// Serialize presence writes so a late Busy cannot undo a hang-up.
+    pub(crate) presence_endpoint: Fetch,
     /// The last message each chat's empty preview was backfilled at
     /// (`warm.rs`).
     pub backfilled: HashMap<String, Option<String>>,
