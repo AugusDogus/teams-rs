@@ -153,14 +153,14 @@ impl Teams {
     /// its attendee list read the new answer once it has gone. An
     /// observer's sends nothing, and the notice says so.
     pub fn respond_to_event(&mut self, id: &str, answer: &'static str) {
-        if self.m.read().calendar.responding.is_some() {
+        if self.m.read().calendar.responding.contains_key(id) {
             return;
         }
         let went = {
             let id = id.to_owned();
             let asked = id.clone();
             self.write("Answering an invitation", Change::Other, move |client| async move { client.respond_to_event(&asked, answer).await }, move |s: &mut Teams, result, _| {
-                s.m.write().calendar.responding = None;
+                s.m.write().calendar.responding.remove(&id);
                 if result.is_ok() {
                     s.answered(&id, cal::response_after(answer));
                 }
@@ -168,7 +168,7 @@ impl Teams {
             })
         };
         if went {
-            self.m.write().calendar.responding = Some(id.to_owned());
+            self.m.write().calendar.responding.insert(id.to_owned(), answer);
         }
     }
 
@@ -260,6 +260,50 @@ pub fn answer_words(e: &EventVm) -> &'static str {
         Some("Declined") => "You declined",
         _ => "Not answered",
     }
+}
+
+fn response_status(s: &Teams, e: &EventVm, pending: Option<&str>, t: &Look) -> El {
+    // Keep the indicator outside the buttons so the actions stay put.
+    let mut status = row().role("status").items_center().gap(5.0).min_w(108.0);
+    let words = if let Some(answer) = pending {
+        status = status.child(crate::sidebar::loader(s, "ev-dlg-sending", 14.0, t).a11y_hidden());
+        match answer {
+            "Accept" => "Accepting…",
+            "Decline" => "Declining…",
+            _ => {
+                status = status.label("Sending tentative response");
+                "Tentative…"
+            }
+        }
+    } else {
+        if ANSWERS.iter().any(|(_, _, response)| e.response.as_deref() == Some(*response)) {
+            status = status.child(icon(&icons::CHECK, 14.0).color(t.text).key("ev-dlg-confirmed").a11y_hidden());
+        }
+        if e.response.as_deref() == Some("TentativelyAccepted") { "Tentative" } else { answer_words(e) }
+    };
+    status.child(text(words).key("ev-dlg-answer").font(t.kit.ty.ui_medium).color(t.kit.c.text_base))
+}
+
+// These send a reply. Arrow navigation in a radio group would send one too.
+fn response_actions(e: &EventVm, pending: Option<&str>, t: &Look) -> El {
+    let mut group = row().key("ev-dlg-rsvp").role("group").label("Respond to meeting")
+        .gap(2.0).items_center().padding(2.0).radius(t.kit.radius.lg).fill(t.overlay).border(1.0, t.border);
+    for (answer, label, reads) in ANSWERS {
+        let id = e.id.clone();
+        let current = e.response.as_deref() == Some(reads);
+        let highlighted = pending.map_or(current, |sent| sent == answer);
+        let tone = if highlighted { ButtonTone::Neutral } else { ButtonTone::Ghost };
+        let button = Button::new(label).tone(tone).disabled(pending.is_some())
+            .on_press(move |s: &mut Teams| {
+                if !current {
+                    s.respond_to_event(&id, answer);
+                }
+            })
+            .build(t.paint())
+            .key(format!("ev-dlg-rsvp-{answer}"));
+        group = group.child(button);
+    }
+    group
 }
 
 /// The timed meetings of `events` that share `e`'s time: those still on
@@ -464,8 +508,7 @@ pub fn modal_view(s: &Teams, m: &EventModal, size: [f32; 2]) -> El {
     // A meeting that is over asks nothing: no Join, no answer to give.
     // (Nor does one that was canceled, whenever it was to be.)
     let ended = e.cancelled || e.end.is_some_and(|end| end.naive_local() < now);
-    // Join is the filled action when the meeting is on or about to be;
-    // before then an invitation still to answer leads with Accept.
+    // Join is the filled action when the meeting is on or about to be.
     let join_leads = !e.cancelled && e.start.zip(e.end).is_some_and(|(start, end)| now >= start.naive_local() - chrono::Duration::minutes(15) && now < end.naive_local());
 
     // Which meeting this is and when, before anything it asks of you: its
@@ -520,39 +563,11 @@ pub fn modal_view(s: &Teams, m: &EventModal, size: [f32; 2]) -> El {
         // view offers them; a press sends it to the organizer. A meeting
         // that is over, or was canceled, asks nothing: what you answered
         // is said, and there is nothing left to answer.
-        toolbar = toolbar.child(text(answer_words(e)).key("ev-dlg-answer").font(k.ty.ui_medium).color(k.c.text_base).mr(4.0));
-        let pending = model.calendar.responding.as_deref() == Some(e.id.as_str());
-        let answered = matches!(e.response.as_deref(), Some("Accepted") | Some("TentativelyAccepted") | Some("Declined"));
-        let choice = |answer: &'static str, label: &str, tone: ButtonTone, current: bool| {
-            let id = e.id.clone();
-            let mut b = Button::new(label).tone(tone).disabled(pending);
-            if current {
-                b = b.icon(&icons::CHECK);
-            }
-            b.on_press(move |s: &mut Teams| {
-                if !current {
-                    s.respond_to_event(&id, answer);
-                }
-            })
-            .build(t.paint())
-            .key(format!("ev-dlg-rsvp-{answer}"))
-        };
         if ended {
-        } else if answered {
-            // Answered, the three are one control with the answer given lit.
-            let mut respond = row().key("ev-dlg-rsvp").role("group").label("Respond to meeting").gap(2.0).items_center().padding(2.0).radius(k.radius.lg).fill(t.overlay).border(1.0, t.border);
-            for (answer, label, reads) in ANSWERS {
-                let current = e.response.as_deref() == Some(reads);
-                respond = respond.child(choice(answer, label, if current { ButtonTone::Neutral } else { ButtonTone::Ghost }, current));
-            }
-            toolbar = toolbar.child(respond);
+            toolbar = toolbar.child(text(answer_words(e)).key("ev-dlg-answer").font(k.ty.ui_medium).color(k.c.text_base));
         } else {
-            // Not yet answered, they are things to do, not a choice made:
-            // buttons apart, Accept the filled one until it is time to join.
-            for (answer, label, _) in ANSWERS {
-                let leads = answer == "Accept" && !join_leads;
-                toolbar = toolbar.child(choice(answer, label, if leads { ButtonTone::Primary } else { ButtonTone::Ghost }, false));
-            }
+            let pending = model.calendar.responding.get(&e.id).copied();
+            toolbar = toolbar.child(response_status(s, e, pending, &t)).child(response_actions(e, pending, &t));
         }
     }
 

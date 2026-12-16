@@ -888,6 +888,13 @@ pub const SCENES: &[crate::testing::Scene] = &[
     ("calendar-drag", crate::cal_scenes::calendar_drag),
     ("calendar-blocking", crate::cal_scenes::calendar_blocking),
     ("event-modal", crate::cal_scenes::event_modal),
+    ("event-responding", |s| {
+        crate::cal_scenes::event_modal(s);
+        if let Some(m) = s.ui.layers.event_modal.as_mut() {
+            m.event.response = None;
+            s.m.write().calendar.responding.insert(m.event.id.clone(), "Accept");
+        }
+    }),
     ("event-attendees", |s| {
         crate::cal_scenes::event_modal(s);
         if let Some(m) = s.ui.layers.event_modal.as_mut() {

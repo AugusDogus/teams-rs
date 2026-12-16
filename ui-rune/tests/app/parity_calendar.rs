@@ -689,13 +689,36 @@ fn attendees_are_a_summary_line_with_faces_that_unfolds_to_the_list() {
 }
 
 #[test]
-fn accept_leads_an_invitation_until_it_is_time_to_join_and_an_answer_given_is_one_control() {
+fn invitations_keep_one_response_group_while_sending_and_after_confirmation() {
     let filled = |rt: &Runtime<Teams>, key: &str| element(rt, key).fill.a > 0.5;
-    // Not answered, hours off: Accept is the filled one, Join outlined.
-    let rt = sheet_of(CalView::WorkWeek, "fx-ev-customer", None, |e| e.response = None);
+    let mut rt = sheet_of(CalView::WorkWeek, "fx-ev-customer", None, |e| e.response = None);
     assert_eq!(text_of(&rt, "ev-dlg-answer"), "Not answered");
-    assert!(filled(&rt, "ev-dlg-rsvp-Accept") && !filled(&rt, "ev-dlg-rsvp-Tentative") && !filled(&rt, "ev-dlg-join"));
-    assert!(rt.find("ev-dlg-rsvp").is_none(), "three buttons apart: things to do, not a choice made");
+    assert!(!filled(&rt, "ev-dlg-rsvp-Accept") && !filled(&rt, "ev-dlg-join"));
+    let positions = |rt: &Runtime<Teams>| ["Accept", "Tentative", "Decline"].map(|answer| rect(rt, &format!("ev-dlg-rsvp-{answer}")));
+    let before = positions(&rt);
+    for (answer, status) in [("Accept", "Accepting…"), ("Tentative", "Tentative…"), ("Decline", "Declining…")] {
+        rt.update(move |s, _| {
+            s.m.write().calendar.responding.insert("fx-ev-customer".into(), answer);
+        });
+        settle(&mut rt);
+        assert_eq!(text_of(&rt, "ev-dlg-answer"), status);
+        assert!(rt.find("ev-dlg-sending").is_some());
+        assert!(rt.find("ev-dlg-confirmed").is_none());
+        assert_eq!(positions(&rt), before);
+        for choice in ["Accept", "Tentative", "Decline"] {
+            assert!(element(&rt, &format!("ev-dlg-rsvp-{choice}")).disabled);
+        }
+    }
+    // A failed request leaves the old answer and allows retry.
+    rt.update(|s, _| s.m.write().calendar.responding.clear());
+    settle(&mut rt);
+    assert_eq!(text_of(&rt, "ev-dlg-answer"), "Not answered");
+    assert!(!element(&rt, "ev-dlg-rsvp-Accept").disabled);
+    assert!(rt.find("ev-dlg-sending").is_none());
+    let rt = sheet_of(CalView::WorkWeek, "fx-ev-customer", None, |e| e.response = Some("Accepted".into()));
+    assert_eq!(positions(&rt), before);
+    assert!(rt.find("ev-dlg-confirmed").is_some());
+    assert!(filled(&rt, "ev-dlg-rsvp-Accept"));
     // Within a quarter of an hour of its start: Join leads.
     let mut s = fx::shown(CalView::WorkWeek);
     s.ui.cal.now = fx::today().and_hms_opt(12, 50, 0).unwrap_or_default();

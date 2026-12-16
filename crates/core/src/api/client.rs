@@ -1554,8 +1554,9 @@ impl TeamsClient {
     /// no note. `response` is `Accept`, `Tentative` or `Decline`.
     pub async fn respond_to_event(&self, graph_event_id: &str, response: &str) -> Result<()> {
         self.write_guard("answering a meeting invitation", Change::Other)?;
-        let item_id = self.owa_item_id(graph_event_id).await?;
-        let tz = self.owa_time_zone().await.unwrap_or_else(|e| {
+        let (item_id, tz) = futures::join!(self.owa_item_id(graph_event_id), self.owa_time_zone());
+        let item_id = item_id?;
+        let tz = tz.unwrap_or_else(|e| {
             log::warn!("owa time zone: {e:#}; responding in UTC");
             "UTC".into()
         });

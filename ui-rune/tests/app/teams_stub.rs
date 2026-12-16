@@ -170,6 +170,32 @@ async fn the_proxy_intercepts_other_origins_and_redirects_are_not_followed() {
 }
 
 #[tokio::test]
+async fn invitation_lookups_overlap_and_failure_releases_the_pending_answer() {
+    let (service, client) = Service::start(Mode::Live).await;
+    let (mut rt, _) = headless_online("Invitation", testing::fixtures, client, Role::Live);
+    let id = "fx-ev-customer";
+    rt.update(|s, _| {
+        s.respond_to_event(id, "Accept");
+        s.respond_to_event(id, "Decline");
+    });
+    // Hold both Outlook lookups at the mandatory loopback proxy. Neither
+    // should depend on the other's response, and no tunnel ever opens.
+    let mut held = Vec::new();
+    for _ in 0..2 {
+        let (mut stream, _) = timeout(WAIT, service.listener.accept()).await.expect("concurrent lookup").unwrap();
+        let req = super::notes_stub::read_request(&mut stream).await.unwrap();
+        assert_eq!((req.method.as_str(), req.target.as_str()), ("CONNECT", "outlook.office.com:443"));
+        held.push(stream);
+    }
+    assert_eq!(rt.state.m.read().calendar.responding.get(id), Some(&"Accept"));
+    for mut stream in held {
+        stream.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n").await.unwrap();
+    }
+    wait_for(&mut rt, "RSVP failure", |rt| rt.state.m.read().calendar.responding.is_empty()).await;
+    assert!(rt.state.notice_text().is_some_and(|text| text.starts_with("Answering an invitation failed")));
+}
+
+#[tokio::test]
 async fn leaving_before_the_busy_update_lands_publishes_available_last() {
     let (service, client) = Service::start(Mode::Live).await;
     let (mut rt, handle) = headless_online("Call presence", || testing::calls::prejoin().0, client, Role::Live);

@@ -315,7 +315,7 @@ fn an_answer_to_an_invitation_is_held_and_changes_nothing() {
     let notice = rt.state.notice_text().unwrap_or_default().to_owned();
     assert!(notice.starts_with("Answering an invitation wasn't sent") && notice.contains("nothing changed"), "{notice}");
     assert_eq!(rt.state.m.read().calendar.events.iter().find(|e| e.id == "fx-ev-planning").and_then(|e| e.response.clone()).as_deref(), Some("Declined"));
-    assert!(rt.state.m.read().calendar.responding.is_none(), "nothing is on its way");
+    assert!(rt.state.m.read().calendar.responding.is_empty(), "nothing is on its way");
 }
 
 #[test]

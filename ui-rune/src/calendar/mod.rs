@@ -92,8 +92,8 @@ pub struct CalModel {
     /// the grid holds; the newest fetch's generation.
     pub cache: CalCache,
     pub load_gen: u32,
-    /// The event whose answer is on its way.
-    pub responding: Option<String>,
+    /// Pending invitation answers by event, including sheets closed and reopened.
+    pub responding: HashMap<String, &'static str>,
     /// People's object ids by display name, for the organizers' pictures.
     pub organizer_ids: HashMap<String, String>,
     /// The user's address (free/busy is looked up beside the invited) and
