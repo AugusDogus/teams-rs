@@ -245,6 +245,8 @@ pub enum Region {
     Recordings,
     /// Active participants on the live stage and in the People panel.
     CallParticipants,
+    /// The camera menu and Settings can be visible in separate windows.
+    CameraBackgrounds(crate::host::Win),
     /// A call's reaction faces: the React picker's and the one floating.
     CallReactions,
 }

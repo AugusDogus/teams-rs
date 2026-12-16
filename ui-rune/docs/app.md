@@ -472,6 +472,8 @@ The first call tick requests portraits for participants already present.
 The stage and People panel share the same visible portraits. Keep them
 in the image cache while the main window is idle, until the participant
 leaves or the call ends.
+The camera menu and Settings keep their background thumbnails in the
+shared cache while each gallery is open, even if the other window is idle.
 
 Use the windowed `incoming-video` fixture for a 960 × 540 camera at 20 fps
 without network or audio. On a machine with VA-API user-pointer support,

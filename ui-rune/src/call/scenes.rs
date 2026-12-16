@@ -312,6 +312,7 @@ pub fn call_devices(s: &mut Teams) {
 /// look through the stand-in camera, fed a synthetic picture.
 pub fn call_camera(s: &mut Teams) {
     let (mut t, dialer, _) = joined(2);
+    crate::settings::scenes::background_pictures(&mut t);
     t.toggle_call_popover("camera");
     t.toggle_camera_preview();
     feed_last_camera_preview(&dialer);

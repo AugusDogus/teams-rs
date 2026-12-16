@@ -7,7 +7,7 @@ use teams_model::call::Background;
 
 use crate::icons;
 use crate::look::{self, Look};
-use crate::media::Pic;
+use crate::media::{Pic, Region};
 use crate::state::Teams;
 
 pub(crate) fn pictures_dir() -> PathBuf {
@@ -104,12 +104,24 @@ pub(crate) fn gallery(s: &Teams, prefix: &'static str, width: f32, t: &Look) -> 
         col().center().h_full().w_full().gap(2.0)
             .child(icon(glyph, 14.0).color(t.secondary)).child(text(word).font(look::META).color(t.text))
     };
-    let mut gallery = row().key(format!("{prefix}-gallery")).w_full().flex_wrap().gap(6.0)
+    let pictures = s.background_pictures();
+    let region = Region::CameraBackgrounds(s.m.win());
+    // Adding or removing a picture remounts the set. A preview change
+    // keeps it mounted, including while the other window trims the cache.
+    let mut gallery = row().key(format!("{prefix}-pictures-{}", pictures.len())).w_full().flex_wrap().gap(6.0)
+        .on_mount(move |s: &mut Teams, _| {
+            let pics: Vec<_> = s.background_pictures().iter().map(|path| Pic::Local(path.to_string_lossy().into_owned())).collect();
+            for pic in &pics {
+                s.want_picture(pic);
+            }
+            s.m.write_here().media.show(region, pics);
+        })
+        .on_unmount(move |s: &mut Teams, _| s.m.write_here().media.show(region, Vec::new()))
         .child(tile(format!("{prefix}-"), "None".into(), Some(current == Background::Off), symbol(&icons::BAN, "None"))
             .on_press(|s: &mut Teams| s.set_camera_background(Background::Off)))
         .child(tile(format!("{prefix}-blur"), "Blur".into(), Some(current == Background::Blur), symbol(&icons::DROPLET, "Blur"))
             .on_press(|s: &mut Teams| s.set_camera_background(Background::Blur)));
-    for (index, path) in s.background_pictures().into_iter().enumerate() {
+    for (index, path) in pictures.into_iter().enumerate() {
         let background = Background::Image(path.clone());
         let label = picture_label(&background, index, t);
         let pic = Pic::Local(path.to_string_lossy().into_owned());
@@ -124,10 +136,9 @@ pub(crate) fn gallery(s: &Teams, prefix: &'static str, width: f32, t: &Look) -> 
         let remove = IconButton::new(t.kit.glyph.close).label(&remove).help(&remove)
             .on_press(move |s: &mut Teams| s.remove_background_picture(&path)).build(&t.kit)
             .key(format!("{prefix}-remove-{index}")).pin(None, Some(2.0), Some(2.0), None).size(18.0, 18.0);
-        gallery = gallery.child(el().key(format!("{prefix}-asset-{index}")).size(width, height).child(pick).child(remove).on_mount(move |s: &mut Teams, _| {
-            s.want_picture(&pic);
-        }));
+        gallery = gallery.child(el().key(format!("{prefix}-asset-{index}")).size(width, height).child(pick).child(remove));
     }
-    gallery.child(tile(format!("{prefix}-pick"), "Add picture".into(), None, symbol(&icons::PLUS, "Add"))
-        .on_press(|s: &mut Teams, tx: &mut Tx| s.choose_background_entry(Some("pick".into()), tx)))
+    let add = tile(format!("{prefix}-pick"), "Add picture".into(), None, symbol(&icons::PLUS, "Add"))
+        .on_press(|s: &mut Teams, tx: &mut Tx| s.choose_background_entry(Some("pick".into()), tx));
+    col().key(format!("{prefix}-gallery")).w_full().child(gallery.child(add))
 }

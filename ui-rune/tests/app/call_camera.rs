@@ -62,6 +62,37 @@ fn built_within(rt: &mut Runtime<Teams>, key: &str) -> bool {
 }
 
 #[test]
+fn camera_menu_keeps_thumbnails_only_while_open() {
+    use teams_rune::{Limits, Media, Pic};
+
+    let (mut s, _) = calls::call_of(2);
+    let path = "/fixtures/backgrounds/Forest.jpg";
+    s.m.write().prefs.camera_pictures.push("/fixtures/backgrounds/Studio.png".into());
+    s.m.write().prefs.camera_pictures.push(path.into());
+    s.m.write().media = Media::quiet(None, Limits { entries: 100, bytes: 32 * 1024 });
+    let pic = Pic::Local(path.to_owned());
+    let mut rt = shown(s);
+    tap(&mut rt, "call-video-more");
+    settle(&mut rt);
+    rt.update_if(|s, _| s.on_picture(&pic, Ok(Some(testing::art::landscape("forest", 96, 54)))));
+    rt.state.m.read().media.wait_decoding();
+    settle(&mut rt);
+    assert!(rt.state.m.read().media.picture(&pic).is_some());
+    tap(&mut rt, "call-video-bg-remove-0");
+    settle(&mut rt);
+    assert_eq!(label(&rt, "call-video-bg-picture-0"), "Forest.jpg");
+    rt.state.m.write_here().media.trim_at_rest();
+    tap(&mut rt, "call-video-preview");
+    settle(&mut rt);
+    assert!(rt.find("call-video-bg-picture-0").is_some());
+    assert!(rt.state.m.read().media.picture(&pic).is_some(), "the visible thumbnail survived");
+    tap(&mut rt, "call-video-more");
+    settle(&mut rt);
+    rt.state.m.write_here().media.trim_at_rest();
+    assert!(!rt.state.m.read().media.holds(&pic), "the closed menu released its thumbnail");
+}
+
+#[test]
 fn the_camera_menu_stays_open_across_background_picks_with_the_preview_inside_it() {
     let (s, dialer, call) = calls::joined(2);
     let mut rt = shown(s);

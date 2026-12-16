@@ -63,12 +63,16 @@ pub fn calls_preview(s: &mut Teams) {
 
 pub fn background_gallery(s: &mut Teams) {
     page(s, SettingsPage::Calls);
+    background_pictures(s);
+    s.m.write().prefs.camera_background = teams_model::call::Background::Blur;
+}
+
+pub(crate) fn background_pictures(s: &mut Teams) {
     for (name, art) in [("Studio.png", "fx-studio"), ("Mountains.png", "fx-mountains")] {
         let picture = format!("/fixtures/backgrounds/{name}");
         s.m.write().prefs.camera_pictures.push(picture.clone().into());
         s.on_picture(&crate::media::Pic::Local(picture), Ok(Some(crate::fixture_art::landscape(art, 240, 135))));
     }
-    s.m.write().prefs.camera_background = teams_model::call::Background::Blur;
     s.m.read().media.wait_decoding();
     s.take_decoded_pictures();
 }
