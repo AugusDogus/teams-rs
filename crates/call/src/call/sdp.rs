@@ -908,7 +908,7 @@ fn shape(webrtc_sdp: &str, answer_to: Option<&str>) -> String {
             let callers = section_index.and_then(|i| labels.get(i)).filter(|l| !l.is_empty()).cloned();
             out.push(match callers {
                 Some(label) => format!("a=label:{label}"),
-                None if video_index == video_sections => "a=label:applicationsharing-video".to_string(),
+                None if video_sections > 1 && video_index == video_sections => "a=label:applicationsharing-video".to_string(),
                 None => "a=label:main-video".to_string(),
             });
             continue;
@@ -1614,7 +1614,7 @@ mod tests {
         assert!(teams.contains("a=group:BUNDLE 0 1 2"));
         // The data section is not a video section: exactly one main-video label.
         assert_eq!(teams.matches("a=label:").count(), 3);
-        assert!(teams.contains("a=label:main-video") || teams.contains("a=label:applicationsharing-video"));
+        assert!(teams.contains("a=label:main-video"));
 
         // Coming back, the application m-line keeps its standard form with
         // Teams' port and gets no ssrc declarations.

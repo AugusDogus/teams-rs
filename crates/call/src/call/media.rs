@@ -99,7 +99,7 @@ pub const LOCAL_SHARE: usize = usize::MAX;
 /// share last. A meeting's are the web client's eleven: six camera sections
 /// that send and receive, three that only receive, one more that stands for
 /// eight further streams (`a=x-multi-stream`, which nothing of ours is put
-/// on), and the share. A direct call has one camera and the share. A slot
+/// on), and the share. A direct call can omit the share entirely. A slot
 /// the answer gives no `x-source-streamid` is never subscribed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VideoSlots {
@@ -109,32 +109,54 @@ pub struct VideoSlots {
     pub receive_only: usize,
     /// Sections between the cameras and the share that nothing is put on.
     pub spare: usize,
+    /// The final slot, if the offer includes a screen channel.
+    pub(super) share: Option<usize>,
 }
 
 impl VideoSlots {
-    pub const MEETING: VideoSlots = VideoSlots { cameras: 9, receive_only: 3, spare: 1 };
+    pub const MEETING: VideoSlots = Self::with_share(9, 3, 1);
     /// What every meeting was joined with through 2026-11-30, and the
     /// server took (granting one camera of the six): the layout a join
     /// falls back to after one with [`VideoSlots::MEETING`] failed.
-    pub const PLAIN_MEETING: VideoSlots = VideoSlots { cameras: 6, receive_only: 0, spare: 0 };
-    pub const DIRECT: VideoSlots = VideoSlots { cameras: 1, receive_only: 0, spare: 0 };
+    pub const PLAIN_MEETING: VideoSlots = Self::with_share(6, 0, 0);
+    pub const DIRECT: VideoSlots = Self::with_share(1, 0, 0);
 
-    /// The layout of an offer with `sections` video sections (a caller's;
-    /// or the meeting server's, offering our own sections again).
-    pub fn of_sections(sections: usize) -> VideoSlots {
-        if sections == VideoSlots::MEETING.count() {
-            return VideoSlots::MEETING;
-        }
-        VideoSlots { cameras: sections.saturating_sub(1), receive_only: 0, spare: 0 }
+    const fn with_share(cameras: usize, receive_only: usize, spare: usize) -> Self {
+        Self { cameras, receive_only, spare, share: Some(cameras + spare + 1) }
     }
 
-    /// The share slot: the last section.
-    pub fn share(self) -> usize {
-        self.cameras + self.spare + 1
+    /// Desktop callers can offer just main-video. Treating that as a
+    /// share would switch off the camera when we stop (or omit) sharing.
+    pub fn of_sections(sections: usize) -> Self {
+        match sections {
+            0 | 1 => Self { cameras: sections, receive_only: 0, spare: 0, share: None },
+            n if n == Self::MEETING.count() => Self::MEETING,
+            n => Self::with_share(n - 1, 0, 0),
+        }
+    }
+
+    /// Use the caller's label before conversion to standard SDP strips it.
+    /// Rejected sections without a mid do not have a slot in the engine.
+    pub(super) fn from_offer(offer: &str) -> Self {
+        let videos = offer.split("\nm=").filter(|s| s.starts_with("video ") && s.lines().any(|l| l.starts_with("a=mid:")));
+        let (mut n, mut label) = (0, None);
+        for section in videos {
+            n += 1;
+            label = section.lines().find_map(|l| l.strip_prefix("a=label:"));
+        }
+        match label {
+            Some("main-video") => Self { cameras: n, receive_only: 0, spare: 0, share: None },
+            Some("applicationsharing-video") if n == 1 => Self::with_share(0, 0, 0),
+            _ => Self::of_sections(n),
+        }
     }
 
     pub fn count(self) -> usize {
-        self.share()
+        self.share.unwrap_or(self.cameras)
+    }
+
+    pub(super) fn frame_key(self, slot: usize) -> usize {
+        if self.share == Some(slot) { REMOTE_SHARE } else { slot }
     }
 
     /// The camera slots, [`CAMERA_SLOT`] first.
@@ -149,7 +171,7 @@ impl VideoSlots {
 
     /// Whether `slot`'s section is offered to receive only.
     pub fn receives_only(self, slot: usize) -> bool {
-        slot != self.share() && slot > self.cameras - self.receive_only
+        self.share != Some(slot) && slot > self.cameras - self.receive_only
     }
 
     /// The slots a join's media descriptions name, as the web client's
@@ -354,7 +376,7 @@ pub struct MediaOptions {
     /// instead of making one: the session's mids and codecs are the
     /// offerer's, and `local_sdp` is our answer.
     pub remote_offer: Option<String>,
-    /// The video sections to offer (an answered offer brings its own).
+    /// The video sections to offer, or the caller's layout when answering.
     pub slots: VideoSlots,
     /// The ssrcs the offerer says each of its sections sends on, by
     /// section (`sdp::ssrc_ranges` of the offer in the dialect, which the
@@ -614,6 +636,29 @@ fn offer_sections(change: &mut str0m::change::SdpApi<'_>, slots: VideoSlots) -> 
     (mid, video_mids, data_cid)
 }
 
+/// Update only negotiated sections. A camera toggle must preserve
+/// incoming video even when there is no separate screen channel.
+fn video_change<'a>(rtc: &'a mut Rtc, video_mids: &[Mid], slots: VideoSlots, camera: bool, share: bool) -> str0m::change::SdpApi<'a> {
+    let camera_mid = video_mids.first().copied().filter(|_| slots.cameras > 0);
+    let share_mid = slots.share.and_then(|slot| video_mids.get(slot - 1)).copied();
+    // Like the web client, keep the camera negotiated when capture stops.
+    let camera_wanted = camera_mid.filter(|_| camera).and_then(|mid| match rtc.media(mid)?.direction() {
+        Direction::RecvOnly | Direction::Inactive => Some((mid, Direction::SendRecv)),
+        Direction::SendRecv | Direction::SendOnly => None,
+    });
+    // Stop our own share without disabling a share the peer is sending.
+    let share_wanted = share_mid.and_then(|mid| match (share, rtc.media(mid)?.direction()) {
+        (true, _) => Some((mid, Direction::SendOnly)),
+        (false, Direction::SendOnly) => Some((mid, Direction::Inactive)),
+        _ => None,
+    });
+    let mut change = rtc.sdp_api();
+    for (mid, direction) in camera_wanted.into_iter().chain(share_wanted) {
+        change.set_direction(mid, direction);
+    }
+    change
+}
+
 impl RustMedia {
     /// Bind a socket, build the `Rtc`, create the SDP offer (with our host
     /// candidate inline), and start the network + audio threads.
@@ -678,7 +723,10 @@ impl RustMedia {
                 let audio = audio.context("the caller's offer has no audio")?;
                 let answer_text = answer.to_sdp_string();
                 log::info!("str0m answer: {} bytes, audio mid={audio}, {} video mids", answer_text.len(), videos.len());
-                let slots = VideoSlots::of_sections(videos.len());
+                let slots = opts.slots;
+                if slots.count() != videos.len() {
+                    bail!("the caller's offer has {} video mids but {} video slots", videos.len(), slots.count());
+                }
                 // The conference server's offer has a data section and opens
                 // no channel on it: the control plane's is ours to open, as
                 // in a call we join (a person's client opens its own, and a
@@ -851,7 +899,7 @@ impl RustMedia {
     /// "start") when it begins routing a source; for the share that's the only
     /// request it makes, and without a fresh IDR nothing is forwarded.
     pub fn request_keyframe(&self, slot: usize) {
-        if slot == self.slots.share() {
+        if self.slots.share == Some(slot) {
             self.share_keyframe_wanted.store(true, Ordering::Relaxed);
         } else {
             self.keyframe_wanted.store(true, Ordering::Relaxed);
@@ -878,12 +926,13 @@ impl RustMedia {
 
     /// Start (or stop) sharing the screen on the share slot. Starting opens
     /// the desktop portal's source picker.
-    pub fn set_screen_share(&self, on: bool) {
+    pub fn set_screen_share(&self, on: bool) -> Result<()> {
         self.screen_stop.store(true, Ordering::Relaxed);
         if !on {
             self.sharing.store(false, Ordering::Relaxed);
-            return;
+            return Ok(());
         }
+        let slot = self.slots.share.context("the caller offered no screen channel")?;
         std::thread::sleep(Duration::from_millis(50));
         self.screen_stop.store(false, Ordering::Relaxed);
         self.sharing.store(true, Ordering::Relaxed);
@@ -892,7 +941,6 @@ impl RustMedia {
         let video_tx = self.video_tx.clone();
         let video = self.video.clone();
         let keyframe_wanted = self.share_keyframe_wanted.clone();
-        let slot = self.slots.share();
         let recorder = self.recorder.clone();
         let (frame_tx, frame_rx) = mpsc::sync_channel::<crate::call::screen::ScreenFrame>(2);
         {
@@ -922,6 +970,7 @@ impl RustMedia {
                 sharing.store(false, Ordering::Relaxed);
                 stop.store(true, Ordering::Relaxed);
             });
+        Ok(())
     }
 
     /// Whether a screen share is currently running.
@@ -962,7 +1011,7 @@ impl RustMedia {
             old.store(true, Ordering::Relaxed);
             let _ = thread.join();
         }
-        if !on {
+        if !on || self.slots.cameras == 0 {
             if let Ok(mut v) = self.video.lock() {
                 v.remove(LOCAL_PREVIEW);
             }
@@ -1324,8 +1373,6 @@ struct AccessUnit {
     codec: Codec,
     /// The Teams slot it came on.
     slot: usize,
-    /// Where its picture goes in [`VideoState::frames`].
-    key: usize,
     data: Arc<[u8]>,
 }
 
@@ -1339,7 +1386,7 @@ struct AccessUnit {
 fn spawn_video_decoder(
     video: Arc<Mutex<VideoState>>,
     recorder: Option<crate::call::record::Recorder>,
-    share_slot: usize,
+    slots: VideoSlots,
 ) -> std::io::Result<(mpsc::SyncSender<AccessUnit>, mpsc::Receiver<Mid>)> {
     let (tx, rx) = mpsc::sync_channel::<AccessUnit>(DECODE_QUEUE);
     let (keyframe_tx, keyframe_rx) = mpsc::channel();
@@ -1349,7 +1396,8 @@ fn spawn_video_decoder(
         // A share that comes as AV1 is recorded as H264 (the recording's
         // file and player are H264's).
         let mut for_recording: Option<crate::call::av1::ForRecording> = None;
-        for AccessUnit { mid, codec, slot, key, data } in rx {
+        for AccessUnit { mid, codec, slot, data } in rx {
+            let key = slots.frame_key(slot);
             // A section's stream may change codec (a share taken up by
             // someone whose client sends the other): a new decoder then.
             if decoders.get(&mid).is_some_and(|d| d.codec() != codec) {
@@ -1371,7 +1419,7 @@ fn spawn_video_decoder(
             match dec.decode(&data, video_seq + 1) {
                 Ok(Some(frame)) => {
                     video_seq += 1;
-                    if let (Some(r), true) = (&recorder, slot == share_slot) {
+                    if let (Some(r), true) = (&recorder, key == REMOTE_SHARE) {
                         let (w, h) = (frame.width, frame.height);
                         match (codec, &frame.pixels) {
                             (Codec::Av1, VideoPixels::Bgra(bgra)) => {
@@ -1488,10 +1536,9 @@ fn net_loop(n: NetLoop) {
     } = n;
     let relay = std::cell::RefCell::new(relay);
     let relayed_addr = relay.borrow().as_ref().map(|r| r.relayed());
-    // Teams slot (1-based) for a video mid; the last section is the share.
+    // Teams slot (1-based) for a video mid, in offer order.
     let slot_of = |m: Mid| video_mids.iter().position(|x| *x == m).map(|i| i + 1);
-    let share_slot = slots.share();
-    let (decode_tx, keyframe_rx) = match spawn_video_decoder(video.clone(), recorder.clone(), share_slot) {
+    let (decode_tx, keyframe_rx) = match spawn_video_decoder(video.clone(), recorder.clone(), slots) {
         Ok((tx, rx)) => (Some(tx), Some(rx)),
         Err(e) => {
             log::warn!("spawning the video decode thread: {e}; received video is not shown");
@@ -1601,7 +1648,7 @@ fn net_loop(n: NetLoop) {
                     }
                     Event::KeyframeRequest(k) => {
                         log::info!("keyframe requested by the SFU: {k:?}");
-                        if slot_of(k.mid) == Some(share_slot) {
+                        if slots.share.is_some_and(|slot| slot_of(k.mid) == Some(slot)) {
                             share_keyframe_wanted.store(true, Ordering::Relaxed);
                         } else {
                             keyframe_wanted.store(true, Ordering::Relaxed);
@@ -1621,14 +1668,13 @@ fn net_loop(n: NetLoop) {
                     }
                     Event::MediaData(d) if matches!(d.params.spec().codec, Codec::H264 | Codec::Av1) => {
                         let Some(slot) = slot_of(d.mid) else { continue };
-                        let key = if slot == share_slot { REMOTE_SHARE } else { slot };
                         video_rx_units += 1;
                         *video_units.borrow_mut().entry(slot).or_default() += 1;
                         if video_rx_units % 60 == 1 {
                             log::info!("video rx: {video_rx_units} access units on slot {slot} ({} B)", d.data.len());
                         }
                         let Some(tx) = &decode_tx else { continue };
-                        match tx.try_send(AccessUnit { mid: d.mid, codec: d.params.spec().codec, slot, key, data: d.data }) {
+                        match tx.try_send(AccessUnit { mid: d.mid, codec: d.params.spec().codec, slot, data: d.data }) {
                             Ok(()) => {
                                 decode_behind.remove(&d.mid);
                             }
@@ -1808,21 +1854,7 @@ fn net_loop(n: NetLoop) {
                     let _ = reply.send(answered);
                 }
                 Cmd::Reoffer { camera, share, reply } => {
-                    let camera_mid = video_mids.first().copied();
-                    let share_mid = video_mids.get(slots.share().wrapping_sub(1)).copied();
-                    // The camera's section as it is, made to send where it
-                    // does not; the share's sending alone, or nothing.
-                    // (The web client offers its camera's section to send and
-                    // receive, whether or not the other's is on.)
-                    let camera_wanted = camera_mid.filter(|_| camera).and_then(|mid| match rtc.media(mid)?.direction() {
-                        Direction::RecvOnly | Direction::Inactive => Some((mid, Direction::SendRecv)),
-                        Direction::SendRecv | Direction::SendOnly => None,
-                    });
-                    let share_wanted = share_mid.map(|mid| (mid, if share { Direction::SendOnly } else { Direction::Inactive }));
-                    let mut change = rtc.sdp_api();
-                    for (mid, direction) in camera_wanted.into_iter().chain(share_wanted) {
-                        change.set_direction(mid, direction);
-                    }
+                    let change = video_change(&mut rtc, &video_mids, slots, camera, share);
                     let made = change.apply().map(|(offer, awaited)| {
                         pending = Some(awaited);
                         offer.to_sdp_string()
@@ -3664,12 +3696,12 @@ mod receive_tests {
     }
 
     /// One 64×48 grey picture, encoded as the camera encodes.
-    fn keyframe() -> Arc<[u8]> {
+    pub(super) fn keyframe(grey: u8) -> Arc<[u8]> {
         use openh264::encoder::{Encoder, EncoderConfig, Profile, UsageType};
         use openh264::formats::{RgbSliceU8, YUVBuffer};
         let cfg = EncoderConfig::new().usage_type(UsageType::CameraVideoRealTime).profile(Profile::Baseline);
         let mut enc = Encoder::with_api_config(openh264::OpenH264API::from_source(), cfg).expect("h264 encoder");
-        let rgb = vec![128u8; 64 * 48 * 3];
+        let rgb = vec![grey; 64 * 48 * 3];
         let yuv = YUVBuffer::from_rgb8_source(RgbSliceU8::new(&rgb, (64, 48)));
         enc.encode(&yuv).expect("encoded").to_vec().into()
     }
@@ -3698,7 +3730,7 @@ mod receive_tests {
     #[test]
     fn a_picture_at_each_profile_a_meeting_offers_is_decoded() {
         let video: Arc<Mutex<VideoState>> = Default::default();
-        let (tx, keyframes) = spawn_video_decoder(video.clone(), None, 11).expect("decode thread");
+        let (tx, keyframes) = spawn_video_decoder(video.clone(), None, VideoSlots::MEETING).expect("decode thread");
         let mut seen = 0;
         for (slot, (profile, idc)) in [("baseline", 66u8), ("main", 77), ("high", 100)].into_iter().enumerate() {
             let Some(picture) = picture_at(profile) else {
@@ -3707,7 +3739,7 @@ mod receive_tests {
             };
             assert_eq!(profile_of(&picture), Some(idc), "{profile}");
             let slot = slot + 1;
-            tx.send(AccessUnit { mid: Mid::from(slot.to_string().as_str()), codec: Codec::H264, slot, key: slot, data: picture }).expect("queued");
+            tx.send(AccessUnit { mid: Mid::from(slot.to_string().as_str()), codec: Codec::H264, slot, data: picture }).expect("queued");
             seen += 1;
         }
         drop(tx);
@@ -3731,11 +3763,11 @@ mod receive_tests {
     #[test]
     fn a_received_picture_is_decoded_off_the_network_thread_and_a_broken_one_asks_a_keyframe() {
         let video: Arc<Mutex<VideoState>> = Default::default();
-        let (tx, keyframes) = spawn_video_decoder(video.clone(), None, 7).expect("decode thread");
+        let (tx, keyframes) = spawn_video_decoder(video.clone(), None, VideoSlots::MEETING).expect("decode thread");
         let camera = Mid::from("1");
-        tx.send(AccessUnit { mid: camera, codec: Codec::H264, slot: 1, key: 1, data: keyframe() }).expect("queued");
+        tx.send(AccessUnit { mid: camera, codec: Codec::H264, slot: 1, data: keyframe(128) }).expect("queued");
         let broken = Mid::from("2");
-        tx.send(AccessUnit { mid: broken, codec: Codec::H264, slot: 2, key: 2, data: vec![0, 0, 0, 1, 0x65, 0xff, 0xff, 0xff].into() }).expect("queued");
+        tx.send(AccessUnit { mid: broken, codec: Codec::H264, slot: 2, data: vec![0, 0, 0, 1, 0x65, 0xff, 0xff, 0xff].into() }).expect("queued");
         assert_eq!(keyframes.recv_timeout(Duration::from_secs(5)).ok(), Some(broken));
         let frame = video.lock().expect("video").frames[&1].clone();
         assert_eq!((frame.width, frame.height, frame.seq), (64, 48, 1));
@@ -3762,6 +3794,57 @@ mod renegotiation_tests {
 
     fn ufrag(sdp: &str) -> Option<&str> {
         sdp.lines().find_map(|l| l.strip_prefix("a=ice-ufrag:"))
+    }
+
+    #[test]
+    fn only_a_screen_section_goes_to_the_share_and_its_recording() {
+        let camera = "v=0\r\nm=video 9 RTP/SAVP 107\r\na=mid:1\r\na=label:main-video\r\n";
+        let screen = "m=video 9 RTP/SAVP 107\r\na=mid:2\r\na=label:applicationsharing-video\r\n";
+        let slots = VideoSlots::from_offer(&format!("{camera}{screen}"));
+        assert_eq!(slots, VideoSlots::DIRECT);
+        assert_eq!(slots.frame_key(1), CAMERA_SLOT);
+        assert_eq!(slots.frame_key(2), REMOTE_SHARE);
+        let only_screen = VideoSlots::from_offer(&format!("v=0\r\n{screen}"));
+        assert_eq!(only_screen.cameras, 0);
+        assert_eq!(only_screen.frame_key(1), REMOTE_SHARE);
+        let rejected = format!("{camera}m=video 0 RTP/SAVP 34\r\na=label:applicationsharing-video\r\n");
+        assert_eq!(VideoSlots::from_offer(&rejected), VideoSlots::of_sections(1));
+    }
+
+    #[test]
+    fn turning_on_the_camera_keeps_a_remote_share_receiving() {
+        let (mut caller, mut receiver) = (new_rtc(false), new_rtc(false));
+        let mut change = caller.sdp_api();
+        let camera = change.add_media(MediaKind::Video, Direction::SendOnly, None, None, None);
+        let screen = change.add_media(MediaKind::Video, Direction::SendOnly, None, None, None);
+        let (offer, _) = change.apply().expect("offer");
+        receiver.sdp_api().accept_offer(offer).expect("answer");
+        let (offer, _) = video_change(&mut receiver, &[camera, screen], VideoSlots::DIRECT, true, false).apply().expect("enable camera");
+        let sdp = offer.to_sdp_string();
+        let mut sections = sdp.split("\nm=video ").skip(1);
+        assert!(sections.next().expect("camera").lines().any(|l| l == "a=sendrecv"));
+        assert!(sections.next().expect("screen").lines().any(|l| l == "a=recvonly"));
+    }
+
+    #[test]
+    fn a_single_video_section_keeps_receiving_the_callers_camera() {
+        let (_, videos) = offered_mids(FIXTURES[0]);
+        let slots = VideoSlots::from_offer(FIXTURES[0]);
+        assert_eq!(slots.count(), 1);
+        assert_eq!(slots.cameras().collect::<Vec<_>>(), [CAMERA_SLOT]);
+        assert_eq!(slots.frame_key(CAMERA_SLOT), CAMERA_SLOT);
+        assert_eq!(slots.share, None);
+
+        let mut rtc = new_rtc(false);
+        for offer in &FIXTURES[..3] {
+            rtc.sdp_api().accept_offer(SdpOffer::from_sdp_string(offer).expect("offer")).expect("answer");
+        }
+        let camera = videos[0];
+        assert_eq!(rtc.media(camera).expect("camera").direction(), Direction::SendRecv);
+        for on in [true, false, true] {
+            assert!(video_change(&mut rtc, &videos, slots, on, false).apply().is_none());
+            assert_eq!(rtc.media(camera).expect("camera").direction(), Direction::SendRecv);
+        }
     }
 
     /// The offers a caller's client sent in the first 20 s of an incoming
@@ -3927,14 +4010,14 @@ mod meeting_offer_tests {
                 false => "107 102 104 114 116 39 45 99 103 105 115 117 40 46",
             };
             assert!(section.starts_with(&format!("video 40000 RTP/SAVP {payloads}\r\n")), "slot {slot}");
-            let max_fps = if slot == slots.share() { 1500 } else { 3000 };
+            let max_fps = if slots.share == Some(slot) { 1500 } else { 3000 };
             assert!(section.contains(&format!(
                 "a=fmtp:107 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f;max-fs=8160;max-mbps=244800;max-fps={max_fps}\r\na=fmtp:99 apt=107\r\n"
             )));
             assert!(section.contains("a=fmtp:39 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=4d001f\r\na=fmtp:40 apt=39\r\n"));
             assert!(section.contains("a=fmtp:45 level-idx=5;profile=0;tier=0\r\na=fmtp:46 apt=45\r\n"));
             assert!(section.contains("a=extmap:9 http://www.webrtc.org/experiments/rtp-hdrext/video-layers-allocation00-non-advertised\r\n"));
-            let label = if slot == slots.share() { "applicationsharing-video" } else { "main-video" };
+            let label = if slots.share == Some(slot) { "applicationsharing-video" } else { "main-video" };
             assert!(section.ends_with(&format!("a=label:{label}")), "slot {slot}");
         }
         // Cameras 7 to 9 receive only, each with the range 1 to 1; the
@@ -3973,7 +4056,7 @@ mod meeting_offer_tests {
 }
 
 #[cfg(test)]
-mod av1_tests {
+mod video_rtp_tests {
     use super::*;
 
     /// A few 320×240 pictures as AV1 (SVT-AV1 through ffmpeg), one temporal
@@ -4019,18 +4102,10 @@ mod av1_tests {
         (!units.is_empty()).then_some(units)
     }
 
-    /// AV1 pictures sent by one engine and received by another, over the
-    /// RTP stack's own packets, come out as dav1d decodes: the path a
-    /// share that comes as AV1 takes. And a decoded one goes into a
-    /// recording as H264.
-    #[test]
-    fn av1_sent_over_rtp_is_decoded_and_recorded_as_h264() {
-        let Some(units) = pictures() else {
-            eprintln!("no ffmpeg with SVT-AV1 here; AV1 not tried");
-            return;
-        };
+    /// Pass packets directly between two engines without using the network.
+    fn over_rtp(codec: Codec, pt: u8, units: Vec<Vec<u8>>, mut before_picture: impl FnMut(&mut Rtc, Mid, usize)) -> Vec<Arc<[u8]>> {
         let (addr_a, addr_b): (SocketAddr, SocketAddr) = ("192.168.1.2:40000".parse().expect("address"), "192.168.1.3:40000".parse().expect("address"));
-        let (mut a, mut b) = (new_rtc(true), new_rtc(true));
+        let (mut a, mut b) = (new_rtc(codec == Codec::Av1), new_rtc(codec == Codec::Av1));
         a.add_local_candidate(Candidate::host(addr_a, "udp").expect("candidate"));
         b.add_local_candidate(Candidate::host(addr_b, "udp").expect("candidate"));
         let mut change = a.sdp_api();
@@ -4041,7 +4116,8 @@ mod av1_tests {
 
         let mut now = Instant::now();
         let mut received: Vec<Arc<[u8]>> = Vec::new();
-        let mut to_send = units.into_iter().enumerate();
+        let count = units.len();
+        let mut to_send = units.into_iter().enumerate().peekable();
         for _ in 0..4000 {
             for sender_is_a in [true, false] {
                 let (from, to, source, destination) = if sender_is_a { (&mut a, &mut b, addr_a, addr_b) } else { (&mut b, &mut a, addr_b, addr_a) };
@@ -4054,7 +4130,7 @@ mod av1_tests {
                             to.handle_input(Input::Receive(now, receive)).expect("input");
                         }
                         Output::Event(Event::MediaData(d)) if !sender_is_a => {
-                            assert_eq!(d.params.spec().codec, Codec::Av1);
+                            assert_eq!(d.params.spec().codec, codec);
                             received.push(d.data);
                         }
                         Output::Event(_) => {}
@@ -4062,20 +4138,64 @@ mod av1_tests {
                 }
             }
             if a.is_connected() && b.is_connected() {
-                if let (Some((i, unit)), Some(writer)) = (to_send.next(), a.writer(mid)) {
+                // Each next picture is sent only after the previous one arrived.
+                if to_send.peek().is_some_and(|(i, _)| *i == received.len()) {
+                    let (i, unit) = to_send.next().expect("next picture");
+                    before_picture(&mut b, mid, i);
+                    let writer = a.writer(mid).expect("video writer");
                     let time = MediaTime::new(3000 * i as u64, Frequency::NINETY_KHZ);
-                    writer.write(Pt::from(AV1_PT.0), now, time, unit).expect("written");
+                    writer.write(Pt::from(pt), now, time, unit).expect("written");
                 }
             }
-            if received.len() == 4 {
+            if received.len() == count {
                 break;
             }
             now += Duration::from_millis(5);
             a.handle_input(Input::Timeout(now)).expect("time");
             b.handle_input(Input::Timeout(now)).expect("time");
         }
-        assert_eq!(received.len(), 4, "every picture came through");
+        assert_eq!(received.len(), count, "every picture came through");
+        received
+    }
 
+    #[test]
+    fn the_callers_camera_keeps_moving_as_we_turn_ours_on_and_off() {
+        let slots = VideoSlots::of_sections(1);
+        let units = [32, 96, 160, 224].map(|grey| receive_tests::keyframe(grey).to_vec());
+        let received = over_rtp(Codec::H264, H264_PT, units.into(), |receiver, mid, i| {
+            if i > 0 {
+                let change = video_change(receiver, &[mid], slots, i != 2, false);
+                assert!(change.apply().is_none(), "camera toggle changed the negotiated stream");
+            }
+        });
+
+        let video: Arc<Mutex<VideoState>> = Default::default();
+        let (tx, keyframes) = spawn_video_decoder(video.clone(), None, slots).expect("decode thread");
+        for data in received {
+            tx.send(AccessUnit { mid: Mid::from("1"), codec: Codec::H264, slot: CAMERA_SLOT, data }).expect("queued");
+        }
+        drop(tx);
+        assert_eq!(keyframes.recv_timeout(Duration::from_secs(5)), Err(mpsc::RecvTimeoutError::Disconnected));
+        let video = video.lock().expect("video");
+        assert!(!video.frames.contains_key(&REMOTE_SHARE));
+        let frame = &video.frames[&CAMERA_SLOT];
+        assert_eq!(frame.seq, 4);
+        let VideoPixels::I420 { y, .. } = &frame.pixels else { panic!("H264 should stay planar") };
+        assert!(y[0] > 190, "the final, lightest picture should be visible");
+    }
+
+    /// AV1 pictures sent by one engine and received by another, over the
+    /// RTP stack's own packets, come out as dav1d decodes: the path a
+    /// share that comes as AV1 takes. And a decoded one goes into a
+    /// recording as H264.
+    #[test]
+    fn av1_sent_over_rtp_is_decoded_and_recorded_as_h264() {
+        let Some(units) = pictures() else {
+            eprintln!("no ffmpeg with SVT-AV1 here; AV1 not tried");
+            return;
+        };
+        let received = over_rtp(Codec::Av1, AV1_PT.0, units, |_, _, _| {});
+        assert_eq!(received.len(), 4);
         let mut decoder = StreamDecoder::new(Codec::Av1).expect("an AV1 decoder");
         let mut again = crate::call::av1::ForRecording::new().expect("an encoder");
         let mut h264 = openh264::decoder::Decoder::new().expect("an H264 decoder");

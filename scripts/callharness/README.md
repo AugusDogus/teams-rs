@@ -66,6 +66,16 @@ answered, and the caller's browser receiving our audio (`ring.sh` reads
 `1to1` is rung by ask's client; `group` by the conference server, from the
 "call harness" group. Both passed that day, several times each.
 
+The web caller offers separate camera and screen channels. A desktop
+caller can offer just `main-video` and already be sending pictures when
+we answer. Run `scripts/remote-build.sh --rune test --locked -p teams-call --lib`
+after the Rune workspace tests for the offline checks that cover this case.
+Build Teams runs both. The call tests replay the desktop offers in
+`tests/fixtures/renegotiation`, toggle our camera, and check that the
+stream stays bidirectional. Two in-memory WebRTC peers also exchange
+changing H.264 pictures across the toggles. The remote camera belongs on
+the caller's tile. Only a screen channel goes to the recording's share track.
+
 How it is put together:
 
 - `prepare.sh` makes our client's session from the callee's browser

@@ -61,7 +61,7 @@ pub struct CallParticipant {
     /// Same for their screen share.
     pub share_source: Option<i64>,
     /// Which of our video slots carries their camera (see
-    /// [`CallHandle::video_frames`]); set once we've subscribed to it.
+    /// [`CallHandle::video_frames`]). Direct peers need no subscription.
     pub video_slot: Option<usize>,
     /// Media-controller source id of their audio stream (dominant-speaker
     /// history names speakers by it).
@@ -691,7 +691,12 @@ async fn run_call(
     }
     let mut subscribe: Option<String> = None;
     let mut roster: std::collections::BTreeMap<String, CallParticipant> = Default::default();
-    let subs = Subscriptions::default();
+    let direct_camera = match &target {
+        Target::Mri(id) => Some(id.clone()),
+        Target::Incoming(invite) if !invite.is_multi_party => Some(invite.caller_mri.clone()),
+        _ => None,
+    };
+    let subs = Subscriptions { direct_camera, ..Subscriptions::default() };
     // The conversation (epconv) for a target that needs one. A 401 (the
     // service refusing the session's token, "SEAL artifact validation",
     // 2026-09-29) is tried once more with a session rebuilt from scratch.
@@ -1015,6 +1020,7 @@ async fn run_call(
                                 // transport; their stream ids are the
                                 // sections', which the mixer's offer keeps.
                                 subs = Subscriptions { msids: std::mem::take(&mut subs.msids), ..Subscriptions::default() };
+                                publish_roster(&roster, &roster_tx, &subs);
                                 roster_dirty = true;
                             }
                             Err(e) => log::warn!("renegotiation failed: {e:#}"),
@@ -1212,7 +1218,10 @@ async fn run_call(
                         None
                     }
                     Some(CallControl::SetScreenShare(on)) => {
-                        call.set_screen_share(on);
+                        if let Err(e) = call.set_screen_share(on) {
+                            log::warn!("screen sharing unavailable: {e:#}");
+                            continue;
+                        }
                         share_signaled = on;
                         let told = VideoTold { renegotiation: renegotiation.as_ref(), links: media_links.as_ref(), slots, mids: &mids };
                         if connected && told.can() {
@@ -1247,11 +1256,11 @@ async fn run_call(
                         .video
                         .iter()
                         .map(|(slot, (_, s))| (*slot, *s))
-                        .chain(subs.share.map(|s| (slots.share(), s)))
+                        .chain(slots.share.zip(subs.share))
                         .collect();
                     watch.retain(|slot, _| wanted.iter().any(|(s, _)| s == slot));
                     for (slot, source) in wanted {
-                        let seq = call.video_state().lock().ok().and_then(|v| v.frames.get(&frame_key(slots, slot)).map(|f| f.seq));
+                        let seq = call.video_state().lock().ok().and_then(|v| v.frames.get(&slots.frame_key(slot)).map(|f| f.seq));
                         let entry = watch.entry(slot).or_insert((seq, std::time::Instant::now()));
                         if entry.0 != seq {
                             *entry = (seq, std::time::Instant::now());
@@ -1260,7 +1269,7 @@ async fn run_call(
                             if let Some(msid) = subs.msids.get(&slot) {
                                 log::info!("no video on slot {slot} for 6s; re-requesting source {source}");
                                 subs.seq += 1;
-                                let size = if slot == slots.share() { FULL_SIZE } else { subs.camera_fs };
+                                let size = if slots.share == Some(slot) { FULL_SIZE } else { subs.camera_fs };
                                 send_source_request(&call, msid, source, size, subs.seq);
                             }
                         }
@@ -1632,7 +1641,11 @@ fn publish_roster(
             .values()
             .map(|p| {
                 let mut p = p.clone();
-                p.video_slot = subs.video.iter().find(|(_, (id, _))| *id == p.id).map(|(slot, _)| *slot);
+                p.video_slot = if p.active && subs.direct_camera.as_ref() == Some(&p.id) {
+                    Some(CAMERA_SLOT)
+                } else {
+                    subs.video.iter().find(|(_, (id, _))| *id == p.id).map(|(slot, _)| *slot)
+                };
                 p.dominant = subs.dominant.is_some() && subs.dominant == p.audio_source;
                 p
             })
@@ -1646,6 +1659,8 @@ const UNSUBSCRIBE: i64 = -1;
 /// Which remote sources we've asked the SFU to put on our receive slots.
 #[derive(Default)]
 struct Subscriptions {
+    /// A direct peer sends on the first camera without SFU source requests.
+    direct_camera: Option<String>,
     /// (participant id, source id) by camera slot.
     video: std::collections::BTreeMap<usize, (String, i64)>,
     /// Source id on the share slot.
@@ -1750,7 +1765,7 @@ fn reconcile_subscriptions(
             subs.seq += 1;
             send_source_request(call, msid, UNSUBSCRIBE, size, subs.seq);
         }
-        drop_frame(call, frame_key(slots, slot));
+        drop_frame(call, slots.frame_key(slot));
         subs.video.remove(&slot);
         changed = true;
     }
@@ -1788,7 +1803,7 @@ fn reconcile_subscriptions(
     } else {
         roster.values().filter(|p| p.active).find_map(|p| p.share_source)
     };
-    if let (Some(msid), true) = (subs.msids.get(&slots.share()), want_share != subs.share) {
+    if let (Some(msid), true) = (slots.share.and_then(|slot| subs.msids.get(&slot)), want_share != subs.share) {
         if subs.share.is_some() {
             subs.seq += 1;
             send_source_request(call, msid, UNSUBSCRIBE, FULL_SIZE, subs.seq);
@@ -1801,16 +1816,6 @@ fn reconcile_subscriptions(
         subs.share = want_share;
     }
     changed
-}
-
-/// The key `slot`'s decoded frames are under in the media's `VideoState`:
-/// a camera's its slot, the share's [`REMOTE_SHARE`].
-fn frame_key(slots: VideoSlots, slot: usize) -> usize {
-    if slot == slots.share() {
-        REMOTE_SHARE
-    } else {
-        slot
-    }
 }
 
 fn drop_frame(call: &RustMedia, key: usize) {
@@ -1831,9 +1836,9 @@ async fn signal_video_state(sig: &Signalling<'_>, links: Option<&MediaLinks>, sl
     let descriptions: Vec<serde_json::Value> = slots
         .described()
         .map(|i| {
-            if i == CAMERA_SLOT && camera_on {
+            if slots.cameras > 0 && i == CAMERA_SLOT && camera_on {
                 json!({"mid": wire_mid(wire_mids, i), "direction": "sendrecv", "label": "main-video"})
-            } else if i == slots.share() && sharing {
+            } else if slots.share == Some(i) && sharing {
                 // The web client marks the presenter by a *sendonly*
                 // applicationsharing-video stream (its roster check is
                 // `direction === "sendonly"`); sendrecv wasn't forwarded.
@@ -1852,11 +1857,11 @@ async fn signal_video_state(sig: &Signalling<'_>, links: Option<&MediaLinks>, sl
     ).json(&body).send().await;
     log::info!("updateMediaDescriptions: {:?}", r.map(|r| r.status()));
     let mut mids: Vec<String> = Vec::new();
-    if camera_on {
+    if slots.cameras > 0 && camera_on {
         mids.push(wire_mid(wire_mids, CAMERA_SLOT));
     }
-    if sharing {
-        mids.push(wire_mid(wire_mids, slots.share()));
+    if let (true, Some(slot)) = (sharing, slots.share) {
+        mids.push(wire_mid(wire_mids, slot));
     }
     if !mids.is_empty() {
         let (w, h, fps) = if sharing { (1920, 1920, 15) } else { (1280, 1280, 30) };
@@ -2333,7 +2338,13 @@ async fn renegotiate(sig: &Signalling<'_>, negotiation: &Negotiation, call: &Rus
         rejected = revived;
         (None, answer)
     } else {
-        let options = MediaOptions { remote_offer: Some(standard), remote_ranges: sdp::ssrc_ranges(&negotiation.offer), muted, ..media };
+        let options = MediaOptions {
+            remote_offer: Some(standard),
+            slots: VideoSlots::from_offer(&negotiation.offer),
+            remote_ranges: sdp::ssrc_ranges(&negotiation.offer),
+            muted,
+            ..media
+        };
         let (fresh, answer) = tokio::task::spawn_blocking(move || {
             let call = RustMedia::new(options)?;
             let answer = call.create_offer()?;
@@ -2525,7 +2536,12 @@ async fn ring_until_answered(
     // answer goes out in the acceptance.
     let standard = sdp::from_teams_offer(&invite.offer);
     log::info!("caller's offer, as received:\n{}\n--- as converted ---\n{standard}", invite.offer);
-    let options = MediaOptions { remote_offer: Some(standard.clone()), remote_ranges: sdp::ssrc_ranges(&invite.offer), ..media };
+    let options = MediaOptions {
+        remote_offer: Some(standard.clone()),
+        slots: VideoSlots::from_offer(&invite.offer),
+        remote_ranges: sdp::ssrc_ranges(&invite.offer),
+        ..media
+    };
     let answered = tokio::task::spawn_blocking(move || {
         let call = RustMedia::new(options)?;
         let answer = call.create_offer()?;
@@ -3029,8 +3045,31 @@ fn urlencoding(s: &str) -> String {
 }
 
 #[cfg(test)]
-mod roster_mute_tests {
-    use super::participants_from;
+mod roster_tests {
+    use super::{merge_roster, participants_from, publish_roster, watch, Subscriptions, CAMERA_SLOT};
+
+    #[test]
+    fn a_direct_camera_belongs_to_the_peer_without_a_source_subscription() {
+        let parts = json!({
+            "theo": { "state": "active" },
+            "clara": { "state": "active" }
+        });
+        let mut roster = Default::default();
+        let (tx, rx) = watch::channel(Vec::new());
+        let direct = Subscriptions { direct_camera: Some("clara".into()), ..Default::default() };
+        merge_roster(&mut roster, participants_from(parts.as_object().expect("participants"), "mine"), &tx, &direct);
+        let slot = |id: &str| rx.borrow().iter().find(|p| p.id == id).expect("participant").video_slot;
+        assert_eq!(slot("clara"), Some(CAMERA_SLOT));
+        assert_eq!(slot("theo"), None);
+
+        // Moving to a conference replaces the direct mapping with subscriptions.
+        let mut conference = Subscriptions::default();
+        publish_roster(&roster, &tx, &conference);
+        assert_eq!(slot("clara"), None);
+        conference.video.insert(3, ("clara".into(), 42));
+        publish_roster(&roster, &tx, &conference);
+        assert_eq!(slot("clara"), Some(3));
+    }
 
     #[test]
     fn a_dialled_in_caller_is_named_by_number_and_teams_bots_are_not_shown() {
