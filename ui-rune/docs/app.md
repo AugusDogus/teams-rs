@@ -524,9 +524,13 @@ needs [the viewport patch](../../build/rune/viewport.patch) to align the
 draw with the clip rectangle ([Rune issue 8056](https://github.com/anomalyco/rune/issues/8056)).
 Negative viewport height requires Vulkan 1.1 or VK_KHR_maintenance1.
 
-[scripts/rune_patches.py](../../scripts/rune_patches.py) applies these
+The [Metal patch](../../build/rune/metal.patch) sets the optional
+adapter limit bucket to `None`, as Rune does in `AdapterInfo::new`.
+Without it both Mac targets fail to compile.
+
+[scripts/rune_patches.py](../../scripts/rune_patches.py) applies the
 patches in private build directories. Recheck chat and a blurred overlay
-with Vulkan validation, including text position, before dropping either
+with Vulkan validation, including text position, before dropping a renderer
 patch. Check native presentation on Linux and Windows and read back
 the chat surface on both Mac architectures.
 

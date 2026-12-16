@@ -26,9 +26,10 @@ The Intel build still requests wgpu Metal. At Rune `6b841d5`, enabling
 the default Metal feature selects the native backend at compile time.
 Rune skips binary archives on Intel and virtual GPUs, where a missing
 GPU architecture previously caused MTLLoader to abort. Check both
-architectures with the packaged app before release.
+architectures with the packaged app before release. The packager applies
+the [Metal patch](app.md#6b841d5-2026-12-15) to a private copy of rune-gpu.
 
-Build on macOS 14 or newer with Xcode selected, Swift, Python 3, CMake,
+Build on macOS 14 or newer with Xcode selected, Swift, Python 3.11+, CMake,
 pkg-config, Meson, Ninja, and dav1d. For the build host's architecture, run
 
 ```sh
