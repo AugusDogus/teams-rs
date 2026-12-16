@@ -12,6 +12,34 @@ use crate::consts;
 mod people;
 pub use people::{OrgChart, OrgPerson, PeopleCard, PersonRef, RES_PEOPLE_CARDS};
 
+/// A transport failure while fetching a chat page or the sidebar. Decoding
+/// JSON happens after the transfer, so malformed payloads are not retried.
+pub fn interrupted_chat_read(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<reqwest::Error>().is_some_and(|e| e.is_request() || e.is_body() || e.is_decode())
+}
+
+/// Replay only these idempotent GETs, once, with the original cursor.
+async fn chat_get(kind: &str, get: impl Fn() -> reqwest::RequestBuilder) -> Result<String> {
+    let read = || async {
+        let resp = get().send().await.map_err(reqwest::Error::without_url)
+            .with_context(|| format!("{kind} request failed"))?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_else(|e| e.without_url().to_string());
+            bail!("{kind} request returned {status}: {}", truncate(&text));
+        }
+        resp.text().await.map_err(reqwest::Error::without_url)
+            .with_context(|| format!("reading {kind} body"))
+    };
+    match read().await {
+        Err(e) if interrupted_chat_read(&e) => {
+            log::debug!("interrupted {kind} GET, retrying once: {e:#}");
+            read().await
+        }
+        result => result,
+    }
+}
+
 /// Thin async client over the Teams middle-tier REST APIs.
 /// Debug trace of every request (`RUST_LOG=teams_client::api=debug`).
 /// `s` as one path segment of a URL: everything but unreserved
@@ -426,23 +454,15 @@ impl TeamsClient {
             consts::REGION
         );
         trace_request("GET", &url);
-        let resp = self
-            .http
-            .get(&url)
-            .bearer_auth(token)
-            .header("behavioroverride", "redirectAs404")
-            .header("x-ms-region", consts::REGION)
-            .header("x-ms-migration", "True")
-            .header("x-ms-synctoken", sync)
-            .header("Accept", "application/json")
-            .send()
-            .await
-            .context("updates request failed")?;
-        let status = resp.status();
-        let text = resp.text().await.context("reading updates body")?;
-        if !status.is_success() {
-            bail!("updates request returned {status}: {}", truncate(&text));
-        }
+        let text = chat_get("updates", || {
+            self.http.get(&url)
+                .bearer_auth(&token)
+                .header("behavioroverride", "redirectAs404")
+                .header("x-ms-region", consts::REGION)
+                .header("x-ms-migration", "True")
+                .header("x-ms-synctoken", &sync)
+                .header("Accept", "application/json")
+        }).await?;
         serde_json::from_str(&text).context("parsing updates response")
     }
 
@@ -486,20 +506,12 @@ impl TeamsClient {
     async fn get_messages_url(&self, url: &str) -> Result<MessagesPage> {
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         trace_request("GET", url);
-        let resp = self
-            .http
-            .get(url)
-            .bearer_auth(token)
-            .header("behavioroverride", "redirectAs404")
-            .header("Accept", "application/json")
-            .send()
-            .await
-            .context("messages request failed")?;
-        let status = resp.status();
-        let text = resp.text().await.context("reading messages body")?;
-        if !status.is_success() {
-            bail!("messages request returned {status}: {}", truncate(&text));
-        }
+        let text = chat_get("messages", || {
+            self.http.get(url)
+                .bearer_auth(&token)
+                .header("behavioroverride", "redirectAs404")
+                .header("Accept", "application/json")
+        }).await?;
         let mut parsed: MessagesResponse =
             serde_json::from_str(&text).context("parsing messages response")?;
         // API returns newest first; present oldest first for a chat transcript.

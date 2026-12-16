@@ -69,7 +69,11 @@ impl Teams {
                 // The live copy has no status bar: the notice says it, a
                 // silent poll's failure too, as the GPUI app's toast does.
                 if self.live_copy() {
-                    self.notify_private(format!("Failed to load chats: {e}"), "Could not load chats.");
+                    if teams_core::api::client::interrupted_chat_read(&e) {
+                        self.notify("Connection interrupted. The chat list may be out of date. Retrying automatically.");
+                    } else {
+                        self.notify_private(format!("Failed to load chats: {e}"), "Could not load chats.");
+                    }
                 }
                 true
             }

@@ -819,6 +819,9 @@ pub(crate) fn preview_of_message(msg: &MessageVm) -> Preview {
 /// us from its roster when it ends (the service's AclCheckFailed), and its
 /// messages with it, what was cached while we were in it still shown.
 pub(crate) fn load_failed(e: &anyhow::Error) -> String {
+    if teams_core::api::client::interrupted_chat_read(e) {
+        return "Connection interrupted. Messages may be out of date. Retrying automatically.".to_owned();
+    }
     if format!("{e:#}").contains("AclCheckFailed") {
         return "This chat is no longer available to you: the meeting was another organization's and has ended. Messages from while you were in it are shown."
             .to_owned();

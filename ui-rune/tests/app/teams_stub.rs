@@ -20,6 +20,7 @@ use tokio::time::timeout;
 
 const WAIT: Duration = Duration::from_secs(5);
 const MESSAGES: &str = "/api/chatsvc/amer/v1/users/ME/conversations/19%3Afx-design-review%40thread.v2/messages";
+const UPDATES: &str = "/api/csa/amer/api/v3/teams/users/me/updates?isPrefetch=false&enableMembershipSummary=true&supportsAdditionalSystemGeneratedFolders=true&supportsSliceItems=true&enableEngageCommunities=true";
 
 struct Service {
     listener: TcpListener,
@@ -36,6 +37,16 @@ impl Service {
 
     async fn answer(&self, method: &str, path: &str, status: &str, body: &str) -> Value {
         self.answer_url(method, &format!("{}{path}", self.base), status, body).await
+    }
+
+    async fn interrupt_get(&self, path: &str, partial: bool) {
+        let (mut stream, _) = timeout(WAIT, self.listener.accept()).await.expect("GET due").expect("accept GET");
+        let request = super::notes_stub::read_request(&mut stream).await.expect("complete GET");
+        assert_eq!(request.method, "GET");
+        assert_eq!(self.path_of(&request), path);
+        if partial {
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\n{").await.expect("partial response");
+        }
     }
 
     async fn answer_url(&self, method: &str, url: &str, status: &str, body: &str) -> Value {
@@ -156,6 +167,35 @@ async fn the_proxy_intercepts_other_origins_and_redirects_are_not_followed() {
     let (result, _) = tokio::join!(client.get_messages_delta(&url), service.answer_url("GET", &url, "307 Temporary Redirect\r\nLocation: /elsewhere", ""));
     let error = result.expect_err("the client must stop at the redirect");
     assert!(error.to_string().contains("307"), "{error:#}");
+}
+
+#[tokio::test]
+async fn interrupted_chat_reads_retry_once_without_exposing_the_request_url() {
+    let (service, client) = Service::start(Mode::Observer).await;
+    let delta = format!("{MESSAGES}?syncState=fx-cursor");
+    let url = format!("{}{delta}", service.base);
+    let (page, _) = tokio::join!(client.get_messages_delta(&url), async {
+        service.interrupt_get(&delta, false).await;
+        service.answer("GET", &delta, "200 OK", r#"{"messages":[{"id":"3"}]}"#).await
+    });
+    assert_eq!(page.expect("reconnected").messages[0].id, "3");
+
+    let (list, _) = tokio::join!(client.list_updates(Some("fx-sync")), async {
+        service.interrupt_get(UPDATES, true).await;
+        service.answer("GET", UPDATES, "200 OK", r#"{"metadata":{"syncToken":"fx-next"}}"#).await
+    });
+    assert_eq!(list.expect("recovered truncated body").metadata.sync_token.as_deref(), Some("fx-next"));
+
+    let first = format!("{MESSAGES}?view=msnp24Equivalent|supportsMessageProperties&pageSize=50&startTime=1");
+    let (mut rt, _) = headless_online("Interrupted", testing::fixtures, client, Role::Observer { live_refused: None });
+    rt.update(|s, _| {
+        s.open(Pane::Main, DESIGN_REVIEW, None);
+        s.load_messages(Pane::Main, false);
+    });
+    service.interrupt_get(&first, true).await;
+    service.interrupt_get(&first, false).await;
+    wait_for(&mut rt, "stop after one retry", |rt| rt.state.notice_text().is_some()).await;
+    assert_eq!(rt.state.notice_text(), Some("Connection interrupted. Messages may be out of date. Retrying automatically."));
 }
 
 #[tokio::test]
@@ -555,7 +595,7 @@ async fn burst_sidebar_updates_coalesce_retry_with_sync_token_and_avoid_duplicat
     let (service, client) = Service::start(Mode::Observer).await;
     let (mut rt, handle) = headless_online("UpdatesBurst", testing::no_cache, client, Role::Observer { live_refused: None });
     let mira = "19:fx-me_fx-mira@unq.gbl.spaces";
-    let updates_path = "/api/csa/amer/api/v3/teams/users/me/updates?isPrefetch=false&enableMembershipSummary=true&supportsAdditionalSystemGeneratedFolders=true&supportsSliceItems=true&enableEngageCommunities=true";
+    let updates_path = UPDATES;
     let profiles_path = "/api/mt/amer/beta/users/fetch?isMailAddress=false&enableGuest=true&skypeTeamsInfo=true&canBeSmtpAddress=false&includeIBBarredUsers=true&includeDisabledAccounts=true";
     let avatar_me = "/api/mt/amer/beta/users/fx-me/profilepicturev2/8:orgid:fx-me?displayname=&size=HR64x64";
     let avatar_mira = "/api/mt/amer/beta/users/fx-me/profilepicturev2/8:orgid:fx-mira?displayname=&size=HR64x64";
