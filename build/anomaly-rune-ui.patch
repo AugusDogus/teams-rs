@@ -257,7 +257,7 @@ index 066ed12..58ba84d 100644
 +fn paints() -> [Paint<'static>; 2] {
      [Paint::new(true, DensityProfile::Utility, 2.0), Paint::new(false, DensityProfile::Utility, 2.0)]
 diff --git a/Cargo.lock b/Cargo.lock
-index c8a8c6e..fc6c8e3 100644
+index c8a8c6e..f963519 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
 @@ -558,16 +558,2 @@ dependencies = [
@@ -360,7 +360,15 @@ index c8a8c6e..fc6c8e3 100644
   "objc2-metal",
 - "parley",
   "png",
-@@ -1959,4 +1874,2 @@ dependencies = [
+@@ -1723,2 +1638,3 @@ source = "git+https://github.com/anomalyco/rune?rev=94b4a29495934942b67edaab19a2
+ dependencies = [
++ "ash",
+  "bitflags",
+@@ -1727,2 +1643,3 @@ dependencies = [
+  "libc",
++ "libloading",
+  "naga",
+@@ -1959,4 +1876,2 @@ dependencies = [
   "objc2-core-text",
 - "parley",
 - "parley_engine",

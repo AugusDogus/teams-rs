@@ -1,0 +1,31 @@
+diff --git a/crates/rune-gpu/src/vulkan/command.rs b/crates/rune-gpu/src/vulkan/command.rs
+index ce88befc..36ad1798 100644
+--- a/crates/rune-gpu/src/vulkan/command.rs
++++ b/crates/rune-gpu/src/vulkan/command.rs
+@@ -566,5 +566,5 @@ impl VulkanCommandEncoder {
+         unsafe {
+             self.shared.raw.cmd_begin_render_pass(self.active, &begin, vk::SubpassContents::INLINE);
+-            let vp = vk::Viewport { x: 0.0, y: 0.0, width: width as f32, height: height as f32, min_depth: 0.0, max_depth: 1.0 };
++            let vp = vk::Viewport { x: 0.0, y: height as f32, width: width as f32, height: -(height as f32), min_depth: 0.0, max_depth: 1.0 };
+             let sc = vk::Rect2D { offset: vk::Offset2D::default(), extent: vk::Extent2D { width, height } };
+             self.shared.raw.cmd_set_viewport(self.active, 0, &[vp]);
+@@ -685,5 +685,5 @@ impl VulkanRenderPass<'_> {
+
+     pub fn set_viewport(&mut self, x: f32, y: f32, width: f32, height: f32, min_depth: f32, max_depth: f32) {
+-        let vp = vk::Viewport { x, y, width, height, min_depth, max_depth };
++        let vp = vk::Viewport { x, y: y + height, width, height: -height, min_depth, max_depth };
+         // SAFETY: `VIEWPORT` is enabled in dynamic states.
+         unsafe { self.encoder.shared.raw.cmd_set_viewport(self.encoder.active, 0, &[vp]) };
+diff --git a/crates/rune-gpu/src/vulkan/device.rs b/crates/rune-gpu/src/vulkan/device.rs
+index 2086fb16..d083da68 100644
+--- a/crates/rune-gpu/src/vulkan/device.rs
++++ b/crates/rune-gpu/src/vulkan/device.rs
+@@ -204,4 +204,8 @@ impl VulkanDevice {
+         let dev_ver = adapter.device_api_version;
+         let inst_ver = adapter.instance.api_version;
++        // WebGPU's Y axis requires a negative Vulkan viewport height.
++        if dev_ver < vk::API_VERSION_1_1 && !enabled_extensions.contains(&khr::maintenance1::NAME) {
++            return Err(VulkanError::Unsupported("negative viewports require Vulkan 1.1 or VK_KHR_maintenance1"));
++        }
+
+         // SAFETY: `adapter.physical_device` is valid on `adapter.instance.raw`.

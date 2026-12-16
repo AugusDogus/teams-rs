@@ -22,10 +22,11 @@ tenant as the active session.
 
 ## macOS
 
-The Intel build uses Rune's wgpu Metal backend for both windows and
-snapshots. Rune's native Metal path aborted in MTLLoader on the Intel
-runner when the GPU reported no architecture. Apple Silicon keeps Rune's
-native Metal backend.
+The Intel build still requests wgpu Metal. At Rune `6b841d5`, enabling
+the default Metal feature selects the native backend at compile time.
+Rune skips binary archives on Intel and virtual GPUs, where a missing
+GPU architecture previously caused MTLLoader to abort. Check both
+architectures with the packaged app before release.
 
 Build on macOS 14 or newer with Xcode selected, Swift, Python 3, CMake,
 pkg-config, Meson, Ninja, and dav1d. For the build host's architecture, run
@@ -140,7 +141,8 @@ ort-sys distribution ships Windows prebuilts only for MSVC.
 
 ## Responsiveness and lifetime
 
-The Windows build uses Rune's opaque native frame and its default first
+The Windows packager applies the [shared renderer patch](app.md#6b841d5-2026-12-15)
+for DX12. The Windows build uses Rune's opaque native frame and its default first
 frame, adapter selection, presentation, idle timer and occlusion behavior.
 It does not request a global timer resolution, force a discrete GPU or
 disable security checks. Check these defaults again when updating Rune.

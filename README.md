@@ -62,7 +62,7 @@ The build scripts [prepare Anomaly UI](scripts/prepare-anomaly.sh) automatically
 
 ### Linux
 
-Install Python 3.11 or newer, patch, the development packages for GTK 3, WebKitGTK 4.1, ALSA, PipeWire, libva and the other [Linux build dependencies](scripts/remote-build.Dockerfile). The package list uses Arch Linux names. The Linux build script applies [two window patches](build/rune) to a private copy of the pinned dependencies under `ui-rune/target`.
+Install Python 3.11 or newer, Git, the development packages for GTK 3, WebKitGTK 4.1, ALSA, PipeWire, libva and the other [Linux build dependencies](scripts/remote-build.Dockerfile). The package list uses Arch Linux names. The Linux build script applies [window and renderer patches](build/rune) to a private copy of the pinned dependencies under `ui-rune/target`.
 
 ```sh
 python3 scripts/rune-linux.py build --release --locked --manifest-path ui-rune/Cargo.toml

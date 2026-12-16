@@ -2,4 +2,5 @@ site/teams-demo.js binary linguist-generated=true
 site/camera-effects.js binary linguist-generated=true
 ui-rune/src/updates/beta.pub binary
 build/anomaly-rune-ui.patch text eol=lf
+build/rune/*.patch text eol=lf
 scripts/prepare-anomaly.sh text eol=lf

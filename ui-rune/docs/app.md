@@ -383,7 +383,7 @@ Hex uses `TextArea` for mode prompts and dictation practice. Deadbolt uses it fo
 | Virtual sidebar and drag targets | `ListRow` handles teams, channels, drafts and followed threads. Keep whole-slot chat and section drag targets. `Sidebar::virtual_rows` hides `virtual_rows_version` and `on_visible_rows` (G9). | Versioning and visibility hooks on virtual rows |
 | `sidebar_drag.rs` | `SortableList::virtual_rows` supports variable heights. With `allow_drop_onto(true)` on a 32 pt header, the centre accepted a drop but 13 pt above or below it targeted an insertion gap. Teams uses the whole header to file a chat at the top or remove it from sections via Recent. Section moves and chat insertion edges depend on the source and target rows. | Whole-row drop targets and matching indicators |
 | `keymap::record` | `ShortcutRecorder` recorded logical Ctrl+Z on physical Y as Ctrl+Y in a headless test. Teams dispatch and the bindings shared with GPUI use the logical key. Keep the existing conflict check and explicit Save step. | Logical key capture |
-| The sidebar's width saved from the poll once it differs and `is_resizing()` is false (`Teams::sidebar_poll`, which asks for a wake while a drag is on, the settings page's edge's `Shell::edge_drag` too, over once the page is gone); the settings page's edge a strip of ours (`view::resize_handle`) beside the page drawn over the window, not `SplitView`'s grip; the call side panel's on the poll after a drag (`Teams::sync_call_pane`) | No resize-end callback on `PaneState` or `SplitView` (G11), and a double-click reset isn't a drag | `on_resize_end`, or a width-changed callback |
+| The sidebar's width saved from the poll once it differs and `is_resizing()` is false (`Teams::sidebar_poll`, which asks for a wake while a drag is on, the settings page's edge's `Shell::edge_drag` too, over once the page is gone); the settings page's edge a strip of ours (`view::resize_handle`) beside the page drawn over the window, not `SplitView`'s grip; the call side panel's on the poll after a drag (`Teams::sync_call_pane`) | Kit’s width callbacks run during a drag. Releasing the grip without another width change sends no callback. Save once after release, including changes made from Settings. | A resize-end callback |
 | Event and Series in `details::kind_control` | Series opens the repeat picker on pointer down. The other segmented controls select on release. | Per-segment pointer-down actions |
 | New event's time rows | Kit `Menu` hosts the time list through `custom`. The app keeps the bounded viewport, tabular times, selection and scroll handling. | Scrollable group of `MenuItem`s with a configurable viewport |
 | Linux frame | Rune at fac59e4 supports minimization for resizable borderless windows, the compositor’s maximized and tiled state, and native window resize regions. The main and meeting windows use these APIs with GPUI-style caption controls and a 10 pt outer frame on untiled edges. Headless renders show the controls without the surrounding desktop frame. |
@@ -473,7 +473,7 @@ work and video memory.
 
 ## Desktop updates
 
-Desktop packages use [Rune’s updater](https://github.com/anomalyco/rune/tree/cb74073de7548a4071110c3f9eca239acdc4507c/crates/rune-update) at the same revision as the UI. The live window checks the [beta feed](https://teams.rs/updates/teams-beta.json) after ten seconds and normally every ten minutes. Rune verifies each newer release against the embedded Ed25519 public key, stores the highest accepted sequence and verifies the download size and digest. The app stages updates in the background and installs on normal quit, without a forced restart. Sign-out and failed window exits skip installation.
+Desktop packages use [Rune’s updater](https://github.com/anomalyco/rune/tree/6b841d5394d7a07c0e3fc25b37ca02dbd5ee43ec/crates/rune-update) at the same revision as the UI. The live window checks the [beta feed](https://teams.rs/updates/teams-beta.json) after ten seconds and normally every ten minutes. Rune verifies each newer release against the embedded Ed25519 public key, stores the highest accepted sequence and verifies the download size and digest. The app stages updates in the background and installs on normal quit, without a forced restart. Sign-out and failed window exits skip installation.
 
 Once a package is ready, **Restart to update** in the sidebar or **Settings → About** asks Rune to install it and reopen Teams. A call, call preview, pending or failed send, message edit or unsaved attachment holds the action until you press it again after resolving the issue. Both windows recheck at quit consent. Rune’s supervisor launches the replacement without replaying meeting links. The replacement enters Rune’s handover before acquiring the live lock. The `update-ready` fixture in a `desktop-launch` build shows the sidebar action without starting an updater.
 
@@ -497,6 +497,38 @@ after extracting the package. It uses a separate display, profile and
 non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
+
+### 6b841d5, 2026-12-15
+
+[Rune dev](https://github.com/anomalyco/rune/compare/cb74073...6b841d5)
+advanced 71 commits to `6b841d5394d7a07c0e3fc25b37ca02dbd5ee43ec`.
+Desktop, web and the Anomaly UI showcase share the pin and the wgpu,
+wgpu-hal and naga patches. Anomaly UI stays at `56c3552`. The showcase
+lockfile now includes ash and libloading for Rune’s Vulkan backend.
+Both Linux window patches apply unchanged.
+
+Rune changed virtual list layout, text editing, tooltip fades and Linux
+video startup and teardown. The new SplitView width callbacks fire as
+the grip moves. Keep the end-of-drag save in the poll. Check chat scroll
+position, player shortcuts and narrow popovers when updating the pin.
+
+Rune now selects direct Vulkan, DX12 and Metal at build time. The web
+demo keeps WebGL enabled. Windows needs the wheel cache fix in `1ca6306`.
+
+The direct Vulkan renderer crashed on a headless chat in Mesa lavapipe.
+Validation reported an unbound descriptor set at draw time. Vulkan and
+DX12 both reject bindings before the first pipeline, and DX12 reads
+vertex strides from that pipeline. [The renderer patch](../../build/rune/pipeline.patch)
+sets the pipeline first for ordinary draws and backdrop blur. Linux also
+needs [the viewport patch](../../build/rune/viewport.patch) to align the
+draw with the clip rectangle ([Rune issue 8056](https://github.com/anomalyco/rune/issues/8056)).
+Negative viewport height requires Vulkan 1.1 or VK_KHR_maintenance1.
+
+[scripts/rune_patches.py](../../scripts/rune_patches.py) applies these
+patches in private build directories. Recheck chat and a blurred overlay
+with Vulkan validation, including text position, before dropping either
+patch. Check native presentation on Linux and Windows and read back
+the chat surface on both Mac architectures.
 
 ### cb74073, 2026-12-15
 

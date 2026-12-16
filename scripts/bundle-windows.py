@@ -113,7 +113,10 @@ def mingw_runtime(binary: Path) -> list[Path]:
 
 def build(args, stage: Path, version: str, packages: dict) -> list[Path]:
     obj = resources(stage, args.target, version)
-    command = ["cargo", "rustc", *MANIFEST, "--bin", "teams", "--target", args.target,
+    from rune_patches import patched_config
+
+    config = patched_config(packages.values(), "windows")
+    command = ["cargo", "--config", str(config), "rustc", *MANIFEST, "--bin", "teams", "--target", args.target,
                "--features", "desktop-launch", "--message-format=json-render-diagnostics"]
     if args.profile == "release":
         command.append("--release")
