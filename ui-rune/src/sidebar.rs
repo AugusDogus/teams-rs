@@ -233,7 +233,7 @@ pub(crate) fn footer(s: &Teams, t: &Look) -> El {
                 .pin(None, Some(3.0), Some(3.0), None)
         }));
     let calendar = nav_button(s, t, "act-calendar", &icons::component::CALENDAR, "Calendar", Command::ViewCalendar, AppView::Calendar);
-    let recordings = icon_button(&icons::VIDEO, "Recordings", None, s.ui.shell.view == AppView::Recordings)
+    let recordings = icon_button(&icons::RECORDINGS, "Recordings", None, s.ui.shell.view == AppView::Recordings)
         .on_press(|s: &mut Teams, tx: &mut Tx| {
             tx.instant();
             s.view_button(AppView::Recordings);

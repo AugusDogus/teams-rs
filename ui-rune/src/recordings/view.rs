@@ -41,7 +41,7 @@ pub fn view(s: &Teams, width: f32) -> El {
         } else {
             "Turn on \"Record calls on this computer\" in Settings > Calls to save calls you join in this app."
         };
-        return anomaly_rune_ui::EmptyState::new("recordings-empty", &icons::VIDEO, "No recordings yet.")
+        return anomaly_rune_ui::EmptyState::new("recordings-empty", &icons::RECORDINGS, "No recordings yet.")
             .description(note).build(t.paint()).grow(1.0).min_h(0.0).justify_center().px(8.0);
     }
     let (key, content) = match s.m.read().prefs.recordings_layout.unwrap_or_default() {

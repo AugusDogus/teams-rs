@@ -38,7 +38,7 @@ impl Teams {
 /// The note in the view's place.
 pub fn view(_: &Teams, _: f32) -> El {
     let t = Look::current();
-    anomaly_rune_ui::EmptyState::new("view-placeholder", &crate::icons::VIDEO, "No recordings")
+    anomaly_rune_ui::EmptyState::new("view-placeholder", &crate::icons::RECORDINGS, "No recordings")
         .description("This build has no recordings. Open a build with calls enabled to view them.")
         .build(t.paint()).grow(1.0).min_h(0.0).justify_center().px(8.0)
 }
