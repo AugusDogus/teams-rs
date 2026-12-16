@@ -456,6 +456,11 @@ multiple feeds, screen sharing or a GPU-backed stage uses Rune's native
 surfaces. The separate meeting window keeps its solid pre-join background.
 The pre-join overlay over chat keeps its blur.
 
+The first call tick requests portraits for participants already present.
+The stage and People panel share the same visible portraits. Keep them
+in the image cache while the main window is idle, until the participant
+leaves or the call ends.
+
 Use the windowed `incoming-video` fixture for a 960 × 540 camera at 20 fps
 without network or audio. On a machine with VA-API user-pointer support,
 run the ignored `hardware_tile_matches_rune_at_sd_and_hd` test to check the

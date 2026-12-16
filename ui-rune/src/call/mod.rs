@@ -58,6 +58,7 @@ use teams_core::api::Change;
 use teams_model::call::{Background, RING_TONE, Talk, next_ring};
 use teams_model::resize::SidePanel;
 
+use crate::media::{Pic, Region};
 use crate::notice::Held;
 use crate::services::Backend;
 use crate::state::Teams;
@@ -465,7 +466,8 @@ impl Teams {
             connected_at: None,
             status: status.clone(),
             recording: link.recording(),
-            roster: link.roster(),
+            // The first tick below must request portraits for people already here.
+            roster: Vec::new(),
             chat_unseen: 0,
             reaction: None,
             clock: LiveText::new(status_line(&status, is_meeting, None)),
@@ -509,7 +511,8 @@ impl Teams {
     fn call_closed(&mut self) {
         self.m.write().call.ui = Default::default();
         self.sync_call_pane();
-        self.m.write().media.show_animations(crate::media::Region::CallReactions, Vec::new());
+        self.m.write().media.show(Region::CallParticipants, Vec::new());
+        self.m.write().media.show_animations(Region::CallReactions, Vec::new());
         if self.m.read().call.home == self.m.win() {
             self.close_call_chat();
         }
@@ -534,7 +537,7 @@ impl Teams {
             return;
         }
         let now = self.ui.clock.now();
-        self.want_picture(&crate::media::Pic::Avatar(caller_mri.trim_start_matches("8:orgid:").to_owned()));
+        self.want_picture(&Pic::Avatar(caller_mri.trim_start_matches("8:orgid:").to_owned()));
         self.m.write().call.rings += 1;
         let number = self.m.read().call.rings;
         let tone = self.ring_tone();
@@ -664,7 +667,7 @@ impl Teams {
     pub fn tick_call(&mut self) -> bool {
         let now = self.ui.clock.now();
         let mut changed = false;
-        let mut faces: Vec<String> = Vec::new();
+        let mut portraits: Option<Vec<Pic>> = None;
         let mut faces_changed = false;
         if let Some(pre) = self.m.write_here().call.prejoin.as_mut() {
             changed |= pre.tick();
@@ -697,7 +700,8 @@ impl Teams {
             let roster = call.link.roster();
             if roster != call.roster {
                 call.roster = roster;
-                faces.extend(call.roster.iter().filter_map(|p| p.user_id().map(str::to_owned)));
+                let active = call.roster.iter().filter(|p| p.active).filter_map(Participant::user_id);
+                portraits = Some(active.map(|id| Pic::Avatar(id.to_owned())).collect());
                 changed = true;
             }
             // A share whose picker was cancelled, or whose source went.
@@ -726,8 +730,12 @@ impl Teams {
         for sound in due {
             self.play_call_sound(sound);
         }
-        for face in faces {
-            self.want_picture(&crate::media::Pic::Avatar(face));
+        if let Some(pics) = portraits {
+            for pic in &pics {
+                self.want_picture(pic);
+            }
+            // The main window can trim the shared cache while the meeting is visible.
+            self.m.write().media.show(Region::CallParticipants, pics);
         }
         // The float's face stops playing as it goes.
         if faces_changed {

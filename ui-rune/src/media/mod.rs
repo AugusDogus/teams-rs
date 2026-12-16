@@ -243,6 +243,8 @@ pub enum Region {
     Calendar,
     /// The Recordings view's cards and a recorded call's tiles.
     Recordings,
+    /// Active participants on the live stage and in the People panel.
+    CallParticipants,
     /// A call's reaction faces: the React picker's and the one floating.
     CallReactions,
 }

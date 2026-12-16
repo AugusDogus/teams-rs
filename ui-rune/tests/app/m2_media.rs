@@ -139,6 +139,39 @@ fn a_failed_fetch_keeps_the_initials_and_is_asked_again_only_once_its_time_comes
 }
 
 #[test]
+fn meeting_tiles_request_the_initial_roster_and_keep_active_portraits_when_chat_goes_idle() {
+    let (mut main, meeting, dialer) = testing::calls::prejoin_apart();
+    // The idle budget is smaller than one decoded portrait.
+    main.m.write().media = Media::quiet(None, Limits { entries: 100, bytes: 32 * 1024 });
+    let mut rt = testing::meeting_runtime(meeting);
+    settle(&mut rt);
+    tap(&mut rt, "prejoin-join");
+    let call = dialer.calls().pop().unwrap_or_default();
+    let face = Pic::Avatar("fx-mira".to_owned());
+    let tile = "call-tile-8:orgid:fx-mira";
+    assert!(main.m.read().media.pending(&face), "already present at join");
+    assert!(texts(&within(&rt, tile)).contains(&"SA".to_owned()));
+    arrives(&mut rt, face.clone(), art::portrait("fx-mira", 64));
+    assert_eq!(pictures_in(&within(&rt, tile)).len(), 1);
+
+    main.m.write_here().media.trim_at_rest();
+    tap(&mut rt, "call-mic");
+    assert_eq!(pictures_in(&within(&rt, tile)).len(), 1, "still drawn before anyone else joins");
+    call.with(|c| c.roster[1].active = false);
+    rt.update_if(|s, _| s.tick_call());
+    main.m.write_here().media.trim_at_rest();
+    assert!(!main.m.read().media.holds(&face), "released on departure");
+
+    call.with(|c| c.roster[1].active = true);
+    rt.update_if(|s, _| s.tick_call());
+    assert!(main.m.read().media.pending(&face), "requested again on return");
+    arrives(&mut rt, face.clone(), art::portrait("fx-mira", 64));
+    tap(&mut rt, "call-leave");
+    main.m.write_here().media.trim_at_rest();
+    assert!(!main.m.read().media.holds(&face), "released on hangup");
+}
+
+#[test]
 fn past_its_bounds_the_store_lets_the_pictures_used_longest_ago_go_but_not_those_in_view() {
     // No sidebar, so nothing is in view but what the test shows.
     let mut s = signed_in(no_cache());
