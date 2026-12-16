@@ -51,6 +51,8 @@ pub struct Jump {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
+    /// A channel's last message may be a reply or an unrendered system event.
+    UnreadChannel,
     /// Reveal its row.
     Seek,
     /// Waiting on the page centered on this message.
@@ -65,6 +67,10 @@ impl Teams {
     /// Land `pane` on message `id` from the next frame on.
     pub fn jump_to_message(&mut self, pane: Pane, id: &str) {
         self.ui.transcript.jumps[pane.ix()] = Some(Jump { id: id.to_owned(), phase: Phase::Seek, pages_left: PAGES, restored_offset: None });
+    }
+
+    pub(crate) fn jump_to_unread_channel_message(&mut self, id: String) {
+        self.ui.transcript.jumps[Pane::Main.ix()] = Some(Jump { id, phase: Phase::UnreadChannel, pages_left: 0, restored_offset: None });
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -174,7 +180,22 @@ impl Teams {
     }
 
     fn advance_jump(&mut self, pane: Pane, tx: &mut Tx) -> bool {
-        let Some(jump) = self.ui.transcript.jumps[pane.ix()].clone() else { return false };
+        let Some(mut jump) = self.ui.transcript.jumps[pane.ix()].clone() else { return false };
+        // A channel notification can name a reply without its parent.
+        // Retry this lookup when the channel's posts arrive after the click.
+        if pane == Pane::Main && matches!(jump.phase, Phase::Seek | Phase::UnreadChannel) && jump.restored_offset.is_none() {
+            let parent = self.m.read().panes[pane.ix()].conv.as_ref().and_then(|conv| {
+                conv.threads.iter().find(|(_, replies)| replies.iter().any(|m| m.id == jump.id)).map(|(root, _)| root.clone())
+            });
+            if let Some(root) = parent {
+                let was_open = self.thread_open();
+                self.open_thread(&root);
+                self.thread_slides_open(was_open, tx);
+                self.jump_to_message(Pane::Thread, &jump.id);
+                jump.id = root;
+                jump.phase = Phase::Seek;
+            }
+        }
         // The jump moves the list: a glide or fling on it stops, before the
         // poll would ask for its step (`scrollbars_poll` runs after this).
         self.ui.scrollbars.stop(crate::scrollbar::Surface::Transcript(pane));
@@ -182,7 +203,7 @@ impl Teams {
         let loaded = self.m.read().panes[pane.ix()].conv.as_ref().is_some_and(|c| c.messages().iter().any(|m| m.id == jump.id));
         let key = format!("m-{}", jump.id);
         let next = match (jump.phase, jump.restored_offset) {
-            (Phase::Seek | Phase::LookingUp | Phase::PageBack, _) if loaded => {
+            (Phase::UnreadChannel | Phase::Seek | Phase::LookingUp | Phase::PageBack, _) if loaded => {
                 // An unmounted row needs a single ancestor key as its scope.
                 // The transcript path contains several keys, so use the pane.
                 tx.scroll_into_view_in(pane.key(), key);
@@ -192,6 +213,10 @@ impl Teams {
             // On startup the network waits for the native window's first frame.
             (Phase::Seek, Some(_)) if matches!(&self.svc.backend, crate::Backend::Online(online) if !online.started) => Some(jump),
             (Phase::LookingUp, _) => Some(jump),
+            (Phase::UnreadChannel, _) => {
+                let loading = self.m.read().panes[pane.ix()].conv.as_ref().is_some_and(|c| c.net.fetch != Fetch::Idle);
+                loading.then_some(jump)
+            }
             (Phase::Seek | Phase::PageBack, _) => {
                 // Wait for pages in flight before choosing a cursor. Prefer
                 // one direct lookup to walking back through the entire chat.

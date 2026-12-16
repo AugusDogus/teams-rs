@@ -155,8 +155,8 @@ impl Teams {
                 if self.ui.shell.view == AppView::Activity {
                     self.touch_activity_horizon();
                 }
-                let seen: Vec<String> =
-                    self.m.read().activity.rows.iter().filter(|a| !a.read && !self.panes_showing(&a.thread_id).is_empty()).map(|a| a.id.clone()).collect();
+                let seen: Vec<String> = self.m.read().activity.rows.iter()
+                    .filter(|a| !a.read && self.showing_activity_message(a)).map(|a| a.id.clone()).collect();
                 for id in seen {
                     self.mark_activity_read(&id, Asked::Implied);
                 }
@@ -292,11 +292,26 @@ impl Teams {
         );
     }
 
+    /// A channel's posts do not show the replies behind their pills.
+    fn showing_activity_message(&self, activity: &ActivityVm) -> bool {
+        let panes = self.panes_showing(&activity.thread_id);
+        if !activity.in_channel() {
+            return !panes.is_empty();
+        }
+        let Some(id) = &activity.message_id else { return false };
+        let model = self.m.read();
+        panes.into_iter().filter(|&pane| self.transcript_drawn(pane))
+            .filter_map(|pane| model.panes[pane.ix()].conv.as_ref())
+            .any(|conv| conv.messages().iter().any(|message| &message.id == id))
+    }
+
     /// The activities about messages up to `newest` that reading `conv` (a
     /// chat, a channel's posts, or a channel thread) has shown, marked read
     /// (the GPUI app's `activity_read_in`).
     pub(crate) fn activity_read_in(&mut self, conv: &str, newest: i64) {
-        let seen: Vec<String> = self.m.read().activity.rows.iter().filter(|a| !a.read && a.seen_reading(conv, newest)).map(|a| a.id.clone()).collect();
+        let seen: Vec<String> = self.m.read().activity.rows.iter()
+            .filter(|a| !a.read && a.seen_reading(conv, newest) && (!a.in_channel() || self.showing_activity_message(a)))
+            .map(|a| a.id.clone()).collect();
         for id in seen {
             self.mark_activity_read(&id, Asked::Implied);
         }
@@ -344,6 +359,48 @@ impl Teams {
         }
     }
 
+    /// The unread sidebar groups notifications by channel. Follow a single
+    /// target, but leave the channel overview when several posts need attention.
+    pub(crate) fn open_unread_channel(&mut self, channel: &str, tx: &mut Tx) -> bool {
+        enum Target {
+            Activity(String),
+            Followed(String),
+            Latest(String),
+        }
+        let target = {
+            let model = self.m.read();
+            let mut waiting = model.waiting_on_you().filter(|a| a.thread_id == channel);
+            let mut followed = model.activity.followed.iter().filter(|f| f.unread && f.channel_id == channel && !f.root_id.is_empty());
+            if let Some(first) = waiting.next() {
+                let root = first.reply_chain_id.as_ref().or(first.message_id.as_ref());
+                if waiting.any(|a| a.reply_chain_id.as_ref().or(a.message_id.as_ref()) != root)
+                    || followed.any(|f| Some(&f.root_id) != root)
+                {
+                    return false;
+                }
+                Target::Activity(first.id.clone())
+            } else if let Some(first) = followed.next() {
+                if followed.next().is_some() {
+                    return false;
+                }
+                Target::Followed(first.feed_id.clone())
+            } else {
+                let Some(id) = model.sidebar.find(channel).filter(|c| c.unread).and_then(|c| c.last_id.clone()) else { return false };
+                Target::Latest(id)
+            }
+        };
+        match target {
+            Target::Activity(id) => self.open_activity(&id, tx),
+            Target::Followed(id) => self.open_followed(&id, tx),
+            Target::Latest(id) => {
+                self.open_from_sidebar(channel, tx);
+                self.jump_to_unread_channel_message(id);
+                self.advance_jumps(tx);
+            }
+        }
+        true
+    }
+
     /// A feed row (or a stack card) opened: it is read, and the view goes
     /// where it points (the GPUI app's `open_activity`).
     pub fn open_activity(&mut self, id: &str, tx: &mut Tx) {
@@ -355,16 +412,19 @@ impl Teams {
             Opens::Message { conv, jump, thread } => {
                 let title = self.activity_place(&a);
                 self.show_chat_titled(&conv, Some(title), tx);
-                if let Some(id) = jump {
-                    self.jump_to_message(Pane::Main, &id);
-                    self.advance_jumps(tx);
-                }
                 // A reply inside a channel post's thread: that thread too,
                 // sliding open.
                 if let Some(root) = thread {
                     let was_open = self.thread_open();
                     self.open_thread(&root);
                     self.thread_slides_open(was_open, tx);
+                    if let Some(reply) = a.message_id {
+                        self.jump_to_message(Pane::Thread, &reply);
+                    }
+                }
+                if let Some(id) = jump {
+                    self.jump_to_message(Pane::Main, &id);
+                    self.advance_jumps(tx);
                 }
             }
         }

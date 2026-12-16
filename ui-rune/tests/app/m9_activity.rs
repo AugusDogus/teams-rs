@@ -128,9 +128,104 @@ fn opening_a_reply_in_a_thread_lands_on_its_post_with_the_thread_open() {
     assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some(INCIDENTS));
     assert_eq!(rt.state.thread_root().as_deref(), Some(INCIDENT_POST), "the reply's thread opens beside its post");
     assert!(rt.state.flash_of(Pane::Main, INCIDENT_POST).is_some(), "the post is jumped to");
+    assert!(rt.state.flash_of(Pane::Thread, "1761740600000").is_some(), "the exact reply is highlighted");
     // An observer (as the offline window judges) makes no read mark: the
     // row stays unread, as the service still has it.
     assert!(unread(&rt, TOMAS_REPLY));
+}
+
+#[test]
+fn unread_channel_opens_the_reply_and_activity_can_resolve_a_missing_parent() {
+    for target in [format!("ch-{INCIDENTS}"), format!("activity-{TOMAS_REPLY}")] {
+        let mut s = activity();
+        s.m.write().activity.followed.clear();
+        if target.starts_with("activity-") {
+            let mut m = s.m.write();
+            let reply = m.activity.rows.iter_mut().find(|a| a.id == TOMAS_REPLY).expect("fixture reply");
+            reply.reply_chain_id = None;
+        }
+        s.refresh_sidebar();
+        let mut rt = shown(s);
+        tap(&mut rt, &target);
+        settle(&mut rt);
+        assert_eq!(rt.state.thread_root().as_deref(), Some(INCIDENT_POST), "{target}");
+        assert!(rt.state.flash_of(Pane::Thread, "1761740600000").is_some(), "{target}");
+    }
+}
+
+#[test]
+fn a_channel_feed_refresh_leaves_replies_unread_until_their_thread_is_open() {
+    let mut s = testing::channel();
+    s.svc.offline_mode = Mode::Live;
+    s.on_activity(Ok((testing::fixture_feed(), Vec::new())));
+    let mut rt = shown(s);
+    assert!(unread(&rt, TOMAS_REPLY));
+    rt.update(|s, _| {
+        s.open_thread(INCIDENT_POST);
+        s.on_activity(Ok((testing::fixture_feed(), Vec::new())));
+    });
+    assert!(!unread(&rt, TOMAS_REPLY));
+}
+
+#[test]
+fn an_unread_channel_without_a_feed_row_finds_its_latest_reply() {
+    let mut s = activity();
+    s.open(Pane::Main, DESIGN_REVIEW, None);
+    {
+        let mut m = s.m.write();
+        m.activity.rows.clear();
+        m.activity.followed.clear();
+        let channel = m.sidebar.teams.iter_mut().flat_map(|team| &mut team.channels).find(|c| c.id == INCIDENTS).expect("channel");
+        channel.muted = false;
+        channel.unread = true;
+        channel.last_id = Some("1761741200000".into());
+    }
+    s.refresh_sidebar();
+    let mut rt = shown(s);
+    tap(&mut rt, &format!("ch-{INCIDENTS}"));
+    settle(&mut rt);
+    assert_eq!(rt.state.thread_root().as_deref(), Some(INCIDENT_POST));
+    assert!(rt.state.flash_of(Pane::Thread, "1761741200000").is_some());
+}
+
+#[test]
+fn a_reply_without_a_parent_waits_for_posts_before_opening_its_thread() {
+    let mut s = activity();
+    let replies = {
+        let mut m = s.m.write();
+        m.activity.rows.iter_mut().find(|a| a.id == TOMAS_REPLY).expect("fixture reply").reply_chain_id = None;
+        let channel = m.conv_mut(Pane::Main).expect("channel");
+        channel.net.fetch = teams_rune::Fetch::Busy;
+        std::mem::take(&mut channel.threads)
+    };
+    let mut rt = shown(s);
+    tap(&mut rt, &format!("activity-{TOMAS_REPLY}"));
+    assert!(rt.state.jumping(Pane::Main) && !rt.state.thread_open());
+    rt.update(move |s, _| {
+        let mut m = s.m.write();
+        let channel = m.conv_mut(Pane::Main).expect("channel");
+        channel.threads = replies;
+        channel.net.fetch = teams_rune::Fetch::Idle;
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.thread_root().as_deref(), Some(INCIDENT_POST));
+    assert!(rt.state.flash_of(Pane::Thread, "1761740600000").is_some());
+}
+
+#[test]
+fn a_channel_with_several_unread_threads_leaves_the_choice_to_the_reader() {
+    let mut s = activity();
+    for row in &mut s.m.write().activity.rows {
+        if row.id == SAM_REPLY_READ {
+            row.read = false;
+        }
+    }
+    s.refresh_sidebar();
+    let mut rt = shown(s);
+    tap(&mut rt, &format!("ch-{INCIDENTS}"));
+    settle(&mut rt);
+    assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some(INCIDENTS));
+    assert!(!rt.state.thread_open());
 }
 
 #[test]

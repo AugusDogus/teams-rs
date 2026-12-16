@@ -420,6 +420,12 @@ At Rune `fac59e4`, `draft-box` found the December 11 panic in all eleven seeds t
 
 ## Switching chats and quitting
 
+Opening a reply in Activity shows its post and highlights the reply in the
+thread. An unread channel with one notification target opens it directly.
+With several unread threads, the channel overview keeps the choice visible.
+If the feed omits the parent, the client checks the replies when the posts
+arrive. Opening the channel alone leaves hidden replies unread in Activity.
+
 If a connection breaks while loading the chat list or a message page, the
 client retries that GET once with the same cursor. A second interruption
 leaves the cached content visible and the usual polling schedule in place.

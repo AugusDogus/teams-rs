@@ -914,7 +914,11 @@ fn channel_row(t: &Look, chat: &ChatVm, chosen: bool, listed: bool, waiting: usi
         .leading(mark)
         .title_with(move |_, _| name)
         .selected(chosen)
-        .on_press(move |s: &mut Teams, tx: &mut Tx| s.open_from_sidebar(&id, tx));
+        .on_press(move |s: &mut Teams, tx: &mut Tx| {
+            if s.ui.shell.view != teams_model::AppView::Activity || !s.open_unread_channel(&id, tx) {
+                s.open_from_sidebar(&id, tx);
+            }
+        });
     navigation_row(channel, chat.muted, lit, waiting, t).pl(if listed { 22.0 } else { 10.0 }).pr(10.0)
 }
 
