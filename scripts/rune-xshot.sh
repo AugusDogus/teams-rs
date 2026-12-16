@@ -137,7 +137,7 @@ if ! flock -w 60 9; then
 fi
 OFFLINE=(TEAMS_OFFLINE=1)
 [ -n "${RUNE_ONLINE:-}" ] && OFFLINE=()
-if [ "${TEAMS_VERIFY_FRAME:-}" = 1 ]; then
+if [ "${TEAMS_VERIFY_FRAME:-}" = 1 ] || [ "${TEAMS_VERIFY_FRAME:-}" = surface ]; then
   # Run the actual package, including its launcher and shared library paths.
   # Exit only after Rune acknowledges a present of the requested fixture.
   timeout 45s env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET DISPLAY="$DPY" \

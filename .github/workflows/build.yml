@@ -282,6 +282,7 @@ jobs:
         with:
           name: teams-${{ matrix.target }}
       - name: Check the app ZIP against the disk image and render an offline chat
+        timeout-minutes: 3
         run: |
           shasum -a 256 -c SHA256SUMS
           ditto -x -k app.zip unpacked
@@ -293,7 +294,10 @@ jobs:
           HOME=$(mktemp -d) "$app/Contents/MacOS/teams" --scene chat --snap chat.png --tree chat.json
           test -s chat.png && test -s chat.json
           set -o pipefail
-          TEAMS_VERIFY_FRAME=1 RUNE_DIRS_ROOT="$RUNNER_TEMP/teams-frame" "$app/Contents/MacOS/teams" --scene chat 2>&1 | tee frame.log
+          # Virtual Metal displays may never report a scanout time. Verify
+          # the chat pixels on the native surface and require orderly exit.
+          TEAMS_VERIFY_FRAME=surface RUNE_DIRS_ROOT="$RUNNER_TEMP/teams-frame" "$app/Contents/MacOS/teams" --scene chat 2>&1 | tee frame.log
+          grep -E '^Teams native surface true, presents [1-9][0-9]*, chat true, content true$' frame.log
           grep -Fx 'Teams native frame verified after orderly exit' frame.log
 
   # Only an explicit dispatch reaches the signing environment. No source

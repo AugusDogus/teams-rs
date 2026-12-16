@@ -486,6 +486,12 @@ Rune’s `Tx::after_presented` callback, checks the native surface, scale
 and fixture, then exits. Metal can skip a drawable before the window
 appears. The check allows up to 12 more draws and requires a confirmed
 presentation. Headless arguments and repeated discards fail.
+Virtual Mac runners can stop delivering Metal presentation callbacks.
+Their package check uses `TEAMS_VERIFY_FRAME=surface` to read back the
+native window with `Tx::capture_frame`. It requires a registered Mac
+window on a display, a submitted frame, valid scale, contrasting pixels
+inside the chat and orderly exit. This verifies the rendered surface.
+Use the default check on hardware to confirm physical scanout.
 On Linux run `RUNE_BIN="$PWD/teams/bin/teams" TEAMS_VERIFY_FRAME=1 scripts/rune-xshot.sh --`
 after extracting the package. It uses a separate display, profile and
 non-activating bus. X11 reports presentation without a scanout timestamp.
