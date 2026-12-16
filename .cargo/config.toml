@@ -1,0 +1,5 @@
+[env]
+# The static speech backend runs even when Vulkan handles inference. Never
+# inherit the builder's CPU features (e.g. AVX-512 on GitHub runners).
+# Set GGML_NATIVE explicitly too, since CMake caches it across rebuilds.
+TRANSCRIBE_CMAKE_ARGS = "-DTRANSCRIBE_X86_CONSERVATIVE=ON -DGGML_NATIVE=OFF"

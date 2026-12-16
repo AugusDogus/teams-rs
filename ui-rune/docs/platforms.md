@@ -20,6 +20,15 @@ verifies the candidate in memory. WebKit on macOS and Linux writes to a
 private temporary directory. Silent renewal requires the same user and
 tenant as the active session.
 
+## Linux x64
+
+The static transcription library initializes its CPU backend even when
+Vulkan runs the model. Keep the portable x86 defaults in
+[`.cargo/config.toml`](../../.cargo/config.toml). Native CPU tuning on a
+build runner can crash another computer when a meeting ends or when
+startup retries an unfinished transcript. The Linux packager requires
+GNU objdump and checks the linked `ggml_cpu_init` for AVX instructions.
+
 ## macOS
 
 Both Mac architectures use Rune’s native Metal backend.

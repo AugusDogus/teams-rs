@@ -4,6 +4,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 binary=ui-rune/target/release/teams
+# ggml registers its CPU backend before selecting Vulkan. A runner with
+# AVX-512 can pass every smoke test and still ship a startup SIGILL. Check
+# the linked initializer, not unrelated runtime-dispatched SIMD kernels.
+init=$(objdump -d --no-show-raw-insn --disassemble=ggml_cpu_init "$binary")
+if [[ "$init" != *'<ggml_cpu_init>:'* ]] || grep -Eq '^[[:space:]]*[[:xdigit:]]+:[[:space:]]+v[a-z]' <<<"$init"; then
+    echo "Missing or AVX-dependent ggml_cpu_init. Rebuild with the portable speech settings in .cargo/config.toml." >&2
+    exit 1
+fi
 version=$(python3 -c 'import tomllib; print(tomllib.load(open("ui-rune/Cargo.toml", "rb"))["package"]["version"])')
 expected="teams $version (beta)"
 # A missing version handler must fail the probe without opening a window,
