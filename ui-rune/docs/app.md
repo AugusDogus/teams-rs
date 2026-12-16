@@ -473,7 +473,7 @@ work and video memory.
 
 ## Desktop updates
 
-Desktop packages use [Rune’s updater](https://github.com/anomalyco/rune/tree/defec10c6909f3b217abce10e8055ba8404adeb4/crates/rune-update) at the same revision as the UI. The live window checks the [beta feed](https://teams.rs/updates/teams-beta.json) after ten seconds and normally every ten minutes. Rune verifies each newer release against the embedded Ed25519 public key, stores the highest accepted sequence and verifies the download size and digest. The app stages updates in the background and installs on normal quit, without a forced restart. Sign-out and failed window exits skip installation.
+Desktop packages use [Rune’s updater](https://github.com/anomalyco/rune/tree/e9ce40b80dbacbc1505f879f4f9218aeec622133/crates/rune-update) at the same revision as the UI. The live window checks the [beta feed](https://teams.rs/updates/teams-beta.json) after ten seconds and normally every ten minutes. Rune verifies each newer release against the embedded Ed25519 public key, stores the highest accepted sequence and verifies the download size and digest. The app stages updates in the background and installs on normal quit, without a forced restart. Sign-out and failed window exits skip installation.
 
 Once a package is ready, **Restart to update** in the sidebar or **Settings → About** asks Rune to install it and reopen Teams. A call, call preview, pending or failed send, message edit or unsaved attachment holds the action until you press it again after resolving the issue. Both windows recheck at quit consent. Rune’s supervisor launches the replacement without replaying meeting links. The replacement enters Rune’s handover before acquiring the live lock. The `update-ready` fixture in a `desktop-launch` build shows the sidebar action without starting an updater.
 
@@ -498,6 +498,24 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### e9ce40b, 2026-12-16
+
+[Rune dev](https://github.com/anomalyco/rune/compare/defec10...e9ce40b)
+advanced 26 commits to `e9ce40b80dbacbc1505f879f4f9218aeec622133`.
+Desktop, web and [Anomaly UI](https://github.com/anomalyco/anomaly-rune-ui/commit/ffd38f99457e48afb449aeed1707418aba91efcc)
+now use Rune without the retired wgpu, wgpu-hal and naga patches.
+Both Macs use native Metal. Keep the staging patch and both Linux window
+patches. Rune `e1b316c` defers DX12 bindings until the pipeline is known,
+so the Windows package no longer patches draw order.
+
+Rune retired WebGL. The demo uses WebGPU when the browser offers an
+adapter and Rune's 2D canvas otherwise. Check the embedded demo with
+WebGPU disabled as well as enabled.
+
+Rune changed text bounds, linked field focus, web input warmup and Windows
+update recovery. Recheck narrow drafts, blurred menus and text on Windows.
+Linux uses Rune's own X11 clipboard and D-Bus accessibility bridge.
+
 ### defec10, 2026-12-15
 
 [Rune dev](https://github.com/anomalyco/rune/compare/cb74073...defec10)
@@ -520,7 +538,7 @@ lavapipe. Validation reported an unbound descriptor set. Rune `8e102fc`
 defers Vulkan bindings until draw time and flips the viewport to match
 the clip rectangle. Recheck text placement and a blurred overlay with
 Vulkan validation. On Windows, DX12 still needs the pipeline before
-the bindings and vertex buffers. The [renderer patch](../../build/rune/pipeline.patch)
+the bindings and vertex buffers. The renderer patch at this revision
 orders those calls for ordinary draws and backdrop blur.
 
 Rune `5ceff9c` fixes the missing Metal adapter limit bucket. Both Mac

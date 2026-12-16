@@ -256,137 +256,730 @@ index 066ed12..58ba84d 100644
 -fn paints() -> [Paint; 2] {
 +fn paints() -> [Paint<'static>; 2] {
      [Paint::new(true, DensityProfile::Utility, 2.0), Paint::new(false, DensityProfile::Utility, 2.0)]
+diff --git a/Cargo.toml b/Cargo.toml
+index 51c076c..081ca31 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -13,4 +13,2 @@ repository = "https://github.com/anomalyco/anomaly-rune-ui"
+ anomaly-rune-ui = { path = "crates/anomaly-rune-ui" }
+-# Rune is git-pinned and bumped deliberately. Every Rune crate comes from the same rev, and the
+-# `[patch.crates-io]` block below must move with it.
+ rune = { git = "https://github.com/anomalyco/rune", rev = "98c28c1e581ec1f5cc708b084b0a889e06a7c9e2", default-features = false }
+@@ -20,9 +18,2 @@ rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "98c28c
+
+-# Cargo does not inherit `[patch.crates-io]` from a git dependency: keep this block identical to
+-# Rune's root `Cargo.toml` at the rev above (its vendored wgpu, wgpu-hal, and naga).
+-[patch.crates-io]
+-wgpu = { git = "https://github.com/anomalyco/rune", rev = "98c28c1e581ec1f5cc708b084b0a889e06a7c9e2" }
+-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "98c28c1e581ec1f5cc708b084b0a889e06a7c9e2" }
+-naga = { git = "https://github.com/anomalyco/rune", rev = "98c28c1e581ec1f5cc708b084b0a889e06a7c9e2" }
+-
+ [profile.dev]
 diff --git a/Cargo.lock b/Cargo.lock
-index c8a8c6e..f963519 100644
+index b1af96c..907b90d 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
-@@ -558,16 +558,2 @@ dependencies = [
+@@ -25,11 +25,2 @@ dependencies = [
 
 -[[package]]
--name = "fontique"
--version = "0.12.0"
+-name = "android_system_properties"
+-version = "0.1.7"
 -source = "registry+https://github.com/rust-lang/crates.io-index"
--checksum = "bbf1df16263783918b7da396077521f92b729ef7c429444dfcf03581f1448b77"
--dependencies = [
-- "hashbrown",
-- "linebender_resource_handle",
-- "memmap2",
-- "parlance",
-- "read-fonts",
-- "smallvec",
--]
--
- [[package]]
-@@ -956,8 +942,2 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
-
--[[package]]
--name = "linebender_resource_handle"
--version = "0.1.1"
--source = "registry+https://github.com/rust-lang/crates.io-index"
--checksum = "d4a5ff6bcca6c4867b1c4fd4ef63e4db7436ef363e0ad7531d1558856bae64f4"
--
- [[package]]
-@@ -1001,11 +981,2 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
-
--[[package]]
--name = "memmap2"
--version = "0.9.12"
--source = "registry+https://github.com/rust-lang/crates.io-index"
--checksum = "6b0ca1155a9ecc25aa12e8313a119f32edf0255fea2f44839c4ac0a12b2ac157"
+-checksum = "204ddd8b860c1ff4b89d3cef1d23180caa4d0c34d34c9c2b009bc441ffb94d0f"
 -dependencies = [
 - "libc",
 -]
 -
  [[package]]
-@@ -1340,57 +1311,2 @@ dependencies = [
+@@ -54,8 +45,2 @@ dependencies = [
 
 -[[package]]
--name = "parlance"
--version = "0.1.2"
+-name = "arrayvec"
+-version = "0.7.9"
 -source = "registry+https://github.com/rust-lang/crates.io-index"
--checksum = "d4dcf6494b3c3efb17296ea83ed6b0040d857785b2806e66d61ef3f73f5e03ef"
+-checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
 -
+ [[package]]
+@@ -218,17 +203,2 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
+
 -[[package]]
--name = "parley"
--version = "0.12.0"
+-name = "bit-set"
+-version = "0.10.0"
 -source = "registry+https://github.com/rust-lang/crates.io-index"
--checksum = "61bd0c0c1737f0b3d3726dc06b225083af213b61913e4fbae1670613a106c6ce"
+-checksum = "09ec2f926cc3060f09db9ebc5b52823d85268d24bb917e472c0c4bea35780a7d"
 -dependencies = [
-- "fontique",
-- "hashbrown",
-- "linebender_resource_handle",
-- "parlance",
-- "parley_engine",
-- "smallvec",
+- "bit-vec",
 -]
 -
 -[[package]]
--name = "parley_data"
--version = "0.12.0"
+-name = "bit-vec"
+-version = "0.9.1"
 -source = "registry+https://github.com/rust-lang/crates.io-index"
--checksum = "c43b63f808f6cc8f4a3b07de0d62a977bddd2e0bb5c232bd9e93ba8ef92e5e4b"
--dependencies = [
-- "icu_collections",
-- "icu_properties",
--]
+-checksum = "b71798fca2c1fe1086445a7258a4bc81e6e49dcd24c8d0dd9a1e57395b603f51"
+-
+ [[package]]
+@@ -319,19 +289,2 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
+
+-[[package]]
+-name = "cfg_aliases"
+-version = "0.2.2"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
 -
 -[[package]]
--name = "parley_emoji"
--version = "0.12.0"
+-name = "codespan-reporting"
+-version = "0.13.1"
 -source = "registry+https://github.com/rust-lang/crates.io-index"
--checksum = "9c4482d912d7671a7cd2089794f90ef3bb5f5f8c738230fb0fcd50fa020f0ed3"
--
--[[package]]
--name = "parley_engine"
--version = "0.12.0"
--source = "git+https://github.com/anomalyco/rune?rev=94b4a29495934942b67edaab19a23baac80b16ed#94b4a29495934942b67edaab19a23baac80b16ed"
+-checksum = "af491d569909a7e4dee0ad7db7f5341fef5c614d5b8ec8cf765732aba3cff681"
 -dependencies = [
-- "fontique",
-- "harfrust",
-- "hashbrown",
-- "icu_locale_core",
-- "icu_normalizer",
-- "icu_properties",
-- "icu_segmenter",
-- "linebender_resource_handle",
-- "parlance",
-- "parley_data",
-- "parley_emoji",
-- "skrifa",
+- "serde",
+- "termcolor",
+- "unicode-width",
 -]
 -
  [[package]]
-@@ -1625,3 +1541,2 @@ dependencies = [
-  "objc2-metal",
-- "parley",
-  "png",
-@@ -1723,2 +1638,3 @@ source = "git+https://github.com/anomalyco/rune?rev=94b4a29495934942b67edaab19a2
- dependencies = [
-+ "ash",
+@@ -377,3 +330,2 @@ dependencies = [
   "bitflags",
-@@ -1727,2 +1643,3 @@ dependencies = [
-  "libc",
-+ "libloading",
-  "naga",
-@@ -1959,4 +1876,2 @@ dependencies = [
-  "objc2-core-text",
-- "parley",
-- "parley_engine",
-  "procwatch",
-diff --git a/Cargo.toml b/Cargo.toml
-index b98a288..c33d682 100644
---- a/Cargo.toml
-+++ b/Cargo.toml
-@@ -20,11 +20,9 @@ rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "94b4a2
+- "block2",
+  "objc2",
+@@ -401,11 +353,2 @@ dependencies = [
 
- # Cargo does not inherit `[patch.crates-io]` from a git dependency: keep this block identical to
--# Rune's root `Cargo.toml` at the rev above (its vendored wgpu, wgpu-hal, naga, and
--# parley_engine).
-+# Rune's root `Cargo.toml` at the rev above (its vendored wgpu, wgpu-hal and naga).
- [patch.crates-io]
- wgpu = { git = "https://github.com/anomalyco/rune", rev = "94b4a29495934942b67edaab19a23baac80b16ed" }
- wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "94b4a29495934942b67edaab19a23baac80b16ed" }
- naga = { git = "https://github.com/anomalyco/rune", rev = "94b4a29495934942b67edaab19a23baac80b16ed" }
--parley_engine = { git = "https://github.com/anomalyco/rune", rev = "94b4a29495934942b67edaab19a23baac80b16ed" }
+-[[package]]
+-name = "document-features"
+-version = "0.2.12"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "d4b8a88685455ed29a21542a33abd9cb6510b6b129abadabdcef0f4c55bc8f61"
+-dependencies = [
+- "litrs",
+-]
+-
+ [[package]]
+@@ -599,47 +542,2 @@ dependencies = [
 
- [profile.dev]
+-[[package]]
+-name = "gl_generator"
+-version = "0.14.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "1a95dfc23a2b4a9a2f5ab41d194f8bfda3cabec42af4e39f08c339eb2a0c124d"
+-dependencies = [
+- "khronos_api",
+- "log",
+- "xml-rs",
+-]
+-
+-[[package]]
+-name = "glow"
+-version = "0.17.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "29038e1c483364cc6bb3cf78feee1816002e127c331a1eec55a4d202b9e1adb5"
+-dependencies = [
+- "js-sys",
+- "slotmap",
+- "wasm-bindgen",
+- "web-sys",
+-]
+-
+-[[package]]
+-name = "glutin_wgl_sys"
+-version = "0.6.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "2c4ee00b289aba7a9e5306d57c2d05499b2e5dc427f84ac708bd2c090212cf3e"
+-dependencies = [
+- "gl_generator",
+-]
+-
+-[[package]]
+-name = "gpu-allocator"
+-version = "0.28.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "51255ea7cfaadb6c5f1528d43e92a82acb2b96c43365989a28b2d44ee38f8795"
+-dependencies = [
+- "ash",
+- "log",
+- "presser",
+- "thiserror",
+- "windows",
+-]
+-
+ [[package]]
+@@ -661,5 +559,2 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
+-dependencies = [
+- "foldhash",
+-]
+
+@@ -832,30 +727,2 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
+
+-[[package]]
+-name = "jni-sys"
+-version = "0.3.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "41a652e1f9b6e0275df1f15b32661cf0d4b78d4d87ddec5e0c3c20f097433258"
+-dependencies = [
+- "jni-sys 0.4.1",
+-]
+-
+-[[package]]
+-name = "jni-sys"
+-version = "0.4.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "c6377a88cb3910bee9b0fa88d4f42e1d2da8e79915598f65fb0c7ee14c878af2"
+-dependencies = [
+- "jni-sys-macros",
+-]
+-
+-[[package]]
+-name = "jni-sys-macros"
+-version = "0.4.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "38c0b942f458fe50cdac086d2f946512305e5631e720728f2a61aabcd47a6264"
+-dependencies = [
+- "quote",
+- "syn 2.0.119",
+-]
+-
+ [[package]]
+@@ -871,19 +738,2 @@ dependencies = [
+
+-[[package]]
+-name = "khronos-egl"
+-version = "6.0.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "6aae1df220ece3c0ada96b8153459b67eebe9ae9212258bb0134ae60416fdf76"
+-dependencies = [
+- "libc",
+- "libloading",
+- "pkg-config",
+-]
+-
+-[[package]]
+-name = "khronos_api"
+-version = "3.1.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
+-
+ [[package]]
+@@ -904,8 +754,2 @@ dependencies = [
+
+-[[package]]
+-name = "libm"
+-version = "0.2.16"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
+-
+ [[package]]
+@@ -922,17 +766,2 @@ checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
+
+-[[package]]
+-name = "litrs"
+-version = "1.1.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175"
+-
+-[[package]]
+-name = "lock_api"
+-version = "0.4.14"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "224399e74b87b5f3557511d98dff8b14089b3dadafcab6bb93eab67d3aace965"
+-dependencies = [
+- "scopeguard",
+-]
+-
+ [[package]]
+@@ -978,56 +807,2 @@ dependencies = [
+
+-[[package]]
+-name = "naga"
+-version = "30.0.1"
+-source = "git+https://github.com/anomalyco/rune?rev=98c28c1e581ec1f5cc708b084b0a889e06a7c9e2#98c28c1e581ec1f5cc708b084b0a889e06a7c9e2"
+-dependencies = [
+- "arrayvec",
+- "bit-set",
+- "bitflags",
+- "cfg-if",
+- "codespan-reporting",
+- "hashbrown",
+- "indexmap",
+- "libm",
+- "log",
+- "naga-types",
+- "num-traits",
+- "once_cell",
+- "rustc-hash",
+- "spirv",
+- "thiserror",
+- "unicode-ident",
+-]
+-
+-[[package]]
+-name = "naga-types"
+-version = "30.0.2"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "14474170feb673cfb18b3565111a9869797cc1d290fb9ec969c53f5e1e231c6d"
+-dependencies = [
+- "hashbrown",
+- "indexmap",
+- "rustc-hash",
+- "thiserror",
+-]
+-
+-[[package]]
+-name = "ndk-sys"
+-version = "0.6.0+11769913"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "ee6cda3051665f1fb8d9e08fc35c96d5a244fb1be711a03b71118828afc9a873"
+-dependencies = [
+- "jni-sys 0.3.1",
+-]
+-
+-[[package]]
+-name = "num-traits"
+-version = "0.2.19"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841"
+-dependencies = [
+- "autocfg",
+- "libm",
+-]
+-
+ [[package]]
+@@ -1062,3 +837,2 @@ dependencies = [
+  "bitflags",
+- "dispatch2",
+  "objc2",
+@@ -1221,11 +995,2 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+
+-[[package]]
+-name = "ordered-float"
+-version = "5.5.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "7f59006ce1e204c30956638535b74d317bca99477b9356dfaec54c37f6f600ab"
+-dependencies = [
+- "num-traits",
+-]
+-
+ [[package]]
+@@ -1246,25 +1011,2 @@ checksum = "f38d5652c16fde515bb1ecef450ab0f6a219d619a7274976324d5e377f7dceba"
+
+-[[package]]
+-name = "parking_lot"
+-version = "0.12.5"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "93857453250e3077bd71ff98b6a65ea6621a19bb0f559a85248955ac12c45a1a"
+-dependencies = [
+- "lock_api",
+- "parking_lot_core",
+-]
+-
+-[[package]]
+-name = "parking_lot_core"
+-version = "0.9.12"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "2621685985a2ebf1c516881c026032ac7deafcda1a2c9b7850dc81e3dfcb64c1"
+-dependencies = [
+- "cfg-if",
+- "libc",
+- "redox_syscall",
+- "smallvec",
+- "windows-link 0.2.1",
+-]
+-
+ [[package]]
+@@ -1319,17 +1061,2 @@ dependencies = [
+
+-[[package]]
+-name = "portable-atomic"
+-version = "1.15.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "05c8b63e8d9609db387f0324918f81d68fe27748f084ef092fb35954d0539a85"
+-
+-[[package]]
+-name = "portable-atomic-util"
+-version = "0.2.8"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "10ab3eb7f3becc3a1cbc4f2c6f20267996cfc1a6467a873763411b136a122715"
+-dependencies = [
+- "portable-atomic",
+-]
+-
+ [[package]]
+@@ -1345,8 +1072,2 @@ dependencies = [
+
+-[[package]]
+-name = "presser"
+-version = "0.3.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "e8cf8e6a8aa66ce33f63993ffc4ea4271eb5b0530a9002db8455ea6050c77bfa"
+-
+ [[package]]
+@@ -1377,8 +1098,2 @@ dependencies = [
+
+-[[package]]
+-name = "profiling"
+-version = "1.0.18"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
+-
+ [[package]]
+@@ -1413,8 +1128,2 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
+
+-[[package]]
+-name = "range-alloc"
+-version = "0.1.5"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "ca45419789ae5a7899559e9512e58ca889e41f04f1f2445e9f4b290ceccd1d08"
+-
+ [[package]]
+@@ -1425,14 +1134,2 @@ checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
+
+-[[package]]
+-name = "raw-window-metal"
+-version = "1.1.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "40d213455a5f1dc59214213c7330e074ddf8114c9a42411eb890c767357ce135"
+-dependencies = [
+- "objc2",
+- "objc2-core-foundation",
+- "objc2-foundation",
+- "objc2-quartz-core",
+-]
+-
+ [[package]]
+@@ -1448,17 +1145,2 @@ dependencies = [
+
+-[[package]]
+-name = "redox_syscall"
+-version = "0.5.18"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "ed2bf2547551a7053d6fdfafda3f938979645c44812fbfcda098faae3f1a362d"
+-dependencies = [
+- "bitflags",
+-]
+-
+-[[package]]
+-name = "renderdoc-sys"
+-version = "1.1.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
+-
+ [[package]]
+@@ -1475,3 +1157,2 @@ dependencies = [
+  "futures-lite",
+- "jni-sys 0.3.1",
+  "js-sys",
+@@ -1479,3 +1160,2 @@ dependencies = [
+  "libloading",
+- "ndk-sys",
+  "objc2",
+@@ -1534,3 +1214,2 @@ source = "git+https://github.com/anomalyco/rune?rev=98c28c1e581ec1f5cc708b084b0a
+ dependencies = [
+- "jni-sys 0.3.1",
+  "objc2",
+@@ -1540,4 +1219,3 @@ dependencies = [
+  "rune-dbus",
+- "windows",
+- "windows-core",
++ "windows-sys 0.61.2",
+ ]
+@@ -1593,3 +1271,2 @@ dependencies = [
+  "libloading",
+- "naga",
+  "objc2",
+@@ -1608,5 +1285,2 @@ dependencies = [
+  "web-sys",
+- "wgpu",
+- "wgpu-core",
+- "wgpu-naga-bridge",
+  "windows",
+@@ -1677,3 +1351,2 @@ dependencies = [
+  "bytemuck",
+- "dispatch2",
+  "js-sys",
+@@ -1765,2 +1438,3 @@ dependencies = [
+  "block2",
++ "icu_properties",
+  "js-sys",
+@@ -1772,3 +1446,2 @@ dependencies = [
+  "spellbook",
+- "unicode-segmentation",
+  "wasm-bindgen",
+@@ -1872,4 +1545,2 @@ dependencies = [
+  "wayland-protocols-wlr",
+- "windows",
+- "windows-core",
+  "windows-sys 0.61.2",
+@@ -1889,3 +1560,2 @@ dependencies = [
+  "libloading",
+- "log",
+  "objc2",
+@@ -1913,8 +1583,2 @@ checksum = "b74b56ffa8bb2830709a538c2cbcae9aa062db0d2a42563bfb09bdaae44020eb"
+
+-[[package]]
+-name = "rustc-hash"
+-version = "1.1.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "08d43f7aa6b08d49f382cde6a7982047c3426db949b1424bc4b7ec9ae12c6ce2"
+-
+ [[package]]
+@@ -1944,8 +1608,2 @@ checksum = "e1cf6437eb19a8f4a6cc0f7dca544973b0b78843adbfeb3683d1a94a0024a294"
+
+-[[package]]
+-name = "scopeguard"
+-version = "1.2.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
+-
+ [[package]]
+@@ -2067,11 +1725,2 @@ dependencies = [
+
+-[[package]]
+-name = "spirv"
+-version = "0.4.0+sdk-1.4.341.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "d9571ea910ebd84c86af4b3ed27f9dbdc6ad06f17c5f96146b2b671e2976744f"
+-dependencies = [
+- "bitflags",
+-]
+-
+ [[package]]
+@@ -2082,8 +1731,2 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
+
+-[[package]]
+-name = "static_assertions"
+-version = "1.1.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
+-
+ [[package]]
+@@ -2145,31 +1788,2 @@ dependencies = [
+
+-[[package]]
+-name = "termcolor"
+-version = "1.4.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "06794f8f6c5c898b3275aebefa6b8a1cb24cd2c6c79397ab15774837a0bc5755"
+-dependencies = [
+- "winapi-util",
+-]
+-
+-[[package]]
+-name = "thiserror"
+-version = "2.0.21"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
+-dependencies = [
+- "thiserror-impl",
+-]
+-
+-[[package]]
+-name = "thiserror-impl"
+-version = "2.0.21"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
+-dependencies = [
+- "proc-macro2",
+- "quote",
+- "syn 3.0.10",
+-]
+-
+ [[package]]
+@@ -2269,14 +1883,2 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+-[[package]]
+-name = "unicode-segmentation"
+-version = "1.14.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "8d309bcbf7a8c8c9b320728bfe9b8c49c0f177e26fd5bff47528db4cb7df8ddc"
+-
+-[[package]]
+-name = "unicode-width"
+-version = "0.2.3"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
+-
+ [[package]]
+@@ -2481,175 +2083,2 @@ checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
+
+-[[package]]
+-name = "wgpu"
+-version = "30.0.1"
+-source = "git+https://github.com/anomalyco/rune?rev=98c28c1e581ec1f5cc708b084b0a889e06a7c9e2#98c28c1e581ec1f5cc708b084b0a889e06a7c9e2"
+-dependencies = [
+- "bitflags",
+- "bytemuck",
+- "hashbrown",
+- "js-sys",
+- "log",
+- "naga",
+- "portable-atomic",
+- "raw-window-handle",
+- "smallvec",
+- "static_assertions",
+- "wasm-bindgen",
+- "wasm-bindgen-futures",
+- "web-sys",
+- "wgpu-core",
+- "wgpu-hal",
+- "wgpu-types",
+-]
+-
+-[[package]]
+-name = "wgpu-core"
+-version = "30.0.2"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "ad661da2ee99f208c30090b585284b2ab5b8bf2358ddf2d2215592808ec62f1a"
+-dependencies = [
+- "arrayvec",
+- "bit-set",
+- "bit-vec",
+- "bitflags",
+- "bytemuck",
+- "cfg_aliases",
+- "document-features",
+- "hashbrown",
+- "indexmap",
+- "log",
+- "naga",
+- "naga-types",
+- "once_cell",
+- "parking_lot",
+- "portable-atomic",
+- "profiling",
+- "raw-window-handle",
+- "rustc-hash",
+- "smallvec",
+- "thiserror",
+- "wgpu-core-deps-apple",
+- "wgpu-core-deps-emscripten",
+- "wgpu-core-deps-windows-linux-android",
+- "wgpu-hal",
+- "wgpu-naga-bridge",
+- "wgpu-types",
+-]
+-
+-[[package]]
+-name = "wgpu-core-deps-apple"
+-version = "30.0.2"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "7d3f2f24aee039ffe9ef527300daf6b7428c58edeefdaa1700f4fa0fd754df16"
+-dependencies = [
+- "wgpu-hal",
+-]
+-
+-[[package]]
+-name = "wgpu-core-deps-emscripten"
+-version = "30.0.2"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "55ccf093bd215ae9dc4f96df293e675513ac1f2569f8293a2911cc34ca3505d1"
+-dependencies = [
+- "wgpu-hal",
+-]
+-
+-[[package]]
+-name = "wgpu-core-deps-windows-linux-android"
+-version = "30.0.2"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "1331b08fa2362c5d454eccc4448e6e4f01eccfea569a00e310adbfc4415f2bdc"
+-dependencies = [
+- "wgpu-hal",
+-]
+-
+-[[package]]
+-name = "wgpu-hal"
+-version = "30.0.1"
+-source = "git+https://github.com/anomalyco/rune?rev=98c28c1e581ec1f5cc708b084b0a889e06a7c9e2#98c28c1e581ec1f5cc708b084b0a889e06a7c9e2"
+-dependencies = [
+- "android_system_properties",
+- "arrayvec",
+- "ash",
+- "bit-set",
+- "bitflags",
+- "block2",
+- "bytemuck",
+- "cfg-if",
+- "glow",
+- "glutin_wgl_sys",
+- "gpu-allocator",
+- "hashbrown",
+- "js-sys",
+- "khronos-egl",
+- "libc",
+- "libloading",
+- "log",
+- "naga",
+- "naga-types",
+- "ndk-sys",
+- "objc2",
+- "objc2-core-foundation",
+- "objc2-core-graphics",
+- "objc2-foundation",
+- "objc2-metal",
+- "objc2-quartz-core",
+- "once_cell",
+- "ordered-float",
+- "parking_lot",
+- "portable-atomic",
+- "portable-atomic-util",
+- "profiling",
+- "range-alloc",
+- "raw-window-handle",
+- "raw-window-metal",
+- "renderdoc-sys",
+- "smallvec",
+- "static_assertions",
+- "thiserror",
+- "wasm-bindgen",
+- "wayland-sys",
+- "web-sys",
+- "wgpu-naga-bridge",
+- "wgpu-types",
+- "windows",
+- "windows-core",
+- "windows-result",
+-]
+-
+-[[package]]
+-name = "wgpu-naga-bridge"
+-version = "30.0.2"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "44a62ead68aad7cd40ac9e2cd2b8ec64f32dfbad2765f429b9fb74b8b735869f"
+-dependencies = [
+- "naga",
+- "wgpu-types",
+-]
+-
+-[[package]]
+-name = "wgpu-types"
+-version = "30.0.2"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "a9f6ee0bd50f5ab79fb8c25e3f33afb27126f034af4ba5909c7a0967058659e6"
+-dependencies = [
+- "bitflags",
+- "bytemuck",
+- "js-sys",
+- "log",
+- "naga-types",
+- "raw-window-handle",
+- "static_assertions",
+- "web-sys",
+-]
+-
+-[[package]]
+-name = "winapi-util"
+-version = "0.1.11"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
+-dependencies = [
+- "windows-sys 0.61.2",
+-]
+-
+ [[package]]
+@@ -2854,8 +2283,2 @@ checksum = "b9cc00251562a284751c9973bace760d86c0276c471b4be569fe6b068ee97a56"
+
+-[[package]]
+-name = "xml-rs"
+-version = "0.8.29"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
+-
+ [[package]]

@@ -22,8 +22,7 @@ tenant as the active session.
 
 ## macOS
 
-The Intel build still requests wgpu Metal. At Rune `defec10`, enabling
-the default Metal feature selects the native backend at compile time.
+Both Mac architectures use Rune’s native Metal backend.
 Rune skips binary archives on Intel and virtual GPUs, where a missing
 GPU architecture previously caused MTLLoader to abort. Check both
 architectures with the packaged app before release. The packager applies
@@ -143,8 +142,8 @@ ort-sys distribution ships Windows prebuilts only for MSVC.
 
 ## Responsiveness and lifetime
 
-The Windows packager applies the [renderer patch](app.md#defec10-2026-12-15)
-for DX12. The Windows build uses Rune's opaque native frame and its default first
+Rune handles DX12 pipeline and binding order directly. The Windows build
+uses Rune's opaque native frame and its default first
 frame, adapter selection, presentation, idle timer and occlusion behavior.
 It does not request a global timer resolution, force a discrete GPU or
 disable security checks. Check these defaults again when updating Rune.

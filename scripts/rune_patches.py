@@ -54,9 +54,6 @@ def patched_config(packages, platform):
     elif platform == "macos":
         names = ("rune-staging",)
         patches = [PATCHES / "metal-staging.patch"]
-    elif platform == "windows":
-        names = ("rune-render",)
-        patches = [PATCHES / "pipeline.patch"]
     else:
         raise ValueError(f"No Rune patches for {platform}")
     rev = tomllib.loads((APP / "Cargo.toml").read_text())["dependencies"]["rune"]["rev"]

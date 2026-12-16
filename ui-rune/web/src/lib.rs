@@ -269,7 +269,7 @@ impl Demo {
 }
 
 #[wasm_bindgen]
-pub fn mount(present: js_sys::Function, page: String, theme: String, dark: bool, width: f32) -> Result<Demo, JsValue> {
+pub fn mount(present: js_sys::Function, page: String, theme: String, dark: bool, width: f32, cpu_only: bool) -> Result<Demo, JsValue> {
     let mut initial = try_boot()?;
     let mut spec = crate::spec();
     spec.min_size = None;
@@ -279,6 +279,8 @@ pub fn mount(present: js_sys::Function, page: String, theme: String, dark: bool,
     let mut shown = None;
     let mut last_camera = None;
     let app = crate::with_field_menu(App::new(spec));
+    // Embedded canvases must choose a 2D context before Rune tries WebGPU.
+    let app = if cpu_only { app.cpu_first(rune::CpuFirst::Only) } else { app };
     let handle = app.handle();
     let camera_pixels = rune::Pixels::from_rgba(1, 1, vec![0; 4]);
     let camera = camera::connect(handle.clone(), camera_pixels.clone());

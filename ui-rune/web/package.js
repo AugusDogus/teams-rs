@@ -24,7 +24,8 @@ await Bun.write(entry, `
   }
   window.startTeamsDemo = async (present, page, theme, dark, width) => {
     await (ready ??= load().catch(error => { ready = null; throw error; }));
-    return mount(present, page, theme, dark, width);
+    const adapter = await navigator.gpu?.requestAdapter().catch(() => null);
+    return mount(present, page, theme, dark, width, !adapter);
   };
 `);
 

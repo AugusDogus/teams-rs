@@ -145,7 +145,7 @@ async function mountDemo() {
     if (scene) selection = { ...selection, scene };
     apply(selection);
   }
-  const graphicsError = () => fallback('The interactive demo needs WebGPU or WebGL 2. You can still explore the previews.');
+  const graphicsError = () => fallback('The interactive demo couldn’t draw the window. You can still explore the previews.');
   canvas.addEventListener('runegpufallback', graphicsError, { once: true });
   try {
     await loadDemo();
