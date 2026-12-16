@@ -3,64 +3,64 @@
   "app": "teams-rune",
   "artifact": "desktop",
   "channel": "beta",
-  "sequence": 14,
+  "sequence": 15,
   "release": {
-    "version": "0.1.13",
+    "version": "0.1.14",
     "rollout_percent": 100,
     "targets": {
       "linux-x64-appimage": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.13/teams.AppImage",
-        "size": 73791992,
-        "sha256": "69788b3bb6c14201c7fb50bdce3777734fdd531166d9857ce6d066509eed47d5",
-        "signature": "GOHYVHpKJxGDAuZRC+a9SC78Zzt0rMRsU73Z9+L34b9fL8ctywZ9Uaq7TOfahjefMZZMnSlgWo+2vNyv+HgXCA=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.14/teams.AppImage",
+        "size": 73837048,
+        "sha256": "613bfe937bfcb3ea5abdba8acade1d366d3dd4b88455acd864499424d7df5431",
+        "signature": "Ujk+QEPFvW9yAE7QOO8EVm9s0ILeHm47UPkJq7wNLGI/kRugMNp4ps4/lJHwyo3tubKlfPqVbXN1KfNH9pawDQ=="
       },
       "linux-x64-tar": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.13/Teams-0.1.13-linux-x64.tar.zst",
-        "size": 67025761,
-        "sha256": "bf0d904b4945c60bed6c6d7175c5feaacb7e9ea40c3ac3eee12d82f732417348",
-        "signature": "QkzI5ydqfmpqm0jsecxBdJh7NtbVn6/bmQyOUStjVk0p6Xub5SLF4CLy7TZ9HGRX5MEEaYZXChgOtCyqG+SYCQ=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.14/Teams-0.1.14-linux-x64.tar.zst",
+        "size": 67043902,
+        "sha256": "a4c3baa88a419e6ae37d4cbb35977763da8e7080bb9f163d05ce1e71d355b1fb",
+        "signature": "iguNV296Zj1txlxyCJ0YUVV6g8Dseeb/TkxUcHoC2EskbgaIafjMWrMFelC8Kj8ifuYnplZvxwA2SBJr3oGwDg=="
       },
       "linux-x64-zst": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.13/Teams-0.1.13-linux-x64-update.tar.zst",
-        "size": 67026457,
-        "sha256": "523e06aa45476d42a86f944a2bddeeee97c96dcd898566d78d2b84eaf4a82d7a",
-        "signature": "SCVQFea+EGQzDOf0III0imoyA8x/9rIJf/tQ5gqbLwVRc71dtSHP+5dAY1hN47IluakcB8w/a3sx/2whDkonCw=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.14/Teams-0.1.14-linux-x64-update.tar.zst",
+        "size": 67044659,
+        "sha256": "b6dbc425d19b0ed1eed9e94b3df17bd188e7b680c73aa247ac1fa712a6800b2c",
+        "signature": "QoovcncKpdBPqkKn8oJ4ygWGgBl4pTrkW8XAaOIDIIY7E4gOBxrxEQ9GZ4Ulvf5kbqZHN7b0tYZLLBOZRrj6BQ=="
       },
       "macos-arm64-dmg": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.13/Teams-0.1.13-macos-arm64.dmg",
-        "size": 70318757,
-        "sha256": "99fabab19a45b269ff456d0ace56a37624f0fd3942ca97b73b080f09aec52322",
-        "signature": "GAECXlokFYPwmwCKUOIHJcRHx09z/FSSnSj79Apov5MCUZbt1nA6Z2iQbPbpxGgtjXJNAtZWj29hqNW5mHSfAA=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.14/Teams-0.1.14-macos-arm64.dmg",
+        "size": 70378710,
+        "sha256": "96c4773a723131388384c85717833ee02f1591176b3b4436187726ab057edcc1",
+        "signature": "h7R/qgk9noEMrbk25rJMyqVFSUyaMnGnSVC8ExQ5CT0u8YVOLIRPkNb8ksWw7cOFaK5lNdOwCqAUz4gbkg0TAQ=="
       },
       "macos-arm64-zst": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.13/Teams-0.1.13-macos-arm64.tar.zst",
-        "size": 53388251,
-        "sha256": "d38bd7d27fd6cf0eae59fadaaa7fb3916e4b5b650d3e3a2d93b297c6f742fc36",
-        "signature": "2zARSM1xqK441QoV2XoRjOdFj9XuQzC1gxfxmNoi+FLLOX0DtG29fw4kBfRAGGvhd2CKI4xl/R4RftzxLkm5CA=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.14/Teams-0.1.14-macos-arm64.tar.zst",
+        "size": 53387477,
+        "sha256": "8aaf89fa0f32a6439705efad17359986ead4839c9c1609b1a0698fb1b4198f40",
+        "signature": "ERA4gqsygcxy6tnayiQ8+2thufchlF7uR/drZLzkUBIA1Jjbyitd6i/ELdmClyvD0l1QuPWeJqR/jceTvEb9BQ=="
       },
       "macos-x64-dmg": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.13/Teams-0.1.13-macos-x64.dmg",
-        "size": 61988145,
-        "sha256": "7a8ccbc4fa903d880e2da1addb851f85f6a16408f916c2f27640dbc8359e10db",
-        "signature": "2MkSq8yESj1HdRkOV3jINppjHxN1zHed2c5+j6PMEfyWy8VK5s3fc4vx2ny13RlrqHS4WRg7EoPf8oaD3lffDQ=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.14/Teams-0.1.14-macos-x64.dmg",
+        "size": 61991657,
+        "sha256": "9705f6e2355b737d20f7cb38d2aa763780ffbdd47e8af20983579d4c8c114bf4",
+        "signature": "VRiSr9uj4qFv6yYyQVUhP9Mhs1WveEyteXu8sSZlY3uaHxlFi5b5FP0fgVs7J/XGQDy0V1CmVProVaG4arsXDQ=="
       },
       "macos-x64-zst": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.13/Teams-0.1.13-macos-x64.tar.zst",
-        "size": 46879329,
-        "sha256": "5226a47dd2647f5db17ec46710053c59e6697302aeb9fdfd9c8e0775fb9a5187",
-        "signature": "cKSw04hFztI4vGgYzeMwZfEuAC3ygnvJND6ECdPC0gENkBr+X6InGEzDIiW8DkRsD0aZ1Lt4beB0oogn9qjZAQ=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.14/Teams-0.1.14-macos-x64.tar.zst",
+        "size": 46907028,
+        "sha256": "39b78571f40e399c97fa8e2501a9b378c61844b1d7cb01980090571425acf0ab",
+        "signature": "fnmv4+rlyJav89FSoluElljzXdjqc/KX2sB3N8bnxo6PMvorw7mGJZVFxKJDoRp3mnH8hkO5D/hYvaO6YNwVAg=="
       },
       "windows-x64-zip": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.13/Teams-0.1.13-windows-x64.zip",
-        "size": 66567669,
-        "sha256": "8dfb5b1d6c4dfeeebe6d383a3c8690a61934cfe49429944316aa19114c4a06ff",
-        "signature": "KmWRp4u1rZ4KSHFsKGtE9G1SZFnHfJXKqr90Mc2EYmDoMxxZ/XbHF/GsJvobLRseDOyMFRccGfByqc8X1wjdAw=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.14/Teams-0.1.14-windows-x64.zip",
+        "size": 66619891,
+        "sha256": "452c5c3d1083129cb01c5e0f3dbe3e2cbd125648816bd65b9a07656d15a13d71",
+        "signature": "CqQPvtbI1iseSYkLYK7baHSWpj91JOr97wWKpUym4vjDdXojm+o31gRSl0/Pw7wFtlMz3Xp2YmDmFutfeTX1Ag=="
       },
       "windows-x64-zst": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.13/Teams-0.1.13-windows-x64.tar.zst",
-        "size": 59163068,
-        "sha256": "9c3413e338d030c5ffba6c58a514532637244db74bfb24df90b2ae17f42eb91d",
-        "signature": "v+1GtxDZvnbPyOJJwAAndmOr31ef4gQkyCWCsGD24ReAa+gyntb+87YOzLBLNzN4MxvQP22SKEHgZm/lRhHNBA=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.14/Teams-0.1.14-windows-x64.tar.zst",
+        "size": 59180918,
+        "sha256": "68730eec6c607a77f4359075dc684ece9345c48de4a325fe605f8e6fe7defbec",
+        "signature": "095eZmH2SNEJfhfVZEymeo/wHiZJf1u5+V6GRMv1dulRojEB+tLfQLma3pgNxSaWCiltBen5X56r8vu8DzrTDg=="
       }
     }
   }
