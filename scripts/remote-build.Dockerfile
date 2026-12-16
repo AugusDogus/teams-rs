@@ -17,7 +17,7 @@ RUN pacman -Syu --noconfirm --needed \
     fontconfig freetype2 harfbuzz ttf-dejavu noto-fonts noto-fonts-emoji noto-fonts-cjk \
     libyuv dbus systemd-libs libevdev hidapi ffmpeg dav1d \
     && pacman -Scc --noconfirm \
-    && rustup toolchain install nightly-2026-08-05 --profile minimal -c rust-src -c rustfmt
-RUN rustup component add clippy --toolchain nightly-2026-08-05
+    && rustup toolchain install nightly-2026-10-15 --profile minimal -c rust-src -c rustfmt
+RUN rustup component add clippy --toolchain nightly-2026-10-15
 ENV CARGO_TERM_COLOR=never
 WORKDIR /work

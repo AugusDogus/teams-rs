@@ -190,7 +190,7 @@ fn has_activity_dot(model: &Model, recent_shown: usize) -> bool {
     let chat_muted = |id: &str| {
         has_mutes
             && (prefs.muted_at(id, now)
-                || (any_team_muted && sidebar.team_of(id).is_some_and(&team_muted)))
+                || (any_team_muted && sidebar.team_of(id).is_some_and(team_muted)))
     };
     let channel_muted = |id: &str| has_mutes && prefs.muted_at(id, now);
     let tree = teams_model::sidebar::SidebarTree {

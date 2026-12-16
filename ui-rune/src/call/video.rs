@@ -302,10 +302,13 @@ impl SlotVideo {
 
     fn native(&self) -> bool {
         #[cfg(all(target_os = "linux", feature = "calls"))]
-        if self.tile.is_some() {
-            return false;
+        {
+            self.tile.is_none()
         }
-        true
+        #[cfg(not(all(target_os = "linux", feature = "calls")))]
+        {
+            true
+        }
     }
 }
 

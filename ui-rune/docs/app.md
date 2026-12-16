@@ -477,7 +477,7 @@ work and video memory.
 
 ## Desktop updates
 
-Desktop packages use [Rune’s updater](https://github.com/anomalyco/rune/tree/e9ce40b80dbacbc1505f879f4f9218aeec622133/crates/rune-update) at the same revision as the UI. The live window checks the [beta feed](https://teams.rs/updates/teams-beta.json) after ten seconds and normally every ten minutes. Rune verifies each newer release against the embedded Ed25519 public key, stores the highest accepted sequence and verifies the download size and digest. The app stages updates in the background and installs on normal quit, without a forced restart. Sign-out and failed window exits skip installation.
+Desktop packages use [Rune’s updater](https://github.com/anomalyco/rune/tree/3c51066327ce252a17b88fed6d277c51a651572e/crates/rune-update) at the same revision as the UI. The live window checks the [beta feed](https://teams.rs/updates/teams-beta.json) after ten seconds and normally every ten minutes. Rune verifies each newer release against the embedded Ed25519 public key, stores the highest accepted sequence and verifies the download size and digest. The app stages updates in the background and installs on normal quit, without a forced restart. Sign-out and failed window exits skip installation.
 
 Once a package is ready, **Restart to update** in the sidebar or **Settings → About** asks Rune to install it and reopen Teams. A call, call preview, pending or failed send, message edit or unsaved attachment holds the action until you press it again after resolving the issue. Both windows recheck at quit consent. Rune’s supervisor launches the replacement without replaying meeting links. The replacement enters Rune’s handover before acquiring the live lock. The `update-ready` fixture in a `desktop-launch` build shows the sidebar action without starting an updater.
 
@@ -501,6 +501,24 @@ after extracting the package. It uses a separate display, profile and
 non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
+
+### 3c51066, 2026-12-16
+
+[Rune dev](https://github.com/anomalyco/rune/compare/e9ce40b...3c51066)
+advanced 122 commits to `3c51066327ce252a17b88fed6d277c51a651572e`.
+Desktop, web and the Anomaly UI showcase share the pin. Anomaly UI stays
+at `ffd38f9`. The August nightly rejected the inherited default features
+for Rune's codecs. The build image and repository use nightly-2026-10-15.
+
+Rune changed text wrapping, image decoding, WebGPU uploads and Linux
+windowing. Recheck narrow drafts, emoji and the demo with and without
+WebGPU. Both Linux window patches still apply. Metal now checks mapped
+buffers at submission (`b781917`). Keep the staging patch until both Mac
+package checks pass without it.
+
+Rune's updater changed TLS, Ed25519 verification, hashing and binary
+deltas. Check the published targets against the app's public key and
+confirm that changing a signed field fails verification.
 
 ### e9ce40b, 2026-12-16
 

@@ -51,7 +51,7 @@ use crate::timers::Timer;
 /// Text at `size` and `weight` on GPUI's default line height (the golden
 /// ratio times the size), as the GPUI app's calendar sets its text.
 pub(crate) const fn ts(size: f32, weight: f32) -> rune::TextStyle {
-    rune::TextStyle::new(size, weight).lh(size * 1.618_034)
+    rune::TextStyle::new(size, weight).lh(size * std::f32::consts::GOLDEN_RATIO)
 }
 
 /// New event's date picker uses a calendar grid. The other pickers use `menus::kit_menu`.
