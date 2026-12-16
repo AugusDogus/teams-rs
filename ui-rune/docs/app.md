@@ -420,6 +420,10 @@ At Rune `fac59e4`, `draft-box` found the December 11 panic in all eleven seeds t
 
 ## Switching chats and quitting
 
+In a chat, activate a quoted reply by click or keyboard to go to its original. The quote keeps its wrapping, selectable content and variable height, which a styled button cannot host. Only a reply with a message ID is interactive.
+
+Jumps to messages outside the loaded chat fetch a page around the exact ID. Ordinary paging remains a bounded fallback. The transcript keeps the newest messages and marks skipped history with **Load messages in between** (`history-gap` scene). Only the contiguous recent portion goes into the disk cache. Switching chats or scrolling cancels a pending jump, except that a draft still needs to resolve its reply target before insertion.
+
 Switching back to the previous direct chat can reuse a single settled page of at most 50 messages while the client requests fresh history. An update invalidates that page. Pending messages, failed requests and older pages stay out of this cache. The disk cache still follows the session's write policy.
 
 Normal quit queues drafts changed since the last three-second save before draining the writer. Read-only sessions leave the profile alone. Unconfirmed sends and failed retries go back to their conversations at quit. Messages that include files or would displace newer text go to the stash. Recovering an upload can temporarily exceed the twenty-entry limit so no saved file is evicted. Restore or remove the extra items before stashing another message. Stashed messages retain files and mentions but lose their reply target. Nothing is resent automatically.

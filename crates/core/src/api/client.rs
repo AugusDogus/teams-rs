@@ -464,6 +464,19 @@ impl TeamsClient {
         self.get_messages_url(&url).await
     }
 
+    /// The web client's chat jump. The timestamp is the numeric message ID.
+    /// The service may return neighbors even if the original is unavailable.
+    pub async fn get_messages_around(&self, conv_id: &str, timestamp: i64) -> Result<MessagesPage> {
+        let url = format!(
+            "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/messages/epochTimeStamp/{timestamp}\
+             ?pageSize=42&direction=BIDIRECTIONAL&includeMetadata=true&locationType=Primary",
+            self.api_base(),
+            consts::REGION,
+            encode_conv_id(conv_id),
+        );
+        self.get_messages_url(&url).await
+    }
+
     /// Only what changed since a previous page: `sync_url` is the
     /// `_metadata.syncState` of that page (verbatim, as the web client does).
     pub async fn get_messages_delta(&self, sync_url: &str) -> Result<MessagesPage> {

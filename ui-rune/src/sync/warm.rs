@@ -54,6 +54,7 @@ impl Model {
         }
         let Some(OpenConv { id, history: History::Known(rows), net, .. }) = old else { return };
         if net.failed.is_none()
+            && net.gaps.is_empty()
             && net.fetch == super::Fetch::Idle
             && !rows.is_empty()
             && rows.len() <= PAGE as usize

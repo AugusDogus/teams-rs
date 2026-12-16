@@ -19,6 +19,9 @@ use super::{Fetch, Older};
 use crate::services::Write;
 use crate::state::{History, OpenConv, Pane, Teams};
 
+mod context;
+pub(crate) use context::Gaps;
+
 /// A page's size, as the GPUI app asks.
 const PAGE: u32 = 50;
 
@@ -72,7 +75,7 @@ impl Teams {
         }
     }
 
-    fn same_visit(&self, pane: Pane, opened_at: u64) -> bool {
+    pub(crate) fn same_visit(&self, pane: Pane, opened_at: u64) -> bool {
         self.m.read().panes[pane.ix()].conv.as_ref().is_some_and(|c| c.net.opened_at == opened_at)
     }
 
@@ -108,7 +111,7 @@ impl Teams {
                 // A full page names the page before it; a delta knows
                 // nothing of history and leaves ours alone, as does an
                 // older page still on its way.
-                if !delta && conv.net.older != Older::Loading {
+                if !delta && conv.net.older != Older::Loading && conv.net.gaps.is_empty() {
                     conv.net.older = page.backward_link.map_or(Older::None, Older::Next);
                 }
                 let was_failed = conv.net.failed.take().is_some();
@@ -116,6 +119,9 @@ impl Teams {
                 let count = fresh.len();
                 let page_names = had_sync.then(|| collect_unknown_names(&fresh, &m.me.id, &m.sidebar.names, &m.sync.names_asked));
                 let before = conv.messages().last().map(|msg| msg.id.clone());
+                if !delta {
+                    conv.net.gaps.cover(&fresh);
+                }
                 let outcome = merge_page(conv, delta, fresh);
                 // Ours shown as pending go once the service has them; a
                 // send that failed stays, as the service hasn't it.
@@ -192,6 +198,9 @@ impl Teams {
     /// The reader is near the top of what is loaded: ask for the page of
     /// history before it.
     pub fn load_older(&mut self, pane: Pane) {
+        if self.finding_message(pane) {
+            return;
+        }
         let (url, conv_id, opened_at) = {
             let mut g = self.m.write();
             let Some(conv) = g.conv_mut(pane) else { return };
@@ -214,21 +223,36 @@ impl Teams {
     /// the reader's next scroll near the top asks again, as in the GPUI
     /// app.
     pub fn on_older(&mut self, pane: Pane, conv_id: &str, link: String, result: anyhow::Result<MessagesPage>) -> bool {
-        let my_id = self.m.read().me.id.clone();
-        let mut g = self.m.write();
-        let m = &mut *g;
-        let pane_model = &mut m.panes[pane.ix()];
-        let Some(conv) = pane_model.conv.as_mut().filter(|c| c.id == conv_id) else { return false };
+        if self.m.read().open_id(pane) != Some(conv_id) {
+            return false;
+        }
         let page = match result {
             Ok(page) => page,
             Err(e) => {
                 log::warn!("older messages of {conv_id} not loaded (asked again on the next scroll near the top): {e:#}");
-                conv.net.older = Older::Next(link);
-                return false;
+                if let Some(conv) = self.m.write().conv_mut(pane) {
+                    conv.net.older = Older::Next(link);
+                }
+                return self.history_page_failed(pane);
             }
         };
-        let older = build_message_list(&my_id, page.messages);
+        let older = build_message_list(&self.m.read().me.id, page.messages);
         let older_empty = older.is_empty();
+        let changed = self.merge_history(pane, older);
+        if let Some(conv) = self.m.write().conv_mut(pane) {
+            conv.net.older = match page.backward_link {
+                Some(url) if !older_empty && (changed || url != link) => Older::Next(url),
+                _ => Older::None,
+            };
+        }
+        changed || self.jumping(pane)
+    }
+
+    fn merge_history(&mut self, pane: Pane, older: Vec<MessageVm>) -> bool {
+        let mut g = self.m.write();
+        let m = &mut *g;
+        let pane_model = &mut m.panes[pane.ix()];
+        let Some(conv) = pane_model.conv.as_mut() else { return false };
         let normalized_changed = normalize_conv_history(conv);
         let mut messages = match std::mem::replace(&mut conv.history, History::NotCached) {
             History::Known(messages) => messages,
@@ -237,12 +261,6 @@ impl Teams {
         let (added, pairs, forwarders) = merge_older(&mut messages, older, &m.me.id, &m.sidebar.names, &m.sync.names_asked);
         conv.history = History::Known(messages);
         conv.net.history_normalized = true;
-        // The next older page, or the start of the history. Stop if the
-        // server echoes the same link without adding any new messages.
-        conv.net.older = match page.backward_link {
-            Some(url) if !older_empty && (added > 0 || url != link) => Older::Next(url),
-            _ => Older::None,
-        };
         if added == 0 && !normalized_changed {
             return false;
         }

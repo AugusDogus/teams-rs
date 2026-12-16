@@ -50,6 +50,13 @@ Region segment observed: `amer`. Common query header `behavioroverride: redirect
   → `{ messages:[ {id, from, imdisplayname, content, messagetype, composetime, type, ...} ] }`
   `from` is a contacts URL ending in `8:orgid:<userId>`.
 
+- **Jump to a chat message** (ic3)
+  `GET /api/chatsvc/amer/v1/users/ME/conversations/{convId}/messages/epochTimeStamp/{messageId}?pageSize=42&direction=BIDIRECTIONAL&includeMetadata=true&locationType=Primary`
+  The web client uses the numeric message ID as the timestamp. Check the
+  returned IDs before navigating. The page includes neighbors and may
+  supply a `_metadata.backwardLink` for history before it. Keep the newest
+  page's delta cursor.
+
 - **Send message** — token: ic3
   `POST /api/chatsvc/amer/v1/users/ME/conversations/{convId}/messages`
   body:

@@ -534,6 +534,23 @@ pub const SCENES: &[crate::testing::Scene] = &[
         *s = signed_in();
         s.open(Pane::Main, DESIGN_REVIEW, None);
     }),
+    ("history-gap", |s| {
+        use teams_core::api::models::{Message, MessagesPage};
+        *s = compose();
+        let target = 1_790_000_000_000_i64;
+        let message = Message {
+            id: target.to_string(),
+            kind: Some("Message".into()),
+            messagetype: Some("Text".into()),
+            from: Some("https://x/v1/users/ME/contacts/8:orgid:fx-lena".into()),
+            imdisplayname: Some("Clara Whitmore".into()),
+            composetime: Some("2026-09-21T14:13:20Z".into()),
+            content: Some("Let's review the first round of sketches together.".into()),
+            ..Default::default()
+        };
+        s.merge_context(Pane::Main, target, MessagesPage { messages: vec![message], sync_state: None, backward_link: None });
+        s.jump_to_message(Pane::Main, &target.to_string());
+    }),
     ("suggested-draft", |s| *s = draft_scene()),
     ("suggested-expanded", |s| {
         *s = draft_scene();

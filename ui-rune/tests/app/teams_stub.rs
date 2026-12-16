@@ -2,6 +2,7 @@
 //! request in order so a lost, repeated or misdirected write fails the test.
 //! Rune drains the result on its own AppHandle queue. Never start Trouter.
 
+mod history;
 mod local_emoji;
 mod reactions;
 

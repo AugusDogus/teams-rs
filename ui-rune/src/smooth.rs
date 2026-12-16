@@ -387,7 +387,7 @@ impl Teams {
     /// to rune. Whether it was taken.
     pub(crate) fn smooth_wheel(&mut self, surface: Surface, e: &WheelEvent, window_h: f32, tx: &mut Tx) -> bool {
         if let Surface::Transcript(pane) = surface {
-            self.cancel_resume(pane);
+            self.cancel_scroll_jump(pane);
         }
         // The sheet's columns move sideways under the wheel first.
         if surface == Surface::SheetViewer && self.sheet_wheel(e) {

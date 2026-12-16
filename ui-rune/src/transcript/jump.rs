@@ -5,8 +5,8 @@
 //! jump leaves context above it (`JUMP_CONTEXT`), and its bubble flashes:
 //! an accent wash at 35% that fades out over 1.6 s (`flash_overlay`). A
 //! message not loaded yet waits for the conversation's newest page while
-//! one is on its way (a chat just opened), then is looked for in older
-//! pages, up to eight, as the GPUI app does.
+//! one is on its way (a chat just opened). Look up distant chat messages
+//! directly and keep bounded backwards paging as a fallback.
 
 use std::time::Duration;
 
@@ -53,6 +53,10 @@ pub struct Jump {
 pub enum Phase {
     /// Reveal its row.
     Seek,
+    /// Waiting on the page centered on this message.
+    LookingUp,
+    /// The timestamp lookup failed. Try the ordinary history cursor.
+    PageBack,
     /// Its row is built: place it.
     Place,
 }
@@ -70,16 +74,61 @@ impl Teams {
         });
     }
 
-    pub(crate) fn cancel_resume(&mut self, pane: Pane) {
-        let jump = &mut self.ui.transcript.jumps[pane.ix()];
-        if jump.as_ref().is_some_and(|j| j.restored_offset.is_some()) {
-            *jump = None;
+    /// A scroll supersedes a delayed jump, except when a draft needs the
+    /// original to determine whether it can safely be inserted as a reply.
+    pub(crate) fn cancel_scroll_jump(&mut self, pane: Pane) {
+        if self.composer(pane).pending_suggestion.is_none() {
+            self.ui.transcript.jumps[pane.ix()] = None;
         }
+    }
+
+    pub(crate) fn history_page_failed(&mut self, pane: Pane) -> bool {
+        let Some(jump) = &mut self.ui.transcript.jumps[pane.ix()] else { return false };
+        // Don't retry the same failing page eight times. The reader can
+        // still scroll to retry, and a new jump can still try by timestamp.
+        jump.pages_left = 0;
+        true
     }
 
     /// Whether `pane` has a jump under way.
     pub fn jumping(&self, pane: Pane) -> bool {
         self.ui.transcript.jumps[pane.ix()].is_some()
+    }
+
+    pub(crate) fn finding_message(&self, pane: Pane) -> bool {
+        self.ui.transcript.jumps[pane.ix()].as_ref().is_some_and(|j| j.phase == Phase::LookingUp)
+    }
+
+    fn lookup_message(&mut self, pane: Pane, id: &str) -> bool {
+        let Ok(timestamp) = id.parse::<i64>() else { return false };
+        if timestamp <= 0 || timestamp.to_string() != id {
+            return false;
+        }
+        let (chat, visit) = {
+            let model = self.m.read();
+            let Some(conv) = &model.panes[pane.ix()].conv else { return false };
+            if teams_model::is_channel(&conv.id) || teams_model::send::draft_members(&conv.id).is_some() {
+                return false;
+            }
+            (conv.id.clone(), conv.net.opened_at)
+        };
+        self.svc.spawn(
+            move |client| async move { client.get_messages_around(&chat, timestamp).await },
+            move |s, result, _| {
+                if !s.same_visit(pane, visit) {
+                    return false;
+                }
+                let Some(jump) = &mut s.ui.transcript.jumps[pane.ix()] else { return false };
+                if jump.phase != Phase::LookingUp || jump.id != timestamp.to_string() {
+                    return false;
+                }
+                jump.phase = Phase::PageBack;
+                if let Ok(page) = result {
+                    s.merge_context(pane, timestamp, page);
+                }
+                true
+            },
+        )
     }
 
     /// Take each pane's jump a step: reveal the row, then place it and
@@ -133,7 +182,7 @@ impl Teams {
         let loaded = self.m.read().panes[pane.ix()].conv.as_ref().is_some_and(|c| c.messages().iter().any(|m| m.id == jump.id));
         let key = format!("m-{}", jump.id);
         let next = match (jump.phase, jump.restored_offset) {
-            (Phase::Seek, _) if loaded => {
+            (Phase::Seek | Phase::LookingUp | Phase::PageBack, _) if loaded => {
                 // An unmounted row needs a single ancestor key as its scope.
                 // The transcript path contains several keys, so use the pane.
                 tx.scroll_into_view_in(pane.key(), key);
@@ -142,23 +191,29 @@ impl Teams {
             }
             // On startup the network waits for the native window's first frame.
             (Phase::Seek, Some(_)) if matches!(&self.svc.backend, crate::Backend::Online(online) if !online.started) => Some(jump),
-            (Phase::Seek, _) => {
-                // Not loaded: wait for the page on its way (the newest, of
-                // a chat just opened, names the history before it), then
-                // page back for it while the history goes on, a page at a
-                // time. Only then is it given up.
+            (Phase::LookingUp, _) => Some(jump),
+            (Phase::Seek | Phase::PageBack, _) => {
+                // Wait for pages in flight before choosing a cursor. Prefer
+                // one direct lookup to walking back through the entire chat.
                 let net = self.m.read().panes[pane.ix()].conv.as_ref().map(|c| (c.net.fetch, c.net.older.clone()));
                 match net {
                     Some((fetch, _)) if fetch != Fetch::Idle => Some(jump),
                     Some((_, Older::Loading)) => Some(jump),
+                    Some(_) if jump.phase == Phase::Seek && self.lookup_message(pane, &jump.id) => {
+                        Some(Jump { phase: Phase::LookingUp, ..jump })
+                    }
                     Some((_, Older::Next(_))) if jump.pages_left > 0 => {
                         self.load_older(pane);
-                        Some(Jump { pages_left: jump.pages_left - 1, ..jump })
+                        Some(Jump { phase: Phase::PageBack, pages_left: jump.pages_left - 1, ..jump })
                     }
                     _ => {
                         log::info!("jump: message {} isn't in the loaded history", jump.id);
                         if jump.restored_offset.is_none() {
-                            self.notify("The original message is further back than the loaded history");
+                            self.notify(if self.svc.online() {
+                                "Couldn’t load the original message. It may be unavailable."
+                            } else {
+                                "The original message is further back than the loaded history"
+                            });
                         }
                         None
                     }

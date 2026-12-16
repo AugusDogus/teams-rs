@@ -277,7 +277,7 @@ impl Teams {
     /// `surface`'s list gliding to its end (jump to latest, a send).
     pub(crate) fn list_to_end(&mut self, surface: Surface, tx: &mut Tx) {
         if let Surface::Transcript(pane) = surface {
-            self.cancel_resume(pane);
+            self.cancel_scroll_jump(pane);
         }
         let key = surface.key();
         if self.ui.scrollbars.give_way(surface) {

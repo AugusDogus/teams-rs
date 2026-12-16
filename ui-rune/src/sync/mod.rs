@@ -135,6 +135,8 @@ pub struct ConvNet {
     pub sync: Option<String>,
     /// The history before what is loaded.
     pub older: Older,
+    /// Disconnected ranges fetched by timestamp, local to this visit.
+    pub(crate) gaps: messages::Gaps,
     /// The message it was last marked read up to.
     pub read_sent: Option<i64>,
     /// Why its first page didn't load, when it didn't.

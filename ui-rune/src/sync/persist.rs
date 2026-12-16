@@ -83,7 +83,8 @@ impl Teams {
             let m = self.m.read();
             let pane_model = &m.panes[pane.ix()];
             let Some(conv) = pane_model.conv.as_ref().filter(|c| teams_model::send::draft_members(&c.id).is_none()) else { return };
-            let settled: Vec<MessageVm> = conv.messages().iter().filter(|m| !m.pending).cloned().collect();
+            // The disk cache has no gap markers. Only save contiguous recent history.
+            let settled: Vec<MessageVm> = conv.net.gaps.recent(conv.messages()).iter().filter(|m| !m.pending).cloned().collect();
             let threads = m.sidebar.team_of(&conv.id).is_some().then(|| conv.threads.clone());
             let newest = settled.last().map(|m| m.time.clone());
             (settled, threads, conv.id.clone(), newest, pane_model.rev)

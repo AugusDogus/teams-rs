@@ -436,6 +436,14 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
     let names = &model.sidebar.names;
     let t = Look::current();
     let flash = s.flash_of(pane, &m.id);
+    let gap = conv.net.gaps.after(&m.id);
+    // A missing stretch breaks a run even in a fast-moving conversation.
+    let followed = followed && gap.is_none();
+    let run = if run != Run::Starts && i > 0 && conv.net.gaps.after(&messages[i - 1].id).is_some() {
+        Run::Starts
+    } else {
+        run
+    };
     // The names a quote's, a subject's or a membership line's text is
     // scanned for in streamer mode (none otherwise).
     let known = model.prefs.streamer_mode.then(|| s.known_names(pane));
@@ -498,7 +506,7 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
             s.lit_stand_ins_hash(pane, &m.id),
             (&proposal, &proposed_reactions, s.ui.reacts.local.version(pane, &conv.id, &m.id)),
             (model.prefs.own_bubbles, model.prefs.message_spacing, run, followed, pane_w.to_bits()),
-            (in_channel, &call, repliers),
+            (in_channel, &call, repliers, gap),
         ),
     );
     // The same post can appear in both panes. Memo IDs are window-wide,
@@ -525,8 +533,17 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
             c = c.child(col().w_full().max_w(MAX_W).child(parts::divider("New messages", t.accent_text, "new-messages")));
         }
         let edit = proposal.as_ref().map(|proposal| crate::composer::suggested::edits::view(pane, m, proposal, &t));
-        c.child(col().w_full().max_w(MAX_W)
-            .child(message(s, pane, m, replies, flash, &receipt, bar.as_ref(), known_slice, &t, run, followed, local_time, edit, &proposed_reactions, pane_w, call.clone())))
+        c = c.child(col().w_full().max_w(MAX_W)
+            .child(message(s, pane, m, replies, flash, &receipt, bar.as_ref(), known_slice, &t, run, followed, local_time, edit, &proposed_reactions, pane_w, call.clone())));
+        if let Some((after, loading)) = gap {
+            let more = Button::new(if loading { "Loading messages…" } else { "Load messages in between" })
+                .size(ButtonSize::Small)
+                .disabled(loading)
+                .on_press(move |s: &mut Teams| s.fill_history_gap(pane, after))
+                .build(t.paint()).key(format!("history-gap-{}-{after}", pane.key()));
+            c = c.child(col().py(8.0).child(more));
+        }
+        c
     }).key(row.key.as_str())
 }
 
@@ -787,7 +804,17 @@ fn bubble(s: &Teams, pane: Pane, m: &MessageVm, wide: bool, flash: Option<bool>,
         b = b.fill(fill).px(BUBBLE_PAD).py(8.0);
     }
     if let Some(reply) = &m.reply {
-        b = b.child(parts::reply_card(reply, &s.m.read().me.name, known, crate::html_view::Art { media, custom: &s.m.read().emoji.custom }, t));
+        let mut card = parts::reply_card(reply, &s.m.read().me.name, known, crate::html_view::Art { media, custom: &s.m.read().emoji.custom }, t);
+        // Keep the quote's variable height, wrapping and selectable text.
+        if let Some(id) = teams_core::util::quoted_message_id(&reply.quote).filter(|id| *id > 0) {
+            card = card.key(format!("quoted-{}", m.id)).role("button").label("Go to quoted message")
+                .focusable(true).keyboard_focus_only().press_on_return().cursor(rune::Cursor::Pointer)
+                .on_press(move |s: &mut Teams, tx: &mut rune::Tx| {
+                    s.jump_to_message(pane, &id.to_string());
+                    s.advance_jumps(tx);
+                });
+        }
+        b = b.child(card);
     }
     if let Some(subject) = &m.subject {
         b = b.child(parts::subject(subject, known, t));
@@ -905,7 +932,7 @@ fn content_hash(m: &MessageVm) -> u64 {
     for f in &m.files {
         (&f.name, &f.ext, &f.url).hash(&mut h);
     }
-    m.reply.as_ref().map(|r| (&r.author, &r.preview)).hash(&mut h);
+    m.reply.as_ref().map(|r| (&r.author, &r.preview, &r.quote)).hash(&mut h);
     m.forwarded.as_ref().map(|f| (&f.sender_id, &f.time, &f.thread_id, &f.message_id)).hash(&mut h);
     m.call_event.as_ref().map(|c| (c.ended, c.duration_secs)).hash(&mut h);
     m.member_event.as_ref().map(|e| (e.added, &e.initiator, &e.targets, e.history)).hash(&mut h);

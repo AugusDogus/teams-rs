@@ -41,6 +41,15 @@ pub const QUOTED_PICTURE: &str = "\u{1F4F7}";
 /// the card), and with an empty preview besides it shows no time.
 pub fn quoted_messages(html: &str) -> Option<String> {
     let open = html.trim_start();
+    let id = quoted_message_id(open)?;
+    let author = &open[open.find("<strong")?..];
+    let mri = attr_values(&author[..author.find('>')? + 1], "itemid").into_iter().next().filter(|mri| !mri.is_empty())?;
+    Some(serde_json::json!([{ "messageId": id, "sender": mri, "time": id }]).to_string())
+}
+
+/// Only the opening quote names the message. Nested tags can name people.
+pub fn quoted_message_id(html: &str) -> Option<u64> {
+    let open = html.trim_start();
     if !open.starts_with("<blockquote") {
         return None;
     }
@@ -48,10 +57,7 @@ pub fn quoted_messages(html: &str) -> Option<String> {
     if !tag.contains("schema.skype.com/Reply") {
         return None;
     }
-    let id: u64 = attr_values(tag, "itemid").into_iter().next()?.parse().ok()?;
-    let author = &open[open.find("<strong")?..];
-    let mri = attr_values(&author[..author.find('>')? + 1], "itemid").into_iter().next().filter(|mri| !mri.is_empty())?;
-    Some(serde_json::json!([{ "messageId": id, "sender": mri, "time": id }]).to_string())
+    attr_values(tag, "itemid").into_iter().next()?.parse().ok()
 }
 
 /// `properties` with the `qtdMsgs` of the reply `html` is, where it is
