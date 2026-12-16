@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 
 APP_NAME = "Teams"
@@ -20,6 +21,19 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def run(*args, **kwargs):
     return subprocess.run(args, check=True, **kwargs)
+
+
+def verify_image(image: Path) -> None:
+    # A newly created DMG can still be busy when hdiutil returns.
+    for delay in (1, 2, 4, 0):
+        try:
+            run("hdiutil", "verify", str(image), stderr=subprocess.PIPE, text=True)
+            return
+        except subprocess.CalledProcessError as error:
+            print(error.stderr, file=sys.stderr, end="")
+            if not delay or "Resource temporarily unavailable" not in error.stderr:
+                raise
+            time.sleep(delay)
 
 
 def source_revision() -> str:
@@ -178,7 +192,7 @@ def package(profile: str, dmg: bool) -> None:
             artifacts[0] = (app, output / app_name)
             (contents / "Applications").symlink_to("/Applications")
             run("hdiutil", "create", "-volname", APP_NAME, "-srcfolder", str(contents), "-format", "UDZO", str(image))
-            run("hdiutil", "verify", str(image))
+            verify_image(image)
             checksum = stage / (name + ".sha256")
             digest = hashlib.sha256()
             with image.open("rb") as source:
