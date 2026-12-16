@@ -420,6 +420,18 @@ At Rune `fac59e4`, `draft-box` found the December 11 panic in all eleven seeds t
 
 ## Switching chats and quitting
 
+Keep the sidebar at the top when a new draft arrives there. Rune’s
+`scroll_anchor_off_top` keeps the same row in view once you scroll down.
+
+Shared videos show Play on the paused picture and Pause when you hover
+over the center during playback. Press anywhere on the picture or press
+Space to toggle playback. The timeline and volume show a pointing hand.
+In the expanded player, Open in browser, Download and Full screen sit
+beside the playback controls. At narrow widths the timeline gets its own
+row. Escape leaves full screen first, then closes the dialog. The player
+keeps its decoder and position throughout. After opening or seeking,
+the file player buffers sound and reordered frames before starting its clock.
+
 Opening a reply in Activity shows its post and highlights the reply in the
 thread. An unread channel with one notification target opens it directly.
 With several unread threads, the channel overview keeps the choice visible.
@@ -467,6 +479,11 @@ keeps drawing the surrounding controls. A driver without shared buffers,
 multiple feeds, screen sharing or a GPU-backed stage uses Rune's native
 surfaces. The separate meeting window keeps its solid pre-join background.
 The pre-join overlay over chat keeps its blur.
+
+Joining and leaving update the live presence endpoint immediately. The
+five-minute heartbeat remains a fallback. A late response to the previous
+update cannot overwrite a hang-up. Microsoft combines this endpoint with
+manual status, calendar events and other devices.
 
 The first call tick requests portraits for participants already present.
 The stage and People panel share the same visible portraits. Keep them
