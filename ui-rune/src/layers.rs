@@ -166,7 +166,7 @@ impl Layers {
             Layer::SnoozeMenu => self.snooze_menu.is_some(),
             Layer::AddThemeDialog => self.add_theme_dialog.is_some(),
             Layer::MattingSetup => self.matting_setup.is_some(),
-            Layer::VideoPlayer => self.video_player.as_ref().is_some_and(|v| !v.inline),
+            Layer::VideoPlayer => self.video_player.as_ref().is_some_and(|v| !v.inline()),
             Layer::Recap => self.recap.is_some(),
         }
     }
@@ -385,7 +385,7 @@ fn draw(s: &Teams, layer: Layer, size: [f32; 2], cx: &rune::Cx<Teams>) -> Option
         Layer::MattingSetup => None,
 
         // M14.
-        Layer::VideoPlayer => crate::video::layer_view(s, size[1]),
+        Layer::VideoPlayer => crate::video::layer_view(s, size, cx.is_full_screen()),
         Layer::Recap => crate::recap::view(s, size),
     }
 }

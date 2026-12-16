@@ -4,8 +4,8 @@
 //! thumbnail) under a play mark; a press fetches the file and plays it in
 //! the tile, compact controls along its foot (play and pause, the time, a
 //! scrub bar, mute, loudness, and one that moves it over the window). Over
-//! the window it is a panel with Open in browser, Download and Close above
-//! the picture and the full controls under it. A call recorded on this
+//! the window the file actions and full screen sit with the controls
+//! below the picture. A call recorded on this
 //! computer plays through the same slot in the Recordings view
 //! (`recordings`), as the GPUI app's does.
 //!
@@ -125,14 +125,20 @@ impl Shown {
     }
 }
 
-/// The video playing (the GPUI app's `VideoPlayerView`): in its card in
-/// the transcript or the Recordings view (`inline`), or over the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Presentation {
+    Inline,
+    Dialog,
+    FullScreen { was_full_screen: bool },
+}
+
+/// The same decoder and surface stay alive across presentation changes.
 pub struct VideoPlayer {
     pub source: Source,
     pub title: String,
     /// The card's poster, drawn faded until a picture comes.
     pub poster: Option<Pic>,
-    pub inline: bool,
+    presentation: Presentation,
     pub phase: Phase,
     pub(crate) error_copy: rune_kit::CopyButtonState,
     /// Where its pictures are drawn from: the player hands them here.
@@ -154,7 +160,7 @@ impl std::fmt::Debug for VideoPlayer {
             Phase::Ready(_) => "ready".to_owned(),
             Phase::Failed(why) => format!("failed: {why}"),
         };
-        f.debug_struct("VideoPlayer").field("source", &self.source).field("inline", &self.inline).field("phase", &phase).field("shown", &self.shown).finish()
+        f.debug_struct("VideoPlayer").field("source", &self.source).field("presentation", &self.presentation).field("phase", &phase).field("shown", &self.shown).finish()
     }
 }
 
@@ -165,7 +171,7 @@ impl VideoPlayer {
             source,
             title,
             poster,
-            inline,
+            presentation: if inline { Presentation::Inline } else { Presentation::Dialog },
             phase: Phase::Fetching,
             error_copy: Default::default(),
             surface: NativeSurface::new(),
@@ -174,6 +180,10 @@ impl VideoPlayer {
             scrub_ms: None,
             focused: true,
         }
+    }
+
+    pub fn inline(&self) -> bool {
+        self.presentation == Presentation::Inline
     }
 
     /// The control strip and the transcript row cache must see the same preview.
@@ -262,7 +272,7 @@ impl Teams {
     /// What a message's video `file` draws in its card.
     pub fn video_card_state(&self, file: &FileCard) -> CardState {
         let Some(v) = self.ui.layers.video_player.as_ref().filter(|v| v.plays(&file.url)) else { return CardState::Tile };
-        if !v.inline {
+        if !v.inline() {
             return CardState::Over;
         }
         match &v.phase {
@@ -399,9 +409,25 @@ impl Teams {
     /// The card's expand: the same playback carries on over the window.
     pub fn expand_video(&mut self) {
         if let Some(v) = self.ui.layers.video_player.as_mut() {
-            v.inline = false;
+            v.presentation = Presentation::Dialog;
             v.focused = true;
         }
+    }
+
+    fn toggle_video_full_screen(&mut self, was_full_screen: bool, tx: &mut Tx) {
+        let Some(v) = self.ui.layers.video_player.as_mut() else { return };
+        match v.presentation {
+            Presentation::Dialog => {
+                v.presentation = Presentation::FullScreen { was_full_screen };
+                tx.set_full_screen(true);
+            }
+            Presentation::FullScreen { was_full_screen } => {
+                v.presentation = Presentation::Dialog;
+                tx.set_full_screen(was_full_screen);
+            }
+            Presentation::Inline => return,
+        }
+        tx.instant();
     }
 
     /// Space, with no field taking it: the video pressed last plays or
@@ -427,7 +453,7 @@ impl Teams {
     /// inline video whose message row is in view in a drawn transcript.
     fn video_drawn(&self) -> bool {
         let Some(v) = self.ui.layers.video_player.as_ref() else { return false };
-        if !v.inline {
+        if !v.inline() {
             return true;
         }
         match &v.source {

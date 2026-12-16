@@ -2,12 +2,11 @@
 //! message (its tile, or the video playing in it), the panel over the
 //! window, and the controls both draw.
 
-use rune::{Color, El, SurfaceFit, col, el, icon, row, text};
-use anomaly_rune_ui::{Button, ButtonSize};
+use rune::{Color, Cursor, El, SurfaceFit, Tx, col, el, icon, row, text};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Slider};
 use teams_core::util::FileCard;
 
-use super::{CardState, Phase, Shown, VideoPlayer};
+use super::{CardState, Phase, Presentation, Shown, VideoPlayer};
 use crate::chrome::{self, Dialog};
 use crate::icons;
 use crate::look::{self, Look};
@@ -82,14 +81,17 @@ fn tile(poster: Option<&rune::Pixels>, size: (f32, f32)) -> El {
     if let Some(p) = poster {
         t = t.child(el().role("image").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).pixels_fit(p, SurfaceFit::Fit));
     }
-    let mark = col()
+    t.child(col().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).center().child(play_mark(false)))
+}
+
+fn play_mark(playing: bool) -> El {
+    col()
         .size(56.0, 56.0)
         .radius(28.0)
         .fill(Color::BLACK.alpha(0.55))
         .border(2.0, Color::WHITE.alpha(0.9))
         .center()
-        .child(icon(&icons::PLAY, 22.0).color(Color::WHITE));
-    t.child(col().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).center().child(mark))
+        .child(icon(if playing { &icons::PAUSE } else { &icons::PLAY }, 22.0).color(Color::WHITE))
 }
 
 /// The video playing in its card: the picture at the tile's size (the
@@ -99,11 +101,7 @@ fn tile(poster: Option<&rune::Pixels>, size: (f32, f32)) -> El {
 /// at nothing of nothing while the file is on its way, as the GPUI app's
 /// are: the strip coming with the first picture moved what lay over it.
 fn inline(v: &VideoPlayer, media: &Media, volume: f32, size: (f32, f32), t: &Look) -> El {
-    let mut picture = picture(v, media, t).key("inline-video-picture");
-    // On failure leave retry to the preview button below the error and Copy.
-    if !matches!(v.phase, Phase::Failed(_)) {
-        picture = picture.on_press(|s: &mut Teams| s.toggle_video());
-    }
+    let picture = picture(v, media, t).key("inline-video-picture");
     let bar = col()
         .pin(Some(0.0), None, Some(0.0), Some(0.0))
         // Keep the dark kit’s track and time legible over bright frames.
@@ -139,16 +137,28 @@ fn picture(v: &VideoPlayer, media: &Media, t: &Look) -> El {
             let words = col().key("video-error-scroll").grow(1.0).shrink().min_w(0.0).min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false })
                 .child(text(why).font(look::NOTE).color(k.c.danger.icon).wrap().w_full());
             let error = row().w_full().min_h(0.0).shrink().gap(8.0).child(words).child(chrome::keeps_focus(copy));
-            let bottom = if v.inline { INLINE_CONTROLS_H } else { 0.0 };
+            let bottom = if v.inline() { INLINE_CONTROLS_H } else { 0.0 };
             p = p.child(col().pin(Some(0.0), Some(0.0), Some(0.0), Some(bottom)).center().child(note().w_full().min_h(0.0).shrink().child(error)));
         }
-        Phase::Ready(_) => {}
+        Phase::Ready(_) => {
+            // Restrict the pause overlay to the center so a parked pointer
+            // elsewhere on the video never obscures the picture.
+            let playing = v.shown.playing;
+            let mark = play_mark(playing).key("video-center").group_opacity(if playing { 0.0 } else { 1.0 }, 1.0);
+            p = p.role("button").label(if playing { "Pause" } else { "Play" })
+                .on_press(Teams::toggle_video).cursor(Cursor::Pointer)
+                .child(col().hover_group_pointer().child(mark));
+        }
     }
     p
 }
 
 /// The inline strip always sits over darkened video, even in a light window.
 pub fn controls(shown: Shown, compact: bool, volume: f32, t: &Look) -> El {
+    control_strip(shown, compact, volume, t, None, false)
+}
+
+fn control_strip(shown: Shown, compact: bool, volume: f32, t: &Look, actions: Option<El>, narrow: bool) -> El {
     let k = if compact { rune_theme_opencode::kit(true) } else { &t.kit };
     let button = |key: &str, glyph: &'static rune::Icon, tip: &str| {
         let size = if compact { ControlSize::Large } else { ControlSize::ExtraLarge };
@@ -175,31 +185,35 @@ pub fn controls(shown: Shown, compact: bool, volume: f32, t: &Look) -> El {
                 player.scrub_ms = None;
             }
         })
-        .build(k);
+        .build(k).cursor(if shown.duration_ms == 0 { Cursor::Default } else { Cursor::Pointer });
     let level = if shown.muted { 0.0 } else { volume.clamp(0.0, 1.0) };
     let loudness = Slider::new("video-volume", level)
         .label("Volume").hide_label().value_text(format!("{:.0}%", level * 100.0))
-        .knobless().width(if compact { 60.0 } else { 90.0 }).control_size(size)
+        .knobless().width(if compact || narrow { 60.0 } else { 90.0 }).control_size(size)
         .on_change(|s: &mut Teams, value, _| s.set_video_volume(value))
-        .build(k);
+        .build(k).cursor(Cursor::Pointer);
     let playing = button("video-play", if shown.playing { &icons::PAUSE } else { &icons::PLAY }, if shown.playing { "Pause" } else { "Play" }).on_press(|s: &mut Teams| s.toggle_video());
     let mute = button("video-mute", if silent { &icons::VOLUME_X } else { &icons::VOLUME_2 }, if silent { "Unmute" } else { "Mute" }).on_press(|s: &mut Teams| s.toggle_video_mute());
     let mut strip = row()
-        .key("video-controls")
         .w_full()
-        .px(if compact { 6.0 } else { 12.0 })
+        .px(if compact || narrow { 6.0 } else { 12.0 })
         .h(if compact { INLINE_CONTROLS_H } else { 48.0 })
         .items_center()
-        .gap(if compact { 4.0 } else { 10.0 })
+        .gap(if compact || narrow { 4.0 } else { 10.0 })
         .child(playing)
-        .child(text(time).key("video-time").font(if compact { look::META } else { look::LABEL.features("'tnum' 1") }).color(k.c.text_muted))
-        .child(col().grow(1.0).min_w(0.0).child(scrub))
-        .child(mute)
-        .child(loudness);
+        .child(text(time).key("video-time").font(if compact || narrow { look::META } else { look::LABEL.features("'tnum' 1") }).color(k.c.text_muted).truncate());
+    let mut track = col().grow(1.0).min_w(0.0);
+    let mut bar = col().key("video-controls").w_full();
+    if narrow {
+        bar = bar.child(col().w_full().px(12.0).child(scrub));
+    } else {
+        track = track.child(scrub);
+    }
+    strip = strip.child(track).child(mute).child(loudness).children(actions);
     if compact {
         strip = strip.child(button("video-expand", &icons::MAXIMIZE_2, "Open over the chat").on_press(|s: &mut Teams| s.expand_video()));
     }
-    strip
+    bar.child(strip)
 }
 
 /// A time as the player shows it: "m:ss", or "h:mm:ss" from an hour.
@@ -208,50 +222,54 @@ pub fn clock(ms: u64) -> String {
     if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
 }
 
-/// The video over the window (the GPUI app's `render_video_player`): a
-/// `chrome::Dialog` with its title (Escape, its Close and a press beside
-/// it close it, the topmost layer first), Open in browser and Download as
-/// Anomaly buttons over the picture (the dialog has no header slots, G14),
-/// the controls under it; Space plays and pauses.
-pub fn layer_view(s: &Teams, height: f32) -> Option<El> {
-    let v = s.ui.layers.video_player.as_ref().filter(|v| !v.inline)?;
-    let t = Look::current();
-    let url = match &v.source {
-        super::Source::Share { url, .. } => Some(url.clone()),
-        super::Source::Recording(_) => None,
+/// File actions share the transport bar and never take Space from playback.
+fn video_actions(v: &VideoPlayer, window_full: bool, k: &rune_kit::Kit) -> El {
+    let button = |key: &str, glyph, label: &str| {
+        chrome::keeps_focus(IconButton::new(glyph).variant(IconButtonVariant::Ghost)
+            .control_size(ControlSize::ExtraLarge).label(label).help(label).build(k).key(key))
     };
-    let mut actions = row().key("video-actions").w_full().px(16.0).pb(12.0).gap(8.0).items_center();
-    if let Some(url) = url {
+    let mut actions = row().key("video-actions").items_center().gap(2.0);
+    if let super::Source::Share { url, .. } = &v.source {
         let open = url.clone();
-        let file = FileCard { name: v.title.clone(), ext: String::new(), url };
-        let button = |label: &str, glyph: &'static rune::Icon| Button::new(label).icon(glyph).size(ButtonSize::Small);
-        // Kept from the keyboard, as the player's own buttons: Space plays
-        // and pauses whatever was pressed last.
-        let open = button("Open in browser", &icons::GLOBE).on_press(move |_: &mut Teams, tx: &mut rune::Tx| {
-            if let Err(e) = tx.open_url(&open) {
-                log::warn!("a video's link didn't open: {e}");
-            }
-        });
-        let download = button("Download", &icons::DOWNLOAD).on_press(move |s: &mut Teams| s.download_shared_file(&file));
-        actions = actions.child(chrome::keeps_focus(open.build(t.paint()).key("video-open"))).child(chrome::keeps_focus(download.build(t.paint()).key("video-dl")));
+        let file = FileCard { name: v.title.clone(), ext: String::new(), url: url.clone() };
+        actions = actions
+            .child(button("video-open", &icons::GLOBE, "Open in browser").on_press(move |_: &mut Teams, tx: &mut Tx| {
+                if let Err(e) = tx.open_url(&open) {
+                    log::warn!("a video's link didn't open: {e}");
+                }
+            }))
+            .child(button("video-dl", &icons::DOWNLOAD, "Download").on_press(move |s: &mut Teams| s.download_shared_file(&file)));
     }
-    // Leave the dialog header and margins outside the panel. Only the
-    // picture shrinks, keeping the actions and playback controls in reach.
-    let picture = col().key("video-picture").w_full().h(OVER_H).shrink().min_h(0.0)
-        .fill(Color::BLACK).child(picture(v, &s.m.read().media, &t)).on_press(|s: &mut Teams| s.toggle_video()).cursor(rune::Cursor::Default);
-    let panel = col()
-        .key("video-panel")
-        .w_full()
-        .max_h((height - 2.0 * anomaly_rune_ui::MODAL.margin - 50.0).max(0.0))
-        .child(actions)
-        .child(picture)
-        .child(controls(v.controls_state(), false, s.m.read().prefs.video_volume, &t));
-    // The dialog's Close takes the keyboard as it opens (rune focuses a
-    // modal's first control), and Space would press it: Space anywhere in
-    // the dialog plays or pauses, as the GPUI app's player has it.
-    let dialog = Dialog::private_title("video", &v.title, &t, Teams::dismiss_top_layer)
-        .width(960.0).keys(|s: &mut Teams, ev: &rune::KeyEvent| is_space(ev) && s.video_key());
-    Some(dialog.child(panel).build(&t))
+    let (glyph, label) = match v.presentation {
+        Presentation::FullScreen { .. } => (&icons::MINIMIZE_2, "Exit full screen"),
+        _ => (&icons::MAXIMIZE_2, "Full screen"),
+    };
+    actions.child(button("video-fullscreen", glyph, label)
+        .on_press(move |s: &mut Teams, tx: &mut Tx| s.toggle_video_full_screen(window_full, tx)))
+}
+
+pub fn layer_view(s: &Teams, size: [f32; 2], window_full: bool) -> Option<El> {
+    let v = s.ui.layers.video_player.as_ref().filter(|v| !v.inline())?;
+    let t = Look::current();
+    let full = matches!(v.presentation, Presentation::FullScreen { .. });
+    let picture = col().key("video-picture").w_full().min_h(0.0).fill(Color::BLACK)
+        .child(picture(v, &s.m.read().media, &t));
+    let volume = s.m.read().prefs.video_volume;
+    let actions = video_actions(v, window_full, &t.kit);
+    let controls = control_strip(v.controls_state(), false, volume, &t, Some(actions), size[0] < 560.0);
+    if full {
+        return Some(col().key("video-fullscreen-panel").role("dialog").label(t.shown(&v.title))
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(t.raised)
+            .modal_tx(false, |s: &mut Teams, tx: &mut Tx| s.toggle_video_full_screen(false, tx))
+            .on_key(|s: &mut Teams, ev: &rune::KeyEvent, _: &mut Tx| is_space(ev) && s.video_key())
+            .child(picture.grow(1.0)).child(controls));
+    }
+    let panel = col().key("video-panel").w_full()
+        .max_h((size[1] - 2.0 * anomaly_rune_ui::MODAL.margin - 50.0).max(0.0))
+        .child(picture.h(OVER_H).shrink()).child(controls);
+    Some(Dialog::private_title("video", &v.title, &t, Teams::dismiss_top_layer)
+        .width(960.0).keys(|s: &mut Teams, ev: &rune::KeyEvent| is_space(ev) && s.video_key())
+        .child(panel).build(&t))
 }
 
 /// Space with no modifier that would make it a shortcut.

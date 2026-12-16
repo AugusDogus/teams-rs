@@ -188,6 +188,43 @@ fn over_the_window_space_plays_and_pauses_whatever_button_was_pressed() {
 }
 
 #[test]
+fn video_actions_and_full_screen_keep_the_same_player() {
+    let (mut rt, clock) = playing(video_inline_fake(Duration::from_secs(1), false));
+    tap(&mut rt, "video-expand");
+    ticks(&mut rt, 3);
+    for width in [432.0, 1100.0] {
+        rt.set_viewport((width, 580.0), 1.0);
+        settle(&mut rt);
+        let [_, top, _, height] = element(&rt, "video-picture").rect;
+        for key in ["video-open", "video-dl", "video-fullscreen"] {
+            let [x, y, w, _] = element(&rt, key).rect;
+            assert!(x >= 0.0 && x + w <= width && y >= top + height - 0.5, "{key} below the picture at {width}");
+        }
+        for key in ["video-scrub", "video-volume"] {
+            let [x, y, w, h] = element(&rt, key).rect;
+            assert!(w >= 40.0, "{key} {w}");
+            rt.pointer_move(x + w / 2.0, y + h / 2.0);
+            assert_eq!(rt.cursor(), rune::Cursor::Pointer, "{key}");
+        }
+    }
+    tap(&mut rt, "video-center");
+    assert!(clock.state().playing);
+    tap(&mut rt, "video-fullscreen");
+    settle(&mut rt);
+    assert!(rt.find("video-dialog").is_none());
+    assert_eq!(element(&rt, "video-picture").rect[2], 1100.0);
+    assert!(clock.state().playing);
+    tap(&mut rt, "video-center");
+    assert!(!clock.state().playing);
+    press(&mut rt, Key::Escape, Mods::default());
+    settle(&mut rt);
+    assert!(rt.find("video-dialog").is_some());
+    assert_eq!(clock.state().position, Duration::from_secs(1));
+    press(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.state.ui.layers.video_player.is_none());
+}
+
+#[test]
 fn a_short_window_keeps_the_video_and_playback_controls_on_screen() {
     let (mut rt, clock) = playing(video_inline_fake(Duration::ZERO, false));
     tap(&mut rt, "video-expand");

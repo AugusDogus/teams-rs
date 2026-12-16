@@ -32,6 +32,8 @@ struct Shared {
     position_ms: AtomicU64,
     duration_ms: AtomicU64,
     playing: AtomicBool,
+    /// File playback is requested, but the first sound and pictures aren't ready together yet.
+    buffering: AtomicBool,
     ended: AtomicBool,
     muted: AtomicBool,
     /// Loudness 0..=1, as f32 bits.
@@ -148,6 +150,7 @@ impl Player {
 
     fn start_file(bytes: Vec<u8>, out: Output) -> Result<Self> {
         let shared = Arc::new(Shared::default());
+        shared.buffering.store(true, Ordering::Relaxed);
         shared.playing.store(true, Ordering::Relaxed);
         shared.volume.store(1.0f32.to_bits(), Ordering::Relaxed);
         let (ctrl, rx) = mpsc::channel();
@@ -517,8 +520,8 @@ fn open_output(shared: &Arc<Shared>, in_rate: u32, in_channels: usize) -> Option
             let muted = shared_cb.muted.load(Ordering::Relaxed);
             // Perceived loudness follows the square of the slider.
             let gain = if muted { 0.0 } else { f32::from_bits(shared_cb.volume.load(Ordering::Relaxed)).powi(2) };
-            if !shared_cb.playing.load(Ordering::Relaxed) {
-                // Paused: silence, and nothing consumed.
+            if !shared_cb.playing.load(Ordering::Relaxed) || shared_cb.buffering.load(Ordering::Relaxed) {
+                // Paused or priming: silence without advancing the audio clock.
                 buf.fill(0.0);
                 return;
             }
@@ -550,6 +553,18 @@ fn open_output(shared: &Arc<Shared>, in_rate: u32, in_channels: usize) -> Option
             log::warn!("video player: no audio output: {e}");
             None
         }
+    }
+}
+
+/// Leave room for a slow frame before the device drains the ring. Bound
+/// startup on both tracks for files with uneven packet interleaving.
+const AUDIO_LEAD_MS: u64 = 180;
+const MAX_AUDIO_MS: u64 = 500;
+
+fn ready_to_start(video: bool, pictures: usize, audio_ms: Option<u64>, eof: bool) -> bool {
+    eof || pictures >= 8 || match audio_ms {
+        Some(ms) => ms >= MAX_AUDIO_MS || (ms >= AUDIO_LEAD_MS && (!video || pictures >= 2)),
+        None => pictures >= 3,
     }
 }
 
@@ -615,7 +630,7 @@ fn run(bytes: Vec<u8>, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>, mut outp
     // The clock: `base` (the last seek) plus what has played since, in
     // audio frames or wall time.
     let mut base_ms: u64 = 0;
-    let mut wall_start: Option<Instant> = if has_audio { None } else { Some(Instant::now()) };
+    let mut wall_start: Option<Instant> = None;
     let mut wall_elapsed_ms: u64 = 0;
     let clock_ms = |base_ms: u64, out: &Option<(Arc<AudioOut>, cpal::Stream, Resampler)>, wall_start: &Option<Instant>, wall_elapsed_ms: u64| -> u64 {
         match out {
@@ -634,6 +649,7 @@ fn run(bytes: Vec<u8>, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>, mut outp
             Some(Ctrl::Stop) => return Ok(()),
             Some(Ctrl::Play) => {
                 if ended {
+                    shared.buffering.store(true, Ordering::Relaxed);
                     decoding.seek_to(&mut *format, 0, video_id, audio_id, avc.as_ref())?;
                     base_ms = 0;
                     wall_elapsed_ms = 0;
@@ -642,7 +658,7 @@ fn run(bytes: Vec<u8>, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>, mut outp
                     shared.ended.store(false, Ordering::Relaxed);
                 }
                 shared.playing.store(true, Ordering::Relaxed);
-                if !has_audio {
+                if !has_audio && !shared.buffering.load(Ordering::Relaxed) {
                     wall_start = Some(Instant::now());
                 }
             }
@@ -653,12 +669,11 @@ fn run(bytes: Vec<u8>, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>, mut outp
                 }
             }
             Some(Ctrl::Seek(ms)) => {
+                shared.buffering.store(true, Ordering::Relaxed);
                 decoding.seek_to(&mut *format, ms, video_id, audio_id, avc.as_ref())?;
                 base_ms = ms;
                 wall_elapsed_ms = 0;
-                if !has_audio && shared.playing.load(Ordering::Relaxed) {
-                    wall_start = Some(Instant::now());
-                }
+                wall_start = None;
                 ended = false;
                 at_eof = false;
                 shared.ended.store(false, Ordering::Relaxed);
@@ -670,13 +685,25 @@ fn run(bytes: Vec<u8>, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>, mut outp
             continue;
         }
 
-        // Pictures go out as their time comes.
-        if let Some((pts, _)) = decoding.ready.front() {
+        let audio_ms = decoding.out.as_ref().map(|(a, _, _)| {
+            let samples = a.ring.lock().unwrap_or_else(|p| p.into_inner()).len();
+            (samples / a.channels) as u64 * 1000 / u64::from(a.rate)
+        });
+        if shared.buffering.load(Ordering::Relaxed) && ready_to_start(video_id.is_some(), decoding.ready.len(), audio_ms, at_eof) {
+            if !has_audio {
+                wall_start = Some(Instant::now());
+            }
+            shared.buffering.store(false, Ordering::Relaxed);
+        }
+
+        // Pictures and sound start together after decoding ahead, including
+        // after a seek. Don't sleep on a timestamp while the clock is held.
+        if let Some((pts, _)) = decoding.ready.front().filter(|_| !shared.buffering.load(Ordering::Relaxed)) {
             let now = clock_ms(base_ms, &decoding.out, &wall_start, wall_elapsed_ms);
             // The sound's clock stands still once its sound runs out, so a
             // picture not yet due must not keep the file from being read
             // then: it would wait for sound never decoded.
-            let starved = !at_eof && decoding.out.as_ref().is_some_and(|(a, _, _)| a.ring.lock().map(|r| r.len()).unwrap_or(0) / a.channels.max(1) < a.rate as usize / 10);
+            let starved = !at_eof && audio_ms.is_some_and(|ms| ms < AUDIO_LEAD_MS);
             if *pts > now + 2 && !starved {
                 std::thread::sleep(Duration::from_millis((*pts - now).min(15)));
                 continue;
@@ -691,12 +718,9 @@ fn run(bytes: Vec<u8>, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>, mut outp
         }
 
         // Sound buffered well ahead: let it drain before decoding on.
-        if let Some((audio_out, _, _)) = &decoding.out {
-            let buffered = audio_out.ring.lock().map(|r| r.len()).unwrap_or(0) / audio_out.channels.max(1);
-            if buffered > audio_out.rate as usize / 2 {
-                std::thread::sleep(Duration::from_millis(8));
-                continue;
-            }
+        if audio_ms.is_some_and(|ms| ms >= MAX_AUDIO_MS) {
+            std::thread::sleep(Duration::from_millis(8));
+            continue;
         }
 
         if at_eof {
@@ -1189,6 +1213,19 @@ mod tests {
         // its length (it was half, taken in pairs).
         assert_eq!(out.len(), 1023 * 2);
         assert_eq!(&out[..4], &[0.0, 0.0, 1.0, 1.0]);
+    }
+
+    #[test]
+    fn playback_waits_for_sound_and_reordered_pictures_without_stranding_short_clips() {
+        assert!(!ready_to_start(true, 0, Some(200), false));
+        assert!(!ready_to_start(true, 3, Some(20), false));
+        assert!(ready_to_start(true, 3, Some(200), false));
+        assert!(ready_to_start(true, 1, Some(20), true));
+        assert!(!ready_to_start(true, 1, None, false));
+        assert!(ready_to_start(true, 3, None, false));
+        assert!(ready_to_start(false, 0, Some(200), false));
+        assert!(ready_to_start(true, 0, Some(500), false));
+        assert!(ready_to_start(true, 8, Some(0), false));
     }
 
     #[test]
