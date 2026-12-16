@@ -682,10 +682,15 @@ fn attendees_are_a_summary_line_with_faces_that_unfolds_to_the_list() {
     settle(&mut rt);
     assert!(rt.find("ev-dlg-tracking").is_none());
     // Not yet read: said so, with no faces.
-    let rt = sheet_of(CalView::WorkWeek, "fx-ev-planning", None, |_| {});
-    assert_eq!(text_of(&rt, "ev-dlg-summary"), "Loading…");
+    let mut rt = sheet_of(CalView::WorkWeek, "fx-ev-planning", None, |_| {});
+    assert!(rt.find("ev-dlg-attendees-loading").is_some());
     assert!(rt.find("ev-dlg-faces").is_none());
-    assert!(testing::find_label(&rt, "button", "Loading…").is_none());
+    assert!(rt.find("ev-dlg-summary").is_none());
+    rt.update(|s, _| s.m.write().calendar.details_asked.clear());
+    settle(&mut rt);
+    tap(&mut rt, "ev-dlg-retry");
+    settle(&mut rt);
+    assert!(rt.find("ev-dlg-attendees-loading").is_some());
 }
 
 #[test]
@@ -696,13 +701,17 @@ fn invitations_keep_one_response_group_while_sending_and_after_confirmation() {
     assert!(!filled(&rt, "ev-dlg-rsvp-Accept") && !filled(&rt, "ev-dlg-join"));
     let positions = |rt: &Runtime<Teams>| ["Accept", "Tentative", "Decline"].map(|answer| rect(rt, &format!("ev-dlg-rsvp-{answer}")));
     let before = positions(&rt);
-    for (answer, status) in [("Accept", "Accepting…"), ("Tentative", "Tentative…"), ("Decline", "Declining…")] {
+    for answer in ["Accept", "Tentative", "Decline"] {
         rt.update(move |s, _| {
             s.m.write().calendar.responding.insert("fx-ev-customer".into(), answer);
         });
         settle(&mut rt);
-        assert_eq!(text_of(&rt, "ev-dlg-answer"), status);
-        assert!(rt.find("ev-dlg-sending").is_some());
+        assert!(rt.find("ev-dlg-answer").is_none());
+        assert_eq!(element(&rt, "ev-dlg-status").label, Some(format!("Sending response: {answer}")));
+        let [x, y, w, h] = rect(&rt, &format!("ev-dlg-rsvp-{answer}"));
+        let [left, top, width, height] = rect(&rt, "ev-dlg-sending");
+        assert!((left + width / 2.0 - x - w / 2.0).abs() < 1.0);
+        assert!((top + height / 2.0 - y - h / 2.0).abs() < 1.0);
         assert!(rt.find("ev-dlg-confirmed").is_none());
         assert_eq!(positions(&rt), before);
         for choice in ["Accept", "Tentative", "Decline"] {

@@ -473,7 +473,13 @@ impl Teams {
             return;
         }
         let key = id.to_owned();
-        self.svc.spawn(move |client| async move { client.graph_event(&key).await }, |s: &mut Teams, result, _| s.on_event_detail(result));
+        let request = key.clone();
+        self.svc.spawn(move |client| async move { client.graph_event(&request).await }, move |s: &mut Teams, result, _| {
+            if result.is_err() {
+                s.m.write().calendar.details_asked.remove(&key);
+            }
+            s.on_event_detail(result)
+        });
     }
 
     /// An event's details came.
@@ -486,7 +492,7 @@ impl Teams {
             }
             Err(e) => {
                 log::warn!("event detail: {e:#}");
-                false
+                true
             }
         }
     }

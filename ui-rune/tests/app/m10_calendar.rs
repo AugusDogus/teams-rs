@@ -287,7 +287,7 @@ fn a_double_press_opens_the_event_and_escape_closes_it() {
     assert_eq!(modal.event.id, "fx-ev-planning");
     assert_eq!(testing::element(&rt, "ev-dlg-title").text.as_deref(), Some("Planning"));
     assert_eq!(testing::element(&rt, "ev-dlg-answer").text.as_deref(), Some("You declined"));
-    assert_eq!(testing::element(&rt, "ev-dlg-summary").text.as_deref(), Some("Loading…"), "its attendees are asked for");
+    assert_eq!(testing::element(&rt, "ev-dlg-attendees-loading").label.as_deref(), Some("Loading attendees"));
     escape(&mut rt);
     assert!(rt.state.ui.layers.event_modal.is_none());
     // A press beside the sheet once that time has passed closes it.

@@ -262,46 +262,43 @@ pub fn answer_words(e: &EventVm) -> &'static str {
     }
 }
 
-fn response_status(s: &Teams, e: &EventVm, pending: Option<&str>, t: &Look) -> El {
-    // Keep the indicator outside the buttons so the actions stay put.
-    let mut status = row().role("status").items_center().gap(5.0).min_w(108.0);
-    let words = if let Some(answer) = pending {
-        status = status.child(crate::sidebar::loader(s, "ev-dlg-sending", 14.0, t).a11y_hidden());
-        match answer {
-            "Accept" => "Accepting…",
-            "Decline" => "Declining…",
-            _ => {
-                status = status.label("Sending tentative response");
-                "Tentative…"
-            }
-        }
-    } else {
-        if ANSWERS.iter().any(|(_, _, response)| e.response.as_deref() == Some(*response)) {
-            status = status.child(icon(&icons::CHECK, 14.0).color(t.text).key("ev-dlg-confirmed").a11y_hidden());
-        }
-        if e.response.as_deref() == Some("TentativelyAccepted") { "Tentative" } else { answer_words(e) }
-    };
+fn response_status(e: &EventVm, pending: Option<&str>, t: &Look) -> El {
+    let mut status = row().key("ev-dlg-status").role("status").items_center().gap(5.0).min_w(108.0);
+    if let Some(answer) = pending {
+        return status.label(format!("Sending response: {answer}"));
+    }
+    if ANSWERS.iter().any(|(_, _, response)| e.response.as_deref() == Some(*response)) {
+        status = status.child(icon(&icons::CHECK, 14.0).color(t.text).key("ev-dlg-confirmed").a11y_hidden());
+    }
+    let words = if e.response.as_deref() == Some("TentativelyAccepted") { "Tentative" } else { answer_words(e) };
     status.child(text(words).key("ev-dlg-answer").font(t.kit.ty.ui_medium).color(t.kit.c.text_base))
 }
 
 // These send a reply. Arrow navigation in a radio group would send one too.
-fn response_actions(e: &EventVm, pending: Option<&str>, t: &Look) -> El {
+fn response_actions(s: &Teams, e: &EventVm, pending: Option<&str>, t: &Look) -> El {
     let mut group = row().key("ev-dlg-rsvp").role("group").label("Respond to meeting")
         .gap(2.0).items_center().padding(2.0).radius(t.kit.radius.lg).fill(t.overlay).border(1.0, t.border);
     for (answer, label, reads) in ANSWERS {
         let id = e.id.clone();
         let current = e.response.as_deref() == Some(reads);
-        let highlighted = pending.map_or(current, |sent| sent == answer);
-        let tone = if highlighted { ButtonTone::Neutral } else { ButtonTone::Ghost };
+        let tone = if current { ButtonTone::Neutral } else { ButtonTone::Ghost };
         let button = Button::new(label).tone(tone).disabled(pending.is_some())
             .on_press(move |s: &mut Teams| {
                 if !current {
                     s.respond_to_event(&id, answer);
                 }
             })
-            .build(t.paint())
-            .key(format!("ev-dlg-rsvp-{answer}"));
-        group = group.child(button);
+            .build(t.paint());
+        // Keep the label's layout while the spinner occupies its place.
+        let button = if pending == Some(answer) {
+            row().role("button").label(label).disabled(true)
+                .child(button.opacity(0.0).a11y_hidden())
+                .child(row().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).center()
+                    .child(crate::sidebar::loader(s, "ev-dlg-sending", 16.0, t).a11y_hidden()))
+        } else {
+            button
+        };
+        group = group.child(button.key(format!("ev-dlg-rsvp-{answer}")));
     }
     group
 }
@@ -353,8 +350,7 @@ fn others<'a>(detail: &'a GraphEvent, group: &str, organizer: &str, me: &str) ->
 /// Who else answered how, in a line (the GPUI app's sheet): a few people
 /// are named with their answers (`shown` is a name as it may be said),
 /// more are counted, those who accepted first.
-pub fn attendees_summary(detail: Option<&GraphEvent>, organizer: &str, me: &str, shown: impl Fn(&str) -> String) -> String {
-    let Some(detail) = detail else { return "Loading…".to_string() };
+pub fn attendees_summary(detail: &GraphEvent, organizer: &str, me: &str, shown: impl Fn(&str) -> String) -> String {
     let count = |group: &str| others(detail, group, organizer, me).len();
     let invited: usize = GROUPS.iter().map(|(group, _)| count(group)).sum();
     match invited {
@@ -386,7 +382,15 @@ pub fn attendees_summary(detail: Option<&GraphEvent>, organizer: &str, me: &str,
 /// No disclosure while the meeting is loading or has no other attendees.
 fn attendee_list(s: &Teams, m: &EventModal, detail: Option<&GraphEvent>, me: &str, t: &Look) -> El {
     let e = &m.event;
-    let invited: Vec<&GraphAttendee> = detail.map(|d| GROUPS.iter().flat_map(|(group, _)| others(d, group, &e.organizer, me)).collect()).unwrap_or_default();
+    let Some(detail) = detail else {
+        if s.m.read().calendar.details_asked.contains(&e.id) {
+            return crate::sidebar::loader(s, "ev-dlg-attendees-loading", 14.0, t).label("Loading attendees");
+        }
+        let id = e.id.clone();
+        return Button::new("Retry loading attendees").size(ButtonSize::Small)
+            .on_press(move |s: &mut Teams| s.ensure_event_detail(&id)).build(t.paint()).key("ev-dlg-retry");
+    };
+    let invited: Vec<&GraphAttendee> = GROUPS.iter().flat_map(|(group, _)| others(detail, group, &e.organizer, me)).collect();
     let summary = attendees_summary(detail, &e.organizer, me, |name| t.shown(name).into_owned());
     if invited.is_empty() {
         return text(summary).key("ev-dlg-summary").font(t.kit.ty.ui).color(t.secondary);
@@ -403,10 +407,10 @@ fn attendee_list(s: &Teams, m: &EventModal, detail: Option<&GraphEvent>, me: &st
                 m.attendees_open = !m.attendees_open;
             }
         });
-    if open && let Some(d) = detail {
+    if open {
         let mut list = col().w_full().px(12.0).pb(10.0).gap(6.0);
         for (group, _) in GROUPS {
-            let members = others(d, group, &e.organizer, me);
+            let members = others(detail, group, &e.organizer, me);
             if members.is_empty() {
                 continue;
             }
@@ -567,7 +571,7 @@ pub fn modal_view(s: &Teams, m: &EventModal, size: [f32; 2]) -> El {
             toolbar = toolbar.child(text(answer_words(e)).key("ev-dlg-answer").font(k.ty.ui_medium).color(k.c.text_base));
         } else {
             let pending = model.calendar.responding.get(&e.id).copied();
-            toolbar = toolbar.child(response_status(s, e, pending, &t)).child(response_actions(e, pending, &t));
+            toolbar = toolbar.child(response_actions(s, e, pending, &t)).child(response_status(e, pending, &t));
         }
     }
 
@@ -843,18 +847,17 @@ mod tests {
 
     #[test]
     fn who_else_is_coming_is_named_for_a_few_and_counted_for_more() {
-        let said = |d: Option<&GraphEvent>| attendees_summary(d, "Sloane Avery", "Theo Hartley", |name| name.to_owned());
-        assert_eq!(said(None), "Loading…");
+        let said = |d: &GraphEvent| attendees_summary(d, "Sloane Avery", "Theo Hartley", |name| name.to_owned());
         // The organizer and you are no part of it.
-        assert_eq!(said(Some(&detail(&[("Sloane Avery", "organizer"), ("Theo Hartley", "accepted")]))), "No one else invited");
+        assert_eq!(said(&detail(&[("Sloane Avery", "organizer"), ("Theo Hartley", "accepted")])), "No one else invited");
         // A few are named with their answers, those who accepted first.
         let few = detail(&[("Oliver Sterling", "none"), ("Camille Durand", "tentativelyAccepted"), ("Clara Whitmore", "accepted"), ("Theo Hartley", "declined")]);
-        assert_eq!(said(Some(&few)), "Clara Whitmore accepted · Camille Durand is tentative · Oliver Sterling hasn't answered");
+        assert_eq!(said(&few), "Clara Whitmore accepted · Camille Durand is tentative · Oliver Sterling hasn't answered");
         // More are counted: how many of them accepted, then the tentative and the declined.
         let more = detail(&[("A", "accepted"), ("B", "accepted"), ("C", "tentativelyAccepted"), ("D", "declined"), ("E", "none")]);
-        assert_eq!(said(Some(&more)), "2 of 5 accepted · 1 tentative · 1 declined");
+        assert_eq!(said(&more), "2 of 5 accepted · 1 tentative · 1 declined");
         let none = detail(&[("A", "none"), ("B", "none"), ("C", "none"), ("D", "declined")]);
-        assert_eq!(said(Some(&none)), "4 invited · none accepted yet · 1 declined");
+        assert_eq!(said(&none), "4 invited · none accepted yet · 1 declined");
     }
 
     #[test]
