@@ -267,6 +267,11 @@ The publish job then advances the README, site links, demo and signed feed
 together on main. A separate job deploys that exact site tree to Vercel and
 waits for the live page, demo and both feeds to match.
 
+On a running Linux desktop, let Teams stage the signed update and use
+**Restart to update** in the sidebar or Settings > About. Replacing the
+installation under a live process invalidates the path its update helper
+checks. Quit Teams first if a manual installation is necessary.
+
 The `beta-release` environment accepts `v*.*.*` tags only. It holds
 `BETA_SIGNING_KEY` (the Ed25519 PEM matching `beta.pub`) and `VERCEL_TOKEN`
 (scoped to the teams-rs project). Keep a private backup of the key.
