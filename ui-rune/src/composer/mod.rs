@@ -120,6 +120,8 @@ pub enum Context {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Editing {
     pub id: String,
+    /// Compare the saved words with the editor's own starting Markdown.
+    original: Arc<str>,
     /// The pictures it already had, as their tags: `[image 1]` to their
     /// count in the box stand for them, and a staged picture's token
     /// counts on from there.

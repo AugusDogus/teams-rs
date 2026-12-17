@@ -77,6 +77,7 @@ pub fn card(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
     let feedback = composer
         .draft_feedback
         .as_ref()
+        .filter(|note| note.source == inbox.source)
         .map(|note| feedback_row(pane, note, &composer.draft_feedback_text, source, t));
     if drafts.is_empty() && warning.is_none() && feedback.is_none() {
         return None;
@@ -398,13 +399,14 @@ fn cross(label: impl Into<String>, tip: impl Into<String>, t: &Look) -> El {
 fn feedback_row(pane: Pane, note: &super::Feedback, edit: &TextEdit, source: &str, t: &Look) -> El {
     let k = &t.kit;
     let (mark, label, asks): (&'static rune::Icon, _, _) = match note.kind {
+        FeedbackFor::Edited => (&icons::CHECK, "Draft edited", "Why did you change it? (optional)"),
         FeedbackFor::Draft(Outcome::Done) => (&icons::CHECK, "Draft sent", "Anything to do differently next time? (optional)"),
         FeedbackFor::ReactionDismissed => (&icons::MESSAGE_SQUARE, "Reaction dismissed", "Anything to do differently next time? (optional)"),
         FeedbackFor::Draft(Outcome::Dismissed) => (&icons::MESSAGE_SQUARE, "Draft dismissed", "What was wrong with it? (optional)"),
     };
     let written = edit.text.trim();
     let (field_label, subject) = match note.kind {
-        FeedbackFor::Draft(_) => ("Draft feedback", "draft"),
+        FeedbackFor::Draft(_) | FeedbackFor::Edited => ("Draft feedback", "draft"),
         FeedbackFor::ReactionDismissed => ("Reaction feedback", "reaction"),
     };
     let (ready, long) = (!written.is_empty() && !note.sending, written.chars().count() > teams_core::draft_feed::FEEDBACK_LIMIT);
@@ -414,7 +416,7 @@ fn feedback_row(pane: Pane, note: &super::Feedback, edit: &TextEdit, source: &st
     let stacked = width < 700.0;
     let prompt = if width < 340.0 {
         "Feedback (optional)"
-    } else if width < 420.0 && !matches!(note.kind, FeedbackFor::Draft(Outcome::Dismissed)) {
+    } else if width < 420.0 && matches!(note.kind, FeedbackFor::Draft(Outcome::Done) | FeedbackFor::ReactionDismissed) {
         "What should change? (optional)"
     } else {
         asks
@@ -589,7 +591,7 @@ impl Teams {
             None
         } else {
             if let Err(error) = Source::check(&url) {
-                self.notify(error.to_string());
+                self.notify_private(error.to_string(), "Check the draft feed address.");
                 return;
             }
             let token = if token.is_empty() {
@@ -606,11 +608,21 @@ impl Teams {
             self.notify_private(format!("Could not save the draft feed settings ({error})."), "Could not save the draft feed settings.");
             return;
         }
+        if self.m.read().compose.suggested.source == source {
+            self.m.write().compose.suggested.next = 0.0;
+            self.fill_draft_feed_settings();
+            return;
+        }
+        // Never send a previous feed's feedback to a new destination.
+        for pane in Pane::ALL {
+            self.composer_mut(pane).draft_feedback = None;
+        }
         self.m.write().compose.suggested = super::Suggested {
             source,
             initialized: true,
             ..Default::default()
         };
+        self.m.read().compose.suggested.sent.save(&mut self.svc.cache);
         self.persist_suggested();
         self.refresh_sidebar();
         self.fill_draft_feed_settings();

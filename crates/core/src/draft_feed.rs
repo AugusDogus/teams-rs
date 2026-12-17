@@ -127,6 +127,23 @@ fn config_dir() -> Option<PathBuf> {
 }
 
 impl Source {
+    /// A private lookup key for a confirmed delivery. Keep a feed change,
+    /// account switch or matching timestamp in another chat from linking
+    /// an edit to the wrong draft. Never persist the feed URL or token here.
+    pub fn sent_key(&self, account: &str, conversation: &str, message: &str) -> Option<[u8; 32]> {
+        use sha2::{Digest, Sha256};
+        if account.is_empty() || conversation.is_empty() || !(1..=20).contains(&message.len())
+            || !message.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let mut hash = Sha256::new();
+        for part in [self.url.as_str(), &self.token, account, conversation, message] {
+            hash.update((part.len() as u64).to_le_bytes());
+            hash.update(part.as_bytes());
+        }
+        Some(hash.finalize().into())
+    }
+
     /// The feed this app reads, if it has one: from the environment, else
     /// from the config directory.
     pub fn load() -> Option<Source> {

@@ -8,7 +8,7 @@ const PREFS: &str = crate::prefs::FILE;
 const STASH: &str = "stash.json";
 const DATA: &[&str] = &[
     teams_model::drafts::FILE, "draft_replies.json", "suggested-in-box.json",
-    "suggested-placed.json", STASH, "stash",
+    "suggested-placed.json", "suggested-sent.json", STASH, "stash",
 ];
 
 #[derive(Debug)]

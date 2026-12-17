@@ -318,7 +318,7 @@ impl Teams {
                     self.settle_sent(pane, pending, id);
                 }
                 if let Some(draft) = suggestion {
-                    self.suggested_sent(pane, &outgoing.conv_id, draft, message);
+                    self.suggested_sent(pane, &outgoing.conv_id, draft, &sent_to, message);
                 }
                 log::info!("composer: message sent to {sent_to} (shown as {pending} until the next page)");
                 // A draft group's first message made its thread, which
@@ -535,7 +535,14 @@ impl Teams {
         let Some(Sending::Edit { conv, unsent, .. }) = c.sending.take_if(|s| matches!(s, Sending::Edit { id: sent, .. } if sent == id)) else { return false };
         self.sending_landed(pane);
         match result {
-            Ok(()) => self.load_messages(pane, true),
+            Ok(()) => {
+                if let Context::Edit(edit) = &unsent.context
+                    && edit.original.trim() != unsent.text.trim()
+                {
+                    self.sent_draft_edited(pane, &conv, id);
+                }
+                self.load_messages(pane, true);
+            }
             Err(e) => {
                 self.put_back(pane, &conv, unsent);
                 match e.downcast_ref::<Refused>().cloned() {
@@ -567,7 +574,7 @@ impl Teams {
         // (Tag for picture, in order: `lift_pictures` makes one of each.)
         let shown = m.images.iter().take(images.len()).map(crate::media::Pic::of_image).collect();
         let c = self.composer_mut(pane);
-        c.context = Context::Edit(Editing { id: id.to_owned(), images, shown });
+        c.context = Context::Edit(Editing { id: id.to_owned(), original: Arc::from(text.as_str()), images, shown });
         c.mentions = mentions;
         c.staged.images.clear();
         c.picker = None;

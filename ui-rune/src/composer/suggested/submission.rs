@@ -58,13 +58,19 @@ impl Suggested {
 }
 
 impl Teams {
-    pub(in crate::composer) fn suggested_sent(&mut self, pane: Pane, conversation: &str, draft: Submission, message: Option<String>) {
+    pub(in crate::composer) fn suggested_sent(&mut self, pane: Pane, conversation: &str, draft: Submission, sent_to: &str, message: Option<String>) {
         let Submission { id, source } = draft;
         let mut model = self.m.write();
         let still_open = model.open_id(pane) == Some(conversation);
+        let key = source.as_ref().filter(|_| self.svc.live())
+            .and_then(|source| source.sent_key(&model.me.id, sent_to, message.as_deref()?));
         let inbox = &mut model.compose.suggested;
         if inbox.source != source || inbox.settled.contains(&id) {
             return;
+        }
+        if let Some(key) = key {
+            inbox.sent.remember(key, id.clone());
+            inbox.sent.save(&mut self.svc.cache);
         }
         // A different draft may already own the box when a retry lands.
         if inbox.in_box.get(conversation) == Some(&id) {

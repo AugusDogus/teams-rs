@@ -4,6 +4,8 @@
 
 use std::collections::HashMap;
 
+use crate::composer::suggested::FeedbackFor;
+use teams_core::draft_feed::Outcome;
 use crate::services::Cache;
 use crate::state::{Pane, Teams};
 
@@ -562,7 +564,7 @@ pub const SCENES: &[crate::testing::Scene] = &[
     ("suggested-expanded", |s| {
         *s = draft_scene();
         s.composer_mut(Pane::Main).previewed_suggestion = Some("design-review-next-steps".into());
-        s.show_draft_feedback(Pane::Main, true, "");
+        s.show_draft_feedback(Pane::Main, FeedbackFor::Draft(Outcome::Done), "");
     }),
     // Three drafts for one chat: two answering messages, one answering
     // none and bringing a file; and the line that takes a note for the
@@ -575,7 +577,13 @@ pub const SCENES: &[crate::testing::Scene] = &[
         *s = signed_in();
         s.open(Pane::Main, DESIGN_REVIEW, None);
         s.focus_composer(Pane::Main);
-        s.show_draft_feedback(Pane::Main, false, "");
+        s.show_draft_feedback(Pane::Main, FeedbackFor::Draft(Outcome::Dismissed), "");
+    }),
+    ("draft-edited", |s| {
+        *s = signed_in();
+        s.open(Pane::Main, DESIGN_REVIEW, None);
+        s.focus_composer(Pane::Main);
+        s.show_draft_feedback(Pane::Main, FeedbackFor::Edited, "");
     }),
     ("suggested-updated", |s| {
         *s = draft_scene();

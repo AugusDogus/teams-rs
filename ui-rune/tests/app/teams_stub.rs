@@ -3,6 +3,7 @@
 //! Rune drains the result on its own AppHandle queue. Never start Trouter.
 
 mod apps;
+mod draft_feed;
 mod history;
 mod local_emoji;
 mod reactions;

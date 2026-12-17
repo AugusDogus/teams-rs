@@ -9,6 +9,9 @@ mod attachment_tests;
 mod hint_tests;
 #[cfg(test)]
 mod reaction_tests;
+mod sent;
+#[cfg(test)]
+mod sent_tests;
 mod submission;
 #[cfg(test)]
 mod submission_tests;
@@ -49,6 +52,7 @@ pub struct Suggested {
     initialized: bool,
     asking: bool,
     next: f64,
+    sent: sent::SentDrafts,
     settled: HashSet<String>,
     applying: HashSet<String>,
     hushed: HashSet<String>,
@@ -111,6 +115,7 @@ impl Suggested {
         Self {
             in_box: cache.load(IN_BOX).unwrap_or_default(),
             placed: cache.load(PLACED).unwrap_or_default(),
+            sent: sent::SentDrafts::load(cache),
             ..Self::default()
         }
     }
@@ -1030,14 +1035,16 @@ impl Teams {
 
     fn offer_draft_feedback(&mut self, pane: Pane, id: String, kind: FeedbackFor, told: Told) {
         let now = self.ui.clock.now();
+        let source = self.m.read().compose.suggested.source.clone();
         let composer = self.composer_mut(pane);
         if composer
             .draft_feedback
             .as_ref()
-            .is_none_or(|_| composer.draft_feedback_text.text.trim().is_empty())
+            .is_none_or(|note| note.source != source || composer.draft_feedback_text.text.trim().is_empty())
         {
             composer.draft_feedback_text = TextEdit::new("");
             composer.draft_feedback = Some(Feedback {
+                source,
                 id,
                 kind,
                 told,
@@ -1047,14 +1054,10 @@ impl Teams {
         }
     }
 
-    /// The feedback line as a draft just sent (`sent`) or dismissed
-    /// leaves it over `pane`'s box, with `words` typed in it: for scenes,
-    /// which are offline, where no draft is reported and so none offers it.
-    pub(crate) fn show_draft_feedback(&mut self, pane: Pane, sent: bool, words: &str) {
-        let until = self.ui.clock.now() + 60.0;
-        let composer = self.composer_mut(pane);
-        composer.draft_feedback_text = TextEdit::new(words);
-        composer.draft_feedback = Some(Feedback { id: String::new(), kind: FeedbackFor::Draft(if sent { Outcome::Done } else { Outcome::Dismissed }), told: Told::default(), until, sending: false });
+    /// Offline scenes don't have a feed to trigger the prompt.
+    pub(crate) fn show_draft_feedback(&mut self, pane: Pane, kind: FeedbackFor, words: &str) {
+        self.offer_draft_feedback(pane, String::new(), kind, Told::default());
+        self.composer_mut(pane).draft_feedback_text = TextEdit::new(words);
     }
 
     fn report_suggestion(&mut self, id: String, outcome: Outcome, told: Told, feedback: bool, pane: Pane) -> bool {
@@ -1069,7 +1072,7 @@ impl Teams {
                 // A note on a draft: said either way, as the GPUI app's
                 // (`send_suggested_note`).
                 if feedback {
-                    let standing = s.composer(pane).draft_feedback.as_ref().is_some_and(|note| note.id == id);
+                    let standing = s.composer(pane).draft_feedback.as_ref().is_some_and(|note| note.id == id && note.sending);
                     match &result {
                         Ok(()) => {
                             if standing {
@@ -1080,7 +1083,7 @@ impl Teams {
                         }
                         Err(error) => {
                             let kept = if standing { "It is still where you typed it; Send feedback tries again." } else { "It was not kept." };
-                            if let Some(note) = s.composer_mut(pane).draft_feedback.as_mut().filter(|note| note.id == id) {
+                            if let Some(note) = s.composer_mut(pane).draft_feedback.as_mut().filter(|note| note.id == id && note.sending) {
                                 note.sending = false;
                             }
                             s.show_toast(pane, format!("Your feedback was not sent to {name}: {error}.\n{kept}"),
@@ -1105,6 +1108,9 @@ impl Teams {
         else {
             return;
         };
+        if self.m.read().compose.suggested.source != note.source {
+            return;
+        }
         let told = Told {
             feedback: Some(composer.draft_feedback_text.text.clone()),
             ..note.told.clone()
@@ -1150,8 +1156,9 @@ fn clear_suggestion_reply(composer: &mut super::Composer, reply_to: Option<&str>
 }
 
 #[derive(Clone, Copy)]
-enum FeedbackFor {
+pub(crate) enum FeedbackFor {
     Draft(Outcome),
+    Edited,
     ReactionDismissed,
 }
 
@@ -1159,12 +1166,15 @@ impl FeedbackFor {
     fn outcome(self) -> Outcome {
         match self {
             Self::Draft(outcome) => outcome,
+            Self::Edited => Outcome::Done,
             Self::ReactionDismissed => Outcome::Dismissed,
         }
     }
 }
 
 pub struct Feedback {
+    // A meeting window may keep its own prompt after Settings changes the shared feed.
+    source: Option<Source>,
     id: String,
     kind: FeedbackFor,
     told: Told,

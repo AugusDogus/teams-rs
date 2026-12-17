@@ -2,6 +2,8 @@
 
 use rune::{ClipboardContent, ElementInfo, Key, Mods, Runtime, WheelEvent};
 
+use crate::composer::suggested::FeedbackFor;
+use teams_core::draft_feed::Outcome;
 use crate::Teams;
 use crate::testing::{no_cache, press, runtime, scenes};
 
@@ -167,8 +169,8 @@ fn tab_in_thread_feedback_stays_in_the_thread_with_two_feedback_rows() {
     use crate::Pane;
 
     let mut s = crate::testing::thread();
-    s.show_draft_feedback(Pane::Main, false, "Channel note");
-    s.show_draft_feedback(Pane::Thread, true, "Thread note");
+    s.show_draft_feedback(Pane::Main, FeedbackFor::Draft(Outcome::Dismissed), "Channel note");
+    s.show_draft_feedback(Pane::Thread, FeedbackFor::Draft(Outcome::Done), "Thread note");
     let mut rt = crate::testing::runtime_sized(s, (1500.0, 800.0));
     crate::testing::settle(&mut rt);
     let channel = unique(&rt, "draft-feedback");
