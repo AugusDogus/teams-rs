@@ -221,7 +221,7 @@ pub(super) async fn read_request(stream: &mut TcpStream) -> Option<Asked> {
         bytes.extend_from_slice(&buf[..n]);
     }
     let payload = &bytes[end..(end + length).min(bytes.len())];
-    let binary = headers.iter().any(|(k, v)| k.eq_ignore_ascii_case("content-type") && v == "application/octet-stream").then(|| payload.to_vec());
+    let binary = headers.iter().any(|(k, v)| k.eq_ignore_ascii_case("content-type") && matches!(v.as_str(), "application/octet-stream" | "application/zip")).then(|| payload.to_vec());
     let body = String::from_utf8_lossy(payload).to_string();
     Some(Asked { method, target, headers, body, binary })
 }

@@ -4,7 +4,7 @@ cargo-features = ["profile-rustflags"]
 
 [package]
 name = "teams-rune"
-version = "0.1.21"
+version = "0.1.22"
 edition = "2024"
 license = "GPL-3.0-only"
 description = "Native Microsoft Teams desktop client built with Rune"
@@ -14,6 +14,7 @@ description = "Native Microsoft Teams desktop client built with Rune"
 autotests = false
 
 [dependencies]
+zip = { version = "2", default-features = false, features = ["deflate"] }
 anomaly-rune-ui = { path = "target/anomaly-rune-ui/crates/anomaly-rune-ui" }
 # Keep the app's snapshot and scene flags available in release builds.
 rune = { git = "https://github.com/anomalyco/rune", rev = "802902f775eeb1452e08794f7804be953e529361", features = ["native-file-dialog", "tooling"] }

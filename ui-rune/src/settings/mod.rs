@@ -13,6 +13,8 @@
 mod about;
 mod add_theme;
 pub(crate) mod agents;
+#[cfg(not(target_arch = "wasm32"))]
+mod apps;
 mod audio;
 mod appearance;
 mod camera;
@@ -46,18 +48,22 @@ pub enum SettingsPage {
     Keybindings,
     Calls,
     Agents,
+    #[cfg(not(target_arch = "wasm32"))]
+    Apps,
     About,
 }
 
 impl SettingsPage {
     /// The pages in the sidebar's order, with the words the search field
     /// matches (the GPUI app's).
-    const ALL: [(SettingsPage, &'static str, &'static str); 6] = [
+    const ALL: &'static [(SettingsPage, &'static str, &'static str)] = &[
         (SettingsPage::General, "General", "general meetings window notifications receipts streamer"),
         (SettingsPage::Appearance, "Appearance", "appearance theme dark light system accent color palette layout zoom message text size message spacing bubbles sidebar font typography contrast glass opacity motion animation emoji gif"),
         (SettingsPage::Keybindings, "Keybindings", "keybindings keyboard shortcuts"),
         (SettingsPage::Calls, "Calls", "calls meetings microphone speaker devices"),
         (SettingsPage::Agents, "Agents", "agents mcp server claude codex opencode"),
+        #[cfg(not(target_arch = "wasm32"))]
+        (SettingsPage::Apps, "Apps", "apps manage upload submit organization app catalog zip"),
         (SettingsPage::About, "About", "about version updates release"),
     ];
 
@@ -72,6 +78,8 @@ impl SettingsPage {
             SettingsPage::Keybindings => &crate::icons::KEYBOARD,
             SettingsPage::Calls => &crate::icons::PHONE,
             SettingsPage::Agents => &crate::icons::USERS,
+            #[cfg(not(target_arch = "wasm32"))]
+            SettingsPage::Apps => &crate::icons::LAYOUT_GRID,
             SettingsPage::About => &crate::icons::INFO,
         }
     }
@@ -80,12 +88,14 @@ impl SettingsPage {
 /// The pages the search field's `query` (lowercase, trimmed) leaves in the
 /// sidebar, in order.
 pub fn visible_pages(query: &str) -> impl Iterator<Item = (SettingsPage, &'static str)> + '_ {
-    SettingsPage::ALL.into_iter().filter(move |(_, _, words)| query.is_empty() || words.contains(query)).map(|(page, label, _)| (page, label))
+    SettingsPage::ALL.iter().copied().filter(move |(_, _, words)| query.is_empty() || words.contains(query)).map(|(page, label, _)| (page, label))
 }
 
 /// The settings' own state.
 #[derive(Default)]
 pub struct SettingsUi {
+    #[cfg(not(target_arch = "wasm32"))]
+    submission: apps::Submission,
     key_edit: Option<keybindings::Edit>,
     /// The page showing; `None` while the settings are closed.
     pub page: Option<SettingsPage>,
@@ -129,6 +139,11 @@ pub struct SettingsUi {
 }
 
 impl SettingsUi {
+    #[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
+    pub(crate) fn submitting_app(&self) -> bool {
+        matches!(self.submission, apps::Submission::Sending)
+    }
+
     pub(crate) fn tick(&mut self, now: f64) -> bool {
         let mut changed = self.search.tick(now);
         changed |= self.address_copy.poll(now);
@@ -263,6 +278,8 @@ impl Teams {
     pub fn leave_settings(&mut self) {
         let ui = &mut self.ui.settings;
         ui.page = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        ui.submission.close();
         ui.toasts = Default::default();
         ui.prefs_error = None;
         ui.remove.clear();

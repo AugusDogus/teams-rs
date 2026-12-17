@@ -27,6 +27,8 @@ pub fn page(s: &Teams, page: SettingsPage, [width, height]: [f32; 2], t: &Look) 
         SettingsPage::Keybindings => super::keybindings::view(s, t),
         SettingsPage::Calls => calls(s, t, &mut floating),
         SettingsPage::Agents => agents_page(s, t),
+        #[cfg(not(target_arch = "wasm32"))]
+        SettingsPage::Apps => super::apps::view(s, t),
         SettingsPage::About => highlight(s, t, "version-line", super::about::view(s, t)),
     };
     let note = match s.prefs_keep() {

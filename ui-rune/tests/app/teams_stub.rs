@@ -2,6 +2,7 @@
 //! request in order so a lost, repeated or misdirected write fails the test.
 //! Rune drains the result on its own AppHandle queue. Never start Trouter.
 
+mod apps;
 mod history;
 mod local_emoji;
 mod reactions;
@@ -104,9 +105,10 @@ impl Service {
                         assert_eq!(request.header("authorization"), Some("Bearer fx-token"));
                         let path = self.path_of(&request);
                         // Chat service requests use redirectAs404. The media
-                        // gateway and custom emoji catalog use ordinary HTTP.
-                        let emoji = path.starts_with("/v1/objects/") || path.ends_with("/customemoji/metadata");
-                        assert_eq!(request.header("behavioroverride"), (!emoji && !path.starts_with("/ups/")).then_some("redirectAs404"));
+                        // gateway, app catalog and custom emoji use ordinary HTTP.
+                        let ordinary = path.starts_with("/v1/objects/") || path.ends_with("/customemoji/metadata")
+                            || path.starts_with("/v1.0/appCatalogs/");
+                        assert_eq!(request.header("behavioroverride"), (!ordinary && !path.starts_with("/ups/")).then_some("redirectAs404"));
                         let (status, body) = respond(path, &request);
                         let response = format!(
                             "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",

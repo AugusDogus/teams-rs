@@ -14,7 +14,8 @@ fn search_indexes_feed_labels_but_never_the_address_or_token() {
 #[test]
 fn the_search_leaves_the_pages_its_words_name() {
     let shown = |q: &str| visible_pages(q).map(|(p, _)| p).collect::<Vec<_>>();
-    assert_eq!(shown("").len(), 6);
+    assert_eq!(shown("").len(), 7);
+    assert_eq!(shown("upload"), [SettingsPage::Apps]);
     assert_eq!(shown("updates"), [SettingsPage::About]);
     assert_eq!(shown("shortcuts"), [SettingsPage::Keybindings]);
     assert_eq!(shown("theme"), [SettingsPage::Appearance]);

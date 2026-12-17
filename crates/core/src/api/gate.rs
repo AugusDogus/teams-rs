@@ -193,6 +193,7 @@ mod tests {
     /// The sources that make requests, by their path under `src/api`.
     const SOURCES: &[(&str, &str)] = &[
         ("client.rs", include_str!("client.rs")),
+        ("client/apps.rs", include_str!("client/apps.rs")),
         ("client/people.rs", include_str!("client/people.rs")),
         ("mail.rs", include_str!("mail.rs")),
         ("mail_rules.rs", include_str!("mail_rules.rs")),

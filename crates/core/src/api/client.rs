@@ -9,6 +9,8 @@ use crate::api::models::{EmojiCatalog, MessagesPage, FetchUsersResponse, Message
 use crate::auth::TokenManager;
 use crate::consts;
 
+#[cfg(not(target_arch = "wasm32"))]
+mod apps;
 mod people;
 pub use people::{OrgChart, OrgPerson, PeopleCard, PersonRef, RES_PEOPLE_CARDS};
 

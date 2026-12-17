@@ -6757,7 +6757,7 @@ dependencies = [
 
 [[package]]
 name = "teams-rune"
-version = "0.1.21"
+version = "0.1.22"
 dependencies = [
  "anomaly-rune-ui",
  "anyhow",
@@ -6791,6 +6791,7 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
  "x11rb",
+ "zip 2.6.1",
 ]
 
 [[package]]

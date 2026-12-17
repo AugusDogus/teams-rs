@@ -35,6 +35,18 @@ field `"secret"` = the refresh token. Also capture `"home_account_id"`/`realm`
 (tenant id) from the account entry for the tenant-scoped token endpoint (or use
 `common`).
 
+## Submitting a Teams app for review
+
+The desktop Apps page uses the [Microsoft Graph submission API](https://learn.microsoft.com/en-us/graph/api/teamsapp-publish?view=graph-rest-1.0).
+It posts the original ZIP as `application/zip` to
+`/v1.0/appCatalogs/teamsApps?requiresReview=true` with the signed-in user's
+Graph token. The least privileged delegated permission is `AppCatalog.Submit`.
+The client never omits the review flag, follows a redirect or retries the write.
+A successful response must name the catalog entry and match the manifest ID
+in `externalId`. A validation error can arrive in an HTTP 200 body.
+Checked with a synthetic loopback catalog only. Tenant policies and grants
+can prevent submission.
+
 ## Core chat endpoints (base `https://teams.cloud.microsoft`)
 
 Region segment observed: `amer`. Common query header `behavioroverride: redirectAs404`.

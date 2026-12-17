@@ -127,6 +127,9 @@ fn restart_hold(s: &crate::Teams) -> Option<&'static str> {
     if s.call_shown() {
         return Some("Restart after the call ends or you leave the preview.");
     }
+    if s.ui.settings.submitting_app() {
+        return Some("Wait for the app submission to finish.");
+    }
     for composer in &s.ui.composer {
         if composer.sending.is_some() {
             return Some("Wait for your message to finish sending.");

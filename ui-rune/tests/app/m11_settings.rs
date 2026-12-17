@@ -494,7 +494,7 @@ fn every_page_draws_from_the_sidebars_gear_and_close_returns_to_the_chat() {
     assert!(element(&rt, "sidebar-pane").inert && element(&rt, "settings-layer").rect == element(&rt, "root").rect, "the page over the window's content, which stays laid out under it, out of reach");
     assert!(!rt.state.composer(Pane::Main).edit.focused, "the hidden box lets the keyboard go");
     assert_eq!(texts(&rt, "pane-title"), ["Settings / General"]);
-    assert_eq!(keys(&rt, "settings-tab-"), ["settings-tab-general", "settings-tab-appearance", "settings-tab-keybindings", "settings-tab-calls", "settings-tab-agents", "settings-tab-about"]);
+    assert_eq!(keys(&rt, "settings-tab-"), ["settings-tab-general", "settings-tab-appearance", "settings-tab-keybindings", "settings-tab-calls", "settings-tab-agents", "settings-tab-apps", "settings-tab-about"]);
     for toggle in Toggle::ALL.into_iter().filter(|t| t.page() == SettingsPage::General) {
         assert!(rt.find(toggle.key()).is_some(), "{toggle:?}'s switch");
     }
@@ -535,6 +535,10 @@ fn every_page_draws_from_the_sidebars_gear_and_close_returns_to_the_chat() {
     assert!(rt.find("mic-select-trigger").is_some() && rt.find("speaker-select-trigger").is_some() && rt.find("record-calls-toggle").is_some());
     assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Fixture Desk Microphone")), "the microphone teams-client was told to use");
     assert!(rt.find("devices-note").is_some());
+
+    tap(&mut rt, "settings-tab-apps");
+    assert_eq!(texts(&rt, "pane-title"), ["Settings / Apps"]);
+    assert!(element(&rt, "app-choose").disabled, "an offline copy cannot select a package");
 
     tap(&mut rt, "settings-tab-agents");
     assert!(rt.find("mcp-server-toggle").is_some() && rt.find("mcp-owner-note").is_some());

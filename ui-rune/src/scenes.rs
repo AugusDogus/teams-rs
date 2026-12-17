@@ -929,6 +929,8 @@ pub const SCENES: &[crate::testing::Scene] = &[
     ("settings-keybindings", |s| crate::settings::scenes::page(s, crate::settings::SettingsPage::Keybindings)),
     ("settings-calls-preview", crate::settings::scenes::calls_preview),
     ("settings-backgrounds", crate::settings::scenes::background_gallery),
+    #[cfg(not(target_arch = "wasm32"))]
+    ("settings-apps", |s| crate::settings::scenes::page(s, crate::settings::SettingsPage::Apps)),
     ("settings-about", |s| crate::settings::scenes::page(s, crate::settings::SettingsPage::About)),
     ("settings-agents", |s| crate::settings::scenes::page(s, crate::settings::SettingsPage::Agents)),
     ("add-theme", crate::settings::scenes::add_theme),
