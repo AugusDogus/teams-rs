@@ -15,8 +15,8 @@ crate-type = ["cdylib"]
 
 [dependencies]
 anomaly-rune-ui = { path = "../target/anomaly-rune-ui/crates/anomaly-rune-ui" }
-rune = { git = "https://github.com/anomalyco/rune", rev = "be7e403e275a50b77e36377c775f638cc0380205", default-features = false, features = ["media", "cpu-boot", "a11y-tree", "text-edit", "virtual-list", "spellcheck", "partial-damage", "retained-paint", "layer-effects", "web-browser", "png", "jpeg", "gif", "webp", "animated"] }
-rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "be7e403e275a50b77e36377c775f638cc0380205" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "802902f775eeb1452e08794f7804be953e529361", default-features = false, features = ["media", "cpu-boot", "a11y-tree", "text-edit", "virtual-list", "spellcheck", "partial-damage", "retained-paint", "layer-effects", "web-browser", "png", "jpeg", "gif", "webp", "animated"] }
+rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "802902f775eeb1452e08794f7804be953e529361" }
 teams-core = { path = "../../crates/core" }
 teams-model = { path = "../../crates/model" }
 chrono = { version = "0.4", features = ["wasmbind"] }
@@ -31,7 +31,7 @@ getrandom = { version = "0.2", features = ["js"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 js-sys = "0.3"
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "be7e403e275a50b77e36377c775f638cc0380205", default-features = false, features = ["markdown"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "802902f775eeb1452e08794f7804be953e529361", default-features = false, features = ["markdown"] }
 wasm-bindgen = "=0.2.129"
 wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = ["Blob", "File"] }

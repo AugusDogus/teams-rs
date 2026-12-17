@@ -187,6 +187,7 @@ Window keys go through `shell::on_key`, so they work with focus on a button or n
 | Enter, Shift+Enter (composer) | send; new line | |
 | Up (empty composer) | edit our last message | |
 | Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+Shift+S (composer) | bold, italic, underline, strike | |
+| Ctrl+Insert (Windows and Linux) | Copy selected text. | |
 | Up, Down, Enter, Backspace (Forward dialog's To field) | walk the chats listed, pick the lit one (the keyboard then in the message; with none listed and someone picked, Enter goes there too), take the last pick back from the empty field | |
 | Up, Down, Enter, Tab, Escape (mention list) | move, pick, close; the list takes no keyboard, the pointer over a row only lights it (Enter puts in the keyboard's row, as the GPUI app's), and a press off the list goes where it lands (no backdrop, as the GPUI app's) | |
 | Ctrl+Shift+R (composer) | the selection in red (`==words==`), the official client's font colour | |
@@ -521,7 +522,7 @@ work and video memory.
 
 ## Desktop updates
 
-Desktop packages use [Rune’s updater](https://github.com/anomalyco/rune/tree/be7e403e275a50b77e36377c775f638cc0380205/crates/rune-update) at the same revision as the UI. The live window checks the [beta feed](https://teams.rs/updates/teams-beta.json) after ten seconds and normally every ten minutes. Rune verifies each newer release against the embedded Ed25519 public key, stores the highest accepted sequence and verifies the download size and digest. The app stages updates in the background and installs on normal quit, without a forced restart. Sign-out and failed window exits skip installation.
+Desktop packages use [Rune’s updater](https://github.com/anomalyco/rune/tree/802902f775eeb1452e08794f7804be953e529361/crates/rune-update) at the same revision as the UI. The live window checks the [beta feed](https://teams.rs/updates/teams-beta.json) after ten seconds and normally every ten minutes. Rune verifies each newer release against the embedded Ed25519 public key, stores the highest accepted sequence and verifies the download size and digest. The app stages updates in the background and installs on normal quit, without a forced restart. Sign-out and failed window exits skip installation.
 
 Once a package is ready, **Restart to update** in the sidebar or **Settings → About** asks Rune to install it and reopen Teams. A call, call preview, pending or failed send, message edit or unsaved attachment holds the action until you press it again after resolving the issue. Both windows recheck at quit consent. Rune’s supervisor launches the replacement without replaying meeting links. The replacement enters Rune’s handover before acquiring the live lock. The `update-ready` fixture in a `desktop-launch` build shows the sidebar action without starting an updater.
 
@@ -545,6 +546,21 @@ after extracting the package. It uses a separate display, profile and
 non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
+
+### 802902f, 2026-12-17
+
+[Rune dev](https://github.com/anomalyco/rune/compare/be7e403...802902f)
+advanced 83 commits to `802902f775eeb1452e08794f7804be953e529361`.
+Desktop, web and the Anomaly UI showcase share this revision. Anomaly UI
+stays at `a0991aea`. Its lockfile patch follows Rune's move to `rune-json`
+and the split of media, text, accessibility and CPU rendering into separate
+crates. Both Linux window patches still apply.
+
+Rune remounts virtual lists when their content shrinks and reuses layout
+for repeated paragraphs. Check chat switches, narrow drafts and selection
+across emoji. The web demo gets icon rendering through `web-browser`.
+Metal now limits the number of command buffers in flight and caches
+compiled shaders. Check both Mac packages before publishing.
 
 ### be7e403, 2026-12-17
 
