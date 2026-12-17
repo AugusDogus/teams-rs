@@ -160,7 +160,7 @@ impl Teams {
                 for id in seen {
                     self.mark_activity_read(&id, Asked::Implied);
                 }
-                if self.m.read().sidebar.unread_only {
+                if self.m.read().sidebar.in_activity() {
                     self.refresh_sidebar();
                 }
                 // The faces of what waits on you; the view's come as its
@@ -239,7 +239,7 @@ impl Teams {
         if let Some((thread, Some(message))) = mention {
             self.mark_mention_row_read(&thread, &message);
         }
-        if self.m.read().sidebar.unread_only {
+        if self.m.read().sidebar.in_activity() {
             self.refresh_sidebar();
         }
         true
@@ -355,6 +355,9 @@ impl Teams {
             }
             for r in self.m.write().activity.mentions.values_mut() {
                 r.read = true;
+            }
+            if self.m.read().sidebar.in_activity() {
+                self.refresh_sidebar();
             }
         }
     }

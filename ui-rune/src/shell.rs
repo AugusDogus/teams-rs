@@ -147,8 +147,8 @@ impl Teams {
     /// the keyboard go and its animations stop, nothing waking the window
     /// for frames nobody sees (its list's rows bring them back on return).
     fn view_shown(&mut self) {
-        let unread_only = self.ui.shell.view == AppView::Activity && self.ui.shell.filter_text().trim().is_empty();
-        if self.m.read().sidebar.unread_only != unread_only {
+        let activity = self.ui.shell.view == AppView::Activity && self.ui.shell.filter_text().trim().is_empty();
+        if self.m.read().sidebar.in_activity() != activity {
             self.refresh_sidebar();
         }
         if self.ui.shell.view == AppView::Chat {

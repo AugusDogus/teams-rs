@@ -369,34 +369,33 @@ fn a_stack_card_s_dismiss_acts_as_the_press_goes_down() {
     assert!(rt.state.ui.shell.view != AppView::Calendar || rt.state.ui.layers.event_modal.is_none(), "the release opens nothing");
 }
 
-// S5: beside the Activity feed the list is what is unread, said so, and
-// says when there is nothing.
 #[test]
-fn beside_the_feed_the_list_is_captioned_unread_and_says_when_caught_up() {
-    let rt = shown(activity());
-    assert_eq!(testing::element(&rt, "sidebar-unread").text.as_deref(), Some("UNREAD"));
-    assert!(rt.find("sidebar-caught-up").is_none(), "something is unread");
-    // On the chats, no caption.
-    assert!(shown(with_activity()).find("sidebar-unread").is_none());
-    // Everything read: the caption stays over the empty state.
-    let mut s = activity();
-    {
-        let mut m = s.m.write();
-        let sidebar = &mut m.sidebar;
-        for c in sidebar.folders.iter_mut().flat_map(|f| f.chats.iter_mut()).chain(sidebar.recent.iter_mut()).chain(sidebar.teams.iter_mut().flat_map(|t| t.channels.iter_mut())) {
-            c.unread = false;
-        }
-        for a in m.activity.rows.iter_mut() {
-            a.read = true;
-        }
-        for f in m.activity.followed.iter_mut() {
-            f.unread = false;
-        }
-    }
-    s.refresh_sidebar();
-    let rt = shown(s);
-    assert!(rt.find("sidebar-unread").is_some());
-    assert_eq!(texts_in(&rt, "sidebar-caught-up"), ["You're all caught up.", "Chats and channels with something new are listed here."]);
+fn an_unread_reaction_keeps_the_bell_dot_and_normal_chat_navigation() {
+    let mut s = testing::no_cache();
+    let (_, load) = testing::scenes().iter().find(|(name, _)| *name == "activity-reaction").expect("reaction fixture");
+    load(&mut s);
+    let mut rt = shown(s);
+    assert_eq!(rt.state.activity_unread(), 1);
+    assert!(rt.find("activity-dot").is_some() && rt.find("activity-unread-dot").is_some());
+    assert!(rt.find("sidebar-caught-up").is_none() && rt.find("sidebar-unread").is_none());
+    assert!(rt.find("h-__recent").is_some());
+    rt.update(|s, _| {
+        let feed = serde_json::json!({ "version": 1, "drafts": [{ "id": "d-chat", "conversation": DESIGN_REVIEW, "text": "Thursday works." }] });
+        s.receive_draft_feed(teams_model::suggested::Feed::parse(&feed.to_string()).unwrap());
+        s.on_activity(Ok((testing::fixture_feed(), Vec::new())));
+    });
+    settle(&mut rt);
+    let heading = testing::element(&rt, "sidebar-unread");
+    assert_eq!(heading.text.as_deref(), Some("UNREAD CONVERSATIONS"));
+    assert!(testing::element(&rt, &format!("draft-{DESIGN_REVIEW}")).rect[1] < heading.rect[1]);
+    assert!(rt.find("h-__recent").is_none());
+    rt.update(|s, _| {
+        s.on_activity(Ok((Vec::new(), Vec::new())));
+    });
+    settle(&mut rt);
+    assert!(rt.find("activity-dot").is_none() && rt.find("sidebar-unread").is_none());
+    assert!(rt.find("h-__recent").is_some());
+    assert!(rt.find(&format!("draft-{DESIGN_REVIEW}")).is_some());
 }
 
 // S6: a team's name and "CHANNELS" head that team's list alone: not what

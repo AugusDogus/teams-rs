@@ -258,6 +258,23 @@ pub fn scene_activity(s: &mut Teams) {
     *s = crate::scenes::with_pictures(activity(), crate::scenes::reaction_art());
 }
 
+/// One unread reaction, with no unread messages or followed replies.
+pub fn scene_activity_reaction(s: &mut Teams) {
+    scene_activity(s);
+    {
+        let mut m = s.m.write();
+        let sidebar = &mut m.sidebar;
+        for chat in sidebar.folders.iter_mut().flat_map(|f| &mut f.chats).chain(&mut sidebar.recent).chain(sidebar.teams.iter_mut().flat_map(|t| &mut t.channels)) {
+            chat.unread = false;
+        }
+        for item in &mut m.activity.rows {
+            item.read = !matches!(item.kind, teams_model::activity::ActivityKind::Reaction { .. });
+        }
+        m.activity.followed.clear();
+    }
+    s.refresh_sidebar();
+}
+
 /// A chat of the user's section dragged down onto the next: the accent
 /// edge under that row, the chat's name carried with the pointer.
 pub fn scene_sidebar_drag(s: &mut Teams) {

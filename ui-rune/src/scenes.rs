@@ -867,6 +867,7 @@ pub const SCENES: &[crate::testing::Scene] = &[
     ("files", crate::panel_scenes::scene_files),
     ("files-folder", crate::panel_scenes::scene_files_folder),
     ("activity", crate::panel_scenes::scene_activity),
+    ("activity-reaction", crate::panel_scenes::scene_activity_reaction),
     ("activity-days", crate::panel_scenes::scene_activity_days),
     ("activity-stack", crate::panel_scenes::scene_activity_stack),
     ("sidebar-drag", crate::panel_scenes::scene_sidebar_drag),

@@ -1,8 +1,8 @@
 //! The Activity view drawn as the GPUI app draws it
 //! (`render_activity_view`): everything that has happened as one list
 //! down the middle of the view (`feed.rs`), meeting reminders over it
-//! while there are any (`reminders::section`). No tabs: what is unread is
-//! the sidebar's list beside it, and what waits on you is in the feed.
+//! while there are any (`reminders::section`). Unread conversations take
+//! the place of ordinary sidebar navigation only when there are any.
 //! The top bar carries Mark all read, dimmed with nothing to mark.
 
 use rune::{El, col};

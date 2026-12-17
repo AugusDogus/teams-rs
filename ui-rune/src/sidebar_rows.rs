@@ -52,7 +52,7 @@ pub fn list(s: &Teams) -> El {
         (
             model.sidebar.rows.len(),
             model.sidebar.rev,
-            model.sidebar.unread_only,
+            model.sidebar.unread_only(),
             model.sidebar.shown_team(&model.prefs).is_none(),
         )
     };
@@ -322,6 +322,9 @@ fn build_row(s: &Teams, i: usize, ctx: &RowCtx) -> El {
     };
     let key = side_row_key(side_row);
     match side_row {
+        SideRow::Section { key: section, .. } if section == "__unread" => {
+            col().key(key).child(crate::sidebar::caption("sidebar-unread", "UNREAD CONVERSATIONS", &ctx.t))
+        }
         SideRow::Section { key: section, .. } if section == "__channels" => {
             col().key(key).child(crate::sidebar::caption("sidebar-channels", "CHANNELS", &ctx.t))
         }

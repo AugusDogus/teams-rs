@@ -168,6 +168,15 @@ pub struct WinUi {
     pub link_under: Option<crate::html_view::LinkUnder>,
 }
 
+/// The meeting window can refresh the main sidebar too. Remember when
+/// Activity is open even if only a reaction is unread and we show chats.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SidebarList {
+    Normal,
+    ActivityFallback,
+    UnreadConversations,
+}
+
 /// The sidebar's chat tree, and the rows its list draws from it.
 pub struct Sidebar {
     pub folders: Vec<FolderVm>,
@@ -192,8 +201,7 @@ pub struct Sidebar {
     /// as the rows were last made: the meeting window rebuilds the rows
     /// (a name it learned) as the main window lists them.
     pub listed: (usize, String),
-    /// Whether the main window currently shows the unread Activity sidebar.
-    pub unread_only: bool,
+    list: SidebarList,
     pub team_space: Option<String>,
 }
 
@@ -495,21 +503,28 @@ impl Teams {
         };
         let mut m = self.m.write();
         let m = &mut *m;
-        if win == crate::host::Win::Main {
-            let unread_only = self.ui.shell.view == teams_model::AppView::Activity && listed.1.trim().is_empty();
-            self.ui.shell.reset_sidebar_scroll |= m.sidebar.unread_only != unread_only;
-            m.sidebar.unread_only = unread_only;
-        }
-        m.sidebar.refresh(listed.0, &listed.1, &m.prefs);
+        let activity = match win {
+            crate::host::Win::Main => self.ui.shell.view == teams_model::AppView::Activity && listed.1.trim().is_empty(),
+            crate::host::Win::Meeting => m.sidebar.in_activity(),
+        };
+        let now = chrono::Utc::now().timestamp_millis();
+        let unread = activity.then(|| m.activity_sidebar_rows(listed.0, now)).filter(|rows| !rows.is_empty());
+        let was_unread = m.sidebar.unread_only();
         let open = m.open_id(Pane::Thread).map(str::to_owned);
         let follows = &m.activity.followed;
-        let now = chrono::Utc::now().timestamp_millis();
-        m.sidebar.rows = if m.sidebar.unread_only {
-            let rows = m.activity_sidebar_rows(listed.0, now);
-            crate::threads::with_unread_thread_rows(rows, follows, open.as_deref())
+        if let Some(mut rows) = unread {
+            m.sidebar.list = SidebarList::UnreadConversations;
+            rows.insert(0, SideRow::Section { key: "__unread".into(), label: "Unread conversations".into(), expanded: true });
+            m.sidebar.rows = crate::threads::with_unread_thread_rows(rows, follows, open.as_deref());
+            m.sidebar.rev += 1;
         } else {
-            crate::threads::with_followed_rows(std::mem::take(&mut m.sidebar.rows), follows, open.as_deref(), now)
-        };
+            m.sidebar.list = if activity { SidebarList::ActivityFallback } else { SidebarList::Normal };
+            m.sidebar.refresh(listed.0, &listed.1, &m.prefs);
+            m.sidebar.rows = crate::threads::with_followed_rows(std::mem::take(&mut m.sidebar.rows), follows, open.as_deref(), now);
+        }
+        if win == crate::host::Win::Main {
+            self.ui.shell.reset_sidebar_scroll |= was_unread != m.sidebar.unread_only();
+        }
         // A filter lists matching conversations without a second row for their drafts.
         if listed.1.is_empty() {
             let drafts = m.compose.suggested.sidebar_rows(m);
@@ -646,7 +661,7 @@ impl Sidebar {
             rows: Vec::new(),
             rev: 0,
             listed: (RECENT_PAGE, String::new()),
-            unread_only: false,
+            list: SidebarList::Normal,
             team_space: None,
         };
         (sidebar, selected)
@@ -683,12 +698,17 @@ impl Sidebar {
         self.rev += 1;
     }
 
-    /// The team whose channels alone the list shows (the GPUI app's
-    /// `SidebarSpace::Team`): none where the sidebar lists the teams
-    /// itself, or beside the Activity feed, whose list is what is unread
-    /// of every space.
+    pub(crate) fn in_activity(&self) -> bool {
+        self.list != SidebarList::Normal
+    }
+
+    pub(crate) fn unread_only(&self) -> bool {
+        self.list == SidebarList::UnreadConversations
+    }
+
+    /// The current team is hidden when the list spans multiple spaces.
     pub fn shown_team(&self, prefs: &crate::prefs::Prefs) -> Option<&TeamVm> {
-        if self.unread_only || prefs.teams_in_sidebar.unwrap_or(false) {
+        if self.unread_only() || prefs.teams_in_sidebar.unwrap_or(false) {
             return None;
         }
         self.team_space.as_ref().and_then(|id| self.teams.iter().find(|team| team.id == *id))
