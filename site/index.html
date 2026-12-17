@@ -273,64 +273,23 @@ Explain what the connection can access, then wait for me to approve it in teams.
       <h2 id="faq-title">Good to know</h2>
       <details open>
         <summary>Can I use my work account?</summary>
-        <p>The demo runs in your browser with sample conversations. In the desktop app, sign in with the Microsoft account you already use for Teams. Your chats, channels and calendar sync directly with Microsoft. Your organization’s sign-in policies still apply.</p>
+        <p>Sign in to the desktop app with your usual Teams account. Your organization’s sign-in policies still apply. The browser demo uses sample conversations.</p>
       </details>
       <details>
-        <summary>How does it differ from Teams on the web?</summary>
-        <p>teams.rs draws its own interface in Rust. The browser window closes after sign-in, and the app handles your messages, calls and desktop notifications directly.</p>
+        <summary>Is this a native app?</summary>
+        <p>Yes. The app is written in Rust. After browser sign-in, it connects directly to Microsoft for chats, calls and notifications.</p>
       </details>
       <details>
-        <summary>How do I find an unfinished reply?</summary>
-        <p>Choose a team on the left, then select a preview in <strong>Drafts</strong> above its channels to return to the exact post or thread.</p>
-        <p>In the narrow demo, use the sidebar button to switch chats. Choose <strong>Explore → Channel thread</strong> to return to your reply.</p>
-      </details>
-      <details>
-        <summary>Who can I @mention in a channel?</summary>
-        <p>Type <strong>@</strong> and a name in a post or reply. Standard channels suggest members of the whole team. Private and shared channels suggest members of that channel.</p>
-      </details>
-      <details>
-        <summary>How do Workflows cards appear in chat?</summary>
-        <p>Read the card’s text and facts right in chat. Follow HTTPS links like <strong>View reply</strong>. Open Microsoft Teams for forms and bot commands.</p>
-      </details>
-      <details>
-        <summary>How can I try a custom emoji?</summary>
-        <p>In the desktop app, right-click a message and choose <strong>Preview local emoji</strong>. Pick a GIF, PNG or JPEG from a folder to see it at reaction size. The preview stays on your computer. To share the emoji with everyone in your organization, choose <strong>Upload to org</strong> and confirm.</p>
-      </details>
-      <details>
-        <summary>What happens when a suggested draft changes?</summary>
-        <p>If you’ve edited a suggestion, you can keep your words. Replacing or clearing the suggestion removes its attachments and keeps the files you added.</p>
-      </details>
-      <details>
-        <summary>How do I review a suggested reaction?</summary>
-        <p>If you use a draft feed, open a suggestion in Drafts to jump to the message. Hover over the outlined emoji to see any notes. Click the emoji to react or the × to dismiss it.</p>
-      </details>
-      <details>
-        <summary>How do I join a meeting?</summary>
-        <p>Open the event in Calendar and choose Join. Check your camera, pick a microphone and set your background before you enter.</p>
-      </details>
-      <details>
-        <summary>How do I record meetings automatically?</summary>
-        <p>In <strong>Settings → Calls</strong>, choose a destination under <strong>Record to</strong> and turn on <strong>Record automatically</strong>. For a single meeting, change <strong>Recording</strong> before you join.</p>
-        <p>Choose <strong>Microsoft Teams</strong> to request a recording for meetings in your organization. Teams notifies everyone when recording starts. Check the meeting chat for the recording and, when allowed, a US English transcript. Recording can continue after you leave.</p>
-        <p><strong>This computer</strong> saves audio and shared screens from meetings or direct calls in <strong>Recordings</strong> and transcribes locally. Tell everyone first. Local recording sends no meeting notice.</p>
-      </details>
-      <details>
-        <summary>How does “Teams, then local” work?</summary>
-        <p>Tell everyone in advance that you may record locally. If a technical problem prevents Teams from starting a recording, teams.rs can record locally from that point. Look for <strong>Recording locally</strong> at the top of the call.</p>
-        <p>Your role must allow recording, and meeting policy must permit local recording and transcription. Local recording stays off if Teams denies permission or the result is uncertain. Both Teams options apply to meetings only.</p>
-      </details>
-      <details>
-        <summary>Can I speed up a video in chat?</summary>
-        <p>Press and hold the playing video for <strong>2×</strong> speed. Release to return to normal. For a closer look, choose <strong>Open over the chat</strong>, then <strong>Full screen</strong>.</p>
+        <summary>Where do recordings go?</summary>
+        <p>When your organization allows it, Teams posts the recording in the meeting chat. Local recordings stay on your computer under <strong>Recordings</strong>. Tell everyone before recording locally, since only Teams sends a notice. <a href="https://github.com/AugusDogus/teams-rs#automatic-recording">Recording options</a></p>
       </details>
       <details>
         <summary>What can an agent access?</summary>
-        <p>While teams.rs runs, an approved agent can read chats, channels, calendar events, email and files. It can also read transcripts and view shared screens from local recordings.</p>
-        <p>Agents can create and edit email drafts, move or delete mail, and manage inbox rules. You handle sending email and Teams messages. Review connected agents and revoke access in Settings → Agents.</p>
+        <p>Approved agents can read chats, calendars, email, files, transcripts and screen captures from local recordings. They can also draft, move or delete mail and manage inbox rules. Revoke access in <strong>Settings → Agents</strong>. <a href="https://github.com/AugusDogus/teams-rs#connect-an-agent">Agent permissions</a></p>
       </details>
       <details>
         <summary>How do updates work?</summary>
-        <p>Teams downloads signed beta updates in the background. When one is ready, choose <strong>Restart to update</strong> in the sidebar or let it install the next time you quit.</p>
+        <p>Signed beta updates download in the background. Choose <strong>Restart to update</strong> or let the app install the update when you quit.</p>
       </details>
     </div>
   </section>
