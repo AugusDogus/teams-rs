@@ -12,8 +12,8 @@
       "id": "review",
       "conversation": null,
       "new_chat": true,
-      "target_users": ["nora@larkspur.example", "felix@larkspur.example", "theo@larkspur.example"],
-      "where_link": "msteams:/l/chat/0/0?users=theo@larkspur.example,nora@larkspur.example,felix@larkspur.example&topicName=Review",
+      "target_users": ["felix@larkspur.example", "nora@larkspur.example", "theo@larkspur.example"],
+      "where_link": "msteams:/l/chat/0/0?users=felix@larkspur.example,nora@larkspur.example,theo@larkspur.example&topicName=Review",
       "chat_topic": "Review",
       "title": "Schedule a review",
       "text": "Does Friday morning work?"

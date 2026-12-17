@@ -26,6 +26,12 @@ impl NewChat {
         if draft.new_chat == Some(false) || draft.reply_to.as_deref().is_some_and(|s| !s.trim().is_empty()) {
             return None;
         }
+        // Studio has already decoded and validated the Teams link. Use
+        // its structured recipients directly, including their order.
+        if let (Some(true), Some(value)) = (draft.new_chat, &draft.target_users) {
+            let users = addresses(value.as_array()?.iter().map(|v| v.as_str()))?;
+            return Some(Self { topic: group_topic(&users, draft.chat_topic.clone()), users });
+        }
         let mut linked = None;
         for link in [&draft.where_link, &draft.destination_link].into_iter().flatten() {
             let chat = Self::from_link(link)?;
@@ -37,7 +43,7 @@ impl NewChat {
         let users = match &draft.target_users {
             Some(value) => {
                 let users = addresses(value.as_array()?.iter().map(|v| v.as_str()))?;
-                if linked.as_ref().is_some_and(|chat| chat.users != users) {
+                if linked.as_ref().is_some_and(|chat| chat.users.len() != users.len() || !chat.users.iter().all(|user| users.contains(user))) {
                     return None;
                 }
                 users
@@ -57,7 +63,7 @@ impl NewChat {
             "msteams" if teams || url.host_str().is_none() => {}
             _ => return None,
         }
-        if !url.path().eq_ignore_ascii_case("/l/chat/0/0") {
+        if !url.path().trim_end_matches('/').eq_ignore_ascii_case("/l/chat/0/0") {
             return None;
         }
         let mut lists = url.query_pairs().filter(|(key, _)| key == "users");
@@ -87,7 +93,7 @@ fn addresses<'a>(raw: impl Iterator<Item = Option<&'a str>>) -> Option<Vec<Strin
     for value in raw {
         let address = value?.trim().to_ascii_lowercase();
         let (local, domain) = address.split_once('@')?;
-        if address.len() > 254 || !domain.contains('.')
+        if address.len() > 254 || local.len() > 64 || local.starts_with(['+', '-']) || !domain.contains('.')
             || !local.split('.').all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_+-".contains(&b)))
             || !domain.split('.').all(|s| (1..=63).contains(&s.len()) && !s.starts_with('-') && !s.ends_with('-')
                 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
@@ -101,7 +107,6 @@ fn addresses<'a>(raw: impl Iterator<Item = Option<&'a str>>) -> Option<Vec<Strin
             }
         }
     }
-    users.sort();
     (!users.is_empty()).then_some(users)
 }
 
@@ -110,10 +115,21 @@ mod tests {
     use super::super::Feed;
 
     #[test]
+    fn structured_new_chats_need_no_link_parser() {
+        let feed = Feed::parse(r#"{"version":1,"drafts":[
+            {"id":"n","text":"Hi","new_chat":true,"where_link":"msteams:/l/chat/0/0/?users=nora@larkspur.example,+felix@larkspur.example&topicName=First+review",
+             "target_users":["nora@larkspur.example","felix@larkspur.example"],"chat_topic":"First review"}
+        ]}"#).unwrap();
+        let chat = feed.drafts[0].new_chat.as_ref().unwrap();
+        assert_eq!(chat.users, ["nora@larkspur.example", "felix@larkspur.example"]);
+        assert_eq!(chat.topic.as_deref(), Some("First review"));
+    }
+
+    #[test]
     fn accepts_both_address_formats_without_guessing_an_incomplete_roster() {
         let feed = Feed::parse(r#"{"version":1,"drafts":[
             {"id":"one","text":"Hi","where_link":"msteams:/l/chat/0/0?users=Clara+art%40larkspur.example"},
-            {"id":"two","text":"Hi","conversation":null,"new_chat":true,"target_users":["felix@larkspur.example","clara@larkspur.example"],"where_link":"https://teams.cloud.microsoft/l/chat/0/0?users=clara@larkspur.example%2Cfelix@larkspur.example&topicName=Design%20review"},
+            {"id":"two","text":"Hi","conversation":null,"where_link":"https://teams.cloud.microsoft/l/chat/0/0?users=clara@larkspur.example%2Cfelix@larkspur.example&topicName=Design%20review"},
             {"id":"three","text":"Hi","target_users":["CLARA@larkspur.example","clara@larkspur.example"]},
             {"id":"four","text":"Hi","conversation":"19:existing","where_link":"msteams:/l/message/19:existing/321"},
             {"id":"bad1","text":"Hi","where_link":"https://elsewhere.example/l/chat/0/0?users=clara@larkspur.example"},

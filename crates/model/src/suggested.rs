@@ -363,7 +363,11 @@ impl Feed {
                 // where_link is also present for existing chats. In those
                 // entries an absent reply_to deliberately means a new post.
                 let explicit = draft.conversation.as_deref().map(str::trim).filter(|s| !s.is_empty() && *s != "0");
-                let link = draft.destination_link.as_ref().or(if explicit.is_none() { draft.where_link.as_ref() } else { None });
+                let link = match (draft.new_chat, explicit) {
+                    (Some(true), _) => None,
+                    (_, Some(_)) => draft.destination_link.as_ref(),
+                    (_, None) => draft.destination_link.as_ref().or(draft.where_link.as_ref()),
+                };
                 let linked = link.and_then(|link| match TeamsLink::parse(link) {
                     Some(TeamsLink::Conversation { id, message }) => Some((id, message)),
                     _ => None,
