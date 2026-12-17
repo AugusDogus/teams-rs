@@ -2112,7 +2112,11 @@ impl TeamsClient {
             .into_iter()
             .filter_map(|u| {
                 let object_id = u.mri.as_deref()?.strip_prefix("8:orgid:")?.to_string();
-                Some(crate::api::models::Person { object_id, display_name: u.display_name.unwrap_or_default(), email: u.email.filter(|e| !e.is_empty()) })
+                // A Teams sign-in address may differ from the mailbox.
+                let addresses = [u.email, u.mail, u.user_principal_name];
+                let mut known = addresses.iter().flatten().filter(|e| !e.is_empty());
+                let email = known.clone().find(|e| emails.iter().any(|asked| asked.eq_ignore_ascii_case(e))).or_else(|| known.next()).cloned();
+                Some(crate::api::models::Person { object_id, display_name: u.display_name.unwrap_or_default(), email })
             })
             .collect())
     }
@@ -3233,11 +3237,18 @@ impl TeamsClient {
     /// 2026-09-17): every member an Admin, `threadType: chat`. Returns the
     /// thread id.
     pub async fn create_group_chat(&self, object_ids: &[String]) -> Result<String> {
+        self.create_named_group_chat(object_ids, None).await
+    }
+
+    pub async fn create_named_group_chat(&self, object_ids: &[String], topic: Option<&str>) -> Result<String> {
         self.write_guard("making a group chat", Change::Other)?;
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let url = format!("{}/api/chatsvc/{}/v1/threads", self.api_base(), consts::REGION);
         let members: Vec<serde_json::Value> = object_ids.iter().map(|id| json!({"id": format!("8:orgid:{id}"), "role": "Admin"})).collect();
-        let body = json!({"members": members, "properties": {"threadType": "chat"}});
+        let mut body = json!({"members": members, "properties": {"threadType": "chat"}});
+        if let Some(topic) = topic {
+            body["properties"]["topic"] = json!(topic);
+        }
         trace_request("POST", &url);
         let resp = self.http.post(&url).bearer_auth(token).json(&body).send().await.context("create group chat request failed")?;
         let status = resp.status();
@@ -3425,7 +3436,7 @@ impl TeamsClient {
     /// Returns the id the service gave the message, where its answer has
     /// one ([`sent_message_id`]).
     pub async fn send_message_with(&self, conv_id: &str, html: &str, properties: serde_json::Value, ams_ids: &[String]) -> Result<Option<String>> {
-        self.post_message(conv_id, html, properties, ams_ids).await
+        self.post_message(conv_id, html, properties, ams_ids).await.map(|(_, message)| message)
     }
 
     /// Send a message whose body references uploaded AMS objects (images):
@@ -3493,13 +3504,14 @@ impl TeamsClient {
         Ok(id)
     }
 
-    async fn post_message(&self, conv_id: &str, html: &str, properties: serde_json::Value, ams_ids: &[String]) -> Result<Option<String>> {
+    /// Include the actual conversation, which a first send may have created.
+    pub async fn post_message(&self, conv_id: &str, html: &str, properties: serde_json::Value, ams_ids: &[String]) -> Result<(String, Option<String>)> {
         self.post_message_to(conv_id, html, properties, ams_ids, None).await
     }
 
     /// [`Self::post_message`]; `made_chat` is the chat just made for this
     /// message, after which a second "no such chat" is the answer.
-    async fn post_message_to(&self, conv_id: &str, html: &str, properties: serde_json::Value, ams_ids: &[String], made_chat: Option<String>) -> Result<Option<String>> {
+    async fn post_message_to(&self, conv_id: &str, html: &str, properties: serde_json::Value, ams_ids: &[String], made_chat: Option<String>) -> Result<(String, Option<String>)> {
         self.write_guard("sending a message", Change::Message(conv_id))?;
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let user_id = self.tokens.user_id().await;
@@ -3547,7 +3559,7 @@ impl TeamsClient {
         let status = resp.status();
         let text = resp.text().await.unwrap_or_default();
         if status.is_success() {
-            return Ok(sent_message_id(&text));
+            return Ok((conv_id.to_owned(), sent_message_id(&text)));
         }
         // A chat with one person that nobody has written in yet is not
         // there to post to: it is made as the web client makes one, and the

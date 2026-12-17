@@ -6,7 +6,7 @@
 //! when that row goes. An edit goes the same way to `edit_message`.
 
 use std::sync::atomic::AtomicU64;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context as _, Result};
 
@@ -32,11 +32,36 @@ pub type OutgoingImage = (Vec<u8>, String, Option<(f32, f32)>);
 /// upload counts the bytes landed so far, for a card that shows it.
 pub type OutgoingFile = (Vec<u8>, String, Option<Arc<AtomicU64>>);
 
+/// A retry after an upload or message failure must reuse the group
+/// created on the first attempt. Both copies of Outgoing share the id.
+pub struct NewGroup {
+    members: Vec<String>,
+    topic: Option<String>,
+    created: OnceLock<String>,
+}
+
+impl NewGroup {
+    pub fn for_chat(id: &str, me: &str, topic: Option<String>) -> Option<Arc<Self>> {
+        let mut members = draft_members(id)?;
+        members.insert(0, me.to_owned());
+        Some(Arc::new(Self { members, topic, created: OnceLock::new() }))
+    }
+
+    async fn open(&self, client: &TeamsClient) -> Result<String> {
+        if let Some(id) = self.created.get() {
+            return Ok(id.clone());
+        }
+        let id = client.create_named_group_chat(&self.members, self.topic.as_deref()).await.context("making the group")?;
+        Ok(self.created.get_or_init(|| id).clone())
+    }
+}
+
 /// A message going out, whole: what is sent, and what a Retry sends again
 /// when it failed.
 #[derive(Clone)]
 pub struct Outgoing {
     pub conv_id: String,
+    pub group: Option<Arc<NewGroup>>,
     /// The body, each picture's token a slot ([`image_slot`]) for its tag.
     pub html: String,
     pub images: Vec<OutgoingImage>,
@@ -73,8 +98,7 @@ pub fn message_properties(mentions: Option<String>) -> serde_json::Map<String, s
     properties
 }
 
-/// Send a composed message as the official client does, `my_id` signed
-/// in: a draft group is made first; files go to my OneDrive's chat folder,
+/// Send a composed message as the official client does: a draft group is made first; files go to my OneDrive's chat folder,
 /// each shared to the organisation, and ride along as file cards; the
 /// first link gets its preview; each picture is uploaded into the slot its
 /// token left, or after the text when its token was taken out. The
@@ -84,13 +108,9 @@ pub struct Delivered {
     pub message: Option<String>,
 }
 
-pub async fn deliver(client: &TeamsClient, my_id: &str, conv_id: String, html: String, images: Vec<OutgoingImage>, files: Vec<OutgoingFile>, mentions: Option<String>) -> Result<Delivered> {
-    let conv_id = match draft_members(&conv_id) {
-        Some(others) => {
-            let mut all = vec![my_id.to_string()];
-            all.extend(others);
-            client.create_group_chat(&all).await.context("making the group")?
-        }
+pub async fn deliver(client: &TeamsClient, group: Option<Arc<NewGroup>>, conv_id: String, html: String, images: Vec<OutgoingImage>, files: Vec<OutgoingFile>, mentions: Option<String>) -> Result<Delivered> {
+    let conv_id = match group {
+        Some(group) => group.open(client).await?,
         None => conv_id,
     };
     let mut properties = message_properties(mentions);
@@ -119,17 +139,13 @@ pub async fn deliver(client: &TeamsClient, my_id: &str, conv_id: String, html: S
     let properties = serde_json::Value::Object(properties);
     // A message that is only files still needs a body.
     let html = if html.is_empty() && images.is_empty() { "<p></p>".to_string() } else { html };
-    if images.is_empty() {
-        let message = client.send_message_with(&conv_id, &html, properties, &[]).await?;
-        return Ok(Delivered { conversation: conv_id, message });
-    }
     let mut html = html;
     let mut ids = Vec::new();
     for (n, (bytes, name, dims)) in images.into_iter().enumerate() {
         let id = upload_into_slot(client, &conv_id, &mut html, n, bytes, &name, dims).await?;
         ids.push(id);
     }
-    let message = client.send_message_with(&conv_id, &html, properties, &ids).await?;
+    let (conv_id, message) = client.post_message(&conv_id, &html, properties, &ids).await?;
     Ok(Delivered { conversation: conv_id, message })
 }
 

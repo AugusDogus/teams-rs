@@ -470,7 +470,10 @@ fn build_row(s: &Teams, i: usize, ctx: &RowCtx) -> El {
             })
         }
         SideRow::Draft(draft) => {
-            let title = draft.chat.as_ref().map_or("A chat not in the sidebar", |chat| chat.title.as_str());
+            let inbox = &model.compose.suggested;
+            let recipients = if draft.chat.is_none() { inbox.recipient_chat(&draft.conversation) } else { None };
+            let finding = inbox.finding(&draft.conversation);
+            let title = draft.chat.as_ref().map(|c| c.title.as_str());
             let face = draft
                 .chat
                 .as_ref()
@@ -483,10 +486,14 @@ fn build_row(s: &Teams, i: usize, ctx: &RowCtx) -> El {
                 None
             };
             let line = preview.as_deref().unwrap_or(&draft.line);
-            let version = (draft.reply, line, draft.count, draft.chat.is_some(), title, &face, ctx.t.rev);
+            let version = (draft.reply, line, draft.count, recipients.map(|chat| &chat.users), finding, title, &face, ctx.t.rev);
             memo(key, version, || {
                 let face = face.as_ref().zip(draft.chat.as_ref()).map(|(state, chat)| state.to_face(chat));
-                draft_row(&ctx.t, draft, title, line, face)
+                let addresses = recipients.map(|chat| chat.users.join(", "));
+                let title = title.or(addresses.as_deref()).unwrap_or("A chat not in the sidebar");
+                let short = recipients.and_then(|chat| chat.short_names());
+                let loader = finding.then(|| crate::sidebar::loader(s, "draft-lookup", 16.0, &ctx.t));
+                draft_row(&ctx.t, draft, title, short.as_deref(), line, face, loader)
             })
         }
         SideRow::Thread(thread) => {
@@ -520,22 +527,22 @@ fn build_row(s: &Teams, i: usize, ctx: &RowCtx) -> El {
 /// `#` on a tile, and the notebook's tile only for a chat the sidebar
 /// doesn't list; its first draft's words where the last message's would
 /// be, and how many more it has.
-fn draft_row(t: &Look, draft: &DraftRowVm, title: &str, line: &str, face: Option<Face>) -> El {
+fn draft_row(t: &Look, draft: &DraftRowVm, title: &str, short: Option<&str>, line: &str, face: Option<Face>, loader: Option<El>) -> El {
     let glyph = if draft.reply { &icons::REPLY } else { &icons::NOTEBOOK_PEN };
     let tile = |inside: El| el().key("draft-tile").size(32.0, 32.0).shrink_by(0.0).center().radius(t.kit.radius.md).fill(t.sidebar_item).child(inside);
-    let picture = match (face, &draft.chat) {
-        (Some(face), _) => el().key("draft-face").size(32.0, 32.0).shrink_by(0.0).child(face.el(32.0)),
-        (None, Some(_)) => tile(text("#").font(TextStyle::new(15.0, 440.0)).color(t.secondary)),
-        (None, None) => tile(icon(&icons::NOTEBOOK_PEN, 15.0).color(t.secondary)),
+    let picture = match (loader, face, &draft.chat) {
+        (Some(loader), _, _) => tile(loader),
+        (_, Some(face), _) => el().key("draft-face").size(32.0, 32.0).shrink_by(0.0).child(face.el(32.0)),
+        (_, None, Some(_)) => tile(text("#").font(TextStyle::new(15.0, 440.0)).color(t.secondary)),
+        (_, None, None) if short.is_some() => tile(icon(&icons::USERS, 16.0).color(t.secondary)),
+        (_, None, None) => tile(icon(&icons::NOTEBOOK_PEN, 15.0).color(t.secondary)),
     };
     let preview = row().min_w(0.0).gap(4.0).items_center()
         .child(icon(glyph, 12.0).color(t.tertiary))
         .child(whole_when_cut(t, text(line).font(look::ROW_PREVIEW).color(t.tertiary).grow(1.0).min_w(0.0).truncate(), line))
         .children((draft.count > 1).then(|| text(format!("+{}", draft.count - 1)).font(look::AGE).color(t.tertiary)));
-    let name = match &draft.chat {
-        Some(_) => whole_when_cut(t, t.name(title).font(look::ROW_TITLE).color(t.sidebar_text).truncate(), title),
-        None => text(title).font(look::ROW_TITLE).color(t.sidebar_text).truncate(),
-    };
+    let name = t.name(short.unwrap_or(title)).font(look::ROW_TITLE).color(t.sidebar_text).truncate();
+    let name = if short.is_some() && !t.streamer { name.help(title) } else { whole_when_cut(t, name, title) };
     let body = col().w_full().gap(1.0).child(name).child(preview);
     let said = if draft.unsent && t.streamer {
         format!("{} in {}", draft.line, t.shown(title))

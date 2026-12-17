@@ -11,8 +11,12 @@ use crate::{Pane, Teams};
 const FILE: &str = "suggested-sent.json";
 const LIMIT: usize = 30;
 
+// The first two fields also read records saved before address-only drafts.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Sent([u8; 32], String, #[serde(default)] bool);
+
 #[derive(Default)]
-pub(super) struct SentDrafts(VecDeque<([u8; 32], String)>);
+pub(super) struct SentDrafts(VecDeque<Sent>);
 
 impl SentDrafts {
     pub(super) fn load(cache: &Cache) -> Self {
@@ -27,14 +31,14 @@ impl SentDrafts {
         }
     }
 
-    pub(super) fn remember(&mut self, key: [u8; 32], draft: String) {
-        self.0.retain(|(k, _)| *k != key);
-        self.0.push_front((key, draft));
+    pub(super) fn remember(&mut self, key: [u8; 32], draft: String, new_chat: bool) {
+        self.0.retain(|sent| sent.0 != key);
+        self.0.push_front(Sent(key, draft, new_chat));
         self.0.truncate(LIMIT);
     }
 
-    pub(super) fn find(&self, key: [u8; 32]) -> Option<&str> {
-        self.0.iter().find(|(k, _)| *k == key).map(|(_, draft)| draft.as_str())
+    pub(super) fn find(&self, key: [u8; 32]) -> Option<(&str, bool)> {
+        self.0.iter().find(|sent| sent.0 == key).map(|sent| (sent.1.as_str(), sent.2))
     }
 }
 
@@ -45,16 +49,16 @@ impl Teams {
         }
         let model = self.m.read();
         let inbox = &model.compose.suggested;
-        let Some(id) = inbox.source.as_ref()
+        let Some((id, new_chat)) = inbox.source.as_ref()
             .and_then(|source| source.sent_key(&model.me.id, conversation, message))
             .and_then(|key| inbox.sent.find(key))
-            .map(str::to_owned) else { return };
+            .map(|(id, new_chat)| (id.to_owned(), new_chat)) else { return };
         let still_open = model.open_id(pane) == Some(conversation);
         drop(model);
 
         // A repeat "done" with the exact message ID asks the feed to
         // compare again. It does not close the item a second time.
-        let told = Told { sent_message: Some(message.to_owned()), feedback: None };
+        let told = Told { sent_message: Some(message.to_owned()), conversation: new_chat.then(|| conversation.to_owned()), feedback: None };
         self.report_suggestion(id.clone(), Outcome::Done, told.clone(), false, pane);
         if still_open {
             self.offer_draft_feedback(pane, id, FeedbackFor::Edited, told);

@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "source": "Design Assistant",
+  "drafts": [
+    {
+      "id": "intro",
+      "where_link": "msteams:/l/chat/0/0?users=nora%40larkspur.example",
+      "title": "Introduce the design team",
+      "text": "Welcome to the design team!"
+    },
+    {
+      "id": "review",
+      "conversation": null,
+      "new_chat": true,
+      "target_users": ["nora@larkspur.example", "felix@larkspur.example", "theo@larkspur.example"],
+      "where_link": "msteams:/l/chat/0/0?users=theo@larkspur.example,nora@larkspur.example,felix@larkspur.example&topicName=Review",
+      "chat_topic": "Review",
+      "title": "Schedule a review",
+      "text": "Does Friday morning work?"
+    }
+  ]
+}

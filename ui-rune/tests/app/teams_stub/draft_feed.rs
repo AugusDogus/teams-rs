@@ -123,3 +123,143 @@ async fn editing_a_sent_draft_after_restart_reopens_feedback_for_the_same_messag
     wait_for(&mut rt, "note sent", |rt| rt.find("draft-feedback-text").is_none()).await;
     assert!(timeout(Duration::from_millis(40), service.listener.accept()).await.is_err());
 }
+
+fn new_chats() -> Feed {
+    Feed::parse(include_str!("../../fixtures/drafts/new-chats.json")).unwrap()
+}
+
+const NORA: &str = r#"{"mri":"8:orgid:fx-nora","displayName":"Nora Ellison","email":"n.ellison@larkspur.example","userPrincipalName":"Nora@larkspur.example"}"#;
+const GROUP: &str = "19:fx-review@thread.v2";
+const THREADS: &str = "/api/chatsvc/amer/v1/threads";
+
+#[tokio::test]
+async fn a_first_direct_draft_reports_the_actual_thread_and_survives_a_restart() {
+    let (mut rt, service, inbox, source) = chat("/drafts/intro").await;
+    rt.update(|s, tx| {
+        s.receive_draft_feed(new_chats());
+        s.open_draft_chat("new-chat:intro", tx);
+    });
+    let handle = tokio::runtime::Handle::current();
+    service.drive(&mut rt, &handle, |path, req| {
+        if path.contains("/fetchShortProfile?") {
+            assert_eq!(serde_json::from_str::<Value>(&req.body).unwrap(), json!(["nora@larkspur.example"]));
+            return ("200 OK", format!(r#"{{"value":[{NORA}]}}"#));
+        }
+        assert_eq!(req.method, "GET", "{path}");
+        ("404 Not Found", "LocationLookupFailed".into())
+    }).await;
+    assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some("19:fx-me_fx-nora@unq.gbl.spaces"));
+    assert!(rt.state.composer(Pane::Main).text().is_empty());
+    rt.update(move |s, _| {
+        s.insert_suggestion(Pane::Main, "intro");
+        let mut restored = teams_rune::composer::suggested::Suggested::load(&s.svc.cache);
+        restored.source = Some(source);
+        s.m.write().compose.suggested = restored;
+        let mut feed = new_chats();
+        feed.drafts[0].text = "Welcome, Nora!".into();
+        s.receive_draft_feed(feed);
+        assert_eq!(s.composer(Pane::Main).text(), "Welcome, Nora!");
+        assert!(s.send_now(Pane::Main));
+    });
+    let mut posts = Vec::new();
+    let send = service.drive(&mut rt, &handle, |path, req| {
+        if req.method == "GET" || path.contains("/presence/") || path.contains("/users/fetch?") || path.contains("/users/fetchFederated?") {
+            return ("200 OK", "{}".into());
+        }
+        if path == THREADS {
+            return ("201 Created\r\nLocation: /threads/19:fx-nora_fx-me@unq.gbl.spaces", "{}".into());
+        }
+        let body: Value = serde_json::from_str(&req.body).unwrap();
+        if body["messagetype"] == "Control/Typing" {
+            return ("200 OK", "{}".into());
+        }
+        assert_eq!(body["content"], "<p>Welcome, Nora!</p>", "{path}");
+        posts.push(body["conversationid"].clone());
+        if posts.len() == 1 { ("404 Not Found", "{}".into()) }
+        else { ("201 Created", r#"{"OriginalArrivalTime":1793184720027}"#.into()) }
+    });
+    let expected = json!({"status":"done","sent_message_id":"1793184720027","conversation":"19:fx-nora_fx-me@unq.gbl.spaces"});
+    tokio::join!(send, inbox.report(expected));
+    assert_eq!(posts, ["19:fx-me_fx-nora@unq.gbl.spaces", "19:fx-nora_fx-me@unq.gbl.spaces"]);
+}
+
+#[tokio::test]
+async fn a_group_draft_requires_all_recipients_and_retries_in_the_same_group() {
+    let (mut rt, service, inbox, _) = chat("/drafts/review").await;
+    let handle = tokio::runtime::Handle::current();
+    rt.update(|s, _| s.receive_draft_feed(new_chats()));
+    for complete in [false, true] {
+        rt.update(|s, tx| s.open_draft_chat("new-chat:review", tx));
+        service.drive(&mut rt, &handle, |path, req| {
+            if req.method == "GET" {
+                return ("404 Not Found", String::new());
+            }
+            assert!(path.contains("/fetchShortProfile?"), "{path}");
+            let extra = if complete { r#",{"mri":"8:orgid:fx-felix","mail":"felix@larkspur.example"},{"mri":"8:orgid:fx-me","email":"theo@larkspur.example"}"# } else { "" };
+            ("200 OK", format!(r#"{{"value":[{NORA}{extra}]}}"#))
+        }).await;
+        if !complete {
+            assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some(DESIGN_REVIEW));
+            assert!(rt.state.notice_text().unwrap().contains("every recipient"));
+        }
+    }
+    assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some("draft:fx-felix,fx-nora"));
+    rt.update(|s, _| {
+        s.insert_suggestion(Pane::Main, "review");
+        assert!(s.send_now(Pane::Main));
+    });
+    let mut created = 0;
+    service.drive(&mut rt, &handle, |path, req| {
+        if path == THREADS {
+            created += 1;
+            let body: Value = serde_json::from_str(&req.body).unwrap();
+            assert_eq!(body["properties"]["topic"], "Review");
+            assert_eq!(body["members"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect::<Vec<_>>(),
+                ["8:orgid:fx-me", "8:orgid:fx-felix", "8:orgid:fx-nora"]);
+            return ("201 Created", json!({"threadResource":{"id":GROUP}}).to_string());
+        }
+        assert!(path.ends_with("19%3Afx-review%40thread.v2/messages"), "{path}");
+        ("400 Bad Request", "{}".into())
+    }).await;
+    assert_eq!(created, 1);
+    assert!(timeout(Duration::from_millis(40), inbox.listener.accept()).await.is_err());
+    rt.update(|s, _| s.retry_failed_send(Pane::Main));
+    let send = service.drive(&mut rt, &handle, |path, req| {
+        if req.method == "GET" || path.contains("/presence/") || path.contains("/users/fetch?") || path.contains("/users/fetchFederated?") {
+            return ("200 OK", "{}".into());
+        }
+        assert!(path.ends_with("19%3Afx-review%40thread.v2/messages"), "{path}");
+        assert_eq!(serde_json::from_str::<Value>(&req.body).unwrap()["content"], "<p>Does Friday morning work?</p>");
+        ("201 Created", r#"{"OriginalArrivalTime":1793184720028}"#.into())
+    });
+    tokio::join!(send, inbox.report(json!({"status":"done","sent_message_id":"1793184720028","conversation":GROUP})));
+    assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some(GROUP));
+}
+
+#[tokio::test]
+async fn a_late_or_ambiguous_lookup_cannot_open_a_draft_or_replace_a_composer() {
+    let (mut rt, service, inbox, _) = chat("/drafts/intro").await;
+    let handle = tokio::runtime::Handle::current();
+    for changed in [true, false] {
+        rt.update(move |s, tx| {
+            s.composer_mut(Pane::Main).set_text("My own text");
+            s.receive_draft_feed(new_chats());
+            s.open_draft_chat("new-chat:intro", tx);
+            s.open_draft_chat("new-chat:intro", tx);
+            if changed {
+                let mut feed = new_chats();
+                feed.drafts.remove(0);
+                s.receive_draft_feed(feed);
+            }
+        });
+        let requests = service.drive(&mut rt, &handle, |path, _| {
+            assert!(path.contains("/fetchShortProfile?"));
+            let extra = if changed { String::new() } else { format!(",{}", NORA.replace("fx-nora", "fx-guest")) };
+            ("200 OK", format!(r#"{{"value":[{NORA}{extra}]}}"#))
+        }).await;
+        assert_eq!(requests.len(), 1);
+        assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some(DESIGN_REVIEW));
+        assert_eq!(rt.state.composer(Pane::Main).text(), "My own text");
+    }
+    assert!(timeout(Duration::from_millis(40), inbox.listener.accept()).await.is_err());
+}

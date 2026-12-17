@@ -561,6 +561,15 @@ pub const SCENES: &[crate::testing::Scene] = &[
         s.jump_to_message(Pane::Main, &target.to_string());
     }),
     ("suggested-draft", |s| *s = draft_scene()),
+    ("suggested-new-chat", |s| {
+        *s = signed_in();
+        let feed = teams_model::suggested::Feed::parse(include_str!("../tests/fixtures/drafts/new-chats.json"))
+            .unwrap_or_else(|error| panic!("draft fixture: {error}"));
+        s.receive_draft_feed(feed);
+        // Show the same rows in the narrow drawer and the wide sidebar.
+        s.ui.shell.layout_sidebar(432.0, true);
+        s.set_sidebar_collapsed(false, &mut rune::Tx::default());
+    }),
     ("suggested-expanded", |s| {
         *s = draft_scene();
         s.composer_mut(Pane::Main).previewed_suggestion = Some("design-review-next-steps".into());

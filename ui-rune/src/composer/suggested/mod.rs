@@ -1,6 +1,7 @@
 //! Draft feed polling and composer placement. Only an explicit Insert or Tab places a draft.
 
 mod attachments;
+mod new_chat;
 pub mod edits;
 pub mod reactions;
 #[cfg(test)]
@@ -53,6 +54,8 @@ pub struct Suggested {
     asking: bool,
     next: f64,
     sent: sent::SentDrafts,
+    lookup: Option<std::sync::Arc<str>>,
+    restored: HashMap<String, [u8; 32]>,
     settled: HashSet<String>,
     applying: HashSet<String>,
     hushed: HashSet<String>,
@@ -116,6 +119,7 @@ impl Suggested {
             in_box: cache.load(IN_BOX).unwrap_or_default(),
             placed: cache.load(PLACED).unwrap_or_default(),
             sent: sent::SentDrafts::load(cache),
+            restored: cache.load(new_chat::TARGETS).unwrap_or_default(),
             ..Self::default()
         }
     }
@@ -297,7 +301,11 @@ impl Teams {
         true
     }
 
-    pub fn receive_draft_feed(&mut self, feed: Feed) {
+    pub fn receive_draft_feed(&mut self, mut feed: Feed) {
+        {
+            let model = self.m.read();
+            model.compose.suggested.restore_targets(&model.me.id, &mut feed);
+        }
         let in_box = self.m.read().compose.suggested.in_box.clone();
         for (conversation, id) in in_box {
             // The outgoing message owns these words and files until delivery.
@@ -394,6 +402,10 @@ impl Teams {
         }
         let model = self.m.read();
         let inbox = &model.compose.suggested;
+        let targets = inbox.placed_targets(&model.me.id);
+        if let Err(error) = self.svc.cache.save(new_chat::TARGETS, &targets) {
+            log::warn!("could not save draft recipients: {error}");
+        }
         for (file, entries) in [(PLACED, &inbox.placed), (IN_BOX, &inbox.in_box)] {
             if let Err(error) = self.svc.cache.save(file, entries) {
                 log::warn!("could not save {file}: {error}");
@@ -950,6 +962,9 @@ impl Teams {
     }
 
     pub fn open_draft_chat(&mut self, conversation: &str, tx: &mut Tx) {
+        if self.open_new_chat_draft(conversation) {
+            return;
+        }
         enum Target {
             ReplyTo(String),
             Message { thread: Option<String>, id: String },

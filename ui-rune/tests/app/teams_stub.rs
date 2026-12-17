@@ -109,7 +109,9 @@ impl Service {
                         let path = self.path_of(&request);
                         // Chat service requests use redirectAs404. The media
                         // gateway, app catalog and custom emoji use ordinary HTTP.
-                        let ordinary = path.starts_with("/v1/objects/") || path.ends_with("/customemoji/metadata")
+                        let ordinary = path.starts_with("/api/mt/amer/beta/users/fetchShortProfile?")
+                            || (path.ends_with("/threads") && !request.body.contains("fixedRoster"))
+                            || path.starts_with("/v1/objects/") || path.ends_with("/customemoji/metadata")
                             || path.starts_with("/v1.0/appCatalogs/");
                         assert_eq!(request.header("behavioroverride"), (!ordinary && !path.starts_with("/ups/")).then_some("redirectAs404"));
                         let (status, body) = respond(path, &request);

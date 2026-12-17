@@ -354,6 +354,14 @@ fn preview(s: &Teams, draft: &SuggestedDraft, t: &Look) -> El {
         let note = format!("A new post for {channel}, not a reply: no thread exists for it yet. Insert puts it in \"Start a new post\" below.");
         text(note).key("suggested-new-post").font(k.ty.text_xsmall).color(t.secondary).wrap().pb(6.0)
     });
+    let recipients = draft.new_chat.as_ref().filter(|_| !t.streamer).map(|chat| {
+        let users = chat.users.join(", ");
+        let line = match chat.topic.as_ref().filter(|_| teams_model::send::draft_members(&draft.conversation).is_some()) {
+            Some(topic) => format!("New group “{topic}” with {users}"),
+            None => format!("To {users}"),
+        };
+        text(line).key("suggested-recipients").font(k.ty.text_xsmall).color(t.secondary).wrap().pb(6.0)
+    });
     let words = if t.streamer {
         text("Hidden while the screen is being shown.").key("suggested-hidden").font(k.ty.text_xsmall).color(t.secondary).wrap()
     } else {
@@ -377,6 +385,7 @@ fn preview(s: &Teams, draft: &SuggestedDraft, t: &Look) -> El {
         .max_h(PREVIEW_MAX_H)
         .scroll(rune::ScrollSpec { stick_bottom: false })
         .children(new_post)
+        .children(recipients)
         .child(words)
         .children(files)
 }

@@ -6,15 +6,15 @@ use teams_core::draft_feed::Source;
 fn only_the_last_thirty_distinct_deliveries_survive_a_restart() {
     let mut sent = SentDrafts::default();
     for n in 0..31 {
-        sent.remember([n; 32], format!("draft-{n}"));
+        sent.remember([n; 32], format!("draft-{n}"), false);
     }
-    sent.remember([30; 32], "latest".into());
+    sent.remember([30; 32], "latest".into(), true);
     let mut cache = Cache::Fixtures(Default::default());
     sent.save(&mut cache);
     let restored = SentDrafts::load(&cache);
     assert_eq!(restored.find([0; 32]), None);
-    assert_eq!(restored.find([1; 32]), Some("draft-1"));
-    assert_eq!(restored.find([30; 32]), Some("latest"));
+    assert_eq!(restored.find([1; 32]), Some(("draft-1", false)));
+    assert_eq!(restored.find([30; 32]), Some(("latest", true)));
 }
 
 #[test]

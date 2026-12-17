@@ -34,6 +34,8 @@
 //! `id`, `text` and a chat are needed; the rest is optional. The chat is
 //! `conversation`, or a Teams link in `destination_link`
 //! (`msteams:/l/chat/<id>/0`, or `/l/message/<id>/<message>` for a reply).
+//! A new chat has a null conversation and target_users, or a where_link
+//! like msteams:/l/chat/0/0?users=clara@larkspur.example.
 //! A reply in a channel is to a post, in its thread: `reply_to` is the
 //! post's id, or `conversation` the thread's (`<channel>;messageid=<post>`).
 //!
@@ -41,6 +43,8 @@
 //! `message_id` and optional `thread_id`. Instead of text it carries a
 //! standard Teams `reaction` key and may include a `reason` and `title`.
 
+mod new_chat;
+pub use new_chat::NewChat;
 mod reactions;
 #[cfg(test)]
 mod reaction_tests;
@@ -54,7 +58,9 @@ use serde::Deserialize;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SuggestedDraft {
     pub id: String,
-    /// The chat or channel it is for.
+    /// Address-only requests retain their recipients across feed revisions.
+    pub new_chat: Option<NewChat>,
+    /// Chat or channel id, or a local row key until recipients resolve.
     pub conversation: String,
     /// The message it answers, if it is a reply.
     pub reply_to: Option<String>,
@@ -308,6 +314,10 @@ struct RawDraft {
     conversation: Option<String>,
     #[serde(default)]
     destination_link: Option<String>,
+    where_link: Option<String>,
+    new_chat: Option<bool>,
+    target_users: Option<serde_json::Value>,
+    chat_topic: Option<String>,
     #[serde(default)]
     reply_to: Option<String>,
     #[serde(default)]
@@ -350,28 +360,34 @@ impl Feed {
             .drafts
             .into_iter()
             .filter_map(|draft| {
-                let id = filled(draft.id)?;
-                let text = draft.text.filter(|t| !t.trim().is_empty())?;
-                // The chat, and the message answered: said outright, or in a Teams link.
-                let linked = filled(draft.destination_link).and_then(|link| match TeamsLink::parse(&link) {
+                // where_link is also present for existing chats. In those
+                // entries an absent reply_to deliberately means a new post.
+                let explicit = draft.conversation.as_deref().map(str::trim).filter(|s| !s.is_empty() && *s != "0");
+                let link = draft.destination_link.as_ref().or(if explicit.is_none() { draft.where_link.as_ref() } else { None });
+                let linked = link.and_then(|link| match TeamsLink::parse(link) {
                     Some(TeamsLink::Conversation { id, message }) => Some((id, message)),
                     _ => None,
                 });
-                let (conversation, reply_to) = match (filled(draft.conversation), linked) {
-                    (Some(conversation), linked) => (conversation, filled(draft.reply_to).or(linked.and_then(|(_, message)| message))),
-                    (None, Some((conversation, message))) => (conversation, filled(draft.reply_to).or(message)),
-                    (None, None) => return None,
+                if explicit.is_some_and(|id| id.starts_with("new-chat:") || id.starts_with("draft:")) {
+                    return None;
+                }
+                let (conversation, reply_to, new_chat) = match (explicit, linked) {
+                    (Some(id), linked) => (id.to_owned(), filled(draft.reply_to).or(linked.and_then(|(_, message)| message)), None),
+                    (None, Some((id, message))) => (id, filled(draft.reply_to).or(message), None),
+                    (None, None) => (format!("new-chat:{}", draft.id.as_ref()?.trim()), None, Some(NewChat::parse(&draft)?)),
                 };
+                let id = filled(draft.id)?;
+                let text = draft.text.filter(|t| !t.trim().is_empty())?;
                 // A channel's thread named whole is its channel and the
                 // post it is under, which is what is answered there.
-                let (conversation, reply_to) = match conversation.split_once(THREAD_MARK) {
+                let (conversation, reply_to) = match conversation.split_once(THREAD_MARK).filter(|_| new_chat.is_none()) {
                     Some((channel, post)) => (channel.to_string(), Some(post.to_string())),
                     None => (conversation, reply_to),
                 };
                 // Only a web link is opened from the app.
                 let link = filled(draft.link).filter(|link| link.starts_with("https://"));
                 let attachments = draft.attachments.into_iter().map(|file| Some(DraftFile { name: filled(file.name)?, url: filled(file.url)?, size: file.size })).collect::<Option<Vec<_>>>()?;
-                Some(SuggestedDraft { id, conversation, reply_to, text, title: filled(draft.title), link, attachments })
+                Some(SuggestedDraft { id, conversation, new_chat, reply_to, text, title: filled(draft.title), link, attachments })
             })
             .collect();
         let edits: Vec<SuggestedEdit> = raw
@@ -417,7 +433,7 @@ mod tests {
         assert_eq!((feed.source.as_str(), feed.left_out, feed.drafts.len()), ("Larkspur Studio", 0, 3));
         assert_eq!(
             feed.drafts[0],
-            SuggestedDraft { id: "n1".into(), conversation: "19:abc@thread.v2".into(), reply_to: Some("1796".into()), text: "Here's the list.\n\n- one".into(), title: Some("ProdCal list".into()), link: Some("https://studio.larkspur.example/n/n1".into()), attachments: vec![] }
+            SuggestedDraft { new_chat: None, id: "n1".into(), conversation: "19:abc@thread.v2".into(), reply_to: Some("1796".into()), text: "Here's the list.\n\n- one".into(), title: Some("ProdCal list".into()), link: Some("https://studio.larkspur.example/n/n1".into()), attachments: vec![] }
         );
         // A Teams link names the chat, and the message answered.
         assert_eq!((feed.drafts[1].conversation.as_str(), feed.drafts[1].reply_to.as_deref()), ("19:def@thread.v2", Some("1797")));
@@ -470,6 +486,7 @@ mod tests {
         let draft = |conversation: &str, reply_to: Option<&str>, text: &str| SuggestedDraft {
             id: "d".into(),
             conversation: conversation.into(),
+            new_chat: None,
             reply_to: reply_to.map(str::to_string),
             text: text.into(),
             title: None,
@@ -494,7 +511,7 @@ mod tests {
 
     #[test]
     fn a_changed_draft_takes_the_place_of_its_old_words_unless_they_were_edited() {
-        let draft = SuggestedDraft { id: "d".into(), conversation: "19:c@thread.v2".into(), reply_to: None, text: " Deployment complete - 6032 is live.\n".into(), title: None, link: None, attachments: vec![] };
+        let draft = SuggestedDraft { new_chat: None, id: "d".into(), conversation: "19:c@thread.v2".into(), reply_to: None, text: " Deployment complete - 6032 is live.\n".into(), title: None, link: None, attachments: vec![] };
         let placed = "Deployment complete! 6032 is live.";
         assert_eq!(draft.swapped_into(placed, placed).as_deref(), Some("Deployment complete - 6032 is live."));
         // What else the box holds stays where it is.

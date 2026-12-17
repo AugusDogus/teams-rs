@@ -445,3 +445,19 @@ fn a_drafts_changed_files_replace_the_ones_in_an_untouched_box_and_ask_over_an_e
     assert!(rt.find("suggested-change").is_some(), "the reader is asked");
     assert!(rt.state.suggestion_files_owed(Pane::Main).is_none(), "and nothing is fetched again meanwhile");
 }
+
+#[test]
+fn address_only_drafts_label_the_recipients_and_mask_them_in_streamer_mode() {
+    let mut rt = composer();
+    rt.update(|s, _| s.receive_draft_feed(Feed::parse(include_str!("../fixtures/drafts/new-chats.json")).unwrap()));
+    settle(&mut rt);
+    element(&rt, "draft-new-chat:intro");
+    element(&rt, "draft-new-chat:review");
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("felix, nora, theo")));
+    assert!(rt.elements().iter().any(|e| e.label.as_deref() == Some("Draft for nora@larkspur.example")));
+    assert!(rt.elements().iter().any(|e| e.label.as_deref().is_some_and(|title| title.contains("felix@larkspur.example, nora@larkspur.example"))));
+    rt.update(|s, _| s.m.write().prefs.streamer_mode = true);
+    settle(&mut rt);
+    assert!(rt.elements().iter().flat_map(|e| [&e.text, &e.label]).flatten().all(|s|
+        !s.contains("@larkspur.example") && !s.contains("Introduce the design team")));
+}

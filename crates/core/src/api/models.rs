@@ -470,6 +470,8 @@ pub struct UserProfile {
     #[serde(default)]
     pub mail: Option<String>,
     #[serde(default)]
+    pub user_principal_name: Option<String>,
+    #[serde(default)]
     pub tenant_name: Option<String>,
     #[serde(default)]
     pub telephone_number: Option<String>,

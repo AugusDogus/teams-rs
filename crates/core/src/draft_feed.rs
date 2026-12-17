@@ -51,6 +51,8 @@ pub struct Told {
     /// The message the draft went out as: its id on the service
     /// (`sent_message_id`), so the feed reads that message and no other.
     pub sent_message: Option<String>,
+    /// Only for address-only drafts, whose feed does not know the chat yet.
+    pub conversation: Option<String>,
     /// The user's own words to whoever wrote the draft (`feedback`).
     pub feedback: Option<String>,
 }
@@ -67,6 +69,9 @@ impl Told {
         let mut body = serde_json::json!({ "status": outcome.status() });
         if let Some(id) = self.sent_message.as_deref().filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())) {
             body["sent_message_id"] = id.into();
+        }
+        if let Some(chat) = self.conversation.as_deref().filter(|id| id.starts_with("19:")) {
+            body["conversation"] = chat.into();
         }
         if let Some(note) = self.feedback.as_deref().map(str::trim).filter(|note| !note.is_empty()) {
             body["feedback"] = note.chars().take(FEEDBACK_LIMIT).collect::<String>().into();
@@ -131,17 +136,23 @@ impl Source {
     /// account switch or matching timestamp in another chat from linking
     /// an edit to the wrong draft. Never persist the feed URL or token here.
     pub fn sent_key(&self, account: &str, conversation: &str, message: &str) -> Option<[u8; 32]> {
-        use sha2::{Digest, Sha256};
         if account.is_empty() || conversation.is_empty() || !(1..=20).contains(&message.len())
             || !message.bytes().all(|b| b.is_ascii_digit()) {
             return None;
         }
+        Some(self.binding_key(account, conversation, message))
+    }
+
+    /// Bind a restored draft to the same recipient list and account without
+    /// saving the addresses in another file.
+    pub fn binding_key(&self, account: &str, conversation: &str, target: &str) -> [u8; 32] {
+        use sha2::{Digest, Sha256};
         let mut hash = Sha256::new();
-        for part in [self.url.as_str(), &self.token, account, conversation, message] {
+        for part in [self.url.as_str(), &self.token, account, conversation, target] {
             hash.update((part.len() as u64).to_le_bytes());
             hash.update(part.as_bytes());
         }
-        Some(hash.finalize().into())
+        hash.finalize().into()
     }
 
     /// The feed this app reads, if it has one: from the environment, else
@@ -328,13 +339,13 @@ mod tests {
     fn a_report_names_the_sent_message_and_carries_a_note_only_where_a_feed_takes_them() {
         use serde_json::json;
         assert_eq!(Told::default().body(Outcome::Dismissed), json!({ "status": "dismissed" }));
-        let told = Told { sent_message: Some("1764771234567".into()), feedback: Some("  too long \n".into()) };
+        let told = Told { conversation: None, sent_message: Some("1764771234567".into()), feedback: Some("  too long \n".into()) };
         assert_eq!(told.body(Outcome::Done), json!({ "status": "done", "sent_message_id": "1764771234567", "feedback": "too long" }));
         // An id that is not digits, and a note of nothing, are left out:
         // either would have the whole report refused.
-        let told = Told { sent_message: Some("pending-12".into()), feedback: Some(" \n ".into()) };
+        let told = Told { conversation: None, sent_message: Some("pending-12".into()), feedback: Some(" \n ".into()) };
         assert_eq!(told.body(Outcome::Done), json!({ "status": "done" }));
-        let long = Told { sent_message: None, feedback: Some("é".repeat(FEEDBACK_LIMIT + 40)) };
+        let long = Told { conversation: None, sent_message: None, feedback: Some("é".repeat(FEEDBACK_LIMIT + 40)) };
         assert_eq!(long.body(Outcome::Dismissed)["feedback"].as_str().map(|note| note.chars().count()), Some(FEEDBACK_LIMIT));
     }
 

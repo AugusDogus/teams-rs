@@ -9,6 +9,7 @@ use crate::{Pane, Teams};
 #[derive(Clone)]
 pub struct Submission {
     id: String,
+    pub(in crate::composer) new_chat: Option<Box<teams_model::suggested::NewChat>>,
     source: Option<Source>,
 }
 
@@ -33,7 +34,12 @@ impl Suggested {
             Some(id) => id.clone(),
             None => self.recovered_id(conversation, unsent)?,
         };
-        Some(Submission { id, source: self.source.clone() })
+        let current = self.find(&id);
+        if current.is_some_and(|draft| draft.new_chat.is_some() && !draft.is_for(conversation)) {
+            return None;
+        }
+        let chat = current.and_then(|draft| draft.new_chat.as_ref());
+        Some(Submission { id, source: self.source.clone(), new_chat: chat.cloned().map(Box::new) })
     }
 
     // Clearing the box detaches an inserted draft. After a feed revision
@@ -59,7 +65,8 @@ impl Suggested {
 
 impl Teams {
     pub(in crate::composer) fn suggested_sent(&mut self, pane: Pane, conversation: &str, draft: Submission, sent_to: &str, message: Option<String>) {
-        let Submission { id, source } = draft;
+        let Submission { id, source, new_chat } = draft;
+        let new_chat = new_chat.is_some();
         let mut model = self.m.write();
         let still_open = model.open_id(pane) == Some(conversation);
         let key = source.as_ref().filter(|_| self.svc.live())
@@ -69,7 +76,7 @@ impl Teams {
             return;
         }
         if let Some(key) = key {
-            inbox.sent.remember(key, id.clone());
+            inbox.sent.remember(key, id.clone(), new_chat);
             inbox.sent.save(&mut self.svc.cache);
         }
         // A different draft may already own the box when a retry lands.
@@ -85,6 +92,6 @@ impl Teams {
             inbox.staged_files.remove(conversation);
         }
         drop(model);
-        self.close_suggestion(pane, id, Outcome::Done, Told { sent_message: message, feedback: None }, still_open);
+        self.close_suggestion(pane, id, Outcome::Done, Told { sent_message: message, conversation: new_chat.then(|| sent_to.to_owned()), feedback: None }, still_open);
     }
 }

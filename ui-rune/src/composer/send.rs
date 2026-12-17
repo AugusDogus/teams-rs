@@ -208,8 +208,10 @@ impl Teams {
         };
         let files: Vec<(Vec<u8>, String)> = std::mem::take(&mut c.staged.files).iter().map(|f| (f.bytes.to_vec(), f.name.upload().to_owned())).collect();
         let pending = self.show_pending(pane, &html, &images, &files);
-        let outgoing = Outgoing { conv_id: conv.clone(), html, images, files, mentions, pending_id: pending };
         let suggestion = self.m.read().compose.suggested.submission(&conv, &unsent);
+        let topic = suggestion.as_ref().and_then(|draft| draft.new_chat.as_ref()?.topic.clone());
+        let group = teams_model::send::NewGroup::for_chat(&conv, &self.m.read().me.id, topic);
+        let outgoing = Outgoing { conv_id: conv.clone(), group, html, images, files, mentions, pending_id: pending };
         {
             let mut model = self.m.write();
             model.compose.drafts.forget(&conv);
@@ -240,9 +242,8 @@ impl Teams {
     /// Hand `outgoing` to the client; its answer comes to
     /// [`Teams::on_delivery`]. Offline nothing goes, and the row stays pending.
     fn deliver(&mut self, pane: Pane, outgoing: Outgoing) {
-        let my_id = self.m.read().me.id.clone();
         let pending = outgoing.pending_id.clone();
-        let Outgoing { conv_id, html, images, files, mentions, .. } = outgoing;
+        let Outgoing { conv_id, group, html, images, files, mentions, .. } = outgoing;
         // Each file's upload counts what it has sent, for its card's bar.
         let uploads = &mut self.composer_mut(pane).uploads;
         let files = files
@@ -254,7 +255,7 @@ impl Teams {
             })
             .collect();
         self.svc.spawn(
-            move |client| async move { deliver(&client, &my_id, conv_id, html, images, files, mentions).await },
+            move |client| async move { deliver(&client, group, conv_id, html, images, files, mentions).await },
             move |s, result, _| s.on_delivery(pane, &pending, result),
         );
     }
