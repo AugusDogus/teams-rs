@@ -108,7 +108,7 @@ recording preferences stay local.
   on this computer. Tell participants first. This mode sends no meeting notice.
 - **Microsoft Teams** asks Teams to record meetings in your organization and
   transcribe in US English when allowed. Teams notifies participants. Look in
-  the meeting chat for the result. Recording can continue after you leave.
+  **Recordings** or the meeting chat. Recording can continue after you leave.
 - **Teams, then local** also allows a local recording from the point of a
   technical failure if meeting policy permits local recording and transcription.
   Tell participants in advance. A permission denial or uncertain outcome
@@ -116,6 +116,11 @@ recording preferences stay local.
 
 Both Teams options leave direct calls off. The client leaves an existing Teams
 recording alone and won't restart one that someone stops.
+
+**Recordings** shows **Local** and **Teams** items together. Open a Teams
+item to play it or read its transcript if you have access. The app checks
+recent meeting chats and cached conversations. If an older recording is
+missing, open its meeting chat and scroll to the recording first.
 
 ## Connect an agent
 

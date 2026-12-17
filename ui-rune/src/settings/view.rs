@@ -364,7 +364,7 @@ fn calls(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
     let target = setting_row(s, t, "row-record-to", "Record to", detail, select);
     let note = match destination {
         RecordTo::Local => super::audio::recording_note(),
-        RecordTo::Teams => "Find the recording and transcript in the meeting chat. Direct calls stay off.".into(),
+        RecordTo::Teams => "Find the recap in Recordings or the meeting chat. Direct calls stay off.".into(),
         RecordTo::PreferTeams => "Direct calls stay off. Local recording starts only on a technical failure, with permission to record locally and transcribe.".into(),
     };
     let camera = super::camera::view(s, t);

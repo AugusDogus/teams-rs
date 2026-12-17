@@ -10,6 +10,7 @@ use teams_call::call::record::Entry;
 use teams_call::transcribe::Progress;
 
 use super::{Tile, progress_label, running};
+use super::item::Item;
 use crate::icons;
 use crate::look::Look;
 use crate::media::Pic;
@@ -35,30 +36,34 @@ pub fn view(s: &Teams, width: f32) -> El {
     if let Some(e) = r.open.as_deref().and_then(|id| s.recording(id)) {
         return recording(s, e, width, &t);
     }
-    if r.entries.is_empty() {
-        let note = if matches!(s.m.read().prefs.recording(), Some(crate::RecordTo::Teams | crate::RecordTo::PreferTeams)) {
-            "Teams recordings appear in the meeting chat. Recordings saved on this computer appear here."
-        } else if s.m.read().prefs.record_calls {
-            "Join a call in this app to record it locally."
+    let mut items: Vec<_> = r.entries.iter().map(Item::Local).chain(r.shared.cards.iter().map(Item::Teams)).collect();
+    if items.is_empty() {
+        if r.shared.loading {
+            return col().grow(1.0).center().child(crate::sidebar::loader(s, "recordings-loading", 22.0, &t).label("Checking Teams recordings"));
+        }
+        let note = if r.shared.partial {
+            "Some meeting chats couldn't be checked. Reopen Recordings to try again."
         } else {
-            "Turn on \"Record automatically\" in Settings > Calls to save calls you join in this app."
+            "Recordings saved here and shared in recent Teams chats appear together. Open an older meeting chat to include its recordings."
         };
         return anomaly_rune_ui::EmptyState::new("recordings-empty", &icons::RECORDINGS, "No recordings yet.")
             .description(note).build(t.paint()).grow(1.0).min_h(0.0).justify_center().px(8.0);
     }
+    items.sort_by_cached_key(|item| std::cmp::Reverse(item.date()));
     let (key, content) = match s.m.read().prefs.recordings_layout.unwrap_or_default() {
-        RecordingsLayout::List => ("recordings-list", list(s, &r.entries, &t, width)),
+        RecordingsLayout::List => ("recordings-list", list(s, &items, &t, width)),
         RecordingsLayout::Grid => {
             let inset = if width < SWITCH_WIDTH { 6.0 } else { 22.0 };
             let area = (width - 2.0 * inset).max(1.0);
             let columns = ((area + 16.0) / 276.0).floor().max(1.0);
             let card_width = ((area - 16.0 * (columns - 1.0)) / columns).floor();
-            let grid = row().key("recordings-cards").w_full().flex_wrap().gap(16.0).px(inset).py(22.0).children(r.entries.iter().map(|e| card(s, e, card_width, &t)));
+            let grid = row().key("recordings-cards").w_full().flex_wrap().gap(16.0).px(inset).py(22.0).children(items.iter().map(|&item| card(s, item, card_width, &t)));
             ("recordings-grid", grid)
         }
     };
     let surface = crate::scrollbar::Surface::Plain(crate::scrollbar::Plain::Recordings);
     let list = col().key(surface.key()).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false })
+        .children(r.shared.partial.then(|| text("Some Teams recordings may be missing. Reopen Recordings to check again.").key("recordings-partial").font(NOTE).color(t.secondary).wrap().w_full().px(16.0).pt(8.0)))
         .child(content.key(key).role("list").label("Recordings"));
     let list = crate::scrollbar::watch(s, surface, list);
     if width < SWITCH_WIDTH {
@@ -78,12 +83,29 @@ pub fn layout_switch(s: &Teams, t: &Look) -> El {
     }).build(t.paint())
 }
 
-fn list(s: &Teams, entries: &[Entry], t: &Look, width: f32) -> El {
+impl Item<'_> {
+    fn badges(self, s: &Teams, t: &Look, label: &mut String) -> (El, Option<El>) {
+        let (name, tone) = match self {
+            Self::Local(_) => ("Local", Tone::Muted),
+            Self::Teams(_) => ("Teams", Tone::Accent),
+        };
+        label.push_str(", ");
+        label.push_str(name);
+        let source = StatusPill::new(name).key("rec-source").tone(tone).compact(true).build(t.paint()).shrink_by(0.0);
+        let status = match self {
+            Self::Local(e) => transcript_status(s, e, t, label),
+            Self::Teams(_) => None,
+        };
+        (source, status)
+    }
+}
+
+fn list(s: &Teams, entries: &[Item<'_>], t: &Look, width: f32) -> El {
     let today = chrono::Local::now().date_naive();
     let mut list = col().w_full().px(if width < SWITCH_WIDTH { 6.0 } else { 22.0 }).py(16.0);
     let mut previous = String::new();
-    for entry in entries {
-        let at = chrono::DateTime::parse_from_rfc3339(&entry.started).ok().map(|date| date.with_timezone(&chrono::Local));
+    for &entry in entries {
+        let at = entry.date();
         let group = match at.map(|date| date.date_naive()) {
             Some(day) if day.iso_week() == today.iso_week() => "This week".to_owned(),
             Some(day) if day.iso_week() == (today - chrono::Duration::days(7)).iso_week() => "Last week".to_owned(),
@@ -101,9 +123,12 @@ fn list(s: &Teams, entries: &[Entry], t: &Look, width: f32) -> El {
     list
 }
 
-fn list_row(s: &Teams, entry: &Entry, (date, time): (String, String), t: &Look, width: f32) -> El {
+fn list_row(s: &Teams, entry: Item<'_>, (date, time): (String, String), t: &Look, width: f32) -> El {
     let model = s.m.read();
-    let people: Vec<_> = entry.participants.iter().filter(|name| **name != entry.me).collect();
+    let people: Vec<_> = match entry {
+        Item::Local(e) => e.participants.iter().filter(|name| **name != e.me).collect(),
+        Item::Teams(_) => Vec::new(),
+    };
     let face = |name: &str, size| {
         let id = model.sidebar.names.iter().find_map(|(id, known)| (known == name).then_some(id));
         let picture = id.filter(|_| !t.streamer).and_then(|id| model.media.picture(&Pic::Avatar(id.clone())));
@@ -119,31 +144,35 @@ fn list_row(s: &Teams, entry: &Entry, (date, time): (String, String), t: &Look, 
         1..=3 => format!("With {}", people.iter().map(|name| shown_name(name)).collect::<Vec<_>>().join(", ")),
         _ => format!("With {} and {} more", people[..2].iter().map(|name| shown_name(name)).collect::<Vec<_>>().join(", "), count - 2),
     };
-    let share = Pic::Local(entry.dir.join("share.png").to_string_lossy().into_owned());
     let thumb = row().size(64.0, 36.0).center().gap(3.0).radius(5.0).clip_rounded(5.0).fill(t.inset).border(1.0, t.border);
-    let thumb = match model.media.picture(&share).filter(|_| !t.streamer) {
+    let thumb = match entry.thumbnail().filter(|_| !t.streamer).and_then(|pic| model.media.picture(&pic)) {
         Some(picture) => thumb.child(el().key("rec-share-preview").role("image").size(64.0, 36.0).pixels_fit(picture.pixels(), SurfaceFit::Fill)),
+        None if matches!(entry, Item::Teams(_)) => thumb.child(icon(&icons::RECORDINGS, 16.0).color(t.ghost)),
         None if people.is_empty() => thumb.child(icon(&icons::MIC, 15.0).color(t.ghost)),
         None => thumb.children(people.iter().take(2).map(|name| face(name, 20.0))),
     };
-    let details = format!("{} · {with}", short_duration(entry.seconds));
-    let mut label = t.shown(&entry.title).into_owned();
-    let id = entry.id.clone();
-    let title = t.name(&entry.title);
-    let status = transcript_status(s, entry, t, &mut label);
+    let details = match entry {
+        Item::Local(e) => format!("{} · {with}", short_duration(e.seconds)),
+        Item::Teams(e) => e.card.duration.clone().unwrap_or_else(|| "Meeting recording".into()),
+    };
+    let mut label = t.shown(entry.title()).into_owned();
+    let title = t.name(entry.title());
+    let (source, status) = entry.badges(s, t, &mut label);
     if width < 600.0 {
-        let mut item = ListRow::new(label).key(card_key(&id))
-            .title_with(move |font, ink| col().w_full().child(title.font(font).color(ink).truncate().w_full()).children(status.map(El::self_start)))
+        let mut item = ListRow::new(label).key(entry.key())
+            .title_with(move |font, ink| col().w_full().child(title.font(font).color(ink).truncate().w_full()).child(row().items_center().gap(5.0).flex_wrap().child(source).children(status)))
             .description(format!("{date} {time}\n{details}"));
         if width >= 340.0 {
             item = item.leading(thumb);
         }
-        return item.on_press(move |s: &mut Teams| s.open_recording(&id)).build(&t.kit);
+        return item.on_press(entry.open()).build(&t.kit);
     }
-    let mut item = ListRow::new(label).key(card_key(&id))
+    let mut item = ListRow::new(label).key(entry.key())
         .leading(thumb)
         .leading(col().w(92.0).child(text(date).font(crate::look::LABEL).color(t.text)).child(text(time).font(CARD_LINE).color(t.tertiary)))
-        .title_with(move |font, ink| title.font(font).color(ink).truncate().w_full())
+        .title_with(move |font, ink| row().items_center().gap(7.0).w_full()
+            .child(title.font(font).color(ink).truncate().shrink().min_w(0.0))
+            .child(source))
         .description(details);
     if let Some(status) = status {
         item = item.trailing_accessory(status);
@@ -157,24 +186,16 @@ fn list_row(s: &Teams, entry: &Entry, (date, time): (String, String), t: &Look, 
                 el().key(format!("rec-face-{n}")).padding(2.0).radius(14.0).fill(t.canvas).ml(if n > 0 { -7.0 } else { 0.0 }).child(face(name, 24.0))
             }))
             .child(text(if count > 4 { format!("+{}", count - 4) } else { String::new() }).w(22.0).ml(5.0).font(CARD_LINE).color(t.tertiary)))
-        .on_press(move |s: &mut Teams| s.open_recording(&id))
+        .on_press(entry.open())
         .build(&t.kit)
 }
 
-/// A recording's card's key: its id hashed. The id is its directory's
-/// name, which is named for the call's title (a direct call's is the
-/// other person's name), and a key is printed in the element tree, so it
-/// carries no name, in streamer mode or out of it.
+/// Keep local directory names and private Teams links out of element keys.
 pub fn card_key(id: &str) -> String {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     id.hash(&mut h);
     format!("rec-card-{:016x}", h.finish())
-}
-
-/// When a recording started, as a card says it ("Oct 28, 9:30 AM").
-fn started(e: &Entry) -> String {
-    chrono::DateTime::parse_from_rfc3339(&e.started).map(|d| d.with_timezone(&chrono::Local).format(teams_core::clock::dated()).to_string()).unwrap_or_default()
 }
 
 /// "24 min", "1 h 2 min", "45 sec": a recording's length as the list
@@ -191,19 +212,14 @@ pub fn short_duration(secs: u64) -> String {
     }
 }
 
-/// A recording's card: the shared screen's picture, the title, when, how
-/// long and how many people, and where its transcript is. A call nobody
-/// shared a screen in has no picture of its own (cameras aren't
-/// recorded): who was in it stands in, as the call's tiles were, four
-/// faces at most and a count of the rest; a microphone where it was only
-/// us.
-fn card(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
-    let share = Pic::Local(e.dir.join("share.png").to_string_lossy().into_owned());
+/// The recording thumbnail, with a local participant or source fallback.
+fn card(s: &Teams, entry: Item<'_>, width: f32, t: &Look) -> El {
     let mut picture = row().key("rec-picture").w_full().h((width * 9.0 / 16.0).round()).center().gap(10.0).fill(t.kit.c.bg_deep);
     let model = s.m.read();
-    picture = match model.media.picture(&share).filter(|_| !t.streamer) {
-        Some(p) => picture.child(el().key("rec-share-preview").role("image").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).pixels_fit(p.pixels(), SurfaceFit::Fill)),
-        None => {
+    picture = match (entry, entry.thumbnail().filter(|_| !t.streamer).and_then(|pic| model.media.picture(&pic))) {
+        (_, Some(p)) => picture.child(el().key("rec-share-preview").role("image").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).pixels_fit(p.pixels(), SurfaceFit::Fill)),
+        (Item::Teams(_), None) => picture.child(icon(&icons::RECORDINGS, 28.0).color(t.ghost)),
+        (Item::Local(e), None) => {
             let others: Vec<&String> = e.participants.iter().filter(|name| **name != e.me).collect();
             if others.is_empty() {
                 picture.child(icon(&icons::MIC, 28.0).color(t.ghost))
@@ -219,24 +235,28 @@ fn card(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
         }
     };
     drop(model);
-    let length = format!("{}:{:02}", e.seconds / 60, e.seconds % 60);
-    let people = if e.participants.is_empty() { String::new() } else { format!(" · {} people", e.participants.len()) };
-    let id = e.id.clone();
     let k = &t.kit;
-    let details = format!("{} · {length}{people}", started(e));
-    let mut label = format!("{}, {details}", t.shown(&e.title));
-    let status = transcript_status(s, e, t, &mut label);
+    let when = entry.dated();
+    let details = match entry {
+        Item::Local(e) => {
+            let length = format!("{}:{:02}", e.seconds / 60, e.seconds % 60);
+            let people = if e.participants.is_empty() { String::new() } else { format!(" · {} people", e.participants.len()) };
+            format!("{when} · {length}{people}")
+        }
+        Item::Teams(e) => [Some(when.as_str()), e.card.duration.as_deref()].into_iter().flatten().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · "),
+    };
+    let mut label = format!("{}, {details}", t.shown(entry.title()));
+    let (source, status) = entry.badges(s, t, &mut label);
     let body = col().w_full().child(picture).child(
         col().w_full().padding(12.0).gap(4.0)
-            .child(t.name(&e.title).font(CARD_TITLE).color(t.text).truncate())
+            .child(t.name(entry.title()).font(CARD_TITLE).color(t.text).truncate())
             .child(text(details).font(CARD_LINE).color(t.secondary).wrap().w_full())
-            // Keep the grid aligned as transcription starts and finishes.
-            .child(status.map(El::self_start).unwrap_or_else(|| el().h(anomaly_rune_ui::status_pill::COMPACT_H))),
+            .child(row().items_center().gap(5.0).flex_wrap().child(source).children(status)),
     );
     Button::new(label).variant(ButtonVariant::Outline).press_on_return(true)
         .label_with(move |_, _| body)
-        .on_press(move |s: &mut Teams| s.open_recording(&id))
-        .build(k).key(card_key(&e.id)).w(width).h_fit().px(0.0).radius(k.radius.xl).clip_rounded(k.radius.xl)
+        .on_press(entry.open())
+        .build(k).key(entry.key()).w(width).h_fit().px(0.0).radius(k.radius.xl).clip_rounded(k.radius.xl)
 }
 
 /// Keep pills short. The complete status belongs in the accessible name

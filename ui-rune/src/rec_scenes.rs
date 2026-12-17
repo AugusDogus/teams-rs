@@ -157,7 +157,11 @@ pub fn scene_recap(s: &mut Teams) {
 /// The Recordings view over the invented recordings.
 #[cfg(feature = "calls")]
 pub fn recordings() -> Teams {
-    let mut s = crate::scenes::fixtures();
+    with_recordings(crate::scenes::fixtures())
+}
+
+#[cfg(feature = "calls")]
+pub fn with_recordings(mut s: Teams) -> Teams {
     s.m.write().me = crate::testing::fixture_me();
     match crate::recordings::fixture_root("scene") {
         Ok(root) => s.ui.recordings.root = root,
@@ -184,7 +188,7 @@ pub fn recording_at(at: Duration) -> (Teams, FakeClock) {
 
 #[cfg(feature = "calls")]
 pub fn scene_recordings(s: &mut Teams) {
-    *s = recordings();
+    *s = with_recordings(notes_with_media());
 }
 
 #[cfg(feature = "calls")]

@@ -7,6 +7,8 @@ mod draft_feed;
 mod history;
 mod local_emoji;
 mod reactions;
+#[cfg(feature = "calls")]
+mod recordings;
 
 use std::time::Duration;
 

@@ -1,21 +1,11 @@
-//! The Recordings view, as the GPUI app's (`src/ui/app/recorded.rs`): the
-//! calls recorded on this computer (`teams_call::call::record`) as a grid
-//! of cards, each with the share's picture, the title, when and how long,
-//! and where its transcript is; opening one plays it as the call looked
-//! (the shared screen over everyone's tiles, a tile lit while they talk,
-//! from the recorded dominant speaker and sound as the call lit it) beside
-//! the transcript, whose line being spoken is lit and brought to the top,
-//! and whose times play from there.
-//!
-//! The recordings are read from teams-core's data directory (read, never
-//! made); the GPUI app records them. Making a transcript writes one into
-//! the recording, so Transcribe is the live copy's alone: an observer or an
-//! offline window holds it with the notice and shows where each transcript
-//! is (ready or not; the queue is the process's that transcribes). The
-//! listing is read again every few seconds while the view shows, so a
-//! transcript the GPUI app writes appears.
+//! The Recordings library lists local sessions and Teams meeting recaps.
+//! Local playback follows the active speaker, share and transcript. Only
+//! the live copy can queue transcription. Teams handles its own transcripts
+//! and permissions through the same recap as the chat card.
 
 mod fixture;
+mod item;
+mod library;
 mod view;
 
 use std::collections::HashMap;
@@ -56,6 +46,7 @@ pub struct RecordingsUi {
     pub root: PathBuf,
     /// Newest first, as last read.
     pub entries: Vec<Entry>,
+    shared: library::Library,
     /// The recording open over the grid, by id.
     pub open: Option<String>,
     /// Transcripts read from disk, by id.
@@ -103,6 +94,7 @@ impl Default for RecordingsUi {
         RecordingsUi {
             root: PathBuf::new(),
             entries: Vec::new(),
+            shared: library::Library::default(),
             open: None,
             transcripts: HashMap::new(),
             talk: HashMap::new(),
@@ -160,6 +152,7 @@ impl Teams {
     /// The view shown (the GPUI app's `show_recordings`): the listing and
     /// the queue read, the queue's tick running while it shows.
     pub fn recordings_shown(&mut self) {
+        self.refresh_shared_recordings(true);
         self.list_recordings();
         self.read_queue();
         self.arm_recordings_tick();
@@ -185,8 +178,15 @@ impl Teams {
         let r = &mut self.ui.recordings;
         r.entries = record::entries_in(&r.root);
         r.next_listing = self.ui.clock.now() + LISTING_EVERY;
-        // The cards' pictures: each recording's shared screen.
-        let pics: Vec<Pic> = r.entries.iter().map(|e| e.dir.join("share.png")).map(|p| Pic::Local(p.to_string_lossy().into_owned())).collect();
+        self.recording_pictures();
+    }
+
+    fn recording_pictures(&mut self) {
+        let r = &self.ui.recordings;
+        let mut pics: Vec<Pic> = r.entries.iter().map(|e| e.dir.join("share.png")).map(|p| Pic::Local(p.to_string_lossy().into_owned())).collect();
+        if self.ui.shell.view == AppView::Recordings && !self.m.read().prefs.streamer_mode {
+            pics.extend(r.shared.cards.iter().filter_map(|e| e.card.thumbnail_id.clone().map(Pic::RecordingThumb)));
+        }
         for pic in &pics {
             self.want_picture(pic);
         }
@@ -222,6 +222,7 @@ impl Teams {
         }
         let mut changed = false;
         if self.read_queue() || self.ui.clock.now() >= self.ui.recordings.next_listing {
+            self.refresh_shared_recordings(false);
             self.list_recordings();
             if let Some(id) = self.ui.recordings.open.clone() {
                 self.load_local_transcript(&id);

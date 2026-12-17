@@ -387,3 +387,39 @@ fn narrow_recordings_keep_titles_and_the_layout_switch_inside_the_pane() {
     let card = element(&rt, &card_key(DESIGN));
     assert!((card.visible[2] - card.rect[2]).abs() < 0.5);
 }
+
+#[test]
+fn local_and_teams_recordings_share_both_layouts_and_open_the_right_player() {
+    use teams_rune::rec_scenes::{RECORDING_URL, notes_with_media};
+
+    let mut s = notes_with_media();
+    // The same recording in an open chat and in cache is still one item.
+    let rows = s.m.read().panes[Pane::Main.ix()].conv.as_ref().unwrap().messages().to_vec();
+    s.svc.cache.save(&teams_rune::Cache::messages_file(testing::DESIGN_REVIEW), &rows).unwrap();
+    let mut rt = shown(teams_rune::rec_scenes::with_recordings(s));
+    let key = card_key(RECORDING_URL);
+    for layout in ["List", "Grid"] {
+        tap_label(&mut rt, "radio", layout);
+        settle(&mut rt);
+        let container = element(&rt, if layout == "List" { "recordings-list" } else { "recordings-grid" }).path;
+        let cards: Vec<_> = rt.elements().into_iter().filter(|e| e.path.starts_with(&container))
+            .filter_map(|e| e.key.filter(|k| k.starts_with("rec-card-"))).collect();
+        assert_eq!(cards, [card_key(DESIGN), card_key(STANDUP), card_key(ONE_ON_ONE), key.clone()]);
+        assert!(texts_in(&rt, &key).iter().any(|s| s == "Teams"));
+        assert!(texts_in(&rt, &card_key(DESIGN)).iter().any(|s| s == "Local"));
+        assert!(status(&rt, RECORDING_URL).is_empty());
+        rt.update(|s, _| s.m.write().prefs.streamer_mode = true);
+        settle(&mut rt);
+        let item = element(&rt, &key);
+        assert!(!item.label.unwrap().contains("Sync"));
+        assert!(!rt.elements().iter().any(|e| e.path.starts_with(&item.path) && e.key.as_deref() == Some("rec-share-preview")));
+        rt.update(|s, _| s.m.write().prefs.streamer_mode = false);
+        settle(&mut rt);
+        tap(&mut rt, &key);
+        assert_eq!(rt.state.ui.layers.recap.as_ref().unwrap().card.href, RECORDING_URL);
+        assert!(rt.state.ui.recordings.open.is_none());
+        assert!(rt.find("recap-play").is_some());
+        testing::press(&mut rt, rune::Key::Escape, rune::Mods::default());
+        settle(&mut rt);
+    }
+}

@@ -158,7 +158,7 @@ pub struct WinUi {
     pub wake: Option<rune::Waker>,
     /// The meeting recordings' recaps: their transcripts, the search.
     pub recaps: crate::recap::Recaps,
-    /// The Recordings view: the calls recorded on this computer.
+    /// The Recordings view combines local recordings and Teams recaps.
     pub recordings: crate::recordings::RecordingsUi,
     /// The long lists' overlay scrollbars, and a middle-click autoscroll
     /// while one runs.
