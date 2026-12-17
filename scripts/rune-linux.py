@@ -19,7 +19,7 @@ def main():
                 "--format-version=1", f"--filter-platform={host}"]
     metadata.extend(arg for arg in args if arg in ("--locked", "--offline", "--frozen"))
     packages = json.loads(subprocess.check_output(metadata))["packages"]
-    config = patched_config(packages, "linux")
+    config = patched_config(packages)
     os.execvp("cargo", ["cargo", "--config", str(config), *args])
 
 

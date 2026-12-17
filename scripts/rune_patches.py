@@ -47,19 +47,13 @@ def prepare(rev, source, target, names, patches):
     return tree
 
 
-def patched_config(packages, platform):
-    if platform == "linux":
-        names = ("rune", "rune-window")
-        patches = [PATCHES / name for name in ("alpha.patch", "x11-state.patch")]
-    elif platform == "macos":
-        names = ("rune-staging",)
-        patches = [PATCHES / "metal-staging.patch"]
-    else:
-        raise ValueError(f"No Rune patches for {platform}")
+def patched_config(packages):
+    names = ("rune", "rune-window")
+    patches = [PATCHES / name for name in ("alpha.patch", "x11-state.patch")]
     rev = tomllib.loads((APP / "Cargo.toml").read_text())["dependencies"]["rune"]["rev"]
     source = f"git+{URL}?rev={rev}#{rev}"
     rune = next(p for p in packages if p["name"] == "rune" and p["source"] == source)
-    target = APP / "target" / platform
+    target = APP / "target" / "linux"
     tree = prepare(rev, Path(rune["manifest_path"]).parents[2], target, names, patches)
     lock = (APP / "Cargo.lock").read_text()
     for name in names:

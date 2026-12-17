@@ -521,7 +521,7 @@ work and video memory.
 
 ## Desktop updates
 
-Desktop packages use [Rune’s updater](https://github.com/anomalyco/rune/tree/d5224ed254e6c39b92c1639689a210f4abb079b8/crates/rune-update) at the same revision as the UI. The live window checks the [beta feed](https://teams.rs/updates/teams-beta.json) after ten seconds and normally every ten minutes. Rune verifies each newer release against the embedded Ed25519 public key, stores the highest accepted sequence and verifies the download size and digest. The app stages updates in the background and installs on normal quit, without a forced restart. Sign-out and failed window exits skip installation.
+Desktop packages use [Rune’s updater](https://github.com/anomalyco/rune/tree/e3eb1178bcbad7923c33fcf51537f5bc2d7f31af/crates/rune-update) at the same revision as the UI. The live window checks the [beta feed](https://teams.rs/updates/teams-beta.json) after ten seconds and normally every ten minutes. Rune verifies each newer release against the embedded Ed25519 public key, stores the highest accepted sequence and verifies the download size and digest. The app stages updates in the background and installs on normal quit, without a forced restart. Sign-out and failed window exits skip installation.
 
 Once a package is ready, **Restart to update** in the sidebar or **Settings → About** asks Rune to install it and reopen Teams. A call, call preview, pending or failed send, message edit or unsaved attachment holds the action until you press it again after resolving the issue. Both windows recheck at quit consent. Rune’s supervisor launches the replacement without replaying meeting links. The replacement enters Rune’s handover before acquiring the live lock. The `update-ready` fixture in a `desktop-launch` build shows the sidebar action without starting an updater.
 
@@ -545,6 +545,24 @@ after extracting the package. It uses a separate display, profile and
 non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
+
+### e3eb117, 2026-12-16
+
+[Rune dev](https://github.com/anomalyco/rune/compare/d5224ed...e3eb117)
+advanced 329 commits to `e3eb1178bcbad7923c33fcf51537f5bc2d7f31af`.
+Desktop, web and the Anomaly UI showcase share this pin. Anomaly UI
+stays at `5aba313`. Its lockfile now includes `rune-el` and `rune-font`.
+
+The web demo enables `layer-effects` for blur and compositing and
+`rune-image/animated` for GIF and WebP playback. Check both rendering
+paths, text wrapping, scrolling to the last row and selection across
+emoji. The updater reads the signed feed with `rune-json`.
+
+Keep both Linux window patches. Metal has validated mapped buffers at
+submission since [b781917](https://github.com/anomalyco/rune/commit/b781917bc42a4e81c925da42423f60f3402fe3c0).
+Both Mac packages now use Rune's own staging code, which tracks texture
+hazards across recorded uploads. Verify the chat snapshot and native
+surface on each architecture before publishing.
 
 ### d5224ed, 2026-12-16
 
@@ -626,7 +644,7 @@ orders those calls for ordinary draws and backdrop blur.
 
 Rune `5ceff9c` fixes the missing Metal adapter limit bucket. Both Mac
 packages also failed the offline chat check because direct Metal rejects
-a mapped copy source when recording the command. The [staging patch](../../build/rune/metal-staging.patch)
+a mapped copy source when recording the command. The [staging patch](https://github.com/AugusDogus/teams-rs/blob/v0.1.16/build/rune/metal-staging.patch)
 finishes each upload batch and unmaps its buffers before encoding the
 copies. This can use more staging chunks per frame. Recheck both Mac
 architectures with the packaged chat snapshot and native surface readback

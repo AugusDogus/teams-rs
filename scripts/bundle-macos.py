@@ -60,11 +60,11 @@ def binary_architecture(binary: Path) -> str:
     return arch
 
 
-def build(profile: str, package_id: str, core_package_id: str, config: Path) -> tuple[Path, Path]:
+def build(profile: str, package_id: str, core_package_id: str) -> tuple[Path, Path]:
     """Read actual artifact paths, including cached build-script output."""
     binary = helper = dawn = None
     command = [
-        "cargo", "--config", str(config), "build", "--locked", "--message-format=json-render-diagnostics",
+        "cargo", "build", "--locked", "--message-format=json-render-diagnostics",
         "--manifest-path", "ui-rune/Cargo.toml", "--bin", "teams", "--features", "desktop-launch",
     ]
     if profile == "release":
@@ -153,7 +153,6 @@ def rune_bundle(app: Path, binary: Path, version: str) -> None:
 
 def package(profile: str, dmg: bool) -> None:
     os.environ.setdefault("MACOSX_DEPLOYMENT_TARGET", MINIMUM_OS)
-    from rune_patches import patched_config
 
     target = os.environ.get("CARGO_BUILD_TARGET") or run("rustc", "--print", "host-tuple", capture_output=True, text=True).stdout.strip()
     metadata = json.loads(run("cargo", "metadata", "--manifest-path", "ui-rune/Cargo.toml",
@@ -161,8 +160,7 @@ def package(profile: str, dmg: bool) -> None:
                               capture_output=True, text=True).stdout)
     packages = {p["name"]: p for p in metadata["packages"]}
     package = packages["teams-rune"]
-    config = patched_config(packages.values(), "macos")
-    binary, helper = build(profile, package["id"], packages["teams-core"]["id"], config)
+    binary, helper = build(profile, package["id"], packages["teams-core"]["id"])
     arch = binary_architecture(binary)
     output = binary.parent
     app_name = APP_NAME + ".app"

@@ -34,9 +34,8 @@ GNU objdump and checks the linked `ggml_cpu_init` for AVX instructions.
 Both Mac architectures use Rune’s native Metal backend.
 Rune skips binary archives on Intel and virtual GPUs, where a missing
 GPU architecture previously caused MTLLoader to abort. Check both
-architectures with the packaged app before release. The packager applies
-the [Metal staging patch](app.md#defec10-2026-12-15) to a private copy of
-`rune-staging`.
+architectures with the packaged app before release. The packager uses
+[Rune’s upstream Metal staging code](app.md#e3eb117-2026-12-16).
 
 Build on macOS 14 or newer with Xcode selected, Swift, Python 3.11+, CMake,
 pkg-config, Meson, Ninja, and dav1d. For the build host's architecture, run

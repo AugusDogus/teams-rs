@@ -106,9 +106,9 @@ class PackagingTests(unittest.TestCase):
             process.stdout = io.StringIO("\n".join(json.dumps(message) for message in messages))
             process.wait.return_value = 0
             with patch.object(packaging.subprocess, "Popen", return_value=process) as popen:
-                self.assertEqual(packaging.build("release", "app", "core", root / "config.toml"), (executable, helper))
+                self.assertEqual(packaging.build("release", "app", "core"), (executable, helper))
             command = popen.call_args.args[0]
-            self.assertEqual(command[command.index("--config") + 1], str(root / "config.toml"))
+            self.assertNotIn("--config", command)
             self.assertEqual(command[command.index("--manifest-path") + 1], "ui-rune/Cargo.toml")
             self.assertEqual(command[command.index("--bin") + 1], "teams")
             self.assertEqual(command[command.index("--features") + 1], "desktop-launch")

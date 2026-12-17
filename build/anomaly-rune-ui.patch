@@ -257,7 +257,7 @@ index 066ed12..58ba84d 100644
 +fn paints() -> [Paint<'static>; 2] {
      [Paint::new(true, DensityProfile::Utility, 2.0), Paint::new(false, DensityProfile::Utility, 2.0)]
 diff --git a/Cargo.lock b/Cargo.lock
-index 71daad5..9c1fcad 100644
+index 71daad5..bc4ae51 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
 @@ -30,11 +30,2 @@ checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
@@ -402,3 +402,53 @@ index 71daad5..9c1fcad 100644
 - "objc2-foundation",
 - "objc2-metal",
   "procwatch",
+@@ -344,2 +217,3 @@ dependencies = [
+  "rune-edit",
++ "rune-el",
+  "rune-gpu",
+@@ -407,2 +281,3 @@ dependencies = [
+  "rune-deflate",
++ "rune-json",
+  "rune-motion",
+@@ -410,4 +285,2 @@ dependencies = [
+  "rune-win32",
+- "serde",
+- "serde_json",
+  "wasm-bindgen",
+@@ -443,2 +316,32 @@ dependencies = [
+
++[[package]]
++name = "rune-el"
++version = "0.0.1"
++source = "git+https://github.com/anomalyco/rune?rev=aa57d4b26a73ed13993fc8157c394b8605ecc5ae#aa57d4b26a73ed13993fc8157c394b8605ecc5ae"
++dependencies = [
++ "procwatch",
++ "rune-a11y",
++ "rune-core",
++ "rune-edit",
++ "rune-image",
++ "rune-layout",
++ "rune-motion",
++ "rune-paint",
++ "rune-present",
++ "rune-spell",
++ "rune-text",
++ "rune-transfer",
++ "serde",
++ "serde_json",
++ "zeroize",
++]
++
++[[package]]
++name = "rune-font"
++version = "0.1.0"
++source = "git+https://github.com/anomalyco/rune?rev=aa57d4b26a73ed13993fc8157c394b8605ecc5ae#aa57d4b26a73ed13993fc8157c394b8605ecc5ae"
++dependencies = [
++ "rune-unicode",
++]
++
+ [[package]]
+@@ -662,2 +565,3 @@ dependencies = [
+  "rune-deflate",
++ "rune-font",
+  "rune-image",
