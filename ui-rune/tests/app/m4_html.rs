@@ -307,3 +307,28 @@ fn wide_code_pages_sideways_and_keeps_the_full_text_selectable() {
     settle(&mut rt);
     assert!((line(&rt).rect[0] - start.rect[0]).abs() < 0.5);
 }
+
+#[test]
+fn a_workflows_card_survives_message_filtering_and_draws_in_the_transcript() {
+    use base64::Engine as _;
+    let card = serde_json::json!({"attachments":[{"content":{
+        "type":"AdaptiveCard","body":[{"type":"TextBlock","text":"New reply"},
+            {"type":"FactSet","facts":[{"title":"Reply from","value":"Clara Whitmore"}]}],
+        "actions":[{"type":"Action.OpenUrl","title":"View reply","url":"https://larkspur.example/reply"}]
+    }}]});
+    let swift = base64::engine::general_purpose::STANDARD.encode(card.to_string());
+    let message = teams_core::api::models::Message {
+        id: "1700000000000".into(),
+        kind: Some("Message".into()),
+        messagetype: Some("RichText/Media_Card".into()),
+        content: Some(format!(r#"<URIObject type="SWIFT.1"><Swift b64="{swift}"/></URIObject>"#)),
+        ..Default::default()
+    };
+    let messages = teams_model::vm::build_message_list("me", vec![message]);
+    assert_eq!(messages.len(), 1);
+    let mut rt = drawn(&[&messages[0].html]);
+    let text = texts_of(&mut rt, 0).into_iter().filter_map(|e| e.text).collect::<Vec<_>>().join(" ");
+    for part in ["New reply", "Reply from", "Clara Whitmore", "View reply"] {
+        assert!(text.contains(part), "{text}");
+    }
+}
