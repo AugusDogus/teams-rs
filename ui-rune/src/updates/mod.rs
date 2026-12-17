@@ -156,7 +156,7 @@ pub(crate) fn sidebar(s: &crate::Teams, t: &crate::look::Look) -> Option<rune::E
         .disabled(hold.is_some())
         .on_press_tx(restart)
         .build(t.paint()).w_full();
-    Some(rune::col().px(10.0).py(6.0).gap(4.0).shrink_by(0.0).child(button)
+    Some(rune::col().w_full().gap(4.0).shrink_by(0.0).child(button)
         .children(hold.map(|why| rune::text(why).key("sidebar-update-reason").font(t.kit.ty.text_xsmall).color(t.secondary).wrap())))
 }
 
@@ -310,6 +310,32 @@ mod tests {
         assert_eq!(element(&rt, "status-ready").text.as_deref(), Some("Version 1.2.3 is ready to install"));
         tap(&mut rt, "update-action");
         assert!(matches!(requests.try_recv(), Ok(Event::Restart)));
+    }
+
+    #[test]
+    fn restart_spans_the_account_bar_without_covering_either_list() {
+        for width in [1100.0, 432.0] {
+            let mut state = fixtures();
+            state.m.write().prefs.teams_in_sidebar = Some(false);
+            ready_scene(&mut state);
+            let mut rt = crate::testing::runtime_sized(state, (width, 640.0));
+            settle(&mut rt);
+            if width == 432.0 {
+                tap(&mut rt, "sidebar-toggle");
+                settle(&mut rt);
+            }
+            let [x, y, w, h] = element(&rt, "sidebar-update").rect;
+            let [left, top, span, _] = element(&rt, "account-bar").rect;
+            assert_eq!([x, w], [left, span]);
+            assert_eq!(top - y - h, 6.0);
+            for key in ["team-spaces", "sidebar"] {
+                let [_, start, _, height] = element(&rt, key).rect;
+                assert!(start + height <= y, "{key} under restart");
+            }
+            tap(&mut rt, if width == 432.0 { "sidebar-dismiss" } else { "sidebar-toggle" });
+            settle(&mut rt);
+            assert!(rt.find("sidebar-update").is_none() || element(&rt, "sidebar-update").inert);
+        }
     }
 
     #[test]

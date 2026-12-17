@@ -194,6 +194,22 @@ fn covered(rt: &Runtime<Teams>, key: &str) -> bool {
 }
 
 #[test]
+fn notices_stay_over_the_channel_unless_the_thread_replaces_it() {
+    for (width, pane) in [(1400.0, "pane-main"), (760.0, "pane-thread")] {
+        let mut rt = testing::runtime_sized(thread(), (width, 600.0));
+        settle(&mut rt);
+        rt.update(|s, _| s.notify("A draft was updated"));
+        settle(&mut rt);
+        let [x, y, w, h] = element(&rt, "notice").rect;
+        let [left, top, span, _] = rt.elements().into_iter()
+            .find(|e| e.key.as_deref() == Some("composer") && e.path.contains(pane))
+            .expect("visible composer").rect;
+        assert!((x + w / 2.0 - left - span / 2.0).abs() <= 0.5, "off center in {pane}");
+        assert_eq!(y + h, top - 12.0);
+    }
+}
+
+#[test]
 fn a_window_too_narrow_for_both_gives_the_thread_the_whole_area() {
     let mut rt = testing::runtime_sized(thread(), (760.0, 600.0));
     settle(&mut rt);

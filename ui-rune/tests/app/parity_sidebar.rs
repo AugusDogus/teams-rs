@@ -525,7 +525,7 @@ fn team_drafts_track_local_posts_without_a_feed_and_hide_private_words() {
 #[test]
 fn the_account_bar_spans_both_lists_and_folds_with_the_sidebar() {
     let mut rt = shown(with_rail(testing::fixtures()));
-    for width in [220.0, 360.0] {
+    for (width, side) in [(220.0, 30.0), (280.0, 36.0), (360.0, 36.0)] {
         rt.update(|s, _| s.drag_sidebar(width, 0.0));
         settle(&mut rt);
         let rail = testing::element(&rt, "team-rail").rect;
@@ -533,6 +533,17 @@ fn the_account_bar_spans_both_lists_and_folds_with_the_sidebar() {
         let main = testing::element(&rt, "main").rect;
         assert_eq!(footer[0], rail[0]);
         assert_eq!(footer[0] + footer[2], main[0]);
+        for key in ["open-activity", "act-calendar", "act-recordings", "open-settings"] {
+            let [_, y, w, h] = testing::element(&rt, key).rect;
+            assert_eq!([w, h], [side; 2], "{key} at {width}");
+            assert_eq!(y + h / 2.0, footer[1] + footer[3] / 2.0);
+        }
+        let (x, y) = rt.find("me-avatar").unwrap();
+        rt.pointer_move(x, y);
+        settle(&mut rt);
+        let [left, top, _, height] = testing::element(&rt, "account-bar").rect;
+        let [x, y, _, h] = testing::element(&rt, "me-avatar").rect;
+        assert_eq!([x - left, y - top, top + height - y - h], [4.0; 3], "even inset around the profile highlight");
         let face = part(&rt, "me-avatar", "me-face").rect;
         assert_eq!(face[0] + face[2] / 2.0, rail[0] + rail[2] / 2.0);
         for key in ["team-spaces", "sidebar"] {
@@ -543,8 +554,10 @@ fn the_account_bar_spans_both_lists_and_folds_with_the_sidebar() {
     tap(&mut rt, "me-avatar");
     settle(&mut rt);
     assert!(rt.find("presence-menu").is_some());
+    assert_eq!(testing::element(&rt, "me-avatar").expanded, Some(true));
     tap(&mut rt, "me-avatar");
     settle(&mut rt);
+    assert_eq!(testing::element(&rt, "me-avatar").expanded, Some(false));
     tap(&mut rt, "sidebar-toggle");
     settle(&mut rt);
     let spaces = testing::element(&rt, "team-spaces").rect;
@@ -570,6 +583,7 @@ fn a_narrow_footer_keeps_the_profile_and_navigation_apart() {
     let activity = testing::element(&rt, "open-activity");
     let settings = testing::element(&rt, "open-settings");
     assert_eq!(profile.label.as_deref(), Some("Theo Hartley, Do not disturb"));
+    assert_eq!(activity.rect[2..], [26.0; 2]);
     assert!(profile.rect[0] + profile.rect[2] <= activity.rect[0]);
     assert!(settings.rect[0] + settings.rect[2] <= footer.rect[0] + footer.rect[2]);
     let dot = part(&rt, "me-avatar", "me-presence");

@@ -30,7 +30,13 @@ pub fn loader(s: &Teams, key: &str, size: f32, t: &Look) -> El {
     loader.looping(rune::LoopSpec::cycle(pulse).essential(true))
 }
 
-pub(crate) const FOOTER_HEIGHT: f32 = 64.0;
+const FOOTER_PAD: f32 = 6.0;
+const BAR_HEIGHT: f32 = 52.0;
+pub(crate) const FOOTER_HEIGHT: f32 = BAR_HEIGHT + 2.0 * FOOTER_PAD;
+// Outer margin, highlight inset and avatar padding keep the face on the rail axis.
+const PROFILE_PAD: f32 = 4.0;
+const PROFILE_FACE: f32 = 32.0;
+const _: () = assert!(3.0 * PROFILE_PAD + PROFILE_FACE / 2.0 == crate::spaces::WIDTH / 2.0);
 
 /// The sidebar's list and header. The shell places the footer under
 /// both lists when the separate team rail is visible.
@@ -59,7 +65,7 @@ pub fn view(s: &Teams, t: &Look) -> El {
     } else {
         sidebar_rows::list(s)
     };
-    let panel = col()
+    col()
         .key("sidebar-slot")
         .fill(t.sidebar)
         .children(team.map(|team| {
@@ -80,10 +86,7 @@ pub fn view(s: &Teams, t: &Look) -> El {
                 .child(text("Chats and channels with something new are listed here.").font(look::SMALL).color(t.tertiary).wrap())
         }))
         .child(body)
-        .children(crate::activity::stack(s, t));
-    #[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
-    let panel = panel.children(crate::updates::sidebar(s, t));
-    panel
+        .children(crate::activity::stack(s, t))
 }
 
 /// A caption over the list (a team's "CHANNELS", "UNREAD" beside the
@@ -161,17 +164,6 @@ fn field_kit(t: &Look) -> rune_kit::Kit {
     k
 }
 
-fn nav_button(s: &Teams, t: &Look, key: &str, glyph: &'static rune::Icon, name: &str, command: Command, view: AppView) -> El {
-    icon_button(glyph, name, s.shortcut_label(command), s.ui.shell.view == view)
-        .on_press(move |s: &mut Teams, tx: &mut Tx| {
-            tx.instant();
-            s.view_button(view);
-        })
-        .build(&t.kit)
-        .key(key)
-        .size(26.0, 26.0)
-}
-
 /// Whether the footer's Activity bell carries its unread/alert dot.
 /// Short-circuits without collecting or sorting `unread_chats` on every frame.
 fn has_activity_dot(model: &Model, recent_shown: usize) -> bool {
@@ -204,14 +196,14 @@ fn has_activity_dot(model: &Model, recent_shown: usize) -> bool {
     tree.has_unread_chat(&chat_muted, &channel_muted, &team_muted)
 }
 
-pub(crate) fn footer(s: &Teams, t: &Look) -> El {
+pub(crate) fn footer(s: &Teams, t: &Look, width: f32) -> El {
     let model = s.m.read();
     let me = &model.me;
     let picture = model.media.picture(&crate::media::Pic::Avatar(me.id.clone()));
     let availability = model.people.mine.as_deref();
     let status = crate::people::label(availability);
-    let face = el().key("me-face").size(32.0, 32.0)
-        .child(avatar::person(&me.name, &me.id, picture.as_ref(), 32.0))
+    let face = el().key("me-face").size(PROFILE_FACE, PROFILE_FACE)
+        .child(avatar::person(&me.name, &me.id, picture.as_ref(), PROFILE_FACE))
         .child(if availability == Some("OutOfOffice") {
             crate::people::badge(availability, 11.0, t.raised, t)
         } else {
@@ -221,34 +213,54 @@ pub(crate) fn footer(s: &Teams, t: &Look) -> El {
     let availability = (status != "Unknown").then(|| text(status).font(look::AGE).color(t.tertiary).truncate());
     let profile = Button::new(format!("{}, {status}", t.shown(&me.name)))
         .variant(ButtonVariant::Ghost)
+        .expanded(s.ui.layers.presence_menu.is_some())
         .help("Your status")
         .leading(face.shrink_by(0.0))
         .label_with(move |font, ink| col().grow(1.0).min_w(0.0).child(name.font(font).color(ink).truncate()).children(availability))
         .on_press(|s: &mut Teams| s.open_presence_menu())
         .build(&t.kit)
-        .key("me-avatar").grow(1.0).min_w(0.0).h(40.0).px(6.0).gap(10.0).focusable(false);
-    let bell = nav_button(s, t, "open-activity", &icons::component::BELL, "Activity", Command::ViewActivity, AppView::Activity)
+        .key("me-avatar").grow(1.0).min_w(0.0).h_full().px(PROFILE_PAD).gap(10.0).focusable(false);
+    // Reserve 132 pt for the profile, 16 for padding and 8 for the four gaps
+    // before growing all four targets. Keep the dot close to the bell.
+    let (size, side) = if width >= 300.0 {
+        (ControlSize::ExtraLarge, 36.0)
+    } else if width >= 276.0 {
+        (ControlSize::ExtraLarge, 30.0)
+    } else {
+        (ControlSize::Regular, 26.0)
+    };
+    let button = |glyph, name: &str, command: Option<Command>, on| {
+        icon_button(glyph, name, command.and_then(|cmd| s.shortcut_label(cmd)), on).control_size(size).side(side)
+    };
+    let nav = |key: &'static str, glyph, name: &str, command, view| {
+        button(glyph, name, command, s.ui.shell.view == view)
+            .on_press(move |s: &mut Teams, tx: &mut Tx| {
+                tx.instant();
+                s.view_button(view);
+            })
+            .build(&t.kit).key(key)
+    };
+    let dot_inset = side / 2.0 - 10.0;
+    let bell = nav("open-activity", &icons::component::BELL, "Activity", Some(Command::ViewActivity), AppView::Activity)
         .children(has_activity_dot(&model, s.ui.recent_shown).then(|| {
             el().key("activity-dot").size(8.0, 8.0).radius(4.0).fill(t.accent).border(2.0, t.raised)
-                .pin(None, Some(3.0), Some(3.0), None)
+                .pin(None, Some(dot_inset), Some(dot_inset), None)
         }));
-    let calendar = nav_button(s, t, "act-calendar", &icons::component::CALENDAR, "Calendar", Command::ViewCalendar, AppView::Calendar);
-    let recordings = icon_button(&icons::RECORDINGS, "Recordings", None, s.ui.shell.view == AppView::Recordings)
-        .on_press(|s: &mut Teams, tx: &mut Tx| {
-            tx.instant();
-            s.view_button(AppView::Recordings);
-        })
-        .build(&t.kit).key("act-recordings").size(26.0, 26.0);
-    let settings = icon_button(&icons::component::SETTINGS, "Settings", s.shortcut_label(Command::SettingsOpen), false)
+    let calendar = nav("act-calendar", &icons::component::CALENDAR, "Calendar", Some(Command::ViewCalendar), AppView::Calendar);
+    let recordings = nav("act-recordings", &icons::RECORDINGS, "Recordings", None, AppView::Recordings);
+    let settings = button(&icons::component::SETTINGS, "Settings", Some(Command::SettingsOpen), false)
         .on_press(|s: &mut Teams, tx: &mut Tx| {
             tx.instant();
             s.open_settings();
         })
-        .build(&t.kit).key("open-settings").size(26.0, 26.0);
-    let bar = row().w_full().h_full().pr(6.0).gap(1.0).items_center()
+        .build(&t.kit).key("open-settings");
+    let bar = row().key("account-bar").w_full().h(BAR_HEIGHT).shrink_by(0.0).padding(PROFILE_PAD).gap(2.0).items_center()
         .fill(t.raised).radius(t.kit.radius.lg).outline(1.0, -1.0, t.kit.c.border_muted)
         .child(profile).child(bell).child(calendar).child(recordings).child(settings);
-    col().key("sidebar-footer").h(FOOTER_HEIGHT).shrink_by(0.0).px(6.0).py(6.0).child(bar)
+    let footer = col().key("sidebar-footer").shrink_by(0.0).px(PROFILE_PAD).py(FOOTER_PAD).gap(FOOTER_PAD);
+    #[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
+    let footer = footer.children(crate::updates::sidebar(s, t));
+    footer.child(bar)
 }
 
 #[cfg(test)]

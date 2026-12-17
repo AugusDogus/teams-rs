@@ -281,9 +281,14 @@ fn the_notice_sits_over_the_composer_and_over_its_toast() {
     let mut rt = review();
     // Sends judged as the live copy's, the client's answer fed in by hand.
     rt.state.svc.offline_mode = teams_core::api::Mode::Live;
+    tap(&mut rt, "members-count");
+    settle(&mut rt);
+    assert!(rt.find("members-panel").is_some());
     rt.update(|s, _| s.notify("Muting a chat wasn't sent"));
     settle(&mut rt);
     let (notice, composer) = (element(&rt, "notice").rect, element(&rt, "composer").rect);
+    let center = |r: [f32; 4]| r[0] + r[2] / 2.0;
+    assert!((center(notice) - center(composer)).abs() <= 0.5, "{notice:?} off center over {composer:?}");
     assert!(notice[1] + notice[3] <= composer[1], "over the box: {notice:?} over {composer:?}");
 
     // A send that failed: the composer's toast offers Retry over the box,
@@ -298,6 +303,7 @@ fn the_notice_sits_over_the_composer_and_over_its_toast() {
     settle(&mut rt);
     let (notice, toast) = (element(&rt, "notice").rect, element(&rt, "toast").rect);
     assert!(rt.find("toast-retry").is_some());
+    assert!((center(notice) - center(toast)).abs() <= 0.5);
     assert!(notice[1] + notice[3] <= toast[1], "over the toast: {notice:?} over {toast:?}");
 }
 

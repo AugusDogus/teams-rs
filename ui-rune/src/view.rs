@@ -117,16 +117,19 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .h_full()
         .child(rune_kit::Divider::horizontal().build(&t.kit))
         .child(body)
-        .children((settings.is_none() && s.ui.layers.lightbox.is_none() && !notice_over_window).then(|| crate::notice::view(s, notice_foot(s, cx))).flatten());
+        .children((settings.is_none() && s.ui.layers.lightbox.is_none() && !notice_over_window).then(|| main_notice(s, cx)).flatten());
     let mut bar_floating = Vec::new();
     let inset = (cx.chrome_insets().leading - rail).max(0.0);
     // The kit reserves a drag band above the sidebar's content. On Linux
     // the search starts at the top instead. Keep the band on macOS where
     // the search would overlap native traffic lights.
     let sidebar_top = if inset > 0.0 { 0.0 } else { -TOOLBAR_HEIGHT };
+    // A staged update and its wrapped restart reason share the footer.
+    // Reserve its measured height under both scrolling lists.
+    let footer_h = cx.layout_size("sidebar-footer").map_or(sidebar::FOOTER_HEIGHT, |[_, h]| h);
     let panel = || {
         let side = sidebar::view(s, &t);
-        if show_spaces { side.pb(sidebar::FOOTER_HEIGHT) } else { side.child(sidebar::footer(s, &t).w_full()) }
+        if show_spaces { side.pb(footer_h) } else { side.child(sidebar::footer(s, &t, shell.sidebar_w()).w_full()) }
     };
     let split = SplitView::new(main);
     let split = if drawer {
@@ -160,10 +163,10 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     let split = if show_spaces {
         // The split clips its contents at the rail. Keep the shared footer
         // outside it and leave room for the last tile in the scrolling rail.
-        let spaces = crate::spaces::view(s, &t).pb(if shell.collapsed() { 0.0 } else { sidebar::FOOTER_HEIGHT });
+        let spaces = crate::spaces::view(s, &t).pb(if shell.collapsed() { 0.0 } else { footer_h });
         let footer = (!drawer || shell.drawer_open()).then(|| {
             let width = rail + shell.sidebar_w();
-            let footer = sidebar::footer(s, &t).w(width)
+            let footer = sidebar::footer(s, &t, width).w(width)
                 .pin(Some(if shell.collapsed() { -width } else { 0.0 }), None, None, Some(0.0))
                 .motion(t.kit.motion.disclosure);
             if shell.collapsed() { footer.inert().a11y_hidden() } else { footer }
@@ -220,7 +223,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .children(floating);
     let interaction = col().key("interaction-scope").w_full().h_full().child(interaction);
     let content = col().w_full().h_full().child(interaction)
-        .children((notice_over_window && s.ui.layers.lightbox.is_none()).then(|| crate::notice::view(s, notice_foot(s, cx))).flatten())
+        .children((notice_over_window && s.ui.layers.lightbox.is_none()).then(|| main_notice(s, cx)).flatten())
         .children(crate::call::view::ringing(s))
         .children(crate::mcp::approval_card(s))
         .children(crate::sidebar_drag::ghost(s, cx))
@@ -267,22 +270,32 @@ pub(crate) fn resize_handle(width: f32) -> El {
         })
 }
 
-/// How far up the main card's foot the notice sits: over the composer
-/// when the open chat shows one, and over the composer's own toast (a
-/// send that failed) while that shows, as the composer's toast sits over
-/// the box; over a call, above its control bar.
-fn notice_foot(s: &Teams, cx: &mut Cx<Teams>) -> f32 {
+/// Center over the visible composer, clear of its own toast and any
+/// adjacent panel. A call or modal uses the entire window instead.
+fn main_notice(s: &Teams, cx: &mut Cx<Teams>) -> Option<El> {
     const GAP: f32 = 12.0;
+    s.ui.menus.notice.as_ref()?;
     if s.call_drawn_here() {
-        return if s.m.read().call.call.is_some() { crate::call::view::BAR_H + GAP } else { GAP };
+        let bar = if s.m.read().call.call.is_some() { crate::call::view::BAR_H } else { 0.0 };
+        return crate::notice::view(s, bar + GAP);
     }
-    if s.ui.shell.view != AppView::Chat || s.open_id(Pane::Main).is_none() || s.ui.files.is_some() {
-        return GAP;
+    if s.ui.layers.new_event_form.is_some() {
+        return crate::notice::view(s, GAP);
     }
-    let composer = cx.layout_size(&crate::composer::key_path(Pane::Main)).map_or(0.0, |[_, h]| h);
-    let toast = match &s.composer(Pane::Main).toast {
+    let pane = if s.transcript_drawn(Pane::Main) {
+        Pane::Main
+    } else if s.transcript_drawn(Pane::Thread) {
+        Pane::Thread
+    } else {
+        return crate::notice::view(s, GAP);
+    };
+    let Some([width, height]) = cx.layout_size(&crate::composer::key_path(pane)) else {
+        return crate::notice::view(s, GAP);
+    };
+    let right = cx.layout_size("chat-area").map_or(0.0, |[area, _]| (area - width).max(0.0));
+    let toast = match &s.composer(pane).toast {
         Some(_) => cx.layout_size("toast").map_or(0.0, |[_, h]| h + 8.0),
         None => 0.0,
     };
-    composer + GAP + toast
+    crate::notice::view_in(s, height + GAP + toast, right)
 }

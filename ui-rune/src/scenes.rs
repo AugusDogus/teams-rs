@@ -527,6 +527,8 @@ pub const SCENES: &[crate::testing::Scene] = &[
     #[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
     ("update-ready", |s| {
         *s = signed_in();
+        s.m.write().prefs.teams_in_sidebar = Some(false);
+        s.refresh_sidebar();
         s.open(Pane::Main, DESIGN_REVIEW, None);
         crate::updates::ready_scene(s);
     }),

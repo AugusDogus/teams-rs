@@ -302,6 +302,11 @@ impl Teams {
 /// with a fade and leaves the way it came; the row it rides in on carries
 /// the motion, as a child mounted with its parent rides in with it.
 pub fn view(s: &Teams, bottom: f32) -> Option<El> {
+    view_in(s, bottom, 0.0)
+}
+
+/// Leave the panel beside the composer out of the centering area.
+pub(crate) fn view_in(s: &Teams, bottom: f32, right: f32) -> Option<El> {
     let notice = s.ui.menus.notice.as_ref()?;
     let t = Look::current();
     let k = &t.kit;
@@ -327,7 +332,7 @@ pub fn view(s: &Teams, bottom: f32) -> Option<El> {
             .build(k).key("notice-copy")
     });
     let pill = chrome::notice_pill(&t, "notice", row().gap(10.0).items_center().max_w(560.0).child(words).children(action).children(copy).child(close));
-    Some(row().key("notice-row").pin(Some(0.0), None, Some(0.0), Some(bottom)).px(16.0).justify_center().transition(chrome::rise()).child(pill))
+    Some(row().key("notice-row").pin(Some(0.0), None, Some(right), Some(bottom)).px(16.0).justify_center().transition(chrome::rise()).child(pill))
 }
 
 #[cfg(test)]
