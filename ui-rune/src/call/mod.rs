@@ -412,7 +412,7 @@ impl Teams {
             speaker: pre.speaker_device.clone(),
             camera_device: pre.camera_device.clone(),
             thread: None,
-            record: self.m.read().prefs.record_calls,
+            record: pre.recording(&self.m.read().prefs),
         };
         self.m.write().call.mic_device = choice.mic.clone();
         self.m.write().call.speaker_device = choice.speaker.clone();
@@ -600,7 +600,7 @@ impl Teams {
             let m = self.m.read();
             (m.call.mic_device.clone(), m.call.speaker_device.clone(), m.call.camera_device.clone())
         };
-        let choice = JoinChoice { title: title.clone(), muted: false, camera: None, mic, speaker, camera_device, thread: None, record: self.m.read().prefs.record_calls };
+        let choice = JoinChoice { title: title.clone(), muted: false, camera: None, mic, speaker, camera_device, thread: None, record: self.m.read().prefs.direct_recording() };
         // Answered, it opens where a joined call does.
         self.place_call();
         self.install_call(ring.link, title, false, chat_direct, &choice);

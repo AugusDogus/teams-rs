@@ -139,7 +139,7 @@ impl Teams {
             let m = self.m.read();
             let Some(dialer) = m.call.dialer.as_ref().and_then(|d| d.live()) else { return };
             // Settings as they are now, and the devices the last call used.
-            let (recorder, recording) = dialer.recorder(m.prefs.record_calls, &invite.caller_name, None);
+            let (recorder, recording) = dialer.recorder(m.prefs.direct_recording(), &invite.caller_name, None);
             let media = MediaOptions {
                 mic: MicSource::Default,
                 mic_device: m.call.mic_device.clone(),
@@ -197,25 +197,29 @@ fn matting_plan() -> Option<MattingPlan> {
 }
 
 impl LiveDialer {
-    /// A recorder for a call starting now, when Settings asks for one
-    /// (`record`, read as the call starts); never in a test copy.
-    fn recorder(&self, record: bool, title: &str, thread: Option<String>) -> (Option<Recorder>, watch::Receiver<Recording>) {
-        if !record {
-            log::info!("recording: off in call settings");
+    /// Apply the choice for this join only in the live copy.
+    fn recorder(&self, record: Option<crate::RecordTo>, title: &str, thread: Option<String>) -> (Option<Recorder>, watch::Receiver<Recording>) {
+        let Some(destination) = record else {
+            log::info!("recording: off for this call");
             return (None, watch::channel(Recording::Off).1);
-        }
+        };
         if !teams_core::store::persists() {
             log::warn!("recording: disabled in a non-persistent copy");
             return (None, watch::channel(Recording::Off).1);
         }
-        log::info!("recording: starting local recorder");
+        log::info!("recording: requested {destination:?}");
         let request = record::Request { dir: record::dir_for(title), title: title.to_owned(), thread, me: self.me.1.clone() };
         let (tx, rx) = watch::channel(Recording::Starting);
         // The writer can fail while finalizing, after the call window closed.
         // Keep the main window's handle, never a recorder, for that notice.
         let app = self.app.clone();
-        let recorder = record::start(request, move |status| {
+        let notify = move |status| {
             let (state, notice) = match status {
+                record::Status::Teams => (Recording::Teams, None),
+                record::Status::TeamsStopped => (Recording::TeamsStopped, None),
+                record::Status::Restricted => (Recording::Restricted, Some("Teams recording is restricted or permission could not be verified. Local recording is off.")),
+                record::Status::Unconfirmed => (Recording::Unconfirmed, Some("Teams did not confirm recording. Check the meeting in Teams. Local recording is off.")),
+                record::Status::Fallback => (Recording::Starting, Some("Teams recording is unavailable. Starting a local recording. Let everyone know.")),
                 record::Status::Recording => (Recording::Active, None),
                 record::Status::NoAudio => (Recording::NoAudio, Some("No audio is reaching the local recording. Check the call connection and audio devices.")),
                 record::Status::Failed => (Recording::Failed, Some("The local recording may be missing or incomplete. Check free space and folder permissions.")),
@@ -224,7 +228,11 @@ impl LiveDialer {
             if let Some(message) = notice {
                 app.update(move |s, _| s.notify(message));
             }
-        });
+        };
+        let recorder = match destination {
+            crate::RecordTo::Local => record::start(request, notify),
+            crate::RecordTo::Teams | crate::RecordTo::PreferTeams => Some(record::teams(request, destination == crate::RecordTo::PreferTeams, notify)),
+        };
         (recorder, rx)
     }
 }

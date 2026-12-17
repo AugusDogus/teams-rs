@@ -104,6 +104,7 @@ pub struct SettingsUi {
     pub ui_font: ComboboxState,
     pub mono_font: ComboboxState,
     pub(super) zoom_open: bool,
+    pub(super) recording_open: bool,
     pub(super) accent_edit: Option<rune_kit::Hsv>,
     pub(super) accent_hex: TextEdit,
     /// The font families fontconfig lists, read when Appearance first
@@ -217,6 +218,7 @@ impl Teams {
         ui.ui_font.close();
         ui.mono_font.close();
         ui.zoom_open = false;
+        ui.recording_open = false;
         ui.accent_edit = None;
         if page != SettingsPage::Calls {
             ui.camera = None;
@@ -272,6 +274,7 @@ impl Teams {
         ui.ui_font.close();
         ui.mono_font.close();
         ui.zoom_open = false;
+        ui.recording_open = false;
         ui.accent_edit = None;
         ui.camera = None;
     }
@@ -414,7 +417,7 @@ impl Teams {
             }
             Toggle::RichText => self.set_composer_rich_text(on),
             Toggle::MeetingReminders if on => self.reminders_turned_on(),
-            Toggle::RecordCalls if on => self.record_calls_turned_on(),
+            Toggle::RecordCalls if on && self.m.read().prefs.local_recording() => self.record_calls_turned_on(),
             // The live copy's server starts or stops with it.
             Toggle::McpServer if on => self.start_mcp(),
             Toggle::McpServer => {

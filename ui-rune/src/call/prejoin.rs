@@ -3,7 +3,7 @@
 //! camera's picture while it is on, ringed while the microphone hears
 //! speech, the meter under it), the microphone's and the camera's
 //! switches, a row each for the microphone, speaker, camera and the
-//! camera's background, each opening its list, and Cancel and Join now.
+//! camera's background and recording, each opening its list, and Cancel and Join now.
 //! Escape closes the picker first. Enter selects while it is open and joins otherwise.
 
 use std::sync::Arc;
@@ -18,6 +18,7 @@ use crate::call::video;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::call::video::LOCAL_PREVIEW;
 use crate::icons;
+use crate::RecordTo;
 use crate::look::{self, Look};
 use crate::media::Pic;
 use crate::state::Teams;
@@ -32,10 +33,11 @@ pub enum DevicePicker {
     Speaker,
     Camera,
     Background,
+    Recording,
 }
 
 impl DevicePicker {
-    pub(super) const ALL: [Self; 4] = [Self::Mic, Self::Speaker, Self::Camera, Self::Background];
+    pub(super) const ALL: [Self; 5] = [Self::Mic, Self::Speaker, Self::Camera, Self::Background, Self::Recording];
 
     fn label(self) -> &'static str {
         match self {
@@ -43,6 +45,7 @@ impl DevicePicker {
             DevicePicker::Speaker => "Speaker",
             DevicePicker::Camera => "Camera",
             DevicePicker::Background => "Background",
+            DevicePicker::Recording => "Recording",
         }
     }
 
@@ -52,13 +55,23 @@ impl DevicePicker {
             DevicePicker::Speaker => &icons::VOLUME_2,
             DevicePicker::Camera => &icons::VIDEO,
             DevicePicker::Background => &icons::IMAGE,
+            DevicePicker::Recording => &icons::RECORDINGS,
         }
     }
+}
+
+#[derive(Default)]
+enum RecordingChoice {
+    #[default]
+    Default,
+    Off,
+    Use(RecordTo),
 }
 
 /// The pre-join screen's choices and what it shows.
 pub struct PreJoin {
     pub target: JoinTarget,
+    recording: RecordingChoice,
     pub title: String,
     pub mic_on: bool,
     pub camera_on: bool,
@@ -84,9 +97,19 @@ pub struct PreJoin {
 }
 
 impl PreJoin {
+    pub(super) fn recording(&self, prefs: &crate::Prefs) -> Option<RecordTo> {
+        let choice = match self.recording {
+            RecordingChoice::Default => prefs.recording(),
+            RecordingChoice::Off => None,
+            RecordingChoice::Use(mode) => Some(mode),
+        };
+        choice.filter(|mode| *mode == RecordTo::Local || !matches!(self.target, JoinTarget::Person(_)))
+    }
+
     pub fn new(target: JoinTarget, title: String, devices: Devices, background: Background) -> PreJoin {
         PreJoin {
             target,
+            recording: RecordingChoice::Default,
             title,
             mic_on: false,
             camera_on: false,
@@ -196,6 +219,15 @@ impl Teams {
             let mut m = self.m.write();
             let Some(p) = m.call.prejoin.as_mut() else { return };
             match which {
+                DevicePicker::Recording => {
+                    p.recording = match id {
+                        None => RecordingChoice::Off,
+                        Some(id) => match RecordTo::ALL.into_iter().find(|mode| mode.label() == id) {
+                            Some(mode) => RecordingChoice::Use(mode),
+                            None => return,
+                        },
+                    };
+                }
                 DevicePicker::Mic => p.mic_device = id,
                 DevicePicker::Speaker => {
                     p.speaker_device = id;
@@ -213,7 +245,7 @@ impl Teams {
         match which {
             DevicePicker::Mic => self.restart_preview(),
             DevicePicker::Camera => self.restart_camera_preview(),
-            DevicePicker::Speaker | DevicePicker::Background => {}
+            DevicePicker::Speaker | DevicePicker::Background | DevicePicker::Recording => {}
         }
     }
 
@@ -230,7 +262,7 @@ impl Teams {
 /// The screen: a dialog on the Kit's overlay surface (as `chrome::Dialog`
 /// draws one: its title, the line under it and a Close button in its
 /// header) with the preview, the microphone's and the camera's kit
-/// Switches, an Anomaly picker for each device and the background, and Cancel
+/// Switches, an Anomaly picker for devices, background and recording, and Cancel
 /// and Join now as Anomaly buttons. Over the main window it sits under the
 /// Kit's scrim; in the meeting's own window, which shows nothing else, on
 /// the window's canvas (the GPUI app's), which `chrome::Dialog` can't
@@ -240,15 +272,16 @@ pub fn view(s: &Teams, pre: &PreJoin, [width, height]: [f32; 2], t: &Look, float
     let k = &t.kit;
     let m = s.m.read();
     let me = &m.me;
+    // Keep the fifth picker above the footer at 640 pt with a two-line note.
+    // On shorter screens the preview and choices scroll together.
+    let preview_height = (height - 532.0).clamp(108.0, 172.0);
+    let size = (preview_height - 64.0).min(72.0);
     let face = {
         let picture = s.m.read().media.picture(&Pic::Avatar(me.id.clone()));
-        let ring = el().key("prejoin-ring").pin(Some(-5.0), Some(-5.0), Some(-5.0), Some(-5.0)).radius(41.0).border(2.0, t.accent).opacity(pre.ring.get()).live_opacity(&pre.ring);
-        el().size(72.0, 72.0).child(crate::avatar::person(&me.name, &me.id, picture.as_ref(), 72.0)).child(ring)
+        let ring = el().key("prejoin-ring").pin(Some(-5.0), Some(-5.0), Some(-5.0), Some(-5.0)).radius(size / 2.0 + 5.0).border(2.0, t.accent).opacity(pre.ring.get()).live_opacity(&pre.ring);
+        el().size(size, size).child(crate::avatar::person(&me.name, &me.id, picture.as_ref(), size)).child(ring)
     };
-    // Leave the four pickers visible at 640 pt, even with a two-line
-    // recording note. Below that size the preview and choices scroll.
-    let preview_height = (height - 484.0).clamp(156.0, 200.0);
-    let camera = s_camera(s, pre, t, preview_height - 70.0);
+    let camera = s_camera(s, pre, t, preview_height - 64.0);
     let picture = match camera {
         Some(video) => video,
         None => col().py(3.0).child(face),
@@ -262,7 +295,7 @@ pub fn view(s: &Teams, pre: &PreJoin, [width, height]: [f32; 2], t: &Look, float
         .fill(k.c.bg_deep)
         .border(1.0, k.c.border_muted)
         .center()
-        .gap(10.0)
+        .gap(6.0)
         .child(picture)
         .child(t.name(&me.name).font(look::LABEL).color(t.text))
         .child(meter);
@@ -280,7 +313,7 @@ pub fn view(s: &Teams, pre: &PreJoin, [width, height]: [f32; 2], t: &Look, float
         .child(switch("prejoin-camera", if pre.camera_on { "Camera on" } else { "Camera off" }, pre.camera_on, (&icons::VIDEO, &icons::VIDEO_OFF), has_camera, |s: &mut Teams| s.prejoin_toggle_camera()));
     let bg_entries = s.background_entries(t);
     let selects = DevicePicker::ALL.map(|which| device_row(s, pre, which, &bg_entries, [width, height], t, floating));
-    let rows = col().px(16.0).pt(12.0).pb(4.0).gap(4.0).child(switches).child(rune_kit::Divider::horizontal().build(k).my(6.0)).children(selects);
+    let rows = col().px(16.0).pt(8.0).pb(4.0).gap(3.0).child(switches).child(rune_kit::Divider::horizontal().build(k).my(6.0)).children(selects);
     // With no picker or other layer open, Enter joins and Escape cancels.
     // Keep Tab on the switches and pickers so Enter on Cancel can't join.
     let cancel = Button::new("Cancel").tone(ButtonTone::Ghost).on_press(|s: &mut Teams| s.cancel_prejoin()).build(t.paint()).key("prejoin-cancel");
@@ -292,10 +325,11 @@ pub fn view(s: &Teams, pre: &PreJoin, [width, height]: [f32; 2], t: &Look, float
     // line under it, Close.
     let title_font = rune::TextStyle { size: 15.0, tracking: -0.13, ..k.ty.ui_medium }.lh(20.0);
     let close = IconButton::new(k.glyph.close).variant(IconButtonVariant::Ghost).control_size(ControlSize::Regular).label("Close").help("Close").on_press(|s: &mut Teams| s.cancel_prejoin()).build(k);
-    let subtitle = if m.prefs.record_calls {
-        "Only calls joined in this app are recorded locally."
-    } else {
-        "Local recording is off. You can enable it in Settings > Calls."
+    let subtitle = match pre.recording(&m.prefs) {
+        None => "Automatic recording is off for this call.",
+        Some(RecordTo::Local) => "This call will record locally. Let everyone know.",
+        Some(RecordTo::Teams) => "Teams will notify everyone if recording starts. It may continue after you leave.",
+        Some(RecordTo::PreferTeams) => "Teams notifies everyone. Tell them in advance about local fallback.",
     };
     let header = row()
         .key("header")
@@ -383,11 +417,19 @@ pub fn background_pill(s: &Teams, background: &Background, top: bool, t: &Look) 
 /// Keep backend IDs, including private picture paths, out of the element tree.
 fn device_row(s: &Teams, pre: &PreJoin, which: DevicePicker, bg_entries: &[Device], [window_width, height]: [f32; 2], t: &Look, floating: &mut Vec<El>) -> El {
     let k = &t.kit;
+    let destinations;
     let (default, list, selected): (String, &[Device], _) = match which {
         DevicePicker::Mic => (super::devices::DEVICE_DEFAULT.into(), &pre.devices.inputs, pre.mic_device.clone()),
         DevicePicker::Speaker => (super::devices::DEVICE_DEFAULT.into(), &pre.devices.outputs, pre.speaker_device.clone()),
         DevicePicker::Camera => (pre.camera_default(), &pre.devices.cameras, pre.camera_device.clone()),
         DevicePicker::Background => ("None".into(), bg_entries, pre.background.entry_id()),
+        DevicePicker::Recording => {
+            destinations = RecordTo::ALL.into_iter()
+                .filter(|mode| *mode == RecordTo::Local || !matches!(pre.target, JoinTarget::Person(_)))
+                .map(|mode| Device { id: mode.label().into(), name: mode.label().into() })
+                .collect::<Vec<_>>();
+            ("Off".into(), destinations.as_slice(), pre.recording(&s.m.read().prefs).map(|mode| mode.label().into()))
+        },
     };
     let options = super::devices::device_options(&default, list);
     let ids: Vec<_> = list.iter().map(|device| device.id.clone()).collect();

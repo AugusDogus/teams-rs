@@ -126,7 +126,7 @@ fn prejoin_picker_typeahead_selects_without_joining_in_a_narrow_window() {
     let [x, _, w, _] = element(&rt, key).rect;
     assert!(x > 0.0 && x + w <= 432.0);
     let [_, y, _, h] = element(&rt, "prejoin-body").rect;
-    let [_, top, _, height] = element(&rt, "prejoin-dev-Background-trigger").rect;
+    let [_, top, _, height] = element(&rt, "prejoin-dev-Recording-trigger").rect;
     assert!(top + height <= y + h, "the footer clips the last picker");
     rt.update(move |_, tx| tx.focus(key, true));
     settle(&mut rt);
@@ -568,6 +568,41 @@ fn a_call_placed_to_us_is_answered_on_the_devices_the_last_call_used() {
 }
 
 #[test]
+fn a_meeting_can_override_the_recording_destination_without_changing_the_default() {
+    use teams_rune::RecordTo;
+    let (mut s, dialer) = calls::calling(2);
+    s.m.write().prefs.record_calls = true;
+    s.open_settings_at(teams_rune::SettingsPage::Calls);
+    let mut rt = shown(s);
+    rt.update(|_, tx| tx.scroll_into_view("record-to-trigger"));
+    settle(&mut rt);
+    tap(&mut rt, "record-to-trigger");
+    settle(&mut rt);
+    testing::tap_label(&mut rt, "option", "Microsoft Teams");
+    settle(&mut rt);
+    assert_eq!(rt.state.m.read().prefs.recording(), Some(RecordTo::Teams));
+    assert_eq!(rt.state.m.read().prefs.direct_recording(), None);
+    rt.update(|s, _| s.close_settings());
+    for choice in [Some("Teams, then local"), Some("Off"), None] {
+        rt.update(|s, _| { s.start_call(MEETING_URL, None); });
+        settle(&mut rt);
+        if let Some(label) = choice {
+            tap(&mut rt, "prejoin-dev-Recording-trigger");
+            settle(&mut rt);
+            testing::tap_label(&mut rt, "option", label);
+            settle(&mut rt);
+        }
+        tap(&mut rt, "prejoin-join");
+        settle(&mut rt);
+        rt.update(|s, _| s.end_call());
+        settle(&mut rt);
+    }
+    let recorded: Vec<_> = dialer.choices().iter().map(|(_, c)| c.record).collect();
+    assert_eq!(recorded, [Some(RecordTo::PreferTeams), None, Some(RecordTo::Teams)]);
+    assert_eq!(rt.state.m.read().prefs.recording(), Some(RecordTo::Teams));
+}
+
+#[test]
 fn each_join_reads_record_calls_as_settings_have_it_then() {
     let (mut s, dialer) = calls::calling(2);
     s.start_call(MEETING_URL, None);
@@ -586,8 +621,8 @@ fn each_join_reads_record_calls_as_settings_have_it_then() {
         s.start_call(MEETING_URL, None);
         s.join_from_prejoin();
     });
-    let recorded: Vec<bool> = dialer.choices().iter().map(|(_, c)| c.record).collect();
-    assert_eq!(recorded, [false, true]);
+    let recorded: Vec<_> = dialer.choices().iter().map(|(_, c)| c.record).collect();
+    assert_eq!(recorded, [None, Some(teams_rune::RecordTo::Local)]);
 }
 
 #[test]

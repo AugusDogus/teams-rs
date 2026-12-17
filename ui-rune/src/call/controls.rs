@@ -228,7 +228,7 @@ impl Teams {
         match which {
             DevicePicker::Mic => call.mic = id.clone(),
             DevicePicker::Speaker => call.speaker = id.clone(),
-            DevicePicker::Camera | DevicePicker::Background => return,
+            DevicePicker::Camera | DevicePicker::Background | DevicePicker::Recording => return,
         }
         call.link.set_devices(call.mic.clone(), call.speaker.clone());
         // The next call placed to us is answered on them too.

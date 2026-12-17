@@ -145,7 +145,7 @@ pub use notice::{Held, Notice};
 pub use palette::{Palette, SearchMode};
 pub use profile::{Cards, OrgModal, OrgTab, ProfileCard};
 pub use people::{People, Subscription};
-pub use prefs::{PreferredDevice, Prefs, PrefsFile, WriteError, write as write_prefs};
+pub use prefs::{PreferredDevice, RecordTo, Prefs, PrefsFile, WriteError, write as write_prefs};
 pub use reminders::{RemindersModel, SnoozeMenu};
 pub use settings::{AddThemeDialog, Agent, Agents, Dial, Keep, SettingsPage, SettingsUi, ThemeSearch, Toggle, Unsaved};
 pub use shell::Shell;

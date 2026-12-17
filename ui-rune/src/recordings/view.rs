@@ -36,10 +36,12 @@ pub fn view(s: &Teams, width: f32) -> El {
         return recording(s, e, width, &t);
     }
     if r.entries.is_empty() {
-        let note = if s.m.read().prefs.record_calls {
+        let note = if matches!(s.m.read().prefs.recording(), Some(crate::RecordTo::Teams | crate::RecordTo::PreferTeams)) {
+            "Teams recordings appear in the meeting chat. Recordings saved on this computer appear here."
+        } else if s.m.read().prefs.record_calls {
             "Join a call in this app to record it locally."
         } else {
-            "Turn on \"Record calls on this computer\" in Settings > Calls to save calls you join in this app."
+            "Turn on \"Record automatically\" in Settings > Calls to save calls you join in this app."
         };
         return anomaly_rune_ui::EmptyState::new("recordings-empty", &icons::RECORDINGS, "No recordings yet.")
             .description(note).build(t.paint()).grow(1.0).min_h(0.0).justify_center().px(8.0);

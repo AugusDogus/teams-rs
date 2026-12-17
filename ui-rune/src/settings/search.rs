@@ -61,6 +61,7 @@ pub(super) fn hits(s: &Teams, query: &str) -> Vec<Hit> {
         (Appearance, "row-glass-toggle", "Glass", "transparency"),
         (Appearance, "row-ui-font", "Interface font", "typography"),
         (Appearance, "row-mono-font", "Monospace font", "typography code"),
+        (Calls, "row-record-to", "Record to", "cloud local fallback microsoft teams"),
         (Calls, "row-microphone", "Microphone", "audio input"),
         (Calls, "row-speaker", "Speaker", "audio output"),
         #[cfg(feature = "calls")]

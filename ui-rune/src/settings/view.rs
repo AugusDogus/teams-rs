@@ -341,18 +341,36 @@ fn calls(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
         Some(_) => Some("This copy shows saved devices. Use the live app to see connected devices and change the selection."),
     };
     rows.extend(note.map(|n| note_row(t, "devices-note", n)));
-    let recording = toggle(
-        s,
-        Toggle::RecordCalls,
-        t,
-        "Only calls joined in this app are recorded. Audio, shared screens and speaker names stay on this computer. Other participants are not notified.",
-    );
+    use crate::RecordTo;
+    let destination = s.m.read().prefs.record_to;
+    let recording = toggle(s, Toggle::RecordCalls, t, "Use this default when joining. You can change it before each meeting.");
+    let select = anomaly_rune_ui::SettingsSelect::new("record-to", "Record to", &RecordTo::ALL.map(RecordTo::label), destination as usize)
+        .open(s.ui.settings.recording_open, |s: &mut Teams, open| s.ui.settings.recording_open = open)
+        .min_width(180.0)
+        .on_select(|s, index| {
+            let Some(&choice) = RecordTo::ALL.get(index) else { return };
+            s.m.write().prefs.record_to = choice;
+            if s.m.read().prefs.local_recording() { s.record_calls_turned_on(); }
+            s.prefs_changed();
+        })
+        .build(t.paint(), floating);
+    let detail = match destination {
+        RecordTo::Local => "Calls and meetings stay on this computer. Tell participants before recording.",
+        RecordTo::Teams => "Meetings only. Teams notifies everyone and transcribes when allowed. Recording can continue after you leave.",
+        RecordTo::PreferTeams => "Meetings only. Teams notifies everyone. Tell participants in advance about local recording.",
+    };
+    let target = setting_row(s, t, "row-record-to", "Record to", detail, select);
+    let note = match destination {
+        RecordTo::Local => super::audio::recording_note(),
+        RecordTo::Teams => "Find the recording and transcript in the meeting chat. Direct calls stay off.".into(),
+        RecordTo::PreferTeams => "Direct calls stay off. Local recording starts only on a technical failure, with permission to record locally and transcribe.".into(),
+    };
     let camera = super::camera::view(s, t);
-    let recording_rows = std::iter::once(recording).chain(super::audio::model_status(s, t)).collect();
+    let recording_rows = [recording, target].into_iter().chain(super::audio::model_status(s, t)).collect();
     settings::page(t.paint(), "calls", [
         section_noted(t, "Devices", "devices-choice-note", rows, "You can choose different devices before joining each call."),
         camera,
-        section_noted(t, "Recording", "recording-note", recording_rows, super::audio::recording_note()),
+        section_noted(t, "Recording", "recording-note", recording_rows, note),
     ]).w_full()
 }
 

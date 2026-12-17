@@ -36,6 +36,29 @@ fn default_zoom(zoom: &u16) -> bool { *zoom == DEFAULT_INTERFACE_ZOOM }
 fn enabled(on: &bool) -> bool { *on }
 fn disabled(on: &bool) -> bool { !*on }
 
+/// Existing record_calls=true profiles continue recording locally.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum RecordTo {
+    #[default]
+    Local,
+    Teams,
+    PreferTeams,
+}
+
+impl RecordTo {
+    pub const ALL: [Self; 3] = [Self::Local, Self::Teams, Self::PreferTeams];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Local => "This computer",
+            Self::Teams => "Microsoft Teams",
+            Self::PreferTeams => "Teams, then local",
+        }
+    }
+
+    fn local(&self) -> bool { *self == Self::Local }
+}
+
 /// The fields of the GPUI app's `Prefs` this window uses, under the same
 /// names, with the same defaults and written the same way, and the rest of
 /// the file in `extra`.
@@ -129,8 +152,10 @@ pub struct Prefs {
     pub notification_sound: bool,
     /// The GPUI app serves MCP to agents on this machine while it runs.
     pub mcp_server: bool,
-    /// Calls recorded on this computer (the GPUI app's, off by default).
+    /// Automatic recording is off by default. Keep the legacy switch.
     pub record_calls: bool,
+    #[serde(skip_serializing_if = "RecordTo::local")]
+    pub record_to: RecordTo,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recordings_layout: Option<RecordingsLayout>,
     /// The video player's loudness, 0 to 1.
@@ -251,6 +276,7 @@ impl Default for Prefs {
             notification_sound: true,
             mcp_server: true,
             record_calls: false,
+            record_to: RecordTo::Local,
             recordings_layout: None,
             video_volume: 1.0,
             panel_animation_ms: teams_model::motion::PANEL_MS,
@@ -267,6 +293,18 @@ impl Default for Prefs {
 }
 
 impl Prefs {
+    pub fn recording(&self) -> Option<RecordTo> {
+        self.record_calls.then_some(self.record_to)
+    }
+
+    pub fn local_recording(&self) -> bool {
+        matches!(self.recording(), Some(RecordTo::Local | RecordTo::PreferTeams))
+    }
+
+    pub fn direct_recording(&self) -> Option<RecordTo> {
+        self.recording().filter(RecordTo::local)
+    }
+
     pub fn interface_zoom(&self) -> u16 {
         if INTERFACE_ZOOMS.contains(&self.interface_zoom) { self.interface_zoom } else { DEFAULT_INTERFACE_ZOOM }
     }

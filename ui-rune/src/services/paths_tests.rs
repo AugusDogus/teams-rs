@@ -29,7 +29,7 @@ fn migration_preserves_recording_unknown_preferences_and_composer_state_after_ca
     assert_eq!(fs::read(again.join("stash").join("ab/0/file"))?, b"attachment");
     let (prefs, file) = crate::Prefs::read(&Cache::Disk(again.into()));
     assert_eq!(file, crate::PrefsFile::Read);
-    assert!(prefs.record_calls);
+    assert_eq!(prefs.recording(), Some(crate::RecordTo::Local));
     assert_eq!(prefs.extra["future"], 42);
     Ok(())
 }

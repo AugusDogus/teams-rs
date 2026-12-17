@@ -90,13 +90,22 @@ fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look, cx: &Cx<Teams
     let (label, tone) = match call.recording {
         Recording::Off => ("Recording off", StatusTone::Muted),
         Recording::Starting => ("Starting recording…", StatusTone::Muted),
+        Recording::Teams => ("Recording in Teams", StatusTone::Success),
+        Recording::TeamsStopped => ("Recording stopped", StatusTone::Muted),
+        Recording::Restricted => ("Recording restricted", StatusTone::Danger),
+        Recording::Unconfirmed => ("Recording unconfirmed", StatusTone::Danger),
         Recording::Active => ("Recording locally", StatusTone::Success),
         Recording::NoAudio => ("No audio to record", StatusTone::Danger),
         Recording::Failed => ("Recording error", StatusTone::Danger),
     };
     // A phone has room for the panel buttons beside the title, above the stage.
     let compact = cfg!(target_arch = "wasm32") && size[0] < 560.0;
-    toolbar = toolbar.leading(StatusPill::new(label).key("call-recording").tone(tone).compact(compact).build(t.paint()).role("status").label(label));
+    let status = if call.recording == Recording::Starting {
+        crate::sidebar::loader(s, "call-recording", 16.0, t).help(label)
+    } else {
+        StatusPill::new(label).key("call-recording").tone(tone).compact(compact).build(t.paint())
+    };
+    toolbar = toolbar.leading(status.role("status").label(label));
     if compact {
         toolbar = toolbar.trailing(switches(s, call, t));
     }

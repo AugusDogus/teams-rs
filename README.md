@@ -40,7 +40,7 @@ Teams downloads signed beta updates in the background. Choose **Restart to updat
 - **Put a reply aside.** Press <kbd>Ctrl</kbd> + <kbd>S</kbd> to stash a message with its files and mentions. Press it again in an empty composer to pick up where you left off.
 - **Answer a long message point by point.** Paste a quote, then type between the lines. Use <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>V</kbd> for plain text without quote formatting.
 - **Find a conversation.** Press <kbd>Ctrl</kbd> + <kbd>K</kbd> to search chats and messages. Follow a channel thread to see new replies in Activity.
-- **Go back to a meeting.** Join from the calendar, share a screen or record locally. Select a line in a local transcript to hear that part of the recording.
+- **Go back to a meeting.** Join from the calendar, share a screen or record in Teams or on this computer. Select a line in a local transcript to hear that part of the recording.
 
 Use <kbd>⌘</kbd> in place of <kbd>Ctrl</kbd> on macOS. You can change shortcuts in Settings.
 
@@ -97,6 +97,25 @@ The first live launch imports existing files from the old cache. It leaves
 the originals in place and keeps any settings already in the new location.
 The import preserves the saved recording choice. It cannot recover files
 already removed by a cache cleanup.
+
+## Automatic recording
+
+In **Settings > Calls**, choose **Record to** and turn on **Record automatically**.
+You can change the choice for one meeting before joining. Existing local
+recording preferences stay local.
+
+- **This computer** saves call audio and shared screens locally and transcribes
+  on this computer. Tell participants first. This mode sends no meeting notice.
+- **Microsoft Teams** asks Teams to record meetings in your organization and
+  transcribe in US English when allowed. Teams notifies participants. Look in
+  the meeting chat for the result. Recording can continue after you leave.
+- **Teams, then local** also allows a local recording from the point of a
+  technical failure if meeting policy permits local recording and transcription.
+  Tell participants in advance. A permission denial or uncertain outcome
+  never triggers fallback.
+
+Both Teams options leave direct calls off. The client leaves an existing Teams
+recording alone and won't restart one that someone stops.
 
 ## Connect an agent
 

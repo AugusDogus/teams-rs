@@ -61,7 +61,7 @@ impl Toggle {
             Toggle::MeetingWindow => "Open meetings in a separate window",
             Toggle::AnonymiseFiles => "Anonymize file names",
             Toggle::StreamerMode => "Streamer mode",
-            Toggle::RecordCalls => "Record calls on this computer",
+            Toggle::RecordCalls => "Record automatically",
             Toggle::MessageBubbles => "Message bubbles",
             Toggle::TeamsInSidebar => "Teams in the sidebar",
             Toggle::Clock24 => "Use a 24-hour clock",

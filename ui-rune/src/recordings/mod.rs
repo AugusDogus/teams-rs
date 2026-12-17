@@ -448,7 +448,7 @@ impl Teams {
     /// what the GPUI app left untranscribed and fetches the speech model,
     /// off this thread, as the GPUI app does at its start.
     pub fn recordings_started(&mut self) {
-        if !catches_up(self.svc.live(), self.m.read().prefs.record_calls, std::env::var_os("TEAMS_NO_PERSIST").is_some()) {
+        if !catches_up(self.svc.live(), self.m.read().prefs.local_recording(), std::env::var_os("TEAMS_NO_PERSIST").is_some()) {
             return;
         }
         if let Err(e) = rune::task::spawn_background("teams-rune-catch-up", transcribe::catch_up) {

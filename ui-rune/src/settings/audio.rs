@@ -53,7 +53,7 @@ impl Teams {
         if self.ui.settings.page != Some(super::SettingsPage::Calls) {
             self.ui.settings.audio.test = None;
         }
-        let recording = self.svc.live() && self.m.read().prefs.record_calls;
+        let recording = self.svc.live() && self.m.read().prefs.local_recording();
         let mut changed = false;
         if recording {
             let state = transcribe::model_state();
@@ -204,7 +204,7 @@ fn model_says(state: &ModelState) -> Option<(String, String)> {
 /// for). Only the live copy fetches it, so only it offers to.
 #[cfg(feature = "calls")]
 pub(super) fn model_status(s: &Teams, t: &Look) -> Option<El> {
-    if !s.m.read().prefs.record_calls {
+    if !s.m.read().prefs.local_recording() {
         return None;
     }
     let state = s.ui.settings.audio.model.clone().unwrap_or(ModelState::Missing);

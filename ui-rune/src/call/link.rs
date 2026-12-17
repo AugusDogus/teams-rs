@@ -64,6 +64,10 @@ pub enum Recording {
     #[default]
     Off,
     Starting,
+    Teams,
+    TeamsStopped,
+    Restricted,
+    Unconfirmed,
     Active,
     NoAudio,
     Failed,
@@ -198,10 +202,8 @@ pub struct JoinChoice {
     pub camera_device: Option<String>,
     /// The meeting's thread, for a recording's name.
     pub thread: Option<String>,
-    /// Settings asks for calls to be recorded on this computer, as of
-    /// this join (read as each call starts, as the GPUI app's
-    /// `recorder_for` does; never recorded in a test copy).
-    pub record: bool,
+    /// Recording for this join after applying any pre-join override.
+    pub record: Option<crate::RecordTo>,
 }
 
 /// How this window makes calls: teams-call in the live copy, a stand-in

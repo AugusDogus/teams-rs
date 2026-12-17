@@ -5,10 +5,10 @@ use crate::testing::{element, keys, runtime, settle};
 fn prejoin_shows_when_recording_is_off_and_which_calls_it_covers() {
     let mut rt = runtime(scenes::prejoin().0);
     settle(&mut rt);
-    assert!(element(&rt, "prejoin-subtitle").text.unwrap().starts_with("Local recording is off"));
+    assert!(element(&rt, "prejoin-subtitle").text.unwrap().starts_with("Automatic recording is off"));
     rt.update(|s, _| s.m.write().prefs.record_calls = true);
     settle(&mut rt);
-    assert_eq!(element(&rt, "prejoin-subtitle").text.as_deref(), Some("Only calls joined in this app are recorded locally."));
+    assert_eq!(element(&rt, "prejoin-subtitle").text.as_deref(), Some("This call will record locally. Let everyone know."));
 }
 
 #[test]
@@ -25,6 +25,10 @@ fn the_badge_tracks_the_writer_even_when_preferences_change() {
         (Recording::Active, "Recording locally"),
         (Recording::NoAudio, "No audio to record"),
         (Recording::Active, "Recording locally"),
+        (Recording::Teams, "Recording in Teams"),
+        (Recording::TeamsStopped, "Recording stopped"),
+        (Recording::Restricted, "Recording restricted"),
+        (Recording::Unconfirmed, "Recording unconfirmed"),
         (Recording::Failed, "Recording error"),
     ] {
         call.with(|c| c.recording = state);
@@ -34,6 +38,9 @@ fn the_badge_tracks_the_writer_even_when_preferences_change() {
         let status = element(&rt, "call-recording");
         assert_eq!(status.role, "status");
         assert_eq!(status.label.as_deref(), Some(label));
+        if state == Recording::Starting {
+            assert!(!rt.elements().iter().any(|e| e.text.as_deref() == Some(label)));
+        }
     }
     rt.update(|s, _| s.end_call());
     settle(&mut rt);

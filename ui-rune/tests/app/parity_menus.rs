@@ -316,7 +316,7 @@ fn m9_the_calls_page_has_its_groups_the_test_row_and_the_speech_models_row() {
     open_settings(&mut rt, SettingsPage::Calls);
     let page = says(&rt, "settings-page");
     let at = |words: &str| page.iter().position(|t| t == words).unwrap_or_else(|| panic!("{words:?} on the page: {page:?}"));
-    let order = ["Devices", "Microphone", "Speaker", "Test microphone and speaker", "Camera", "You can choose different devices before joining each call.", "Video", "Background", "Preview", "Recording", "Record calls on this computer"];
+    let order = ["Devices", "Microphone", "Speaker", "Test microphone and speaker", "Camera", "You can choose different devices before joining each call.", "Video", "Background", "Preview", "Recording", "Record automatically", "Record to"];
     let places: Vec<usize> = order.iter().map(|words| at(words)).collect();
     assert!(places.windows(2).all(|w| w[0] < w[1]), "in order: {places:?}");
     at("Default microphone for calls.");
