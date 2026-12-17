@@ -110,11 +110,21 @@ pub(crate) fn playback_surface(mut surface: El, v: &VideoPlayer, t: &Look) -> El
             col().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).center()
                 .child(play_mark(paused).key("video-center"))),
         Some(Feedback::DoubleSpeed) => surface.child(
-            row().pin(Some(0.0), Some(12.0), Some(0.0), None).center()
-                .child(rune_kit::Badge::new("2× speed").standard().colors(Color::BLACK.alpha(0.75), Color::WHITE, None)
-                    .build(&t.kit).key("video-speed").role("status").label("Playing at double speed"))),
+            row().pin(Some(0.0), Some(16.0), Some(0.0), None).center().child(speed_indicator(t))),
         None => surface,
     }
+}
+
+fn speed_indicator(t: &Look) -> El {
+    use anomaly_rune_ui::{Paint, SurfaceLevel, surface};
+    // Anomaly's own card is opaque. The host layer lets bright frames bleed through.
+    let p = Paint { k: rune_theme_opencode::kit(true), host_surfaces: false, ..t.paint() };
+    const HEIGHT: f32 = 28.0;
+    let pill = row().key("video-speed").role("status").label("Playing at double speed")
+        .h(HEIGHT).pl(12.0).pr(9.0).gap(4.0).center()
+        .child(text("2×").font(p.strong()).color(p.text()))
+        .child(icon(&rune_kit::glyphs::CHEVRONS_RIGHT, 16.0).color(p.text()).a11y_hidden());
+    surface::apply(pill, p, SurfaceLevel::Card, HEIGHT / 2.0)
 }
 
 /// The video playing in its card: the picture at the tile's size (the

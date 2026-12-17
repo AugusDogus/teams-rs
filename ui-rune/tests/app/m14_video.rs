@@ -213,7 +213,11 @@ fn holding_the_picture_speeds_up_until_release_or_cancel_without_toggling() {
             ticks(&mut rt, 2);
             assert!(!clock.state().double_speed);
             ticks(&mut rt, 5);
-            assert!(clock.state().double_speed && rt.find("video-speed").is_some(), "{mode}");
+            assert!(clock.state().double_speed, "{mode}");
+            let speed = element(&rt, "video-speed");
+            assert_eq!((speed.role, speed.label.as_deref()), ("status", Some("Playing at double speed")));
+            let [left, top, width, height] = speed.rect;
+            assert!((left + width / 2.0 - x).abs() <= 1.0 && top + height < y, "{mode}");
             if cancel {
                 rt.cancel_pointer();
             } else {

@@ -428,7 +428,9 @@ Click the picture or press Space to play or pause. The center icon
 briefly confirms the action and stays hidden on hover. Hold a playing
 picture for half a second for 2× playback. Rune's long press gesture
 restores normal speed on release or cancellation without toggling
-playback. A Kit badge shows the speed over the picture. The timeline
+playback. A dark Anomaly card surface centers “2×” and Rune’s double
+chevron near the top of the picture. A status pill lacks an icon slot and
+its translucent wash alone cannot keep text legible over bright frames. The timeline
 and volume show a pointing hand.
 In the expanded player, Open in browser, Download and Full screen sit
 beside the playback controls. At narrow widths the timeline gets its own
