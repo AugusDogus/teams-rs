@@ -64,30 +64,90 @@ enum Tap {
 /// stops once every clone is gone.
 #[derive(Debug, Clone)]
 pub struct Recorder {
+    sink: Arc<std::sync::RwLock<Option<Sink>>>,
+    pub(super) cloud: Option<Arc<CloudPlan>>,
+}
+
+pub(super) struct CloudPlan {
+    pub request: Request,
+    pub fallback: bool,
+    superseded: std::sync::Mutex<bool>,
+    notify: Notify,
+}
+
+impl std::fmt::Debug for CloudPlan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CloudPlan").field("fallback", &self.fallback).finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug)]
+struct Sink {
     tx: mpsc::Sender<Tap>,
     started: Instant,
 }
 
 impl Recorder {
-    fn t_ms(&self) -> u64 {
-        self.started.elapsed().as_millis() as u64
+    pub(super) fn writing(&self) -> bool {
+        self.sink.read().is_ok_and(|slot| slot.is_some())
+    }
+
+    /// Only install the media tap when a technical failure permits fallback.
+    /// Until then no audio or video is copied, buffered or written.
+    fn send(&self, tap: impl FnOnce(u64) -> Tap) {
+        if let Ok(slot) = self.sink.read() {
+            if let Some(sink) = slot.as_ref() {
+                let _ = sink.tx.send(tap(sink.started.elapsed().as_millis() as u64));
+            }
+        }
+    }
+
+    pub(super) fn report(&self, status: Status) {
+        if let Some(plan) = &self.cloud {
+            if let Ok(mut slot) = self.sink.write() {
+                *slot = None;
+            }
+            if let Ok(mut superseded) = plan.superseded.lock() {
+                *superseded = true;
+            }
+            (plan.notify)(status);
+        }
+    }
+
+    pub(super) fn fallback(&self) {
+        let Some(plan) = &self.cloud else { return };
+        if !plan.fallback || self.writing() { return; }
+        // Preserve writer failures through finalization, unless a later Teams
+        // confirmation or policy change has superseded this local recording.
+        (plan.notify)(Status::Fallback);
+        let request = plan.request.clone();
+        let plan = plan.clone();
+        let started = writer(request, Arc::new(move |status| {
+            if let Ok(superseded) = plan.superseded.lock() {
+                if !*superseded { (plan.notify)(status); }
+            }
+        }));
+        if let Ok(mut slot) = self.sink.write() {
+            *slot = started;
+        }
+        self.connected();
     }
 
     /// A declined or unanswered ring should never raise a missing-audio alert.
     pub(super) fn connected(&self) {
-        let _ = self.tx.send(Tap::Connected);
+        self.send(|_| Tap::Connected);
     }
 
     pub fn audio(&self, side: Side, pcm: &[i16]) {
-        let _ = self.tx.send(Tap::Audio { side, t_ms: self.t_ms(), pcm: pcm.to_vec() });
+        self.send(|t_ms| Tap::Audio { side, t_ms, pcm: pcm.to_vec() });
     }
 
     pub fn share(&self, width: u32, height: u32, data: &[u8]) {
-        let _ = self.tx.send(Tap::Share { t_ms: self.t_ms(), width, height, data: data.to_vec() });
+        self.send(|t_ms| Tap::Share { t_ms, width, height, data: data.to_vec() });
     }
 
     pub fn speaker(&self, source: i64, name: &str) {
-        let _ = self.tx.send(Tap::Speaker { t_ms: self.t_ms(), source, name: name.to_string() });
+        self.send(|t_ms| Tap::Speaker { t_ms, source, name: name.to_string() });
     }
 
     /// Whose voices are in the others' audio from now on: the sources
@@ -95,23 +155,28 @@ impl Recorder {
     /// It is exact to the packet, where the dominant speaker
     /// ([`Recorder::speaker`]) is named up to four seconds late.
     pub fn talkers(&self, sources: &[u32]) {
-        let _ = self.tx.send(Tap::Talkers { t_ms: self.t_ms(), sources: sources.to_vec() });
+        self.send(|t_ms| Tap::Talkers { t_ms, sources: sources.to_vec() });
     }
 
     pub fn participants(&self, names: Vec<String>) {
-        let _ = self.tx.send(Tap::Participants(names));
+        self.send(|_| Tap::Participants(names));
     }
 
     /// The people in the call by their audio sources, what `talkers` names.
     pub fn sources(&self, sources: Vec<(i64, String)>) {
-        let _ = self.tx.send(Tap::Sources(sources));
+        self.send(|_| Tap::Sources(sources));
     }
 }
 
-/// Only a flushed WAV counts as recording. A disk error stays visible
+/// Only a flushed WAV counts as local recording. A disk error stays visible
 /// even if the other track is still writable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
+    Teams,
+    TeamsStopped,
+    Restricted,
+    Unconfirmed,
+    Fallback,
     Recording,
     NoAudio,
     Failed,
@@ -134,7 +199,7 @@ impl Report {
         match status {
             Status::Recording => log::info!("recording: writing call audio"),
             Status::NoAudio => log::error!("recording: no audio frames are reaching the recording"),
-            Status::Failed => {}
+            _ => {}
         }
         self.status = Some(status);
         (self.notify)(status);
@@ -180,8 +245,21 @@ fn reserve_dir(dir: &Path) -> std::io::Result<PathBuf> {
 
 /// Status goes to the window without keeping a recorder alive. The last
 /// media handle dropping still ends the recording.
-pub fn start(mut request: Request, notify: impl Fn(Status) + Send + Sync + 'static) -> Option<Recorder> {
-    let notify: Notify = Arc::new(notify);
+pub fn start(request: Request, notify: impl Fn(Status) + Send + Sync + 'static) -> Option<Recorder> {
+    let sink = writer(request, Arc::new(notify))?;
+    Some(Recorder { sink: Arc::new(std::sync::RwLock::new(Some(sink))), cloud: None })
+}
+
+/// Ask the meeting service to record. The call session alone can attach
+/// the optional local writer once it knows the outcome and meeting policy.
+pub fn teams(request: Request, fallback: bool, notify: impl Fn(Status) + Send + Sync + 'static) -> Recorder {
+    Recorder {
+        sink: Arc::default(),
+        cloud: Some(Arc::new(CloudPlan { request, fallback, superseded: Default::default(), notify: Arc::new(notify) })),
+    }
+}
+
+fn writer(mut request: Request, notify: Notify) -> Option<Sink> {
     let mut report = Report { notify: notify.clone(), status: None, connected: None, last_audio: None };
     request.dir = report.check("creating recording directory", reserve_dir(&request.dir))?;
     let (tx, rx) = mpsc::channel();
@@ -206,7 +284,7 @@ pub fn start(mut request: Request, notify: impl Fn(Status) + Send + Sync + 'stat
         notify(Status::Failed);
         return None;
     }
-    Some(Recorder { tx, started })
+    Some(Sink { tx, started })
 }
 
 /// One mono WAV track, kept on the recording's clock: a gap in what

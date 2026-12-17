@@ -1419,7 +1419,7 @@ fn spawn_video_decoder(
             match dec.decode(&data, video_seq + 1) {
                 Ok(Some(frame)) => {
                     video_seq += 1;
-                    if let (Some(r), true) = (&recorder, key == REMOTE_SHARE) {
+                    if let Some(r) = recorder.as_ref().filter(|r| key == REMOTE_SHARE && r.writing()) {
                         let (w, h) = (frame.width, frame.height);
                         match (codec, &frame.pixels) {
                             (Codec::Av1, VideoPixels::Bgra(bgra)) => {

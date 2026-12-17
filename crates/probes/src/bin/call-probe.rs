@@ -56,9 +56,19 @@ async fn main() -> Result<()> {
     let session = Session::load()?.context("no saved session; sign in with the app first")?;
     let my_id = session.user_id.clone();
     let my_name = session.display_name.clone().unwrap_or_default();
+    let recorder = if std::env::var("PROBE_TEAMS_RECORD").as_deref() == Ok("1") {
+        use teams_call::call::record;
+        anyhow::ensure!(std::env::var("PROBE_ACCOUNT").as_deref() == Ok(my_id.as_str())
+            && matches!(&target, Target::Thread { organizer: Some(org), .. } if org.organizer_id == my_id)
+            && std::env::var("PROBE_MIC").as_deref() == Ok("tone"),
+            "Recording probe requires the test organizer's own meeting and a synthetic microphone");
+        let request = record::Request { dir: Default::default(), title: "Recording test".into(), thread: target.thread_id(), me: my_name.clone() };
+        Some(record::teams(request, false, |status| println!("[recording] {status:?}")))
+    } else { None };
     let tokens = Arc::new(TokenManager::new(session));
 
     let mic = MediaOptions {
+        recorder,
         mic: match std::env::var("PROBE_MIC").as_deref() {
             Ok("silence") => MicSource::Silence,
             Ok("tone") => MicSource::Tone,

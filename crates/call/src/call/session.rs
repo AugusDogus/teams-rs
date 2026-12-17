@@ -7,6 +7,8 @@
 //! so a UI can render the call without knowing any of the signaling. The
 //! `call-probe` binary is a thin CLI over this module.
 
+mod cloud;
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -821,6 +823,11 @@ async fn run_call(
         subs.msids = slots.all().filter_map(|slot| Some((slot, sdp::source_stream_id(&invite.offer, &wire_mid(&mids, slot))?))).collect();
         log::info!("video slots the caller's offer names: {:?} of {} ({} cameras)", subs.msids.keys().collect::<Vec<_>>(), slots.count(), slots.cameras);
     }
+    let ep_url = |action: &str| match controller.split_once('?') {
+        Some((base, q)) => format!("{base}/{action}?{q}"),
+        None => format!("{controller}/{action}"),
+    };
+    let mut cloud = None;
     if !direct && incoming.is_none() {
         offered.store(slots.for_meeting(), std::sync::atomic::Ordering::Relaxed);
         let resp = calling_headers(
@@ -837,6 +844,9 @@ async fn run_call(
         // At info: the controller's answer to each offered section is the
         // other half of why a video slot came back unnamed.
         log::info!("join response: {body}");
+        if let Some(recorder) = &media_opts.recorder {
+            cloud = cloud::Cloud::new(recorder, &body, &ep_url("add"), &sig);
+        }
         if let Some(parts) = serde_json::from_str::<serde_json::Value>(&body)
             .ok()
             .and_then(|j| j.pointer("/roster/participants")?.as_object().cloned())
@@ -860,10 +870,6 @@ async fn run_call(
     }
 
     // Register our endpoint with the conversation so the roster keeps us active.
-    let ep_url = |action: &str| match controller.split_once('?') {
-        Some((base, q)) => format!("{base}/{action}?{q}"),
-        None => format!("{controller}/{action}"),
-    };
     // Told off the call's own loop, one after another (`endpoint_notes`):
     // a call a person's client placed to us answers the state with a 500
     // after ten seconds, during which the loop stood still, the call was
@@ -905,6 +911,16 @@ async fn run_call(
         let mut roster_dirty = false;
         let answer = tokio::select! {
             a = answer_rx.recv() => a,
+            _ = async {
+                match cloud.as_mut() {
+                    Some(c) => c.poll().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                // A fallback may have attached after the initial roster.
+                record_participants(&roster, media_opts.recorder.as_ref());
+                None
+            }
             ev = async {
                 match mcp_rx.as_mut() {
                     Some(rx) => rx.recv().await,
@@ -960,6 +976,7 @@ async fn run_call(
             f = frames_rx.recv() => match f {
                 Some(frame) => {
                     log_frame(&frame);
+                    if let Some(c) = &mut cloud { c.frame(&frame, &sig); }
                     match call_event(&frame) {
                         Some(CallEvent::Ringing) if !connected => {
                             let _ = state_tx.send(CallState::Ringing);
@@ -1246,6 +1263,9 @@ async fn run_call(
                     roster_dirty = true;
                 }
                 let told = VideoTold { renegotiation: renegotiation.as_ref(), links: media_links.as_ref(), slots, mids: &mids };
+                if connected {
+                    if let Some(c) = &mut cloud { c.tick(&sig, &tokens); }
+                }
                 if connected && video_signal_pending && told.can() {
                     video_signal_pending = false;
                     md_request_id += 1;
@@ -1624,7 +1644,7 @@ fn merge_roster(
 
 /// Tell the recording who is in the call, by name.
 fn record_participants(roster: &std::collections::BTreeMap<String, CallParticipant>, recorder: Option<&crate::call::record::Recorder>) {
-    if let Some(r) = recorder {
+    if let Some(r) = recorder.filter(|r| r.writing()) {
         r.participants(roster.values().filter(|p| p.active && !p.name.is_empty()).map(|p| p.name.clone()).collect());
         r.sources(roster.values().filter(|p| !p.name.is_empty()).filter_map(|p| Some((p.audio_source?, p.name.clone()))).collect());
     }

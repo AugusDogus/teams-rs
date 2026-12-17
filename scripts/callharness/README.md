@@ -76,6 +76,13 @@ stream stays bidirectional. Two in-memory WebRTC peers also exchange
 changing H.264 pictures across the toggles. The remote camera belongs on
 the caller's tile. Only a screen channel goes to the recording's share track.
 
+The meeting test leaves cloud recording off. For a dedicated recording test,
+`PROBE_TEAMS_RECORD=1` on a native join requests a real Teams recording with
+transcription where allowed. Use only the isolated organizer's empty test
+meeting. The probe checks that `PROBE_ACCOUNT` matches the signed-in user and
+the meeting organizer, and requires `PROBE_MIC=tone`. It never falls back to
+disk. Check for `[recording] Teams` after connection.
+
 How it is put together:
 
 - `prepare.sh` makes our client's session from the callee's browser
