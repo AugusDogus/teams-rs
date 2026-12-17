@@ -107,7 +107,7 @@ def github_release(tag):
     # The releases-by-tag API omits drafts.
     pages = json.loads(subprocess.check_output(["gh", "api", API, "--paginate", "--slurp"]))
     matches = [item for page in pages for item in page if item["tag_name"] == tag]
-    if len(matches) > 1 or (matches and not matches[0]["prerelease"]):
+    if len(matches) > 1 or (matches and matches[0]["prerelease"]):
         raise ValueError(f"Unexpected release already present for {tag}")
     return matches[0] if matches else None
 
@@ -119,7 +119,7 @@ def create_draft(tag, sha):
     # The releases list can lag creation. Use the POST response for all uploads.
     return json.loads(subprocess.check_output([
         "gh", "api", API, "-X", "POST", "-f", f"tag_name={tag}", "-f", f"target_commitish={sha}",
-        "-f", f"name=Teams {tag}", "-f", f"body={notes}", "-F", "prerelease=true", "-F", "draft=true",
+        "-f", f"name=Teams {tag}", "-f", f"body={notes}", "-F", "prerelease=false", "-F", "draft=true",
     ]))
 
 
@@ -140,7 +140,7 @@ def wait_for_draft(release_id, tag, files):
             if delay == delays[-1]:
                 raise
             continue
-        if item["tag_name"] != tag or not item["prerelease"] or not item["draft"]:
+        if item["tag_name"] != tag or item["prerelease"] or not item["draft"]:
             raise ValueError(f"Unexpected change to the draft for {tag}")
         if not missing_assets(item["assets"], files):
             return
@@ -149,7 +149,7 @@ def wait_for_draft(release_id, tag, files):
 
 def publish(tag, sha, files):
     item = github_release(tag) or create_draft(tag, sha)
-    if item["tag_name"] != tag or not item["prerelease"]:
+    if item["tag_name"] != tag or item["prerelease"]:
         raise ValueError(f"Unexpected release for {tag}")
     missing = missing_assets(item["assets"], files)
     if item["draft"]:
@@ -157,7 +157,7 @@ def publish(tag, sha, files):
             upload(item["id"], file)
         wait_for_draft(item["id"], tag, files)
         subprocess.run(["gh", "api", "-X", "PATCH", f"{API}/{item['id']}", "-F", "draft=false",
-                        "-F", "prerelease=true", "-f", "make_latest=false", "--silent"], check=True)
+                        "-F", "prerelease=false", "-f", "make_latest=true", "--silent"], check=True)
     elif missing:
         raise ValueError(f"Published release {tag} is incomplete. Refusing to modify it.")
     verify_downloads(tag, files)
@@ -189,7 +189,7 @@ def check_live():
 
 def links(text, old, new):
     for prefix in (f"{REPO}/releases/tag/v", f"{REPO}/releases/download/v", "[v", ">v"):
-        text = re.sub(re.escape(prefix + old) + r'(?=/|\)|"| prerelease\]|</a>)', prefix + new, text)
+        text = re.sub(re.escape(prefix + old) + r'(?=/|\)|"| release\]|</a>)', prefix + new, text)
     return text.replace(f"/v{new}/Teams-{old}-", f"/v{new}/Teams-{new}-")
 
 

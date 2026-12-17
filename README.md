@@ -19,7 +19,7 @@ On desktop, a browser window opens for Microsoft sign-in. The native app then co
 
 ## Download
 
-[v0.1.21 prerelease](https://github.com/AugusDogus/teams-rs/releases/tag/v0.1.21) · [SHA-256 checksums](https://github.com/AugusDogus/teams-rs/releases/download/v0.1.21/SHA256SUMS)
+[v0.1.21 release](https://github.com/AugusDogus/teams-rs/releases/tag/v0.1.21) · [SHA-256 checksums](https://github.com/AugusDogus/teams-rs/releases/download/v0.1.21/SHA256SUMS)
 
 | Platform | Download | First launch |
 | --- | --- | --- |

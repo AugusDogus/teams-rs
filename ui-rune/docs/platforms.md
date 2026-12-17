@@ -260,7 +260,7 @@ main push build whose commit matches the protected tag. It checks the version
 and sequence, verifies the five Actions artifacts, signs nine targets and
 stages the result as `signed-beta` for seven days. Only the publish job can
 write to GitHub. It uses the GitHub draft ID to upload missing files, checks
-all eleven digests, makes the prerelease public in one request and downloads
+all eleven digests, marks the public GitHub release as **Latest** and downloads
 every file to verify it. GitHub Releases serves the public downloads.
 The publish job then advances the README, site links, demo and signed feed
 together on main. A separate job deploys that exact site tree to Vercel and
@@ -301,4 +301,4 @@ python3 -B scripts/package-prerelease.py \
 ```
 
 4. Check the signed feed and a quit-time update against disposable installs. Rune replaces the AppImage with the exact download. The Linux archive wraps the app in `teams/`. Its update starts at `bin/` and Rune carries the installation receipt forward. macOS and Windows take separate Zstandard archives of the signed app and the portable directory.
-5. Upload only the eleven generated files to a GitHub draft prerelease tagged `vVERSION` at the tested commit. Compare asset digests before publishing. Once the assets are public, update the download links in the README and site and copy the generated `beta.json` unchanged to `site/updates/teams-beta.json`. Keep `site/updates/beta.json` for v0.1.0, which expects the original installation names. Deploy only the site and recheck the public feed and downloads.
+5. Upload only the eleven generated files to a regular GitHub draft release tagged `vVERSION` at the tested commit. Compare asset digests before publishing as **Latest**. The beta updater channel is independent of GitHub’s prerelease flag. Once the assets are public, update the download links in the README and site and copy the generated `beta.json` unchanged to `site/updates/teams-beta.json`. Keep `site/updates/beta.json` for v0.1.0, which expects the original installation names. Deploy only the site and recheck the public feed and downloads.
