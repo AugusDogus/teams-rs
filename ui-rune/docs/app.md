@@ -521,7 +521,7 @@ work and video memory.
 
 ## Desktop updates
 
-Desktop packages use [Rune’s updater](https://github.com/anomalyco/rune/tree/e3eb1178bcbad7923c33fcf51537f5bc2d7f31af/crates/rune-update) at the same revision as the UI. The live window checks the [beta feed](https://teams.rs/updates/teams-beta.json) after ten seconds and normally every ten minutes. Rune verifies each newer release against the embedded Ed25519 public key, stores the highest accepted sequence and verifies the download size and digest. The app stages updates in the background and installs on normal quit, without a forced restart. Sign-out and failed window exits skip installation.
+Desktop packages use [Rune’s updater](https://github.com/anomalyco/rune/tree/be7e403e275a50b77e36377c775f638cc0380205/crates/rune-update) at the same revision as the UI. The live window checks the [beta feed](https://teams.rs/updates/teams-beta.json) after ten seconds and normally every ten minutes. Rune verifies each newer release against the embedded Ed25519 public key, stores the highest accepted sequence and verifies the download size and digest. The app stages updates in the background and installs on normal quit, without a forced restart. Sign-out and failed window exits skip installation.
 
 Once a package is ready, **Restart to update** in the sidebar or **Settings → About** asks Rune to install it and reopen Teams. A call, call preview, pending or failed send, message edit or unsaved attachment holds the action until you press it again after resolving the issue. Both windows recheck at quit consent. Rune’s supervisor launches the replacement without replaying meeting links. The replacement enters Rune’s handover before acquiring the live lock. The `update-ready` fixture in a `desktop-launch` build shows the sidebar action without starting an updater.
 
@@ -545,6 +545,20 @@ after extracting the package. It uses a separate display, profile and
 non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
+
+### be7e403, 2026-12-17
+
+[Rune dev](https://github.com/anomalyco/rune/compare/e3eb117...be7e403)
+advanced 166 commits to `be7e403e275a50b77e36377c775f638cc0380205`.
+Desktop, web and the [Anomaly UI showcase](https://github.com/anomalyco/anomaly-rune-ui/commit/a0991aea673c3d05fddc0ea2751eeccc193c0ba9)
+share this revision. The showcase lockfile patch adds Rune's new shape,
+vector, WGSL, Wayland and X11 crates. Keep both Linux window patches.
+
+Rune now shapes and rasterizes text with `rune-font`. Check narrow drafts,
+selection across emoji and nested scrolling in both themes. The web demo
+enables virtual lists and uses Rune's `animated` feature for GIF and WebP
+playback. The updater strips credentials on cross-origin redirects and
+checks macOS version metadata and Windows ZIP entries more strictly.
 
 ### e3eb117, 2026-12-16
 
