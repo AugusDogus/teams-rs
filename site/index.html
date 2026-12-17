@@ -151,7 +151,7 @@
   <section class="chapter week" aria-labelledby="week-title">
     <div class="story">
       <h2 id="week-title">From calendar to call.</h2>
-      <p>Plan your week on a 12-hour or 24-hour clock. Join a meeting right from the event.</p>
+      <p>Open a meeting from your calendar. Check your camera and choose where to record before you join.</p>
       <button class="jump" data-jump="calendar-week">Explore the calendar</button>
       <button class="jump" data-jump="call-6">Try a sample call</button>
     </div>
@@ -178,7 +178,7 @@
   <section class="chapter recap" aria-labelledby="recap-title">
     <div class="story">
       <h2 id="recap-title">Who said what?</h2>
-      <p>Transcribe a recording on your computer. Pick a line to hear the moment it happened.</p>
+      <p>Record a meeting in Teams or on your computer. In a local transcript, pick a line to hear that moment again.</p>
     </div>
     <audio controls preload="none" src="stories/meeting.mp3"></audio>
     <div class="playback">
@@ -289,6 +289,10 @@ Explain what the connection can access, then wait for me to approve it in teams.
         <p>Type <strong>@</strong> and a name in a post or reply. Standard channels suggest members of the whole team. Private and shared channels suggest members of that channel.</p>
       </details>
       <details>
+        <summary>How do Workflows cards appear in chat?</summary>
+        <p>Read the card’s text and facts right in chat. Follow HTTPS links like <strong>View reply</strong>. Open Microsoft Teams for forms and bot commands.</p>
+      </details>
+      <details>
         <summary>How can I try a custom emoji?</summary>
         <p>In the desktop app, right-click a message and choose <strong>Preview local emoji</strong>. Pick a GIF, PNG or JPEG from a folder to see it at reaction size. The preview stays on your computer. To share the emoji with everyone in your organization, choose <strong>Upload to org</strong> and confirm.</p>
       </details>
@@ -305,8 +309,19 @@ Explain what the connection can access, then wait for me to approve it in teams.
         <p>Open the event in Calendar and choose Join. Check your camera, pick a microphone and set your background before you enter.</p>
       </details>
       <details>
-        <summary>Where do my recordings go?</summary>
-        <p>Turn on recording in Settings → Calls. Look for <strong>Recording locally</strong> at the top of the call. The app saves audio, shared screens and transcripts on your computer. In Recordings, select a timestamp to play from that moment.</p>
+        <summary>How do I record meetings automatically?</summary>
+        <p>In <strong>Settings → Calls</strong>, choose a destination under <strong>Record to</strong> and turn on <strong>Record automatically</strong>. For a single meeting, change <strong>Recording</strong> before you join.</p>
+        <p>Choose <strong>Microsoft Teams</strong> to request a recording for meetings in your organization. Teams notifies everyone when recording starts. Check the meeting chat for the recording and, when allowed, a US English transcript. Recording can continue after you leave.</p>
+        <p><strong>This computer</strong> saves audio and shared screens from meetings or direct calls in <strong>Recordings</strong> and transcribes locally. Tell everyone first. Local recording sends no meeting notice.</p>
+      </details>
+      <details>
+        <summary>How does “Teams, then local” work?</summary>
+        <p>Tell everyone in advance that you may record locally. If a technical problem prevents Teams from starting a recording, teams.rs can record locally from that point. Look for <strong>Recording locally</strong> at the top of the call.</p>
+        <p>Your role must allow recording, and meeting policy must permit local recording and transcription. Local recording stays off if Teams denies permission or the result is uncertain. Both Teams options apply to meetings only.</p>
+      </details>
+      <details>
+        <summary>Can I speed up a video in chat?</summary>
+        <p>Press and hold the playing video for <strong>2×</strong> speed. Release to return to normal. For a closer look, choose <strong>Open over the chat</strong>, then <strong>Full screen</strong>.</p>
       </details>
       <details>
         <summary>What can an agent access?</summary>
@@ -377,7 +392,7 @@ Explain what the connection can access, then wait for me to approve it in teams.
     <button aria-pressed="false" aria-controls="windows">Windows</button>
   </div>
   <div id="linux">
-    <p>Install Git, Bash, rustup, Python 3.11+, patch, Clang, libva headers and the other <a href="https://github.com/AugusDogus/teams-rs/blob/main/scripts/remote-build.Dockerfile">Linux build dependencies</a>. The build script prepares Anomaly UI and applies the Linux window patches.</p>
+    <p>Install Git, Bash, rustup, Python 3.11+, Clang, libva headers and the other <a href="https://github.com/AugusDogus/teams-rs/blob/main/scripts/remote-build.Dockerfile">Linux build dependencies</a>. The build script prepares Anomaly UI and applies the Linux window patches.</p>
 <pre tabindex="0">git clone https://github.com/AugusDogus/teams-rs
 cd teams-rs
 python3 scripts/rune-linux.py build --release --locked --manifest-path ui-rune/Cargo.toml

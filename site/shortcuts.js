@@ -4,7 +4,7 @@ const shortcuts = [
   { id: 'date', keys: 'Mod 4', title: 'Open your calendar.', text: 'Join a meeting right from the event.', angle: -16, glow: '#f4603366' },
   { id: 'camera', keys: 'Mod Shift O', title: 'Toggle your camera.', text: 'Go on or off video during a call.', angle: 15, glow: '#66fb9366' },
   { id: 'mic', keys: 'Mod Shift M', title: 'Mute your mic.', text: 'Press again to unmute.', angle: 7, glow: '#fd589966' },
-  { id: 'activity', keys: 'Mod 1', title: 'Catch up on activity.', text: 'See mentions, replies and reactions.', angle: 24, glow: '#ffbc4166' },
+  { id: 'activity', keys: 'Mod 1', title: 'Catch up on activity.', text: 'Jump straight to an unread thread.', angle: 24, glow: '#ffbc4166' },
   { id: 'chat', keys: 'Mod 2', title: 'Back to chat.', text: 'Return to your last conversation.', angle: -7, glow: '#4864ff66' },
   { id: 'pencil', keys: 'Mod N', title: 'Start a chat.', text: 'Pick someone to write to.', angle: -9, glow: '#a572ff66' },
   { id: 'send', keys: 'Enter', title: 'Send a message.', text: 'Use Shift and Enter for a new line.', angle: 19, glow: '#64cbfc66' },
