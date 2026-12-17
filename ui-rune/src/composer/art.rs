@@ -1,14 +1,7 @@
-//! The box's emoji drawn as Teams' pictures, as the GPUI app's composer
-//! draws them (`src/ui/app/rich_composer.rs`: `EmojiArt`, its styler's
-//! `styles`, `overlays` and `overlay`, over the vendored text-styler inlays
-//! patch): with formatting shown, each emoji of the catalog (with or without
-//! its variation selector, the key picked for it in the emoji grid first)
-//! keeps its character, laid out and edited as text, drawn clear, and over
-//! it its picture, animated once its strip is had (still until then): a
-//! square as wide as the character's advance and at most the line's height,
-//! centred in the character's box of the line. An emoji whose art hasn't
-//! come is a clear gap until it does, as the GPUI app's picture draws
-//! nothing while it loads (an `img` with no loading or fallback element).
+//! Emoji stay editable text. Keep the font glyph visible until both the
+//! Teams artwork and its position are available, including offline. Draw
+//! the still or animation in a square centred on the glyph, at most as
+//! wide as its advance or as tall as the line.
 //!
 //! Rune's `pill_inline_image` requires atomic editor pills. Ordinary emoji
 //! stay editable text, including the IME preedit, and follow the font's
@@ -85,32 +78,35 @@ fn glyph_key(pane: Pane, n: usize) -> String {
 
 /// `field` (`pane`'s box) in its viewport, as `rune::auto_grow` makes one:
 /// one line tall at least, growing with its text to eight, then
-/// scrolling with the caret kept in view; each of its emoji drawn clear,
-/// its picture over it once its art is had, and its chips over their
+/// scrolling with the caret kept in view; each emoji replaced by
+/// its picture once available, and its chips over their
 /// clear pills (`chips.rs`). `style` is the field's
 /// text, `caret` its caret's colour.
 pub(super) fn grow(s: &Teams, pane: Pane, field: El, style: TextStyle, caret: Color, chips: &[BoxChip], exact: bool) -> El {
     let line = style.line_px();
     let found = s.box_emoji_cached(pane);
     let mut field = super::chips::keyed(pane, chips, field);
-    for (n, e) in found.iter().enumerate() {
-        field = field.text_highlight(TextHighlight::new(e.range.clone(), Color::TRANSPARENT).color(Color::TRANSPARENT).pad(0.0).key(glyph_key(pane, n)));
-    }
     let layer = layer_key(pane);
     let origin = rune::memo::layout(&layer);
     let mut over = match origin {
         Some(o) if !chips.is_empty() => super::chips::layer(s, pane, chips, exact, o, style, line),
         _ => Vec::new(),
     };
-    if let Some(o) = origin
-        && !found.is_empty()
-    {
+    if !found.is_empty() {
         let caret_at = caret_index(s, pane);
         let media = &s.m.read().media;
         for (n, e) in found.iter().enumerate() {
-            // No art yet: the clear character's slot stays empty.
-            let Some(pixels) = media.animation(&e.animation()).or_else(|| media.picture(&e.still()).map(|p| p.pixels().clone())) else { continue };
-            let Some(r) = rune::memo::layout(&glyph_key(pane, n)) else { continue };
+            let key = glyph_key(pane, n);
+            let highlight = TextHighlight::new(e.range.clone(), Color::TRANSPARENT).pad(0.0).key(key.clone());
+            let art = origin.and_then(|o| {
+                let pixels = media.animation(&e.animation()).or_else(|| media.picture(&e.still()).map(|p| p.pixels().clone()))?;
+                Some((o, rune::memo::layout(&key)?, pixels))
+            });
+            let Some((o, r, pixels)) = art else {
+                field = field.text_highlight(highlight);
+                continue;
+            };
+            field = field.text_highlight(highlight.color(Color::TRANSPARENT));
             // The character's box: its advance across, its line down.
             let row = ((r[1] + r[3] / 2.0 - o[1]) / line).floor().max(0.0);
             let (x, top) = (r[0] - o[0], row * line);

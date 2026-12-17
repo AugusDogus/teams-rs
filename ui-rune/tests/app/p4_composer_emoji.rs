@@ -5,7 +5,7 @@
 //! clear, its picture over it, as wide as its advance and centred on its
 //! line, in the frame each edit shows, after a wrap and while the box
 //! scrolls; over the selection and under the caret, a person's card open
-//! or not; a clear gap until its art comes, which a new catalog asks for
+//! or not; visible text until its art comes, which a new catalog asks for
 //! with no edit; animated in view; Backspace takes an emoji whole, copy
 //! and send give its character; a plain box draws characters. Offline on
 //! the fixtures, the art fed in by hand.
@@ -294,13 +294,11 @@ fn a_plain_box_draws_the_characters() {
 }
 
 #[test]
-fn an_emoji_without_its_art_is_a_clear_gap_until_the_art_comes() {
+fn an_emoji_stays_visible_until_its_art_arrives() {
     let mut rt = boxed("fire 🔥");
-    // The GPUI app's box draws the character clear whether or not its
-    // art is had, and its picture, still loading, as nothing.
     assert!(pictures(&rt).is_empty());
     let alphas = glyph_alphas(&rt);
-    assert!(!alphas.is_empty() && alphas.iter().all(|a| *a == 0.0), "the character clear before its art: {alphas:?}");
+    assert!(!alphas.is_empty() && alphas.iter().all(|a| *a > 0.0), "the character visible before its art: {alphas:?}");
     assert!(rt.state.m.read().media.holds(&Pic::Emoji("fire".to_owned())), "its art asked for");
     rt.update(|s, _| {
         s.on_picture(&Pic::Emoji("fire".to_owned()), Ok(Some(art::emoji(40))));
@@ -312,7 +310,7 @@ fn an_emoji_without_its_art_is_a_clear_gap_until_the_art_comes() {
     settle(&mut rt);
     assert_eq!(pictures(&rt).len(), 1);
     assert_over_their_characters(&rt, "once its art came");
-    assert!(glyph_alphas(&rt).iter().all(|a| *a == 0.0), "the character still clear under it");
+    assert!(glyph_alphas(&rt).iter().all(|a| *a == 0.0), "the character clear under it");
 }
 
 /// The opaque rects (rune's caret, its copy) painted with their corner at
