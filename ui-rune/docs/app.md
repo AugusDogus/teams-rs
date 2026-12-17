@@ -524,7 +524,7 @@ work and video memory.
 
 ## Desktop updates
 
-Desktop packages use [Rune’s updater](https://github.com/anomalyco/rune/tree/802902f775eeb1452e08794f7804be953e529361/crates/rune-update) at the same revision as the UI. The live window checks the [beta feed](https://teams.rs/updates/teams-beta.json) after ten seconds and normally every ten minutes. Rune verifies each newer release against the embedded Ed25519 public key, stores the highest accepted sequence and verifies the download size and digest. The app stages updates in the background and installs on normal quit, without a forced restart. Sign-out and failed window exits skip installation.
+Desktop packages use [Rune’s updater](https://github.com/anomalyco/rune/tree/edcad106a6463bccb7d3e764336a7ed6e46e72b0/crates/rune-update) at the same revision as the UI. The live window checks the [beta feed](https://teams.rs/updates/teams-beta.json) after ten seconds and normally every ten minutes. Rune verifies each newer release against the embedded Ed25519 public key, stores the highest accepted sequence and verifies the download size and digest. The app stages updates in the background and installs on normal quit, without a forced restart. Sign-out and failed window exits skip installation.
 
 Once a package is ready, **Restart to update** in the sidebar or **Settings → About** asks Rune to install it and reopen Teams. A call, call preview, pending or failed send, message edit or unsaved attachment holds the action until you press it again after resolving the issue. Both windows recheck at quit consent. Rune’s supervisor launches the replacement without replaying meeting links. The replacement enters Rune’s handover before acquiring the live lock. The `update-ready` fixture in a `desktop-launch` build shows the sidebar action without starting an updater.
 
@@ -548,6 +548,20 @@ after extracting the package. It uses a separate display, profile and
 non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
+
+### edcad10, 2026-12-17
+
+[Rune dev](https://github.com/anomalyco/rune/compare/802902f...edcad10)
+advanced 65 commits to `edcad106a6463bccb7d3e764336a7ed6e46e72b0`.
+Desktop, web and the [Anomaly UI showcase](https://github.com/anomalyco/anomaly-rune-ui/commit/269dabdd087ac0137b044e35abcb6ab168fceeb7)
+share the pin. Anomaly UI's new lockfile already includes Rune's host,
+shell, developer tools and renderer crates. The transparent Linux window
+patch moves to `rune-host`. The X11 state cache stays in `rune-window`.
+
+Rune changed text wrapping at fractional scales, caret movement, virtual
+list jumps and Kit focus rings. Check narrow drafts, emoji selection and
+keyboard navigation in both themes. The web demo gets native paste and
+IME fixes. Macs without Metal shared events now fall back to CPU rendering.
 
 ### 802902f, 2026-12-17
 

@@ -48,7 +48,7 @@ def prepare(rev, source, target, names, patches):
 
 
 def patched_config(packages):
-    names = ("rune", "rune-window")
+    names = ("rune-host", "rune-window")
     patches = [PATCHES / name for name in ("alpha.patch", "x11-state.patch")]
     rev = tomllib.loads((APP / "Cargo.toml").read_text())["dependencies"]["rune"]["rev"]
     source = f"git+{URL}?rev={rev}#{rev}"
