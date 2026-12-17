@@ -113,6 +113,7 @@ pub fn view(s: &Teams, pane: Pane, typing: Option<TypingLine>, t: &Look, floatin
         // 73e878f went down drawing it (Augie's crash of 2026-12-11).
         let mut over: Vec<El> = Vec::new();
         if banner {
+            let stash = stash.map(|list| if card.is_some() { list.corners([0.0; 4]) } else { list });
             over.push(composer_column(col().px(BOX_RADIUS).children(card).children(stash)).key("suggested-dock"));
         }
         if c.has_strip() {

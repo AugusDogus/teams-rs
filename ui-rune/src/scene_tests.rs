@@ -37,10 +37,26 @@ fn undoing_a_pasted_quote_leaves_the_composer_ready_for_mentions() {
 }
 
 #[test]
+fn open_stash_joins_the_suggested_reply_above_it() {
+    let mut rt = scene("stash-open");
+    for size in [(1100.0, 760.0), (432.0, 640.0)] {
+        rt.set_viewport(size, 1.0);
+        crate::testing::settle(&mut rt);
+        let reply = unique(&rt, "suggested-drafts");
+        let stash = unique(&rt, "stash-menu");
+        assert!(reply.radius > 0.0);
+        assert_eq!(stash.radius, 0.0);
+        let [x, y, width, height] = reply.rect;
+        assert_eq!(stash.rect[..3], [x, y + height, width]);
+    }
+}
+
+#[test]
 fn restoring_from_the_stash_by_keyboard_returns_focus_to_the_composer() {
     let mut rt = scene("stash");
     rt.click("pane-main-stash-tab");
     assert_eq!(unique(&rt, "stash-menu").role, "list");
+    assert!(unique(&rt, "stash-menu").radius > 0.0);
     press(&mut rt, Key::Down, Mods::default());
     press(&mut rt, Key::Enter, Mods::default());
     let input = unique(&rt, "composer-input");

@@ -506,6 +506,11 @@ fn draft_scene() -> Teams {
 fn stash_scene(open: bool) -> Teams {
     let mut s = signed_in();
     s.open(Pane::Main, DESIGN_REVIEW, None);
+    if open {
+        let mut feed = review_drafts();
+        feed.drafts.truncate(1);
+        s.receive_draft_feed(feed);
+    }
     let stash = serde_json::from_str(include_str!("../tests/fixtures/drafts/stash.json"))
         .unwrap_or_else(|error| panic!("stash fixture: {error}"));
     s.m.write().compose.message_stash.entries = stash;
