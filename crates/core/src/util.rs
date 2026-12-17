@@ -1,5 +1,7 @@
 //! Small presentation helpers shared across the UI.
 
+pub mod cards;
+
 use serde::{Deserialize, Serialize};
 
 /// What a text-less message carries, drawn as an icon in the sidebar so it
@@ -145,6 +147,9 @@ impl Preview {
         // A reply previews as what was said, not what it quotes.
         let (html, _) = split_reply(html);
         let html = html.as_str();
+        if html.contains("SWIFT.1") && html.contains("<Swift ") {
+            return text(&html_to_text(&cards::message(html)).replace('\n', " "));
+        }
         // Recording cards' inner text is "<title>Play"; name them instead.
         if html.contains("Video.2/CallRecording") {
             return Preview { icon: Some(PreviewIcon::Video), text: "Meeting recording".to_string() };

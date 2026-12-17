@@ -506,11 +506,16 @@ pub fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
                 || (matches!(m.kind.as_deref(), Some("Message"))
                     && matches!(
                         m.messagetype.as_deref(),
-                        Some("RichText/Html") | Some("Text") | Some("RichText/Media_CallRecording")
+                        Some("RichText/Html") | Some("Text") | Some("RichText/Media_Card") | Some("RichText/Media_CallRecording")
                     ))
         })
         .filter_map(|m| {
             let content = m.content.clone().unwrap_or_default();
+            let content = if m.messagetype.as_deref() == Some("RichText/Media_Card") && !content.is_empty() {
+                crate::util::cards::message(&content)
+            } else {
+                content
+            };
             let call_event = matches!(m.messagetype.as_deref(), Some("Event/Call")).then(|| parse_call_event(&content));
             let member_event = parse_member_event(&m);
             let content = if call_event.is_some() || member_event.is_some() { String::new() } else { content };
