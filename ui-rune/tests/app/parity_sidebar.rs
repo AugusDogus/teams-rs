@@ -529,7 +529,7 @@ fn team_drafts_track_local_posts_without_a_feed_and_hide_private_words() {
 #[test]
 fn the_account_bar_spans_both_lists_and_folds_with_the_sidebar() {
     let mut rt = shown(with_rail(testing::fixtures()));
-    for (width, side) in [(220.0, 30.0), (280.0, 36.0), (360.0, 36.0)] {
+    for (width, side) in [(220.0, 28.0), (280.0, 32.0), (360.0, 32.0)] {
         rt.update(|s, _| s.drag_sidebar(width, 0.0));
         settle(&mut rt);
         let rail = testing::element(&rt, "team-rail").rect;
@@ -587,7 +587,7 @@ fn a_narrow_footer_keeps_the_profile_and_navigation_apart() {
     let activity = testing::element(&rt, "open-activity");
     let settings = testing::element(&rt, "open-settings");
     assert_eq!(profile.label.as_deref(), Some("Theo Hartley, Do not disturb"));
-    assert_eq!(activity.rect[2..], [26.0; 2]);
+    assert_eq!(activity.rect[2..], [24.0; 2]);
     assert!(profile.rect[0] + profile.rect[2] <= activity.rect[0]);
     assert!(settings.rect[0] + settings.rect[2] <= footer.rect[0] + footer.rect[2]);
     let dot = part(&rt, "me-avatar", "me-presence");

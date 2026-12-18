@@ -129,8 +129,8 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     // the search starts at the top instead. Keep the band on macOS where
     // the search would overlap native traffic lights.
     let sidebar_top = if inset > 0.0 { 0.0 } else { -TOOLBAR_HEIGHT };
-    // Reserve the footer's measured height, including any restart button, under both lists.
-    let footer_h = cx.layout_size("sidebar-footer").map_or(sidebar::FOOTER_HEIGHT, |[_, h]| h);
+    // The shared account bar always occupies one row under both lists.
+    let footer_h = sidebar::FOOTER_HEIGHT;
     let panel = || {
         let side = sidebar::view(s, &t);
         if show_spaces { side.pb(footer_h) } else { side.child(sidebar::footer(s, &t, shell.sidebar_w()).w_full()) }

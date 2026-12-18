@@ -152,19 +152,17 @@ fn restart_hold(s: &crate::Teams) -> Option<&'static str> {
     None
 }
 
-pub(crate) fn sidebar(s: &crate::Teams, t: &crate::look::Look) -> Option<rune::El> {
+pub(crate) fn sidebar(s: &crate::Teams, t: &crate::look::Look, side: f32) -> Option<rune::El> {
     let View::Ready(version) = &s.ui.settings.updater.as_ref()?.view else { return None };
-    let button = anomaly_rune_ui::Button::new(RESTART)
-        .key("sidebar-update")
-        .icon(&crate::icons::ROTATE_CCW);
+    let button = rune_kit::IconButton::new(&crate::icons::CIRCLE_ARROW_UP)
+        .variant(rune_kit::IconButtonVariant::Ghost)
+        .side(side)
+        .label(RESTART);
     let button = match restart_hold(s) {
-        // Keep the explanation reachable by Tab without registering a restart action.
-        Some(reason) => button.help(reason).build(t.paint())
-            .aria_disabled(true).layer_opacity(anomaly_rune_ui::button::DISABLED_ALPHA),
-        None => button.help(format!("Restart Teams to install version {version}"))
-            .on_press_tx(restart).build(t.paint()),
+        Some(reason) => button.help(reason).aria_disabled(true),
+        None => button.help(format!("Restart and install {version}")).on_press(restart),
     };
-    Some(button.self_center().shrink_by(0.0).help_above()
+    Some(button.build(&t.kit).key("sidebar-update").shrink_by(0.0).help_above()
         .on_focus_change(|s: &mut crate::Teams, focused, _| s.ui.settings.restart_focused = focused))
 }
 
@@ -321,25 +319,31 @@ mod tests {
     }
 
     #[test]
-    fn restart_is_compact_and_centered_above_the_account_bar_without_covering_either_list() {
+    fn restart_fits_the_account_bar_without_moving_navigation_or_either_list() {
         for width in [1100.0, 432.0] {
             let mut state = fixtures();
             state.m.write().prefs.teams_in_sidebar = Some(false);
-            ready_scene(&mut state);
             let mut rt = crate::testing::runtime_sized(state, (width, 640.0));
             settle(&mut rt);
             if width == 432.0 {
                 tap(&mut rt, "sidebar-toggle");
                 settle(&mut rt);
             }
-            let [x, y, w, h] = element(&rt, "sidebar-update").rect;
-            let [left, top, span, _] = element(&rt, "account-bar").rect;
-            assert!(w > 0.0 && w < span);
-            assert!((x + w / 2.0 - (left + span / 2.0)).abs() <= 0.5);
-            assert_eq!(top - y - h, 6.0);
+            let keys = ["account-bar", "open-activity", "act-calendar", "act-recordings", "open-settings", "team-spaces", "sidebar"];
+            let before = keys.map(|key| element(&rt, key).rect);
+            rt.update(|s, _| ready_scene(s));
+            settle(&mut rt);
+            assert_eq!(keys.map(|key| element(&rt, key).rect), before);
+            let update = element(&rt, "sidebar-update");
+            assert_eq!(update.label.as_deref(), Some(RESTART));
+            let [x, y, w, h] = update.rect;
+            let [profile, _, profile_w, _] = element(&rt, "me-avatar").rect;
+            let [bell, bell_y, bell_w, bell_h] = before[1];
+            assert_eq!([y, w, h], [bell_y, bell_w, bell_h]);
+            assert!(profile + profile_w <= x && x + w <= bell);
             for key in ["team-spaces", "sidebar"] {
                 let [_, start, _, height] = element(&rt, key).rect;
-                assert!(start + height <= y, "{key} under restart");
+                assert!(start + height <= before[0][1], "{key} under account bar");
             }
             tap(&mut rt, if width == 432.0 { "sidebar-dismiss" } else { "sidebar-toggle" });
             settle(&mut rt);
@@ -351,12 +355,19 @@ mod tests {
     fn sidebar_offers_a_single_restart_only_for_a_ready_update() {
         let (sender, requests) = mpsc::channel();
         let mut state = fixtures();
+        state.drag_sidebar(280.0, -60.0);
         state.ui.settings.updater = Some(Status { view: View::Downloading("1.2.3".into()), sender: sender.clone() });
         let mut rt = runtime(state);
         settle(&mut rt);
         assert!(rt.find("sidebar-update").is_none());
+        let bell = element(&rt, "open-activity").rect;
         rt.update(move |s, _| s.ui.settings.updater = Some(Status { view: View::Ready("1.2.3".into()), sender }));
         settle(&mut rt);
+        let [x, _, w, h] = element(&rt, "sidebar-update").rect;
+        assert_eq!([w, h], [24.0; 2]);
+        assert_eq!(element(&rt, "open-activity").rect, bell);
+        let profile = element(&rt, "me-avatar").rect;
+        assert!(profile[0] + profile[2] <= x && x + w <= bell[0]);
         tap(&mut rt, "sidebar-update");
         assert!(matches!(requests.try_recv(), Ok(Event::Restart)));
         settle(&mut rt);
@@ -422,7 +433,7 @@ mod tests {
         let ready = element(&rt, "sidebar-update");
         assert!(!ready.disabled);
         assert_eq!(ready.rect, button.rect);
-        assert_eq!(ready.help.as_deref(), Some("Restart Teams to install version 1.2.3"));
+        assert_eq!(ready.help.as_deref(), Some("Restart and install 1.2.3"));
         assert!(matches!(requests.try_recv(), Err(mpsc::TryRecvError::Empty)));
         tap(&mut rt, "sidebar-update");
         assert!(matches!(requests.try_recv(), Ok(Event::Restart)));

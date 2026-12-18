@@ -210,17 +210,11 @@ pub(crate) fn footer(s: &Teams, t: &Look, width: f32) -> El {
         .on_press(|s: &mut Teams| s.open_presence_menu())
         .build(&t.kit)
         .key("me-avatar").grow(1.0).min_w(0.0).h_full().px(PROFILE_PAD).gap(10.0).focusable(false);
-    // Reserve 132 pt for the profile, 16 for padding and 8 for the four gaps
-    // before growing all four targets. Keep the dot close to the bell.
-    let (size, side) = if width >= 300.0 {
-        (ControlSize::ExtraLarge, 36.0)
-    } else if width >= 276.0 {
-        (ControlSize::ExtraLarge, 30.0)
-    } else {
-        (ControlSize::Regular, 26.0)
-    };
+    // Size for five actions even when there are four. A staged update takes
+    // space from the profile label, leaving every navigation target in place.
+    let side = if width >= 316.0 { 32.0 } else if width >= 268.0 { 28.0 } else { 24.0 };
     let button = |glyph, name: &str, command: Option<Command>, on| {
-        icon_button(glyph, name, command.and_then(|cmd| s.shortcut_label(cmd)), on).control_size(size).side(side)
+        icon_button(glyph, name, command.and_then(|cmd| s.shortcut_label(cmd)), on).side(side)
     };
     let nav = |key: &'static str, glyph, name: &str, command, view| {
         button(glyph, name, command, s.ui.shell.view == view)
@@ -246,11 +240,11 @@ pub(crate) fn footer(s: &Teams, t: &Look, width: f32) -> El {
         .build(&t.kit).key("open-settings");
     let bar = row().key("account-bar").w_full().h(BAR_HEIGHT).shrink_by(0.0).padding(PROFILE_PAD).gap(2.0).items_center()
         .fill(t.raised).radius(t.kit.radius.lg).outline(1.0, -1.0, t.kit.c.border_muted)
-        .child(profile).child(bell).child(calendar).child(recordings).child(settings);
-    let footer = col().key("sidebar-footer").shrink_by(0.0).px(PROFILE_PAD).py(FOOTER_PAD).gap(FOOTER_PAD);
+        .child(profile);
     #[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
-    let footer = footer.children(crate::updates::sidebar(s, t));
-    footer.child(bar)
+    let bar = bar.children(crate::updates::sidebar(s, t, side));
+    let bar = bar.child(bell).child(calendar).child(recordings).child(settings);
+    col().key("sidebar-footer").shrink_by(0.0).px(PROFILE_PAD).py(FOOTER_PAD).child(bar)
 }
 
 #[cfg(test)]

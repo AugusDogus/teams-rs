@@ -267,7 +267,7 @@ together on main. A separate job deploys that exact site tree to Vercel and
 waits for the live page, demo and both feeds to match.
 
 On a running Linux desktop, let Teams stage the signed update and use
-**Restart to update** in the sidebar or Settings > About. Replacing the
+the circled up arrow in the sidebar or **Restart to update** in Settings > About. Replacing the
 installation under a live process invalidates the path its update helper
 checks. Quit Teams first if a manual installation is necessary.
 

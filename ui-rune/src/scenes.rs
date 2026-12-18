@@ -541,10 +541,13 @@ pub const SCENES: &[crate::testing::Scene] = &[
     #[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
     ("update-ready", |s| {
         *s = signed_in();
+        s.m.write().people.mine = Some("Available".into());
         s.m.write().prefs.teams_in_sidebar = Some(false);
         s.refresh_sidebar();
         s.open(Pane::Main, DESIGN_REVIEW, None);
         crate::updates::ready_scene(s);
+        s.ui.shell.layout_sidebar(432.0, true);
+        s.set_sidebar_collapsed(false, &mut rune::Tx::default());
     }),
     #[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
     ("update-in-call", |s| {
