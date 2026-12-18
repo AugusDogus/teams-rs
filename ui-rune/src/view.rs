@@ -50,6 +50,11 @@ pub(crate) fn window_appearance(s: &Teams, cx: &mut Cx<Teams>) -> std::rc::Rc<Lo
 pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     s.tell_sibling();
     let t = window_appearance(s, cx);
+    // Rune's focus tooltip setting is window-wide. Limit it to the restart button.
+    #[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
+    if s.ui.settings.restart_focused {
+        cx.help_look(rune::HelpLook::system(t.dark).on_focus(true));
+    }
     let shell = &s.ui.shell;
     // Use the viewport on the first frame, then the root inside the Linux resize edges.
     let [width, height] = cx.layout_size("root").unwrap_or_else(|| cx.window_size().into());
@@ -124,8 +129,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     // the search starts at the top instead. Keep the band on macOS where
     // the search would overlap native traffic lights.
     let sidebar_top = if inset > 0.0 { 0.0 } else { -TOOLBAR_HEIGHT };
-    // A staged update and its wrapped restart reason share the footer.
-    // Reserve its measured height under both scrolling lists.
+    // Reserve the footer's measured height, including any restart button, under both lists.
     let footer_h = cx.layout_size("sidebar-footer").map_or(sidebar::FOOTER_HEIGHT, |[_, h]| h);
     let panel = || {
         let side = sidebar::view(s, &t);

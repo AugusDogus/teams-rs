@@ -124,8 +124,11 @@ fn stopped(s: &mut crate::Teams, tx: &mut rune::Tx) {
 }
 
 fn restart_hold(s: &crate::Teams) -> Option<&'static str> {
-    if s.call_shown() {
-        return Some("Restart after the call ends or you leave the preview.");
+    if s.m.read().call.call.is_some() {
+        return Some("Leave the call to restart Teams.");
+    }
+    if s.m.read().call.prejoin.is_some() {
+        return Some("Close the call preview to restart Teams.");
     }
     if s.ui.settings.submitting_app() {
         return Some("Wait for the app submission to finish.");
@@ -151,16 +154,18 @@ fn restart_hold(s: &crate::Teams) -> Option<&'static str> {
 
 pub(crate) fn sidebar(s: &crate::Teams, t: &crate::look::Look) -> Option<rune::El> {
     let View::Ready(version) = &s.ui.settings.updater.as_ref()?.view else { return None };
-    let hold = restart_hold(s);
     let button = anomaly_rune_ui::Button::new(RESTART)
         .key("sidebar-update")
-        .icon(&crate::icons::ROTATE_CCW)
-        .help(hold.map_or_else(|| format!("Restart Teams to install version {version}"), str::to_owned))
-        .disabled(hold.is_some())
-        .on_press_tx(restart)
-        .build(t.paint()).self_center();
-    Some(rune::col().w_full().gap(4.0).shrink_by(0.0).child(button)
-        .children(hold.map(|why| rune::text(why).key("sidebar-update-reason").font(t.kit.ty.text_xsmall).color(t.secondary).wrap())))
+        .icon(&crate::icons::ROTATE_CCW);
+    let button = match restart_hold(s) {
+        // Keep the explanation reachable by Tab without registering a restart action.
+        Some(reason) => button.help(reason).build(t.paint())
+            .aria_disabled(true).layer_opacity(anomaly_rune_ui::button::DISABLED_ALPHA),
+        None => button.help(format!("Restart Teams to install version {version}"))
+            .on_press_tx(restart).build(t.paint()),
+    };
+    Some(button.self_center().shrink_by(0.0).help_above()
+        .on_focus_change(|s: &mut crate::Teams, focused, _| s.ui.settings.restart_focused = focused))
 }
 
 fn restart(s: &mut crate::Teams, tx: &mut rune::Tx) {
@@ -361,13 +366,36 @@ mod tests {
 
     #[test]
     fn a_call_blocks_update_consent_but_not_an_ordinary_quit() {
+        let (preview, _dialer) = crate::call::scenes::prejoin();
+        assert_eq!(restart_hold(&preview), Some("Close the call preview to restart Teams."));
         let (state, _call) = crate::call::scenes::call_of(2);
         let mut rt = runtime(state);
         rt.update(|s, tx| {
-            assert!(restart_hold(s).is_some());
+            assert_eq!(restart_hold(s), Some("Leave the call to restart Teams."));
             assert_eq!(consent(s, rune::QuitReason::Update, tx), rune::QuitResponse::Defer);
             assert_eq!(consent(s, rune::QuitReason::User, tx), rune::QuitResponse::Allow);
         });
+    }
+
+    #[test]
+    fn a_call_explains_the_hold_only_above_the_hovered_button() {
+        let (mut state, _meeting, _call) = crate::call::scenes::call_apart(2);
+        ready_scene(&mut state);
+        let mut rt = runtime(state);
+        settle(&mut rt);
+        let reason = "Leave the call to restart Teams.";
+        assert!(!rt.elements().iter().any(|e| e.text.as_deref() == Some(reason)));
+        let (x, y) = rt.find("sidebar-update").expect("restart");
+        rt.pointer_move(x, y);
+        for _ in 0..90 {
+            rt.frame(1.0 / 60.0);
+        }
+        let (tip, rect) = rt.help_tooltip().expect("call hold tooltip");
+        assert_eq!(tip, reason);
+        assert!(rect[1] < element(&rt, "sidebar-update").rect[1]);
+        rt.pointer_move(2.0, 2.0);
+        settle(&mut rt);
+        assert!(rt.help_tooltip().is_none());
     }
 
     #[test]
@@ -380,11 +408,21 @@ mod tests {
         state.ui.settings.updater = Some(Status { view: View::Ready("1.2.3".into()), sender });
         let mut rt = runtime(state);
         settle(&mut rt);
-        assert!(rt.find("sidebar-update-reason").is_some());
+        let reason = "Send or stash your draft attachments before restarting.";
+        let button = element(&rt, "sidebar-update");
+        assert!(button.disabled && button.focusable);
+        assert!(!rt.elements().iter().any(|e| e.text.as_deref() == Some(reason)));
+        rt.update(|_, tx| tx.focus("sidebar-update", true));
+        settle(&mut rt);
+        assert_eq!(rt.help_tooltip().map(|(tip, _)| tip), Some(reason));
+        crate::testing::press(&mut rt, rune::Key::Enter, rune::Mods::default());
         tap(&mut rt, "sidebar-update");
         rt.update(|s, _| s.remove_staged_file(Pane::Main, 0));
         settle(&mut rt);
-        assert!(rt.find("sidebar-update-reason").is_none());
+        let ready = element(&rt, "sidebar-update");
+        assert!(!ready.disabled);
+        assert_eq!(ready.rect, button.rect);
+        assert_eq!(ready.help.as_deref(), Some("Restart Teams to install version 1.2.3"));
         assert!(matches!(requests.try_recv(), Err(mpsc::TryRecvError::Empty)));
         tap(&mut rt, "sidebar-update");
         assert!(matches!(requests.try_recv(), Ok(Event::Restart)));

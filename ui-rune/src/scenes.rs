@@ -546,6 +546,14 @@ pub const SCENES: &[crate::testing::Scene] = &[
         s.open(Pane::Main, DESIGN_REVIEW, None);
         crate::updates::ready_scene(s);
     }),
+    #[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
+    ("update-in-call", |s| {
+        *s = crate::call::scenes::call_apart(2).0;
+        s.m.write().prefs.teams_in_sidebar = Some(false);
+        s.refresh_sidebar();
+        s.open(Pane::Main, DESIGN_REVIEW, None);
+        crate::updates::ready_scene(s);
+    }),
     ("chat", |s| {
         *s = signed_in();
         s.open(Pane::Main, DESIGN_REVIEW, None);
