@@ -189,6 +189,7 @@ pub fn recording_at(at: Duration) -> (Teams, FakeClock) {
 #[cfg(feature = "calls")]
 pub fn scene_recordings(s: &mut Teams) {
     *s = with_recordings(notes_with_media());
+    s.on_recap_transcript(RECORDING_URL, Ok("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n<v Clara Whitmore>Ready?</v>\n\n00:00:03.000 --> 00:00:04.000\n<v Sloane Avery>Yes.</v>\n".into()));
 }
 
 #[cfg(feature = "calls")]

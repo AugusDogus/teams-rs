@@ -6,6 +6,7 @@
 mod fixture;
 mod item;
 mod library;
+mod people;
 mod view;
 
 use std::collections::HashMap;
@@ -47,6 +48,7 @@ pub struct RecordingsUi {
     /// Newest first, as last read.
     pub entries: Vec<Entry>,
     shared: library::Library,
+    people: people::People,
     /// The recording open over the grid, by id.
     pub open: Option<String>,
     /// Transcripts read from disk, by id.
@@ -95,6 +97,7 @@ impl Default for RecordingsUi {
             root: PathBuf::new(),
             entries: Vec::new(),
             shared: library::Library::default(),
+            people: Default::default(),
             open: None,
             transcripts: HashMap::new(),
             talk: HashMap::new(),
@@ -152,6 +155,7 @@ impl Teams {
     /// The view shown (the GPUI app's `show_recordings`): the listing and
     /// the queue read, the queue's tick running while it shows.
     pub fn recordings_shown(&mut self) {
+        self.load_attendance();
         self.refresh_shared_recordings(true);
         self.list_recordings();
         self.read_queue();
@@ -178,13 +182,21 @@ impl Teams {
         let r = &mut self.ui.recordings;
         r.entries = record::entries_in(&r.root);
         r.next_listing = self.ui.clock.now() + LISTING_EVERY;
+        self.lookup_people();
         self.recording_pictures();
     }
 
-    fn recording_pictures(&mut self) {
+    pub(crate) fn recording_pictures(&mut self) {
+        self.refresh_people();
         let r = &self.ui.recordings;
         let mut pics: Vec<Pic> = r.entries.iter().map(|e| e.dir.join("share.png")).map(|p| Pic::Local(p.to_string_lossy().into_owned())).collect();
         if self.ui.shell.view == AppView::Recordings && !self.m.read().prefs.streamer_mode {
+            let model = self.m.read();
+            for e in &r.shared.cards {
+                if let Some(group) = r.people.get(&model.me.id, &e.card.href) {
+                    pics.extend(group.people.iter().take(4).filter_map(|p| p.id.clone().map(Pic::Avatar)));
+                }
+            }
             pics.extend(r.shared.cards.iter().filter_map(|e| e.card.thumbnail_id.clone().map(Pic::RecordingThumb)));
         }
         for pic in &pics {

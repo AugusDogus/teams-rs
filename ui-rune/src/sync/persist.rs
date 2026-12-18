@@ -27,7 +27,7 @@ impl Teams {
     /// Save `value` as `name` when this copy writes the caches; a failure
     /// is logged (the cache is a convenience: the service has it all).
     /// Returns whether the write was queued or written.
-    pub(super) fn save_cache(&mut self, name: &str, value: Snapshot) -> bool {
+    pub(crate) fn save_cache(&mut self, name: &str, value: Snapshot) -> bool {
         if !self.writes_caches() {
             return false;
         }

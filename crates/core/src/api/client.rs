@@ -163,7 +163,7 @@ enum NotesAt {
 /// no token is ever asked for, or sent to, another host.
 pub fn sharepoint_host(url: &str) -> Result<String> {
     let host = url.strip_prefix("https://").and_then(|u| u.split(['/', '?', '#']).next()).unwrap_or_default().to_ascii_lowercase();
-    if host.is_empty() || !host.ends_with(".sharepoint.com") || host.contains(['@', ':']) {
+    if !host.ends_with(".sharepoint.com") || host.split('.').any(|label| label.is_empty() || !label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')) {
         bail!("not a SharePoint or OneDrive link (https://….sharepoint.com/…): {url}");
     }
     Ok(host)
@@ -1411,9 +1411,17 @@ impl TeamsClient {
         self.graph_get(path_and_query).await
     }
 
+    fn read_origin(&self, host: &str) -> String {
+        #[cfg(feature = "test-service")]
+        if let Some(base) = &self.test_service {
+            return base.to_string();
+        }
+        format!("https://{host}")
+    }
+
     async fn graph_get(&self, path_and_query: &str) -> Result<String> {
         let token = self.tokens.token(consts::RES_GRAPH).await?;
-        let url = format!("https://graph.microsoft.com/v1.0/{path_and_query}");
+        let url = format!("{}/v1.0/{path_and_query}", self.read_origin("graph.microsoft.com"));
         trace_request("GET", &url);
         let resp = self
             .http
@@ -2454,8 +2462,9 @@ impl TeamsClient {
         let host = sharepoint_host(share_url)?;
         let token = self.sharepoint_token(&host).await?;
         let encoded = format!("u!{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(share_url.as_bytes()));
-        let url = format!("https://{host}/_api/v2.0/shares/{encoded}/driveItem?$select=id,name,size,parentReference,content.downloadUrl");
-        trace_request("GET", &url);
+        let url = format!("{}/_api/v2.0/shares/{encoded}/driveItem?$select=id,name,size,parentReference,content.downloadUrl", self.read_origin(&host));
+        // The encoded path contains the entire share link.
+        trace_request("GET", "SharePoint recording drive item");
         let resp = self.http.get(&url).bearer_auth(token).header("Accept", "application/json").send().await.context("share item request failed")?;
         let status = resp.status();
         let text = resp.text().await.context("reading share item")?;
@@ -2545,7 +2554,7 @@ impl TeamsClient {
     /// The recording's transcript tracks.
     pub async fn drive_item_transcripts(&self, host: &str, drive_id: &str, item_id: &str) -> Result<Vec<crate::api::models::TranscriptInfo>> {
         let token = self.sharepoint_token(host).await?;
-        let url = format!("https://{host}/_api/v2.1/drives/{drive_id}/items/{item_id}?select=media/transcripts&$expand=media/transcripts");
+        let url = format!("{}/_api/v2.1/drives/{drive_id}/items/{item_id}?select=media/transcripts&$expand=media/transcripts", self.read_origin(host));
         trace_request("GET", &url);
         let resp = self.http.get(&url).bearer_auth(token).header("Accept", "application/json").send().await.context("transcripts request failed")?;
         let status = resp.status();
@@ -2569,11 +2578,20 @@ impl TeamsClient {
             .collect())
     }
 
+    /// Read the first transcript track of this particular recording.
+    pub async fn recording_transcript(&self, href: &str) -> Result<String> {
+        let host = sharepoint_host(href)?;
+        let (drive, item, _) = self.share_link_item(href).await?;
+        let tracks = self.drive_item_transcripts(&host, &drive, &item).await?;
+        let track = tracks.first().context("this recording has no transcript")?;
+        self.transcript_vtt(&host, &drive, &item, &track.id).await
+    }
+
     /// A transcript track as WebVTT text.
     pub async fn transcript_vtt(&self, host: &str, drive_id: &str, item_id: &str, transcript_id: &str) -> Result<String> {
         let token = self.sharepoint_token(host).await?;
         let url = format!(
-            "https://{host}/_api/v2.1/drives/{drive_id}/items/{item_id}/media/transcripts/{transcript_id}/streamContent?is=1&applymediaedits=false"
+            "{}/_api/v2.1/drives/{drive_id}/items/{item_id}/media/transcripts/{transcript_id}/streamContent?is=1&applymediaedits=false", self.read_origin(host)
         );
         trace_request("GET", &url);
         let resp = self.http.get(&url).bearer_auth(token).send().await.context("transcript request failed")?;
@@ -3727,7 +3745,7 @@ mod sharepoint_host_tests {
     fn only_sharepoint_hosts_are_asked_for_a_token() {
         assert_eq!(sharepoint_host("https://amliresidential.sharepoint.com/:x:/s/Site/IQB1?e=x").expect("site"), "amliresidential.sharepoint.com");
         assert_eq!(sharepoint_host("https://x-my.sharepoint.com/personal/a/Documents/b.xlsx").expect("onedrive"), "x-my.sharepoint.com");
-        for bad in ["http://x.sharepoint.com/a", "https://evil.example/x.sharepoint.com", "https://x.sharepoint.com.evil.example/a", "https://user@x.sharepoint.com/a", "https://x.sharepoint.com:8443/a", "x.sharepoint.com/a"] {
+        for bad in ["http://x.sharepoint.com/a", "https://evil.example/x.sharepoint.com", "https://x.sharepoint.com.evil.example/a", "https://user@x.sharepoint.com/a", "https://x.sharepoint.com:8443/a", "x.sharepoint.com/a", r"https://fx.example\x.sharepoint.com/a"] {
             assert!(sharepoint_host(bad).is_err(), "{bad} was taken");
         }
     }

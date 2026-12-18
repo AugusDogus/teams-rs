@@ -2180,6 +2180,9 @@ pub struct RecordingCard {
     pub href: String,
     /// AMS object id of the thumbnail (fetched authed, like message images).
     pub thumbnail_id: Option<String>,
+    /// RecordingContent timestamp in UTC milliseconds, independent of delivery time.
+    #[serde(default)]
+    pub recorded_at: Option<i64>,
     /// "36:11" style.
     pub duration: Option<String>,
     /// The file's name in OneDrive (`OriginalName`), for downloads.
@@ -2209,7 +2212,12 @@ pub fn parse_recording_card(content: &str) -> Option<RecordingCard> {
         .find(|u| !u.is_empty())
         .and_then(|u| Some(u.split("/objects/").nth(1)?.split('/').next()?.to_string()));
     let duration = attr_values(content, "duration").into_iter().find_map(|d| pretty_duration(&d));
-    Some(RecordingCard { title, href, thumbnail_id, duration, file_name })
+    let recorded_at = content.split_once("<RecordingContent ")
+        .and_then(|(_, attrs)| attrs.split_once('>'))
+        .and_then(|(attrs, _)| attr_values(attrs, "timestamp").into_iter().next())
+        .and_then(|stamp| chrono::DateTime::parse_from_rfc3339(&stamp).ok())
+        .map(|stamp| stamp.timestamp_millis());
+    Some(RecordingCard { title, href, thumbnail_id, duration, file_name, recorded_at })
 }
 
 /// "0:36:11.96" -> "36:11", "1:02:03" stays hours-first.
@@ -2238,6 +2246,7 @@ mod recording_tests {
                 href: "https://example-my.sharepoint.com/:v:/g/personal/k/IQBSe2aw".into(),
                 thumbnail_id: Some("0-cus-d11-d5f49c5d6b8859eb6a52e462c9270530".into()),
                 duration: Some("36:11".into()),
+                recorded_at: Some(chrono::DateTime::parse_from_rfc3339("2026-08-28T19:07:27Z").unwrap().timestamp_millis()),
                 file_name: None,
             })
         );

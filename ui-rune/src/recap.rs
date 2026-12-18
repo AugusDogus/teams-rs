@@ -81,18 +81,9 @@ impl Teams {
     /// Read a recording's transcript: its share link's drive item, the
     /// item's first transcript track, the track's WebVTT.
     fn fetch_recap_transcript(&mut self, card: &RecordingCard) {
-        let Some(host) = host(card) else {
-            self.recap_transcript_failed(&card.href, "The recording's link names no SharePoint site, so its transcript can't be read.".to_owned());
-            return;
-        };
         let (href, key) = (card.href.clone(), card.href.clone());
         let went = self.svc.spawn(
-            move |client| async move {
-                let (drive, item, _) = client.share_link_item(&href).await?;
-                let tracks = client.drive_item_transcripts(&host, &drive, &item).await?;
-                let track = tracks.first().ok_or_else(|| anyhow::anyhow!("this recording has no transcript"))?;
-                client.transcript_vtt(&host, &drive, &item, &track.id).await
-            },
+            move |client| async move { client.recording_transcript(&href).await },
             move |s: &mut Teams, result, _| s.on_recap_transcript(&key, result),
         );
         if !went {
@@ -105,6 +96,10 @@ impl Teams {
         match result {
             Ok(vtt) => {
                 self.ui.recaps.transcripts.insert(href.to_owned(), parse_vtt(&vtt));
+                #[cfg(feature = "calls")]
+                if self.ui.shell.view == teams_model::AppView::Recordings {
+                    self.recording_pictures();
+                }
                 if let Some(r) = self.ui.layers.recap.as_mut().filter(|r| r.card.href == href) {
                     r.transcript = Load::Loaded;
                 }
@@ -404,7 +399,7 @@ mod tests {
     use super::*;
 
     fn card(href: &str) -> RecordingCard {
-        RecordingCard { title: "Sync".into(), href: href.into(), thumbnail_id: None, duration: Some("1:05".into()), file_name: None }
+        RecordingCard { title: "Sync".into(), href: href.into(), thumbnail_id: None, recorded_at: None, duration: Some("1:05".into()), file_name: None }
     }
 
     #[test]

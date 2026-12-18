@@ -26,6 +26,8 @@
 //! Video goes to one surface per source
 //! (`video.rs`). The clock is a `LiveText` set each second.
 
+#[cfg(feature = "calls")]
+pub(crate) mod attendance;
 pub mod backgrounds;
 pub mod controls;
 pub mod devices;
@@ -84,6 +86,8 @@ pub const CALL_PANEL_W: f32 = 380.0;
 
 /// A window's calls.
 pub struct CallModel {
+    #[cfg(feature = "calls")]
+    pub(crate) history: Option<attendance::History>,
     /// The pre-join screen, while it shows.
     pub prejoin: Option<PreJoin>,
     /// The call the surface shows.
@@ -144,6 +148,8 @@ pub struct CallModel {
 impl Default for CallModel {
     fn default() -> Self {
         CallModel {
+            #[cfg(feature = "calls")]
+            history: None,
             prejoin: None,
             call: None,
             incoming: None,
@@ -177,6 +183,8 @@ impl Default for CallModel {
 
 /// The call the surface shows.
 pub struct ActiveCall {
+    #[cfg(feature = "calls")]
+    observation: attendance::Observation,
     pub link: Arc<dyn CallLink>,
     pub title: String,
     /// Our participant id, as the roster names us once joined.
@@ -454,6 +462,8 @@ impl Teams {
         self.sync_call_pane();
         let me_id = self.m.read().me.mri();
         self.m.write().call.call = Some(ActiveCall {
+            #[cfg(feature = "calls")]
+            observation: Default::default(),
             link: link.clone(),
             title,
             me_id,
@@ -499,6 +509,8 @@ impl Teams {
     /// `end_call`): the leaving sound, a meeting's or a call's end.
     pub fn end_call(&mut self) {
         let Some(call) = self.m.write().call.call.take() else { return };
+        #[cfg(feature = "calls")]
+        self.remember_attendance(&call);
         call.link.leave();
         self.play_call_sound(if call.is_meeting { CallSound::MeetingLeave } else { CallSound::CallEnded });
         self.call_closed();
@@ -706,6 +718,10 @@ impl Teams {
                 portraits = Some(active.map(|id| Pic::Avatar(id.to_owned())).collect());
                 changed = true;
             }
+            #[cfg(feature = "calls")]
+            if changed {
+                call.observe_attendance();
+            }
             // A share whose picker was cancelled, or whose source went.
             if call.sharing && !call.link.is_sharing() && call.share_asked.is_none_or(|t| now - t > SHARE_GRACE) {
                 call.sharing = false;
@@ -806,6 +822,8 @@ impl Teams {
     /// surface goes.
     fn call_ended_there(&mut self) -> bool {
         let Some(call) = self.m.write().call.call.take() else { return false };
+        #[cfg(feature = "calls")]
+        self.remember_attendance(&call);
         if let CallStatus::Failed(e) = &call.status {
             self.notify_main(format!("Call failed: {e}"), "Call failed. Details hidden in streamer mode.");
         }

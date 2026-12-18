@@ -1,3 +1,4 @@
+pub mod attendance;
 pub mod client;
 pub mod custom_emoji;
 pub mod gate;

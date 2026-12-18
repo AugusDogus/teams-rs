@@ -423,3 +423,39 @@ fn local_and_teams_recordings_share_both_layouts_and_open_the_right_player() {
         settle(&mut rt);
     }
 }
+
+#[test]
+fn teams_recordings_label_transcript_speakers_and_hide_them_in_streamer_mode() {
+    use teams_rune::rec_scenes::{RECORDING_URL, notes_with_media, with_recordings};
+    let key = card_key(RECORDING_URL);
+    for dark in [true, false] {
+        let mut rt = testing::runtime_with(with_recordings(notes_with_media()), dark);
+        settle(&mut rt);
+        assert!(!element(&rt, &key).label.unwrap().contains("Speakers"));
+        rt.update(|s, _| {
+            let vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n<v Clara Whitmore>Hello</v>\n\n00:00:03.000 --> 00:00:04.000\n<v Theo Hartley>Hi</v>\n\n00:00:05.000 --> 00:00:06.000\n<v Clara Whitmore>Ready?</v>\n";
+            s.on_recap_transcript(RECORDING_URL, Ok(vtt.into()));
+        });
+        for width in [1100.0, 432.0] {
+            rt.set_viewport((width, 900.0), 1.0);
+            settle(&mut rt);
+            for layout in ["List", "Grid"] {
+                tap_label(&mut rt, "radio", layout);
+                settle(&mut rt);
+                let card = element(&rt, &key);
+                let label = card.label.unwrap();
+                assert!(label.contains("Speakers: Clara Whitmore"), "{label}");
+                assert!(!label.contains("Theo") && !label.contains("Attendees"));
+                let faces = || rt.elements().into_iter().filter(|e| e.path.starts_with(&card.path)
+                    && e.key.as_deref().is_some_and(|k| k.starts_with("rec-face-"))).count();
+                assert_eq!(faces(), 1);
+                rt.update(|s, _| s.m.write().prefs.streamer_mode = true);
+                settle(&mut rt);
+                assert!(!element(&rt, &key).label.unwrap().contains("Clara"));
+                assert!(!rt.elements().iter().any(|e| e.path.starts_with(&card.path) && e.key.as_deref() == Some("rec-faces")));
+                rt.update(|s, _| s.m.write().prefs.streamer_mode = false);
+                settle(&mut rt);
+            }
+        }
+    }
+}

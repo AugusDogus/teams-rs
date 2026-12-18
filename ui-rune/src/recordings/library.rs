@@ -25,13 +25,14 @@ pub(super) struct Library {
 pub(super) struct Shared {
     pub card: RecordingCard,
     pub when: String,
+    pub thread: String,
 }
 
 impl Shared {
-    fn from_message(row: &MessageVm) -> Option<Self> {
+    fn from_message(thread: &str, row: &MessageVm) -> Option<Self> {
         let card = row.recording.as_ref()?;
         sharepoint_host(&card.href).ok()?;
-        Some(Self { card: card.clone(), when: row.iso.clone() })
+        Some(Self { thread: thread.to_owned(), card: card.clone(), when: row.iso.clone() })
     }
 }
 
@@ -45,22 +46,22 @@ struct Cached {
 
 fn cached(cache: &Cache, files: Vec<(String, bool)>) -> Vec<Shared> {
     let mut cards = Vec::new();
-    let mut collect = |rows: Vec<Cached>| {
+    let mut collect = |thread: &str, rows: Vec<Cached>| {
         for row in rows {
             if let Some(card) = row.recording
                 && sharepoint_host(&card.href).is_ok()
             {
-                cards.push(Shared { card, when: row.iso });
+                cards.push(Shared { thread: thread.to_owned(), card, when: row.iso });
             }
         }
     };
     for (id, channel) in files {
         if let Some(rows) = cache.load(&Cache::messages_file(&id)) {
-            collect(rows);
+            collect(&id, rows);
         }
         if channel && let Some(threads) = cache.load::<HashMap<String, Vec<Cached>>>(&Cache::threads_file(&id)) {
             for rows in threads.into_values() {
-                collect(rows);
+                collect(&id, rows);
             }
         }
     }
@@ -94,7 +95,7 @@ impl Teams {
         }
         let mut cards = Vec::new();
         for conv in model.panes.iter().filter_map(|p| p.conv.as_ref()) {
-            cards.extend(conv.messages().iter().chain(conv.threads.values().flatten()).filter_map(Shared::from_message));
+            cards.extend(conv.messages().iter().chain(conv.threads.values().flatten()).filter_map(|row| Shared::from_message(&conv.id, row)));
         }
         if self.svc.online() && !lib.partial && lib.recent == recent && now < lib.next_check {
             drop(model);
@@ -124,14 +125,14 @@ impl Teams {
             let scan = tokio::task::spawn_blocking(move || cached(&cache, files));
             let mut pages = stream::iter(recent).map(|(id, _)| {
                 let client = client.clone();
-                async move { client.get_messages(&id, PAGE).await }
+                async move { (client.get_messages(&id, PAGE).await, id) }
             }).buffer_unordered(2);
             let mut partial = false;
-            while let Some(page) = pages.next().await {
+            while let Some((page, id)) = pages.next().await {
                 match page {
                     Ok(rows) => {
                         let recordings = rows.into_iter().filter(|m| m.messagetype.as_deref() == Some("RichText/Media_CallRecording")).collect();
-                        cards.extend(teams_model::vm::build_message_list(&account, recordings).iter().filter_map(Shared::from_message));
+                        cards.extend(teams_model::vm::build_message_list(&account, recordings).iter().filter_map(|row| Shared::from_message(&id, row)));
                     }
                     Err(_) => partial = true,
                 }
@@ -161,6 +162,7 @@ impl Teams {
         if partial {
             cards.append(&mut lib.cards);
         }
+        cards.sort_by_key(|e| e.card.recorded_at.is_none());
         let mut seen = HashSet::new();
         cards.retain(|entry| seen.insert(entry.card.href.clone()));
         lib.cards = cards;

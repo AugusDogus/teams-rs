@@ -11,6 +11,7 @@ use teams_call::transcribe::Progress;
 
 use super::{Tile, progress_label, running};
 use super::item::Item;
+use super::people::Group;
 use crate::icons;
 use crate::look::Look;
 use crate::media::Pic;
@@ -57,7 +58,7 @@ pub fn view(s: &Teams, width: f32) -> El {
             let area = (width - 2.0 * inset).max(1.0);
             let columns = ((area + 16.0) / 276.0).floor().max(1.0);
             let card_width = ((area - 16.0 * (columns - 1.0)) / columns).floor();
-            let grid = row().key("recordings-cards").w_full().flex_wrap().gap(16.0).px(inset).py(22.0).children(items.iter().map(|&item| card(s, item, card_width, &t)));
+            let grid = row().key("recordings-cards").w_full().flex_wrap().gap(16.0).px(inset).py(22.0).children(items.iter().map(|&item| item.watch(card(s, item, card_width, &t))));
             ("recordings-grid", grid)
         }
     };
@@ -118,9 +119,41 @@ fn list(s: &Teams, entries: &[Item<'_>], t: &Look, width: f32) -> El {
             previous = group;
         }
         let date = at.map(|date| (date.format("%a, %b %-d").to_string(), date.format(teams_core::clock::time()).to_string())).unwrap_or_default();
-        list = list.child(list_row(s, entry, date, t, width));
+        list = list.child(entry.watch(list_row(s, entry, date, t, width)));
     }
     list
+}
+
+/// Reserve the same overflow count column for both recording sources.
+fn face_stack(faces: impl Iterator<Item = El>, count: usize, t: &Look) -> El {
+    let more = if count > 4 { format!("+{}", count - 4) } else { String::new() };
+    row().key("rec-faces").items_center()
+        .children(faces.take(4).enumerate().map(|(n, face)| {
+            el().key(format!("rec-face-{n}")).padding(2.0).radius(14.0).fill(t.canvas).ml(if n > 0 { -7.0 } else { 0.0 }).child(face)
+        }))
+        .child(text(more).min_w(22.0).ml(5.0).font(CARD_LINE).color(t.tertiary))
+}
+
+/// Keep the photo stack beside the badges on narrow rows and grid cards.
+/// The button owns the accessible name, including the source of the names.
+fn shared_faces(s: &Teams, entry: Item<'_>, t: &Look, label: &mut String, details: &mut String) -> Option<El> {
+    let Item::Teams(e) = entry else { return None };
+    if t.streamer { return None }
+    let model = s.m.read();
+    let Group { source, people } = s.ui.recordings.people.get(&model.me.id, &e.card.href)?;
+    let names = people.iter().take(12).map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ");
+    let mut description = format!("{}: {names}", source.label());
+    if people.len() > 12 {
+        description.push_str(&format!(" and {} more", people.len() - 12));
+    }
+    label.push_str(&format!(", {description}"));
+    if !details.is_empty() { details.push_str(" · "); }
+    details.push_str(&source.summary(people.len()));
+    let faces = people.iter().map(|person| {
+        let picture = person.id.as_ref().and_then(|id| model.media.picture(&Pic::Avatar(id.clone())));
+        crate::avatar::person(&person.name, person.id.as_deref().unwrap_or(&person.name), picture.as_ref(), 24.0)
+    });
+    Some(face_stack(faces, people.len(), t).help(description))
 }
 
 fn list_row(s: &Teams, entry: Item<'_>, (date, time): (String, String), t: &Look, width: f32) -> El {
@@ -151,16 +184,17 @@ fn list_row(s: &Teams, entry: Item<'_>, (date, time): (String, String), t: &Look
         None if people.is_empty() => thumb.child(icon(&icons::MIC, 15.0).color(t.ghost)),
         None => thumb.children(people.iter().take(2).map(|name| face(name, 20.0))),
     };
-    let details = match entry {
+    let mut details = match entry {
         Item::Local(e) => format!("{} · {with}", short_duration(e.seconds)),
         Item::Teams(e) => e.card.duration.clone().unwrap_or_else(|| "Meeting recording".into()),
     };
     let mut label = t.shown(entry.title()).into_owned();
     let title = t.name(entry.title());
     let (source, status) = entry.badges(s, t, &mut label);
+    let faces = shared_faces(s, entry, t, &mut label, &mut details);
     if width < 600.0 {
         let mut item = ListRow::new(label).key(entry.key())
-            .title_with(move |font, ink| col().w_full().child(title.font(font).color(ink).truncate().w_full()).child(row().items_center().gap(5.0).flex_wrap().child(source).children(status)))
+            .title_with(move |font, ink| col().w_full().child(title.font(font).color(ink).truncate().w_full()).child(row().items_center().gap(5.0).flex_wrap().child(source).children(status).children(faces)))
             .description(format!("{date} {time}\n{details}"));
         if width >= 340.0 {
             item = item.leading(thumb);
@@ -177,15 +211,12 @@ fn list_row(s: &Teams, entry: Item<'_>, (date, time): (String, String), t: &Look
     if let Some(status) = status {
         item = item.trailing_accessory(status);
     }
+    if let Some(faces) = faces {
+        item = item.trailing_accessory(faces);
+    } else if matches!(entry, Item::Local(_)) {
+        item = item.trailing_accessory(face_stack(people.iter().map(|name| face(name, 24.0)), count, t));
+    }
     item
-        // The faces overlapped, each ringed in the canvas, as the GPUI
-        // app stacks them; a count's width kept where there is none, so
-        // the faces line up down the list.
-        .trailing_accessory(row().key("rec-faces").items_center()
-            .children(people.iter().take(4).enumerate().map(|(n, name)| {
-                el().key(format!("rec-face-{n}")).padding(2.0).radius(14.0).fill(t.canvas).ml(if n > 0 { -7.0 } else { 0.0 }).child(face(name, 24.0))
-            }))
-            .child(text(if count > 4 { format!("+{}", count - 4) } else { String::new() }).w(22.0).ml(5.0).font(CARD_LINE).color(t.tertiary)))
         .on_press(entry.open())
         .build(&t.kit)
 }
@@ -237,7 +268,7 @@ fn card(s: &Teams, entry: Item<'_>, width: f32, t: &Look) -> El {
     drop(model);
     let k = &t.kit;
     let when = entry.dated();
-    let details = match entry {
+    let mut details = match entry {
         Item::Local(e) => {
             let length = format!("{}:{:02}", e.seconds / 60, e.seconds % 60);
             let people = if e.participants.is_empty() { String::new() } else { format!(" · {} people", e.participants.len()) };
@@ -247,11 +278,12 @@ fn card(s: &Teams, entry: Item<'_>, width: f32, t: &Look) -> El {
     };
     let mut label = format!("{}, {details}", t.shown(entry.title()));
     let (source, status) = entry.badges(s, t, &mut label);
+    let faces = shared_faces(s, entry, t, &mut label, &mut details);
     let body = col().w_full().child(picture).child(
         col().w_full().padding(12.0).gap(4.0)
             .child(t.name(entry.title()).font(CARD_TITLE).color(t.text).truncate())
             .child(text(details).font(CARD_LINE).color(t.secondary).wrap().w_full())
-            .child(row().items_center().gap(5.0).flex_wrap().child(source).children(status)),
+            .child(row().items_center().min_h(28.0).gap(5.0).flex_wrap().child(source).children(status).children(faces)),
     );
     Button::new(label).variant(ButtonVariant::Outline).press_on_return(true)
         .label_with(move |_, _| body)

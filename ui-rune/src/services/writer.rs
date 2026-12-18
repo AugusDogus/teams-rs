@@ -16,6 +16,8 @@ use super::Cache;
 pub(crate) enum Snapshot {
     #[cfg(not(target_arch = "wasm32"))]
     Window(crate::resume::Saved),
+    #[cfg(feature = "calls")]
+    Attendance(crate::call::attendance::History),
     Sidebar(SidebarSnapshot),
     Messages(Vec<MessageVm>),
     Threads(HashMap<String, Vec<MessageVm>>),
