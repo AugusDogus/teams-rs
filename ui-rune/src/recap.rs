@@ -61,11 +61,6 @@ pub struct Recaps {
 /// What a recap says offline, where nothing is read.
 const OFFLINE: &str = "This window is offline. Meeting transcripts aren't cached.";
 
-/// The SharePoint host a recording lives on, from its Play link.
-fn host(card: &RecordingCard) -> Option<String> {
-    card.href.strip_prefix("https://")?.split('/').next().filter(|h| !h.is_empty()).map(str::to_owned)
-}
-
 impl Teams {
     /// Open `card`'s recap (recorded `when`), its transcript asked for
     /// unless it was read already.
@@ -152,13 +147,9 @@ impl Teams {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn download_transcript(&mut self, card: &RecordingCard) {
-        let Some(host) = host(card) else { return };
         let href = card.href.clone();
         self.save_to_downloads(format!("{}.vtt", card.title.replace('/', "-")), move |client, path| async move {
-            let (drive, item, _) = client.share_link_item(&href).await?;
-            let tracks = client.drive_item_transcripts(&host, &drive, &item).await?;
-            let track = tracks.first().ok_or_else(|| anyhow::anyhow!("this recording has no transcript"))?;
-            let vtt = client.transcript_vtt(&host, &drive, &item, &track.id).await?;
+            let vtt = client.recording_transcript(&href).await?;
             tokio::fs::write(&path, vtt).await.map_err(|e| anyhow::anyhow!("writing {}: {e}", path.display()))?;
             Ok(path)
         });
@@ -398,15 +389,12 @@ fn cue_row(s: &Teams, n: usize, cue: &VttCue, t: &Look) -> El {
 mod tests {
     use super::*;
 
-    fn card(href: &str) -> RecordingCard {
-        RecordingCard { title: "Sync".into(), href: href.into(), thumbnail_id: None, recorded_at: None, duration: Some("1:05".into()), file_name: None }
-    }
-
     #[test]
     fn a_recordings_host_is_its_links() {
-        assert_eq!(host(&card("https://fx-my.sharepoint.com/personal/x/Recording.mp4")).as_deref(), Some("fx-my.sharepoint.com"));
-        assert_eq!(host(&card("http://fx.example.com/x")), None);
-        assert_eq!(host(&card("https:///x")), None);
+        use teams_core::api::client::sharepoint_host;
+        assert_eq!(sharepoint_host("https://fx-my.sharepoint.com/personal/x/Recording.mp4").ok().as_deref(), Some("fx-my.sharepoint.com"));
+        assert!(sharepoint_host("http://fx.example.com/x").is_err());
+        assert!(sharepoint_host("https:///x").is_err());
     }
 
     #[test]
