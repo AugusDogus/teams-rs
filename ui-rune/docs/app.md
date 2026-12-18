@@ -553,6 +553,19 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### a2829ac, 2026-12-18
+
+[Rune dev](https://github.com/anomalyco/rune/compare/9abba7e...a2829ac)
+advanced 57 commits to `a2829acd3769b81e18855c99d713d39c9ce9eefd`.
+Desktop, web and the Anomaly UI showcase share this pin. Anomaly UI
+advanced to `3e682293f5a6d15a90f30be658b7d221862db377`. The web build
+enables Kit's menu, shell layout and extra widgets explicitly.
+
+Rune updates virtual lists, scrolling, caret placement, text wrapping,
+web GPU recovery and Linux input handling. The Linux CPU fallback now
+checks the pooled adapter's details. Keep the transparent CPU window
+exception in `alpha.patch` on that path and retain the X11 state patch.
+
 ### 9abba7e, 2026-12-18
 
 [Rune dev](https://github.com/anomalyco/rune/compare/8c9e94d...9abba7e)
