@@ -257,10 +257,15 @@ fn a_thread_row_has_its_line_and_its_hover_unread_and_open_states() {
 fn a_chat_with_a_call_running_shows_it_in_the_place_of_its_age() {
     let mut s = testing::fixtures();
     testing::calls::meeting_running(&mut s);
-    let rt = shown(s);
+    let mut rt = shown(s);
     let open = rt.state.open_id(Pane::Main).expect("the meeting's chat is open");
-    assert!(part_of(&rt, &format!("c-{open}"), "row-live").is_some(), "the chat whose call is running is marked");
+    let row = format!("c-{open}");
+    let [x, y, w, h] = part(&rt, &row, "row-live").rect;
     assert!(part_of(&rt, &format!("c-{MIRA}"), "row-live").is_none(), "another isn't");
+    rt.pointer_move(x + w / 2.0, y + h / 2.0);
+    testing::at_rest(&mut rt, 3.0);
+    assert_eq!(rt.help_tooltip().map(|(text, _)| text), Some("Call in progress"));
+    assert_eq!(testing::element(&rt, &row).description.as_deref(), Some("Call in progress"));
 }
 
 // S15: a drafted chat's row is the chat's own (its face), a channel's a

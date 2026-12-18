@@ -36,6 +36,7 @@ use crate::state::{Model, Pane, RECENT_PAGE, Teams};
 const ROW_H: f32 = 52.0;
 /// The kit's sidebar resize grip takes the last six points of the pane.
 const RESIZE_GUTTER: f32 = 6.0;
+const CALL_IN_PROGRESS: &str = "Call in progress";
 
 /// The height of the section heading pinned over a scrolled list.
 const PINNED_HEADING_H: f32 = 28.0;
@@ -435,6 +436,9 @@ fn build_row(s: &Teams, i: usize, ctx: &RowCtx) -> El {
                     .role("button").label(t.shown(&chat.title).into_owned()).focusable(true).keyboard_focus_only().press_on_return()
                     .on_press(move |s: &mut Teams, tx: &mut Tx| s.open_from_sidebar(&id, tx))
                     .on_secondary_press(move |s: &mut Teams, p, tx| row_menu(s, &menu_id, MenuTarget::Chat, unread, p, tx));
+                if v.live {
+                    slot = slot.description(CALL_IN_PROGRESS);
+                }
                 // A chat in one of the user's sections drags; it drops onto
                 // another such chat, or onto Recent's.
                 if v.section == SectionKind::User {
@@ -846,7 +850,7 @@ fn conv_row(t: &Look, chat: &ChatVm, line: &ConvVersion<'_>, preview: &str) -> E
     // A call running in it, where that is known, in the place of its age:
     // seen without opening the chat.
     let age = match line.live {
-        true => icon(&icons::VIDEO, 14.0).color(t.success).key("row-live").role("image").label("Call in progress"),
+        true => icon(&icons::PHONE, 14.0).color(t.success).key("row-live").help(CALL_IN_PROGRESS).a11y_hidden(),
         false => text(line.when.map(RelAge::format).unwrap_or_default()).font(look::AGE).color(t.tertiary),
     };
     let side = col().h(36.0).items_end().justify_between().child(if line.unread { dot(t) } else { el() }).child(age);
