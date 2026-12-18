@@ -88,6 +88,10 @@ and can only change messages in the Notes chat. When a feature needs a live
 copy or a build with calls enabled, its notice directs the user there.
 Linux launchers request the live copy and register `msteams:` links through
 `scripts/install-desktop.sh`. Existing launchers keep their installed paths.
+App links (`msteams:/l/app/<id>` and the equivalent Teams HTTPS links)
+open Microsoft's app details and installation dialog in Teams on the web.
+The browser uses the link's tenant when supplied. The desktop client
+does not install the app or switch accounts.
 
 ## Guarded live check
 

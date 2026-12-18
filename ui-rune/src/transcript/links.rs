@@ -13,6 +13,12 @@ impl Teams {
             return;
         }
         match TeamsLink::parse(href) {
+            Some(TeamsLink::App { url }) => {
+                if tx.open_url(&url).is_err() {
+                    self.notify("Couldn’t open the app in Teams on the web. Check your default browser and try again.");
+                }
+                return;
+            }
             Some(TeamsLink::Meeting { url }) => {
                 self.start_call(&url, None);
                 return;

@@ -4,6 +4,8 @@ use super::*;
 fn raw_links_only_handle_the_form_rune_does_not_dispatch() {
     let link = "msteams:/l/chat/19:demo@thread.v2/0";
     assert_eq!(single_slash_link(link.into()).as_deref(), Some(link));
+    let app = "msteams:/l/app/00000000-0000-4000-8000-000000000123?tenantId=10000000-0000-4000-8000-000000000456";
+    assert_eq!(single_slash_link(app.into()).as_deref(), Some(app));
     for other in ["msteams://teams.microsoft.com/l/chat/19:demo@thread.v2/0",
         "https://teams.microsoft.com/meet/123456", "msteams:/invalid", "https://example.org"] {
         assert!(single_slash_link(other.into()).is_none());

@@ -1,5 +1,5 @@
 //! A Teams link the app opens itself: one to a chat, a channel or a
-//! message in one, or one that joins a meeting. They come as the official
+//! message in one, a meeting, or a Teams app. They come as the official
 //! clients make them (`https://teams.microsoft.com/l/...`, either host) or
 //! under the `msteams:` scheme, which a desktop hands to the app
 //! registered for it (`msteams:/l/chat/<id>/0`).
@@ -11,6 +11,8 @@ pub enum TeamsLink {
     Conversation { id: String, message: Option<String> },
     /// Join a meeting: the link as the app's join takes it (`https`).
     Meeting { url: String },
+    /// Review an app in Teams on the web. Installation stays with Microsoft.
+    App { url: String },
 }
 
 impl TeamsLink {
@@ -32,6 +34,23 @@ impl TeamsLink {
         }
         let mut path = url.path_segments()?.filter(|s| !s.is_empty());
         match (path.next()?, path.next()) {
+            ("l", Some("app")) => {
+                let id = uuid::Uuid::parse_str(path.next()?).ok()?;
+                if path.next().is_some() || !url.username().is_empty() || url.password().is_some() || url.port().is_some() {
+                    return None;
+                }
+                let mut tenants = url.query_pairs().filter(|(key, _)| key.eq_ignore_ascii_case("tenantId"));
+                let tenant = match tenants.next() {
+                    Some((_, value)) => format!("?tenantId={}", uuid::Uuid::parse_str(&value).ok()?),
+                    None => String::new(),
+                };
+                if tenants.next().is_some() {
+                    return None;
+                }
+                // The /l/app launcher invokes msteams: again. Its web option
+                // selects the tenant before routing to the app in the fragment.
+                Some(TeamsLink::App { url: format!("https://teams.microsoft.com/v2/{tenant}#/l/app/{id}{tenant}") })
+            }
             ("l", Some("meetup-join")) | ("meet", Some(_)) => {
                 let query = url.query().map(|q| format!("?{q}")).unwrap_or_default();
                 Some(TeamsLink::Meeting { url: format!("https://teams.microsoft.com{}{query}", url.path()) })
@@ -118,6 +137,31 @@ mod tests {
         assert_eq!(TeamsLink::parse(&https), Some(TeamsLink::Meeting { url: https.clone() }));
         assert_eq!(TeamsLink::parse(&format!("msteams:{join}")), Some(TeamsLink::Meeting { url: https }));
         assert_eq!(TeamsLink::parse("https://teams.microsoft.com/meet/123456?p=x"), Some(TeamsLink::Meeting { url: "https://teams.microsoft.com/meet/123456?p=x".into() }));
+    }
+
+    #[test]
+    fn app_links_use_the_web_install_dialog_in_the_requested_tenant() {
+        let app = "00000000-0000-4000-8000-000000000123";
+        let tenant = "10000000-0000-4000-8000-000000000456";
+        for origin in ["msteams:", "msteams://teams.microsoft.com", "https://teams.microsoft.com", "https://teams.cloud.microsoft"] {
+            let link = format!("{origin}/l/app/{app}?tenantId={tenant}");
+            let expected = format!("https://teams.microsoft.com/v2/?tenantId={tenant}#/l/app/{app}?tenantId={tenant}");
+            assert_eq!(TeamsLink::parse(&link), Some(TeamsLink::App { url: expected }));
+        }
+        assert_eq!(TeamsLink::parse(&format!("msteams:/l/app/{app}")), Some(TeamsLink::App {
+            url: format!("https://teams.microsoft.com/v2/#/l/app/{app}"),
+        }));
+        for link in [
+            "msteams:/l/app/".to_string(),
+            "msteams:/l/app/not-an-id".to_string(),
+            format!("msteams:/l/app/{app}/other"),
+            format!("msteams:/l/app/{app}?tenantId=bad"),
+            format!("msteams:/l/app/{app}?tenantId={tenant}&tenantId={app}"),
+            format!("msteams://larkspur.example/l/app/{app}"),
+            format!("https://teams.microsoft.com@larkspur.example/l/app/{app}"),
+        ] {
+            assert_eq!(TeamsLink::parse(&link), None);
+        }
     }
 
     #[test]

@@ -230,6 +230,18 @@ fn the_typing_line_names_who_types_until_they_send() {
 }
 
 #[test]
+fn app_install_links_open_the_web_client_once_and_leave_the_chat_in_place() {
+    let mut rt = shown(showcase());
+    let app = "00000000-0000-4000-8000-000000000123";
+    let tenant = "10000000-0000-4000-8000-000000000456";
+    let chat = rt.state.open_id(Pane::Main);
+    rt.update(|s, tx| s.open_link(&format!("msteams:/l/app/{app}?tenantId={tenant}"), tx));
+    settle(&mut rt);
+    assert_eq!(rt.take_url_requests(), [format!("https://teams.microsoft.com/v2/?tenantId={tenant}#/l/app/{app}?tenantId={tenant}")]);
+    assert_eq!(rt.state.open_id(Pane::Main), chat);
+}
+
+#[test]
 fn a_channel_link_opens_here_and_anything_else_outside() {
     let mut rt = shown(showcase());
     let channel = "19:fx-eng-general@thread.tacv2";
