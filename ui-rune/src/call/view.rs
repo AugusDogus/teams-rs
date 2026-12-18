@@ -268,6 +268,7 @@ fn switches(s: &Teams, call: &ActiveCall, t: &Look) -> El {
     let unseen = (!chat_open && call.chat_unseen > 0).then(|| {
         let red = k.c.danger.icon;
         Badge::new(call.chat_unseen.to_string())
+            .role(Some("status")).a11y_children(false)
             .variant(BadgeVariant::Danger)
             .colors(red, chrome::ink_on(k, red), None)
             .build(k)

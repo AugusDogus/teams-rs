@@ -102,6 +102,7 @@ fn count_pill(count: usize, ground: Color, t: &Look) -> El {
     let label = if count > 99 { "99+".into() } else { count.to_string() };
     let fill = t.accent.alpha(1.0);
     let badge = Badge::new(label).a11y_label(count.to_string())
+        .role(Some("status")).a11y_children(false)
         .colors(fill, crate::chrome::ink_on(&t.kit, fill), None)
         .build(&t.kit).key("space-count").h(SIDE).radius(SIDE / 2.0).border(2.0, ground);
     let badge = if count < 10 { badge.w(SIDE).px(0.0) } else { badge.px(4.0) };

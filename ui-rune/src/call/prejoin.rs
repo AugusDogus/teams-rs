@@ -411,7 +411,9 @@ pub fn background_pill(s: &Teams, background: &Background, top: bool, t: &Look) 
     };
     let at = if top { row().pin(Some(8.0), Some(8.0), None, None) } else { row().pin(Some(8.0), None, None, Some(8.0)) };
     // Over a picture, whatever the theme: on a dark wash.
-    Some(at.child(Badge::new(words).colors(Color::BLACK.alpha(0.6), color, None).build(&t.kit).key("background-status")))
+    let badge = Badge::new(words).role(Some("status")).a11y_children(false)
+        .colors(Color::BLACK.alpha(0.6), color, None).build(&t.kit).key("background-status");
+    Some(at.child(badge))
 }
 
 /// Keep backend IDs, including private picture paths, out of the element tree.

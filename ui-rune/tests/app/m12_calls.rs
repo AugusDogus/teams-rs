@@ -405,6 +405,8 @@ fn the_side_panel_opens_one_at_a_time_and_its_edge_drags_within_its_limits() {
     });
     settle(&mut rt);
     let badge = element(&rt, "call-chat-unseen");
+    assert_eq!(badge.role, "status");
+    assert_eq!(badge.label.as_deref(), Some("1"));
     let count = rt.elements().into_iter().find(|e| e.path.starts_with(&format!("{}/", badge.path)) && e.key.as_deref() == Some("label")).expect("the badge label");
     assert_eq!(count.text.as_deref(), Some("1"), "one from someone else to the call's chat");
     // Its figure reads on the danger fill (OpenCode's dark one is light).

@@ -553,6 +553,24 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### 9abba7e, 2026-12-18
+
+[Rune dev](https://github.com/anomalyco/rune/compare/8c9e94d...9abba7e)
+advanced 84 commits to `9abba7e5047e649493a4cfd80df465f4b9054398`.
+Desktop, web and the Anomaly UI showcase share the pin. Anomaly UI
+remains at `16d4863`. Keep both Linux window patches.
+
+Kit badges no longer announce changes by default. Camera background
+status, unread call messages and rail counts opt in to live announcements.
+Each badge exposes its label once, including the full count above 99.
+
+Rune keeps wrapped pills and the trailing caret inside narrow fields.
+It accounts for sticky headers in window coordinates and animated row
+heights in virtual lists. Check the composer, sidebar and menus in both
+themes. The web demo gets updated accessibility labels and popup roles.
+Rune also changes Metal drawable handling on hide and restore, Windows
+notification activation and the Linux screen reader interfaces.
+
 ### 8c9e94d, 2026-12-18
 
 [Rune dev](https://github.com/anomalyco/rune/compare/d8d0236...8c9e94d)

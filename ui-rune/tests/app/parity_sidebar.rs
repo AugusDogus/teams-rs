@@ -1050,6 +1050,7 @@ fn rail_counts_stay_opaque_and_legible_over_home_and_team_tiles() {
         for tile in ["space-home", &team] {
             let count = part(&rt, tile, "space-count");
             assert_eq!(texts_in(&rt, tile).last().map(String::as_str), Some("99+"));
+            assert_eq!(count.role, "status");
             assert!(count.rect[2] > count.rect[3]);
             assert!(count.rect[0] >= testing::element(&rt, tile).rect[0]);
             assert!(count.label.as_deref().and_then(|label| label.parse::<usize>().ok()).is_some_and(|n| n > 99));
