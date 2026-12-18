@@ -553,6 +553,18 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### d8d0236, 2026-12-17
+
+[Rune dev](https://github.com/anomalyco/rune/compare/5bbe6f8...d8d0236)
+advanced six commits to `d8d023646447a5d64c9ee0eac125885314c74e19`.
+Desktop, web and the Anomaly UI showcase use the same revision.
+Anomaly UI remains at `269dabd` with both Linux window patches.
+
+Linux cursor lookup follows XDG paths and theme inheritance. Rune fixes
+whole-frame presentation on Windows and outline rendering near a zero
+coefficient. Upstream reverted the scroll and layer optimizations from
+#9439 and #9478. Recheck scrolling, overlays and the demo in both themes.
+
 ### 5bbe6f8, 2026-12-17
 
 [Rune dev](https://github.com/anomalyco/rune/compare/edcad10...5bbe6f8)
