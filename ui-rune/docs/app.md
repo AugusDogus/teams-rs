@@ -553,6 +553,21 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### 8c9e94d, 2026-12-18
+
+[Rune dev](https://github.com/anomalyco/rune/compare/d8d0236...8c9e94d)
+advanced 103 commits to `8c9e94d05c1f9bda9e4e8b6cfd2408638f442ade`.
+Desktop, web and the [Anomaly UI showcase](https://github.com/anomalyco/anomaly-rune-ui/commit/16d4863a0239d08ac3f15b1afbf967e048e2f860)
+share the pin. Anomaly UI changed only its Rune dependencies. Keep both
+Linux window patches.
+
+Rune reuses wrapped text across edits and remeasures narrow scroll
+containers. Check the composer, sidebar and overlays in both themes.
+X11 reloads changed keyboard layouts. The web demo keeps the caret in
+place when IME composition starts mid-field and uses WebGL2 for partial
+canvas uploads where supported. Metal changes how it waits for frames,
+and DX12 reuses completed command lists.
+
 ### d8d0236, 2026-12-17
 
 [Rune dev](https://github.com/anomalyco/rune/compare/5bbe6f8...d8d0236)
