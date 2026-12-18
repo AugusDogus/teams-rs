@@ -133,6 +133,47 @@ const GROUP: &str = "19:fx-review@thread.v2";
 const THREADS: &str = "/api/chatsvc/amer/v1/threads";
 
 #[tokio::test]
+async fn previewing_new_drafts_looks_up_people_once_without_opening_or_sending() {
+    use teams_core::draft_feed::Fetched;
+    let (mut rt, service, inbox, source) = chat("/drafts/intro").await;
+    let handle = tokio::runtime::Handle::current();
+    let body = || Fetched::Body { body: include_str!("../../fixtures/drafts/new-chats.json").into(), etag: None };
+    for (index, response) in [body(), Fetched::Unchanged, body()].into_iter().enumerate() {
+        rt.update(|s, tx| { s.on_draft_feed(&source, Ok(response), tx); });
+        let requests = service.drive(&mut rt, &handle, |path, req| {
+            assert!(path.contains("/fetchShortProfile?"), "{path}");
+            assert_eq!(serde_json::from_str::<Value>(&req.body).unwrap(),
+                json!(["felix@larkspur.example", "nora@larkspur.example", "theo@larkspur.example"]));
+            ("200 OK", format!(r#"{{"value":[{NORA},{{"mri":"8:orgid:fx-felix","displayName":"Felix Calder","mail":"felix@larkspur.example"}},{{"mri":"8:orgid:fx-me","email":"theo@larkspur.example"}}]}}"#))
+        }).await;
+        assert_eq!(requests.len(), usize::from(index == 0));
+        assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some(DESIGN_REVIEW));
+        let model = rt.state.m.read();
+        let preview = |id: &str| model.sidebar.rows.iter().find_map(|row| match row {
+            teams_model::SideRow::Draft(d) if d.conversation == id => d.chat.as_ref(),
+            _ => None,
+        }).unwrap();
+        let direct = preview("new-chat:intro");
+        assert_eq!(direct.title, "Nora Ellison");
+        assert_eq!(direct.user_id.as_deref(), Some("fx-nora"));
+        let group = preview("new-chat:review");
+        assert_eq!(group.title, "Review");
+        assert_eq!(group.member_ids, ["fx-felix", "fx-nora"]);
+    }
+    // Even a successful preview cannot authorize opening an ambiguous target.
+    rt.update(|s, tx| s.open_draft_chat("new-chat:intro", tx));
+    let requests = service.drive(&mut rt, &handle, |path, req| {
+        assert!(path.contains("/fetchShortProfile?"), "{path}");
+        assert_eq!(serde_json::from_str::<Value>(&req.body).unwrap(), json!(["nora@larkspur.example"]));
+        ("200 OK", format!(r#"{{"value":[{NORA},{}]}}"#, NORA.replace("fx-nora", "fx-guest")))
+    }).await;
+    assert_eq!(requests.len(), 1);
+    assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some(DESIGN_REVIEW));
+    assert!(rt.state.notice_text().unwrap().contains("every recipient"));
+    assert!(timeout(Duration::from_millis(40), inbox.listener.accept()).await.is_err());
+}
+
+#[tokio::test]
 async fn a_first_direct_draft_reports_the_actual_thread_and_survives_a_restart() {
     let (mut rt, service, inbox, source) = chat("/drafts/intro").await;
     rt.update(|s, tx| {

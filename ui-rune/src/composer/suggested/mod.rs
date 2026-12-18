@@ -54,6 +54,7 @@ pub struct Suggested {
     asking: bool,
     next: f64,
     sent: sent::SentDrafts,
+    directory: new_chat::Directory,
     lookup: Option<std::sync::Arc<str>>,
     restored: HashMap<String, [u8; 32]>,
     settled: HashSet<String>,
@@ -203,7 +204,7 @@ impl Suggested {
                 rows.push(DraftRowVm {
                     conversation: conversation.to_owned(),
                     unsent: false,
-                    chat: sidebar.find(conversation).cloned(),
+                    chat: sidebar.find(conversation).cloned().or_else(|| self.recipient_preview(model, conversation)),
                     line,
                     reply,
                     count: 1,
@@ -290,11 +291,15 @@ impl Teams {
             Ok(list) => {
                 suggested.problem = None;
                 suggested.answered = Some(self.ui.cal.wall.now(now));
-                if let Some((feed, etag)) = list {
+                let feed = list.map(|(feed, etag)| {
                     suggested.etag = etag;
-                    drop(model);
+                    feed
+                });
+                drop(model);
+                if let Some(feed) = feed {
                     self.receive_draft_feed(feed);
                 }
+                self.refresh_draft_recipients(now);
             }
             Err(problem) => suggested.problem = Some(problem),
         }

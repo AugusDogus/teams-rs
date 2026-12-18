@@ -447,6 +447,25 @@ fn a_drafts_changed_files_replace_the_ones_in_an_untouched_box_and_ask_over_an_e
 }
 
 #[test]
+fn new_chat_previews_show_faces_and_keep_addresses_in_private_tooltips() {
+    let (_, load) = teams_rune::testing::scenes().iter().find(|(name, _)| *name == "suggested-new-chat").unwrap();
+    let mut state = fixtures();
+    load(&mut state);
+    let mut rt = runtime(state);
+    settle(&mut rt);
+    let rows = rt.elements();
+    assert!(rows.iter().any(|e| e.label.as_deref() == Some("Draft for Nora Ellison")));
+    assert!(rows.iter().any(|e| e.text.as_deref() == Some("Nora Ellison")
+        && e.help.as_deref() == Some("Nora Ellison\nnora@larkspur.example")));
+    assert!(rows.iter().any(|e| e.label.as_deref() == Some("Draft for Review")));
+    assert_eq!(rows.iter().filter(|e| e.key.as_deref() == Some("draft-face")).count(), 2);
+    rt.update(|s, _| s.m.write().prefs.streamer_mode = true);
+    settle(&mut rt);
+    assert!(rt.elements().iter().flat_map(|e| [&e.text, &e.label, &e.help, &e.accessible_name, &e.description]).flatten()
+        .all(|s| !s.contains("@larkspur.example") && !s.contains("Nora Ellison") && !s.contains("Draft for Review")));
+}
+
+#[test]
 fn address_only_drafts_label_the_recipients_and_mask_them_in_streamer_mode() {
     let mut rt = composer();
     rt.update(|s, _| s.receive_draft_feed(Feed::parse(include_str!("../fixtures/drafts/new-chats.json")).unwrap()));

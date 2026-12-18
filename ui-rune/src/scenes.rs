@@ -580,6 +580,13 @@ pub const SCENES: &[crate::testing::Scene] = &[
         *s = signed_in();
         let feed = teams_model::suggested::Feed::parse(include_str!("../tests/fixtures/drafts/new-chats.json"))
             .unwrap_or_else(|error| panic!("draft fixture: {error}"));
+        s.fixture_draft_recipients([
+            ("fx-nora", "Nora Ellison", "nora"),
+            ("fx-felix", "Felix Calder", "felix"),
+            ("fx-me", "Theo Hartley", "theo"),
+        ].into_iter().map(|(id, name, user)| teams_core::api::models::Person {
+            object_id: id.into(), display_name: name.into(), email: Some(format!("{user}@larkspur.example")),
+        }).collect());
         s.receive_draft_feed(feed);
         // Show the same rows in the narrow drawer and the wide sidebar.
         s.ui.shell.layout_sidebar(432.0, true);

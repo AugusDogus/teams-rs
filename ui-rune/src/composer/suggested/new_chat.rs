@@ -8,11 +8,38 @@ use teams_core::api::models::Person;
 use teams_model::suggested::{Feed, NewChat, SuggestedDraft};
 
 use super::Suggested;
-use crate::{Pane, Teams};
+use crate::{Model, Pane, Teams};
 
 pub(super) const TARGETS: &str = "suggested-targets.json";
 
+/// Only for the sidebar. Opening a draft always verifies its recipients afresh.
+#[derive(Default)]
+pub(super) struct Directory {
+    account: String,
+    addresses: Arc<[String]>,
+    refresh_at: f64,
+    people: Vec<Person>,
+}
+
 impl Suggested {
+    pub(super) fn recipient_preview(&self, model: &Model, row: &str) -> Option<teams_model::ChatVm> {
+        if self.directory.account != model.me.id {
+            return None;
+        }
+        let target = self.recipient_chat(row)?;
+        let people = resolve(target, &model.me.id, &self.directory.people)?;
+        let mut chat = teams_model::vm::synthesize_chat(row, &model.me.id, &model.me.name);
+        if let [person] = people.as_slice() {
+            chat.title.clone_from(&person.display_name);
+            chat.user_id = Some(person.object_id.clone());
+        } else {
+            chat.members_label = people.iter().map(|p| p.display_name.as_str()).collect::<Vec<_>>().join(", ");
+            chat.title = target.topic.clone().unwrap_or_else(|| chat.members_label.clone());
+            chat.member_ids = people.into_iter().map(|p| p.object_id).collect();
+        }
+        Some(chat)
+    }
+
     pub(crate) fn finding(&self, row: &str) -> bool {
         self.lookup.as_deref() == Some(row)
     }
@@ -53,6 +80,61 @@ impl Suggested {
 }
 
 impl Teams {
+    pub(super) fn refresh_draft_recipients(&mut self, now: f64) {
+        let mut model = self.m.write();
+        let me = model.me.id.clone();
+        let inbox = &mut model.compose.suggested;
+        let mut users: Vec<_> = inbox.feed.iter().flat_map(|feed| &feed.drafts)
+            .filter(|draft| inbox.available(&draft.id))
+            .filter_map(|draft| draft.new_chat.as_ref())
+            .flat_map(|chat| chat.users.iter().cloned()).collect();
+        users.sort_unstable();
+        users.dedup();
+        let directory = &mut inbox.directory;
+        if users.is_empty() || me.is_empty() {
+            *directory = Directory::default();
+            return;
+        }
+        if directory.account != me {
+            directory.people.clear();
+        } else if directory.addresses.as_ref() == users.as_slice() && now < directory.refresh_at {
+            return;
+        } else {
+            directory.people.retain(|p| p.email.as_ref().is_some_and(|email| users.binary_search(&email.to_ascii_lowercase()).is_ok()));
+        }
+        let request: Arc<[String]> = users.into();
+        directory.account.clone_from(&me);
+        directory.addresses = request.clone();
+        directory.refresh_at = now + 300.0;
+        drop(model);
+        let addresses = request.clone();
+        self.svc.spawn(
+            move |client| async move {
+                let mut people = Vec::new();
+                for batch in addresses.chunks(20) {
+                    people.extend(client.accounts_by_email(batch).await?);
+                }
+                Ok::<_, anyhow::Error>(people)
+            },
+            move |s, result, _| {
+                let Ok(people) = result else { return false };
+                let mut model = s.m.write();
+                if model.me.id != me || !Arc::ptr_eq(&model.compose.suggested.directory.addresses, &request) {
+                    return false;
+                }
+                model.compose.suggested.directory.people = people;
+                drop(model);
+                s.refresh_sidebar();
+                true
+            },
+        );
+    }
+
+    pub(crate) fn fixture_draft_recipients(&mut self, people: Vec<Person>) {
+        let mut model = self.m.write();
+        model.compose.suggested.directory = Directory { account: model.me.id.clone(), people, ..Default::default() };
+    }
+
     pub(super) fn open_new_chat_draft(&mut self, row: &str) -> bool {
         let model = self.m.read();
         let inbox = &model.compose.suggested;

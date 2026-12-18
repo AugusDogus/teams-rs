@@ -475,7 +475,7 @@ fn build_row(s: &Teams, i: usize, ctx: &RowCtx) -> El {
         }
         SideRow::Draft(draft) => {
             let inbox = &model.compose.suggested;
-            let recipients = if draft.chat.is_none() { inbox.recipient_chat(&draft.conversation) } else { None };
+            let recipients = inbox.recipient_chat(&draft.conversation);
             let finding = inbox.finding(&draft.conversation);
             let title = draft.chat.as_ref().map(|c| c.title.as_str());
             let face = draft
@@ -493,11 +493,8 @@ fn build_row(s: &Teams, i: usize, ctx: &RowCtx) -> El {
             let version = (draft.reply, line, draft.count, recipients.map(|chat| &chat.users), finding, title, &face, ctx.t.rev);
             memo(key, version, || {
                 let face = face.as_ref().zip(draft.chat.as_ref()).map(|(state, chat)| state.to_face(chat));
-                let addresses = recipients.map(|chat| chat.users.join(", "));
-                let title = title.or(addresses.as_deref()).unwrap_or("A chat not in the sidebar");
-                let short = recipients.and_then(|chat| chat.short_names());
                 let loader = finding.then(|| crate::sidebar::loader(s, "draft-lookup", 16.0, &ctx.t));
-                draft_row(&ctx.t, draft, title, short.as_deref(), line, face, loader)
+                draft_row(&ctx.t, draft, recipients, line, face, loader)
             })
         }
         SideRow::Thread(thread) => {
@@ -531,7 +528,10 @@ fn build_row(s: &Teams, i: usize, ctx: &RowCtx) -> El {
 /// `#` on a tile, and the notebook's tile only for a chat the sidebar
 /// doesn't list; its first draft's words where the last message's would
 /// be, and how many more it has.
-fn draft_row(t: &Look, draft: &DraftRowVm, title: &str, short: Option<&str>, line: &str, face: Option<Face>, loader: Option<El>) -> El {
+fn draft_row(t: &Look, draft: &DraftRowVm, recipients: Option<&teams_model::suggested::NewChat>, line: &str, face: Option<Face>, loader: Option<El>) -> El {
+    let addresses = recipients.map(|chat| chat.users.join(", "));
+    let title = draft.chat.as_ref().map(|c| c.title.as_str()).or(addresses.as_deref()).unwrap_or("A chat not in the sidebar");
+    let short = recipients.filter(|_| draft.chat.is_none()).and_then(|chat| chat.short_names());
     let glyph = if draft.reply { &icons::REPLY } else { &icons::NOTEBOOK_PEN };
     let tile = |inside: El| el().key("draft-tile").size(32.0, 32.0).shrink_by(0.0).center().radius(t.kit.radius.md).fill(t.sidebar_item).child(inside);
     let picture = match (loader, face, &draft.chat) {
@@ -545,8 +545,12 @@ fn draft_row(t: &Look, draft: &DraftRowVm, title: &str, short: Option<&str>, lin
         .child(icon(glyph, 12.0).color(t.tertiary))
         .child(whole_when_cut(t, text(line).font(look::ROW_PREVIEW).color(t.tertiary).grow(1.0).min_w(0.0).truncate(), line))
         .children((draft.count > 1).then(|| text(format!("+{}", draft.count - 1)).font(look::AGE).color(t.tertiary)));
-    let name = t.name(short.unwrap_or(title)).font(look::ROW_TITLE).color(t.sidebar_text).truncate();
-    let name = if short.is_some() && !t.streamer { name.help(title) } else { whole_when_cut(t, name, title) };
+    let name = t.name(short.as_deref().unwrap_or(title)).font(look::ROW_TITLE).color(t.sidebar_text).truncate();
+    let name = match addresses.as_deref() {
+        Some(addresses) if !t.streamer && addresses != title => name.help(format!("{title}\n{addresses}")),
+        Some(_) if !t.streamer && short.is_some() => name.help(title),
+        _ => whole_when_cut(t, name, title),
+    };
     let body = col().w_full().gap(1.0).child(name).child(preview);
     let said = if draft.unsent && t.streamer {
         format!("{} in {}", draft.line, t.shown(title))
