@@ -552,6 +552,20 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### 5bbe6f8, 2026-12-17
+
+[Rune dev](https://github.com/anomalyco/rune/compare/edcad10...5bbe6f8)
+advanced 50 commits to `5bbe6f82b12e8d0bb280f5dcd1d2ddb49cb2f1fe`.
+Desktop, web and the Anomaly UI showcase share the pin. Anomaly UI
+stays at `269dabd`. Keep both Linux window patches. The web demo's
+`media` and `cpu-boot` features still enable Rune's full runtime.
+
+Rune changed how scroll fades interact with sticky headers and how it
+reuses text layout during edits. Check the sidebar, agenda and narrow
+composer in both themes. The demo retries interrupted focus events.
+On macOS, Rune limits the initial window size to the screen and fixes
+a hang while waiting for a frame to appear.
+
 ### edcad10, 2026-12-17
 
 [Rune dev](https://github.com/anomalyco/rune/compare/802902f...edcad10)
