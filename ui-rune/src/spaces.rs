@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use rune::{Color, El, ScrollSpec, Tx, col, el, icon, text};
+use rune::{Color, El, LiveRegion, ScrollSpec, Tx, col, el, icon, text};
 use rune_kit::{Badge, Button, ButtonVariant};
 use teams_model::AppView;
 
@@ -65,20 +65,27 @@ pub fn view(s: &Teams, t: &Look) -> El {
             .mix(t.sidebar, if lit { 0.2 } else { 0.45 });
         let face = el().size(38.0, 38.0).center().radius(if lit { 12.0 } else { 19.0 }).fill(fill)
             .child(text(label).font(t.kit.ty.ui_medium).color(crate::chrome::ink_on(&t.kit, fill)));
-        tile(&format!("space-{id}"), &shown, lit, unread, count, t, face)
+        let button = tile(&format!("space-{id}"), &shown, lit, unread, count, t, face)
             .children((count > 0).then(|| count_pill(count, ground, t)))
             .on_press(move |s: &mut Teams, tx: &mut Tx| s.show_space(Some(id.clone()), tx))
             .on_secondary_press(move |s: &mut Teams, p, tx| {
                 s.open_sidebar_menu(&menu_id, MenuTarget::Team, unread, (p.x, p.y));
                 tx.instant();
-            })
+            });
+        live_tile(&format!("team-live-{}", team.id), button)
     });
     col().key("team-rail").role("navigation").label("Teams").w(WIDTH).shrink_by(0.0).h_full().fill(ground)
         .pt(if cfg!(target_os = "macos") { rune_kit::shell::TOOLBAR_HEIGHT } else { 5.0 })
-        .child(home)
+        .child(live_tile("home-live", home))
         .child(el().w(26.0).h(2.0).my(4.0).radius(1.0).fill(t.border).self_center())
         .child(col().key("team-spaces").grow(1.0).min_h(0.0).w_full()
             .scroll(ScrollSpec { stick_bottom: false }).children(teams))
+}
+
+// Rune's web mirror flattens a button's children. Keep its full name in a
+// stable live region even when the count appears or drops back to zero.
+fn live_tile(key: &str, button: El) -> El {
+    col().key(key).role("group").live_region(LiveRegion::Polite).child(button)
 }
 
 fn tile(key: &str, label: &str, lit: bool, unread: bool, waiting: usize, t: &Look, face: El) -> El {
@@ -101,10 +108,9 @@ fn count_pill(count: usize, ground: Color, t: &Look) -> El {
     const SIDE: f32 = 18.0;
     let label = if count > 99 { "99+".into() } else { count.to_string() };
     let fill = t.accent.alpha(1.0);
-    let badge = Badge::new(label).a11y_label(count.to_string())
-        .role(Some("status")).a11y_children(false)
+    let badge = Badge::new(label)
         .colors(fill, crate::chrome::ink_on(&t.kit, fill), None)
-        .build(&t.kit).key("space-count").h(SIDE).radius(SIDE / 2.0).border(2.0, ground);
+        .build(&t.kit).key("space-count").a11y_hidden().h(SIDE).radius(SIDE / 2.0).border(2.0, ground);
     let badge = if count < 10 { badge.w(SIDE).px(0.0) } else { badge.px(4.0) };
     badge.pin(None, None, Some(4.0), Some(0.0))
 }

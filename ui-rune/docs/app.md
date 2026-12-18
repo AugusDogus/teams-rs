@@ -561,8 +561,10 @@ Desktop, web and the Anomaly UI showcase share the pin. Anomaly UI
 remains at `16d4863`. Keep both Linux window patches.
 
 Kit badges no longer announce changes by default. Camera background
-status, unread call messages and rail counts opt in to live announcements.
-Each badge exposes its label once, including the full count above 99.
+status and unread call messages opt in. Rune flattens button children
+on the web, so each rail button sits in a persistent polite live region.
+The button name includes the full count above 99. Its visual badge is
+decorative to avoid a second announcement.
 
 Rune keeps wrapped pills and the trailing caret inside narrow fields.
 It accounts for sticky headers in window coordinates and animated row

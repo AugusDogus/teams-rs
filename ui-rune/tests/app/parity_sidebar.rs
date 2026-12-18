@@ -1024,6 +1024,29 @@ fn a_reminder_row_over_the_feed_acts_as_the_press_goes_down() {
 }
 
 #[test]
+fn rail_buttons_keep_a_live_parent_as_counts_change() {
+    let mut rt = shown(with_rail(with_activity()));
+    let team = format!("space-{ENGINEERING}");
+    tap(&mut rt, &team);
+    settle(&mut rt);
+    let regions = |rt: &Runtime<Teams>, waiting: bool| {
+        let tree = rt.accessibility_tree();
+        ["space-home", team.as_str()].map(|key| {
+            let (id, button) = tree.nodes.iter().find(|(_, n)| n.author_id() == Some(key)).expect("rail button");
+            assert_eq!(button.label().unwrap_or_default().contains("waiting on you"), waiting);
+            let (parent, region) = tree.nodes.iter().find(|(_, n)| n.children().contains(id)).expect("rail button parent");
+            assert_eq!(region.live(), Some(rune::rune_a11y::Live::Polite), "{key}");
+            assert_eq!(region.children(), &[*id], "only the changing button should be announced");
+            *parent
+        })
+    };
+    let before = regions(&rt, true);
+    rt.update(|s, _| s.m.write().activity.rows.clear());
+    settle(&mut rt);
+    assert_eq!(regions(&rt, false), before);
+}
+
+#[test]
 fn rail_counts_stay_opaque_and_legible_over_home_and_team_tiles() {
     for dark in [false, true] {
         let mut rt = testing::runtime_with(with_rail(with_activity()), dark);
@@ -1047,13 +1070,13 @@ fn rail_counts_stay_opaque_and_legible_over_home_and_team_tiles() {
             }
         });
         settle(&mut rt);
-        for tile in ["space-home", &team] {
+        for (tile, total) in [("space-home", 103), (team.as_str(), 101)] {
             let count = part(&rt, tile, "space-count");
             assert_eq!(texts_in(&rt, tile).last().map(String::as_str), Some("99+"));
-            assert_eq!(count.role, "status");
             assert!(count.rect[2] > count.rect[3]);
             assert!(count.rect[0] >= testing::element(&rt, tile).rect[0]);
-            assert!(count.label.as_deref().and_then(|label| label.parse::<usize>().ok()).is_some_and(|n| n > 99));
+            let label = testing::element(&rt, tile).label.expect("accessible button name");
+            assert!(label.ends_with(&format!(", {total} waiting on you")), "{label}");
         }
     }
 }
