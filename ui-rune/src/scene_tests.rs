@@ -23,6 +23,32 @@ fn unique(rt: &Runtime<Teams>, key: &str) -> ElementInfo {
 }
 
 #[test]
+fn a_directory_result_loads_the_visible_draft_photo_without_scrolling() {
+    use crate::testing::{art, fixture_me, fixtures, settle};
+    let mut state = fixtures();
+    state.m.write().me = fixture_me();
+    state.receive_draft_feed(teams_model::suggested::Feed::parse(include_str!("../tests/fixtures/drafts/new-chats.json")).unwrap());
+    let mut rt = runtime(state);
+    settle(&mut rt);
+    let id = "fx-first-chat";
+    let photo = crate::Pic::Avatar(id.into());
+    assert!(!rt.state.m.read().media.holds(&photo));
+    rt.update(|s, _| {
+        s.show_draft_recipients(vec![teams_core::api::models::Person {
+            object_id: id.into(), display_name: "Nora Ellison".into(), email: Some("nora@larkspur.example".into()),
+        }]);
+    });
+    settle(&mut rt);
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("NE")));
+    assert!(rt.state.m.read().media.holds(&photo));
+    rt.update_if(|s, _| s.on_picture(&photo, Ok(Some(art::portrait(id, 64)))));
+    rt.state.m.read().media.wait_decoding();
+    settle(&mut rt);
+    let row = unique(&rt, "draft-new-chat:intro");
+    assert!(rt.elements().iter().any(|e| e.path.starts_with(&row.path) && e.role == "image" && e.label.as_deref() == Some("Nora Ellison")));
+}
+
+#[test]
 fn undoing_a_pasted_quote_leaves_the_composer_ready_for_mentions() {
     let mut rt = scene("compose");
     rt.click("composer-input");

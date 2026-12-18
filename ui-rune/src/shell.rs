@@ -57,6 +57,8 @@ pub struct Shell {
     /// The section the sidebar list's top row is in, once its own heading
     /// has scrolled out of sight: its name stays pinned over the list.
     pub pinned_section: Option<String>,
+    /// Last visible range, for pictures whose identity arrives after layout.
+    pub(crate) sidebar_rows: std::ops::Range<usize>,
     /// The sidebar's filter field ("Search"): typing lists only the chats
     /// and channels whose titles have the text.
     pub filter: TextEdit,
@@ -78,6 +80,7 @@ impl Shell {
             edge_drag: false,
             reset_sidebar_scroll: false,
             pinned_section: None,
+            sidebar_rows: 0..0,
             pane,
             drawer: Cell::new(None),
             filter: TextEdit::new(""),

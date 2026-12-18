@@ -118,21 +118,29 @@ impl Teams {
             },
             move |s, result, _| {
                 let Ok(people) = result else { return false };
-                let mut model = s.m.write();
+                let model = s.m.read();
                 if model.me.id != me || !Arc::ptr_eq(&model.compose.suggested.directory.addresses, &request) {
                     return false;
                 }
-                model.compose.suggested.directory.people = people;
                 drop(model);
-                s.refresh_sidebar();
+                s.show_draft_recipients(people);
                 true
             },
         );
     }
 
-    pub(crate) fn fixture_draft_recipients(&mut self, people: Vec<Person>) {
+    pub(crate) fn show_draft_recipients(&mut self, people: Vec<Person>) {
         let mut model = self.m.write();
-        model.compose.suggested.directory = Directory { account: model.me.id.clone(), people, ..Default::default() };
+        model.compose.suggested.directory.account = model.me.id.clone();
+        model.compose.suggested.directory.people = people;
+        drop(model);
+        self.refresh_sidebar();
+        // Resolving a name leaves the row key and visible range unchanged.
+        // Ask for the newly known faces without waiting for a scroll.
+        let rows = self.ui.shell.sidebar_rows.clone();
+        if !rows.is_empty() {
+            self.on_sidebar_rows(rows);
+        }
     }
 
     pub(super) fn open_new_chat_draft(&mut self, row: &str) -> bool {

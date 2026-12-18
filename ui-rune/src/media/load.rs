@@ -99,6 +99,7 @@ impl Teams {
     /// are wanted, and their presence.
     pub fn on_sidebar_rows(&mut self, rows: Range<usize>) -> bool {
         let around = rows.start.saturating_sub(AROUND)..rows.end + AROUND;
+        self.ui.shell.sidebar_rows = rows;
         let (people, pics) = {
             let m = self.m.read();
             let shown: Vec<&teams_model::ChatVm> = m
