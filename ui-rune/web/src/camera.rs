@@ -93,3 +93,25 @@ impl Teams {
         (pixels.size().0 > 1).then(|| rune::el().w_full().h_full().pixels_fit(pixels, rune::SurfaceFit::Fill))
     }
 }
+
+impl Teams {
+    /// Share only a bundled slide, never the visitor's screen.
+    pub(crate) fn sync_sample_slide(&mut self) {
+        if self.ui.web.slide.is_some() {
+            return;
+        }
+        match image::load_from_memory(include_bytes!("../review-slide.png")) {
+            Ok(image) => {
+                let rgba = image.into_rgba8();
+                self.ui.web.slide = Some(Pixels::from_rgba(rgba.width(), rgba.height(), rgba.into_raw()));
+            }
+            Err(_) => {
+                if let Some(call) = self.m.write().call.call.as_mut() {
+                    call.sharing = false;
+                    call.link.set_screen_share(false);
+                }
+                self.notify("The sample slide couldn’t load. Try reloading the demo.");
+            }
+        }
+    }
+}

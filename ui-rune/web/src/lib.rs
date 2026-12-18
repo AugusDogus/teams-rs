@@ -1,6 +1,8 @@
 //! The site mounts the desktop client's window. Only the backend changes:
 //! all conversations, calendars, calls and edits live in the fixture cache.
+mod calendar;
 mod camera;
+pub(crate) mod drive;
 mod files;
 mod playback;
 pub(crate) mod recording;
@@ -18,8 +20,10 @@ use wasm_bindgen::prelude::*;
 pub(crate) struct Browser {
     pub width: f32,
     app: Option<AppHandle<Teams>>,
+    event_number: u64,
     portraits_ready: bool,
     camera: rune::Pixels,
+    pub slide: Option<rune::Pixels>,
     pub backgrounds: HashMap<PathBuf, Vec<u8>>,
     emoji: Option<Vec<u8>>,
     pub availability_until: Option<chrono::DateTime<chrono::Utc>>,
@@ -31,7 +35,9 @@ impl Default for Browser {
         Self {
             width: 1280.0,
             app: None,
+            event_number: 0,
             portraits_ready: false,
+            slide: None,
             camera: rune::Pixels::from_rgba(1, 1, vec![0; 4]),
             backgrounds: HashMap::new(),
             emoji: None,
@@ -60,6 +66,7 @@ fn try_boot() -> Result<Teams, String> {
     // remains Offline and has no client, account, runtime or disk cache.
     s.svc.offline_mode = teams_core::api::Mode::Live;
     workspace::seed(&mut s)?;
+    calendar::seed(&mut s);
     s.on_activity(Ok((panel_scenes::fixture_feed(), Vec::new())));
     s.on_followed(Ok(panel_scenes::fixture_followed()));
     // Load examples once. Dock navigation never replaces a visitor's changes.
@@ -177,10 +184,13 @@ impl Teams {
         }
         self.show_view(AppView::Chat);
         match page {
-            "call-6" => {
+            "call-6" | "share" => {
                 self.start_call(call::scenes::MEETING_URL, Some("Stand-up".into()));
                 self.join_from_prejoin();
                 self.tick_call();
+                if page == "share" {
+                    self.toggle_share();
+                }
             }
             "search-query" => crate::overlay_scenes::show_query(self),
             "thread" | "files" => {
@@ -225,7 +235,7 @@ impl Teams {
 
     fn current_scene(&self) -> &'static str {
         if self.call_drawn_here() {
-            return "call-6";
+            return if self.m.read().call.call.as_ref().is_some_and(|c| c.sharing) { "share" } else { "call-6" };
         }
         if let Some(page) = self.ui.settings.page {
             return match page {

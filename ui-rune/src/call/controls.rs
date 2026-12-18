@@ -166,6 +166,12 @@ impl Teams {
         call.sharing = !call.sharing;
         call.share_asked = Some(now);
         call.link.set_screen_share(call.sharing);
+        #[cfg(target_arch = "wasm32")]
+        {
+            m.call.ui.share_view.reset();
+            drop(m);
+            self.sync_sample_slide();
+        }
     }
 
     /// Send a reaction, and float it over the stage for a moment.

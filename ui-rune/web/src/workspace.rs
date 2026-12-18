@@ -109,6 +109,10 @@ pub fn seed_emoji(s: &mut Teams) {
     s.m.write().emoji.set_catalog(EmojiCatalog { categories }, crate::reactions::CatalogFrom::Table);
 }
 
+pub(super) fn email(name: &str) -> String {
+    format!("{}@larkspur.example", name.to_lowercase().replace(' ', "."))
+}
+
 pub fn seed(s: &mut Teams) -> Result<(), String> {
     let mut model = s.m.write();
     let m = &mut *model;
@@ -122,7 +126,7 @@ pub fn seed(s: &mut Teams) -> Result<(), String> {
     m.people.mine = Some("Available".into());
     channel_names(&mut s.svc.cache, names)?;
     for (id, name) in names.iter() {
-        let email = format!("{}@example.com", name.to_lowercase().replace(' ', "."));
+        let email = email(name);
         m.cards.cards.insert(id.clone(), PeopleCard { name: name.clone(), email, ..Default::default() });
     }
     for team in &mut m.sidebar.teams {
@@ -203,10 +207,10 @@ impl Teams {
         self.persist_messages(Pane::Main);
     }
 
-    pub(crate) fn search_samples(&mut self, query: &str) {
+    pub(crate) fn sample_people(&self, query: &str) -> Vec<Person> {
         let q = query.to_lowercase();
         let m = self.m.read();
-        self.ui.palette.people = m
+        let mut people: Vec<_> = m
             .sidebar
             .names
             .iter()
@@ -217,7 +221,14 @@ impl Teams {
                 email: m.cards.cards.get(id).map(|card| card.email.clone()),
             })
             .collect();
-        self.ui.palette.people.sort_by(|a, b| a.display_name.cmp(&b.display_name));
+        people.sort_by(|a, b| a.display_name.cmp(&b.display_name));
+        people
+    }
+
+    pub(crate) fn search_samples(&mut self, query: &str) {
+        self.ui.palette.people = self.sample_people(query);
+        let q = query.to_lowercase();
+        let m = self.m.read();
         self.ui.palette.hits.clear();
         for chat in conversations(&m.sidebar) {
             let Some(rows) = self.svc.cache.load::<Vec<MessageVm>>(&Cache::messages_file(&chat.id)) else { continue };

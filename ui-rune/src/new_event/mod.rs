@@ -183,6 +183,10 @@ impl Teams {
         }
         let f = &self.ui.new_event;
         let q = if optional { f.optional.text.trim().to_owned() } else { f.attendee.text.trim().to_owned() };
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            return self.on_attendee_results(seq, optional, Ok(self.sample_people(&q)));
+        }
         self.svc.spawn(move |client| async move { client.search_people(&q).await }, move |s: &mut Teams, result, _| s.on_attendee_results(seq, optional, result));
         false
     }
@@ -262,6 +266,10 @@ impl Teams {
         let minutes = (draft.end - draft.start).num_minutes().max(15);
         self.ui.new_event.schedule_seq += 1;
         let seq = self.ui.new_event.schedule_seq;
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            return self.sample_schedule(seq, emails, minutes);
+        }
         let start = from.and_time(NaiveTime::MIN);
         let end = start + chrono::Duration::days(ne::SCHEDULE_DAYS);
         let tz = ne::local_time_zone();
@@ -400,6 +408,10 @@ impl Teams {
         let draft = form.draft.clone();
         let location = f.location.text.trim().to_owned();
         let details = f.body.text.trim().to_owned();
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            return self.save_sample_event(draft, subject, location, details);
+        }
         let body_html = if details.is_empty() { String::new() } else { teams_core::util::compose_html(&details) };
         let fields = EventFields { subject, location, body_html, time_zone: ne::local_time_zone() };
         let what = if draft.invites() { "Sending an invitation" } else { "Saving an event" };

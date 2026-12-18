@@ -81,6 +81,16 @@ impl Teams {
         let request_id = id.clone();
         let drawn_id = id.clone();
         let subject = movement.subject.clone();
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            self.set_calendar_times(&id, after);
+            self.m.write().calendar.cache.clear();
+            let notice = "Moved in this demo.".to_owned();
+            self.ui.cal.moves.settled = Some(next);
+            self.ui.cal.moves.notice = Some(notice.clone());
+            self.notify(notice);
+            return;
+        }
         let wrote = self.write(
             what,
             Change::Other,

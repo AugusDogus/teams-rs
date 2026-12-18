@@ -132,7 +132,9 @@ impl Pick {
 
 impl Teams {
     pub(crate) fn download_shared_file(&mut self, file: &teams_core::util::FileCard) {
-        self.notify(format!("Open the desktop app to download {}.", file.name));
+        if !super::drive::save(&file.url) {
+            self.notify("This attachment isn’t part of the sample drive.");
+        }
     }
 
     pub(crate) fn save_demo_emoji(&mut self, name: String) {

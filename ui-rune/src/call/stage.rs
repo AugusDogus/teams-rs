@@ -89,6 +89,8 @@ pub fn view(s: &Teams, call: &ActiveCall, size: [f32; 2], panel_w: f32, t: &Look
     let board = &s.m.read().call.ui.video;
     let tiles = tiles(s, call, board);
     let stage = stage_slot(board);
+    #[cfg(target_arch = "wasm32")]
+    let stage = stage.or_else(|| (call.sharing && s.ui.web.slide.is_some()).then_some(LOCAL_SHARE));
     let layout = TileLayout::new(tiles.len(), stage.is_some(), Some(stage_w(size[0], panel_w)));
     let mut col_ = col().key("call-stage").grow(1.0).min_w(0.0).h_full().clip_rounded(0.0).items_center().justify_center().gap(16.0).padding(24.0);
     if let Some(slot) = stage {
@@ -175,10 +177,19 @@ pub fn tile_el(s: &Teams, tile: Tile, layout: &TileLayout, t: &Look) -> El {
 /// The shared screen in `slot`, letterboxed in what the surface leaves
 /// it, zoomed and panned as the viewer has it.
 fn share(s: &Teams, call: &ActiveCall, slot: usize, strip_w: f32, size: [f32; 2], panel_w: f32, t: &Look) -> El {
-    let board = &s.m.read().call.ui.video;
-    let Some(video) = board.slots.get(&slot) else { return el() };
     let (stage_w, stage_h) = share_stage((size[0], size[1]), panel_w, strip_w);
-    let (fw, fh) = (video.size.0 as f32, video.size.1 as f32);
+    #[cfg(not(target_arch = "wasm32"))]
+    let (frame, picture) = {
+        let board = &s.m.read().call.ui.video;
+        let Some(video) = board.slots.get(&slot) else { return el() };
+        (video.size, el().native_surface(&video.surface, SurfaceFit::Fill))
+    };
+    #[cfg(target_arch = "wasm32")]
+    let (frame, picture) = {
+        let Some(slide) = &s.ui.web.slide else { return el() };
+        (slide.size(), el().pixels_fit(slide, SurfaceFit::Fill))
+    };
+    let (fw, fh) = (frame.0 as f32, frame.1 as f32);
     let scale = letterbox((fw, fh), (stage_w, stage_h));
     let view = s.m.read().call.ui.share_view;
     let (w, h) = (fw * scale * view.zoom, fh * scale * view.zoom);
@@ -188,7 +199,7 @@ fn share(s: &Teams, call: &ActiveCall, slot: usize, strip_w: f32, size: [f32; 2]
     // Whose screen this is: ours as sent, or the one in the roster with a
     // share source.
     let sharer = if slot == LOCAL_SHARE {
-        "You are sharing your screen".to_owned()
+        if cfg!(target_arch = "wasm32") { "Sample slide · No screen capture".to_owned() } else { "You are sharing your screen".to_owned() }
     } else {
         call.roster.iter().find(|p| !call.is_me(p) && p.share_source.is_some()).map(|p| format!("{} is sharing", t.shown(&p.name))).unwrap_or_else(|| "Shared screen".to_owned())
     };
@@ -202,7 +213,7 @@ fn share(s: &Teams, call: &ActiveCall, slot: usize, strip_w: f32, size: [f32; 2]
     // The wheel's and a press's points are the stage's own (from its
     // top-left), so the box zoomed in is the stage at the origin.
     let (origin, boxed) = ((0.0, 0.0), (stage_w, stage_h));
-    let picture = el().key("share-picture").size(w, h).pin(Some(left), Some(top), None, None).radius(12.0).native_surface(&video.surface, SurfaceFit::Fill).inert();
+    let picture = picture.key("share-picture").size(w, h).pin(Some(left), Some(top), None, None).radius(12.0).inert();
     // The whole stage takes the drag, the double click and the grab
     // cursor, the letterbox's bars as well as the picture (the GPUI app's
     // share box).

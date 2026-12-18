@@ -76,6 +76,12 @@ Rune pixels. The transport controls are shared with desktop. Pick each
 transcript line, scrub, change speed, hold for 2× and release, then expand
 and close the player. The chosen speed and position should survive. Leaving
 Recordings stops playback. Check the title bar shortcut on phones too.
+In Schedule a meeting, add Clara, try a suggested time in Scheduler and
+save. Reopen the meeting from the week grid. Meetings are one-off and
+exist only until reload. Responses and moves stay local. In Channel files,
+check both workbook tabs and download a runbook. In Sample screen share,
+zoom and pan the bundled slide, stop sharing, then share again. None of
+these actions should contact Microsoft or request capture permissions.
 With the demo script blocked, only the eight static examples should be
 listed and the recording shortcut should take you to the audio sample.
 

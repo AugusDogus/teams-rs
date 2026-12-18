@@ -156,6 +156,13 @@ impl Teams {
         if self.m.read().calendar.responding.contains_key(id) {
             return;
         }
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            self.m.write().calendar.cache.clear();
+            self.answered(id, cal::response_after(answer));
+            self.notify("Response saved in this demo only.");
+            return;
+        }
         let went = {
             let id = id.to_owned();
             let asked = id.clone();
@@ -181,6 +188,10 @@ impl Teams {
             e.response = Some(response.to_owned());
         }
         self.merge_events();
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            return;
+        }
         self.m.write().calendar.details.remove(id);
         self.ensure_event_detail(id);
     }
@@ -220,7 +231,9 @@ impl Teams {
         }
         self.ensure_event_detail(&e.id);
         let shared = self.event_has_people(&e);
-        let message = |subject: &str| if shared {
+        let message = |subject: &str| if cfg!(target_arch = "wasm32") {
+            format!("Press Delete again to remove {subject} from this demo. No one will be notified.")
+        } else if shared {
             format!("Press Delete again to cancel {subject} for everyone.\nEveryone invited is told, and it leaves every calendar. It can't be undone here.")
         } else {
             format!("Press Delete again to delete {subject}.\nIt is taken off your calendar. It can't be undone here.")
@@ -235,11 +248,18 @@ impl Teams {
     /// after; an observer's stays, and the notice says so.
     pub fn delete_event(&mut self, id: &str) {
         let calendar_id = self.m.read().calendar.events.iter().find(|e| e.id == id).and_then(|e| e.calendar_id.clone());
-        if self.held(Change::Other).is_none() {
+        if self.held(Change::Other).is_none() || (cfg!(target_arch = "wasm32") && !self.svc.online()) {
             let c = &mut self.m.write().calendar;
             c.events.retain(|e| e.id != id);
             c.own.retain(|e| e.id != id);
             c.shared.retain(|e| e.id != id);
+        }
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            self.m.write().calendar.details.remove(id);
+            self.m.write().calendar.cache.clear();
+            self.notify("Removed from this demo only.");
+            return;
         }
         let id = id.to_owned();
         self.write("Deleting an event", Change::Other, move |client| async move { client.delete_event(calendar_id.as_deref(), &id).await }, |s: &mut Teams, _, _| {
@@ -664,14 +684,15 @@ pub fn modal_view(s: &Teams, m: &EventModal, size: [f32; 2]) -> El {
     // What else there is to do with it, labelled, in a quiet row under
     // its facts: Join has the head to itself.
     let mut secondary = row().key("ev-dlg-secondary").gap(8.0);
-    let has_secondary = e.chat_id.is_some() || e.join_url.is_some();
+    let link = e.join_url.as_ref().filter(|_| !cfg!(target_arch = "wasm32"));
+    let has_secondary = e.chat_id.is_some() || link.is_some();
     if e.chat_id.is_some() {
         let ev = e.clone();
         secondary = secondary.child(Button::new("Open chat").icon(&icons::MESSAGE_SQUARE).size(ButtonSize::Small)
             .on_press(move |s: &mut Teams, tx: &mut Tx| s.open_event_chat(&ev, tx)).build(t.paint()).key("ev-dlg-chat"));
     }
-    if let Some(url) = e.join_url.clone() {
-        let copy = crate::notice::copy_button(&url, &m.link_copy, |s| s.ui.layers.event_modal.as_mut().map(|m| &mut m.link_copy))
+    if let Some(url) = link {
+        let copy = crate::notice::copy_button(url, &m.link_copy, |s| s.ui.layers.event_modal.as_mut().map(|m| &mut m.link_copy))
             .show_label(true).label("Copy link").help("Copy link").icon(&icons::LINK).build(k).key("ev-dlg-copy");
         secondary = secondary.child(copy);
     }
@@ -749,7 +770,9 @@ pub fn menu_view(s: &Teams, m: &EventMenu) -> El {
     let k = &t.kit;
     let (open, delete) = (m.event.clone(), m.event.id.clone());
     let shared = s.event_has_people(&m.event);
-    let (label, armed, consequence) = if shared {
+    let (label, armed, consequence) = if cfg!(target_arch = "wasm32") {
+        ("Delete event", "Delete it? Click again", "Only this demo changes. No one will be notified.")
+    } else if shared {
         ("Cancel meeting…", "Cancel it for everyone? Click again", "Everyone invited is told the meeting is canceled, and it leaves every calendar. It can't be undone here.")
     } else {
         ("Delete event", "Delete it? Click again", "It is taken off your calendar. It can't be undone here.")

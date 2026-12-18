@@ -202,8 +202,9 @@ fn bar(s: &Teams, call: &ActiveCall, t: &Look, compact: bool) -> El {
         .child(menu_point(popovers::CAMERA_AT.0, popovers::CAMERA_AT.1))
         .child(menu_point(popovers::VIDEO_AT.0, popovers::VIDEO_AT.1));
     let sharing = call.sharing;
+    let share_label = if cfg!(target_arch = "wasm32") { "Share a sample slide" } else { "Share your screen" };
     let share = pill("call-share-pill", t)
-        .child(button(k, "call-share", &icons::SCREEN_SHARE, if sharing { "Stop sharing" } else { "Share your screen" }, None, sharing, |s: &mut Teams| s.toggle_share()))
+        .child(button(k, "call-share", &icons::SCREEN_SHARE, if sharing { "Stop sharing" } else { share_label }, None, sharing, |s: &mut Teams| s.toggle_share()))
         .child(button(k, "call-react", &icons::SMILE_PLUS, "React", None, open("reactions"), |s: &mut Teams| s.toggle_call_popover("reactions")))
         .child(menu_point(popovers::REACTIONS_AT.0, popovers::REACTIONS_AT.1));
     // A red kit button as tall as the bar’s icon buttons.

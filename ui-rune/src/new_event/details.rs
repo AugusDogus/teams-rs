@@ -113,7 +113,8 @@ pub fn form(s: &Teams, form: &NewEventForm, size: [f32; 2]) -> El {
     // A press anywhere in the dialog that nothing in it takes puts the
     // attendee suggestions away, as the GPUI app's panel does.
     let content = col().key("new-event").w_full().h(h - DIALOG_HEADER).on_press(|s: &mut Teams| s.ui.layers.event_picker = None).cursor(rune::Cursor::Default).child(rune_kit::Divider::horizontal().build(&t.kit)).child(body);
-    Dialog::new("new-event", "New event - Calendar", Teams::dismiss_top_layer).width(w).keep().busy(form.sending).child(content).build(&t)
+    let title = if cfg!(target_arch = "wasm32") { "New event · Demo only" } else { "New event - Calendar" };
+    Dialog::new("new-event", title, Teams::dismiss_top_layer).width(w).keep().busy(form.sending).child(content).build(&t)
 }
 
 /// What `chrome::Dialog`'s header takes over its body (16 points round
@@ -148,7 +149,7 @@ pub fn menu_button(s: &Teams, key: &str, glyph: Option<&'static rune::Icon>, lab
 
 /// The same Save or Send action in the compact form, details and scheduler.
 pub fn primary_button(form: &NewEventForm, t: &Look) -> El {
-    let invites = form.draft.invites();
+    let invites = !cfg!(target_arch = "wasm32") && form.draft.invites();
     let label = if form.sending {
         if invites { "Sending…" } else { "Saving…" }
     } else if invites {

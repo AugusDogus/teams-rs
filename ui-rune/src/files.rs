@@ -70,7 +70,7 @@ impl Teams {
         });
         #[cfg(target_arch = "wasm32")]
         if !self.svc.online() {
-            self.on_channel_folder(&channel, Ok(("fx-drive".into(), "fx-root".into(), crate::panel_scenes::fixture_drive())));
+            self.on_channel_folder(&channel, Ok(("fx-drive".into(), "fx-root".into(), crate::web::drive::entries("fx-root"))));
             return;
         }
         let conv = channel.clone();
@@ -126,11 +126,7 @@ impl Teams {
         let (conv, listed) = (panel.channel_id.clone(), item.clone());
         #[cfg(target_arch = "wasm32")]
         if !self.svc.online() {
-            let rows = match item.as_str() {
-                "fx-root" => crate::panel_scenes::fixture_drive(),
-                "fx-folder-postmortems" => crate::panel_scenes::fixture_postmortems(),
-                _ => Vec::new(),
-            };
+            let rows = crate::web::drive::entries(&item);
             self.on_folder_listed(&conv, &item, Ok(rows));
             return;
         }
@@ -166,6 +162,10 @@ impl Teams {
         let depth = self.ui.files.as_ref().map_or(0, |p| p.path.len());
         if entry.is_folder {
             return self.open_files_folder(depth, Some(Folder { name: entry.name.clone(), item: entry.id.clone() }));
+        }
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            return crate::web::drive::open(self, entry, tx);
         }
         if entry.web_url.is_empty() {
             return;
