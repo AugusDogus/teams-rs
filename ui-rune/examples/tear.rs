@@ -74,6 +74,7 @@ enum Action {
     OpenVideo,
     VideoToggle,
     VideoSeek,
+    VideoRate,
     VideoHold { cancel: bool },
 }
 
@@ -95,6 +96,7 @@ struct Snap {
     first_bar_x: Option<f32>,
     bar_x: Option<f32>,
     video: Option<(bool, u64, bool)>,
+    video_rate: Option<String>,
 }
 
 /// One window, on a thread of its own (rune's runtime stays on the thread
@@ -167,6 +169,11 @@ fn apply(window: &mut Option<Runtime<Teams>>, size: &mut (u32, u32), action: Act
         Action::Start { .. } | Action::OpenGifs { .. } | Action::OpenNotes { .. } | Action::OpenVideo => {}
         Action::VideoToggle => testing::tap(rt, "video-picture"),
         Action::VideoSeek => testing::tap(rt, "video-scrub"),
+        Action::VideoRate => {
+            testing::tap(rt, "video-rate-trigger");
+            settle(rt);
+            testing::tap_label(rt, "option", "1.75×");
+        }
         Action::VideoHold { cancel } => video::hold(rt, cancel),
         Action::HoverMessage { text, bubbles } => first_bar_x = Some(toolbar::hover(rt, &text, bubbles)),
         Action::LateRecents => rt.update(|s, _| {
@@ -225,6 +232,7 @@ fn snapshot(window: &Option<Runtime<Teams>>, size: (u32, u32), first_bar_x: Opti
         field: rect(&|e| e.key.as_deref() == Some("scroll") && e.path.contains("composer")),
         gifs: gifs::grid(rt, &elements),
         first_bar_x,
+        video_rate: elements.iter().find(|e| e.path.ends_with("/video-rate-trigger/value")).and_then(|e| e.text.clone()),
         video: rt.state.ui.layers.video_player.as_ref().map(|v| (v.shown.playing, v.shown.position_ms, rt.find("video-speed").is_some())),
         bar_x: first_bar_x.and_then(|_| rt.find(&format!("bar-{}", toolbar::MESSAGE)).map(|(x, _)| x)),
     }

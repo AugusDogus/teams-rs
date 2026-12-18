@@ -64,6 +64,18 @@ fn playing(at: Duration) -> (Runtime<Teams>, FakeClock) {
 }
 
 #[test]
+fn a_recording_can_slow_down_without_moving_the_transcript() {
+    let (mut rt, clock) = playing(Duration::from_secs(4));
+    let cue = rt.state.recording_cue(DESIGN);
+    tap(&mut rt, "video-rate-trigger");
+    settle(&mut rt);
+    tap_label(&mut rt, "option", "0.5×");
+    settle(&mut rt);
+    assert_eq!(clock.state().speed, teams_model::call::PlaybackSpeed::Half);
+    assert_eq!(rt.state.recording_cue(DESIGN), cue);
+}
+
+#[test]
 fn the_recording_controls_and_transcript_fit_together_on_resize() {
     let (mut rt, _clock) = playing(Duration::from_secs(4));
     for width in [720.0, 1100.0] {

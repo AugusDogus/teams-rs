@@ -39,10 +39,11 @@ use std::time::Duration;
 use rune::{NativeSurface, Tx};
 use teams_core::api::TeamsClient;
 use teams_core::util::FileCard;
+use teams_model::call::PlaybackSpeed;
 
-pub use view::{card, controls, layer_view};
+pub use view::{card, layer_view};
 #[cfg(feature = "calls")]
-pub(crate) use view::playback_surface;
+pub(crate) use view::{controls, playback_surface};
 
 use crate::media::Pic;
 use crate::state::{Pane, Teams};
@@ -75,7 +76,7 @@ pub trait Playback {
     fn play(&mut self);
     fn pause(&mut self);
     fn seek(&mut self, to: Duration);
-    fn set_double_speed(&mut self, enabled: bool);
+    fn set_speed(&mut self, speed: PlaybackSpeed);
     fn set_muted(&mut self, muted: bool);
     /// Loudness, 0 (silent) to 1.
     fn set_volume(&mut self, volume: f32);
@@ -156,6 +157,8 @@ pub struct VideoPlayer {
     /// What the player handed the surface.
     pub pictured: Handed,
     pub shown: Shown,
+    speed: PlaybackSpeed,
+    speed_menu: bool,
     /// Preview the drag without queueing a decoder seek for every pointer move.
     scrub_ms: Option<u64>,
     /// Space plays and pauses it: its picture or controls were pressed
@@ -187,6 +190,8 @@ impl VideoPlayer {
             surface: NativeSurface::new(),
             pictured: Handed::default(),
             shown: Shown::default(),
+            speed: PlaybackSpeed::Normal,
+            speed_menu: false,
             scrub_ms: None,
             focused: true,
         }
@@ -367,13 +372,24 @@ impl Teams {
     pub fn toggle_video(&mut self) {
         let Some(v) = self.ui.layers.video_player.as_mut() else { return };
         v.focused = true;
+        let speed = v.speed;
         if let Some(p) = v.playback() {
             let paused = p.is_playing();
-            p.set_double_speed(false);
+            p.set_speed(speed);
             p.toggle();
             v.shown.feedback = Some(Feedback::Toggle { paused, until: Duration::from_secs_f64(self.ui.clock.now() + 0.4) });
         }
         self.refresh_video();
+    }
+
+    fn choose_video_speed(&mut self, speed: PlaybackSpeed) {
+        let Some(v) = self.ui.layers.video_player.as_mut() else { return };
+        v.speed_menu = false;
+        v.speed = speed;
+        v.focused = true;
+        if v.shown.feedback != Some(Feedback::DoubleSpeed) && let Some(p) = v.playback() {
+            p.set_speed(speed);
+        }
     }
 
     fn hold_video(&mut self, held: bool) {
@@ -381,9 +397,10 @@ impl Teams {
         if !held && v.shown.feedback != Some(Feedback::DoubleSpeed) {
             return;
         }
+        let speed = v.speed;
         if let Some(p) = v.playback() {
             let fast = held && p.is_playing();
-            p.set_double_speed(fast);
+            p.set_speed(if fast { PlaybackSpeed::Double } else { speed });
             v.shown.feedback = fast.then_some(Feedback::DoubleSpeed);
             v.focused = true;
         }
@@ -546,8 +563,9 @@ impl Teams {
                 }
             }
             Some(Feedback::DoubleSpeed) if !now.playing => {
+                let speed = v.speed;
                 if let Some(p) = v.playback() {
-                    p.set_double_speed(false);
+                    p.set_speed(speed);
                 }
                 now.feedback = None;
             }
@@ -645,7 +663,7 @@ pub struct FakeState {
     pub ended: bool,
     pub muted: bool,
     pub volume: f32,
-    pub double_speed: bool,
+    pub speed: PlaybackSpeed,
     pub error: Option<String>,
     /// Every seek asked for, in order.
     pub seeks: Vec<Duration>,
@@ -677,8 +695,8 @@ impl Fake {
 }
 
 impl Playback for Fake {
-    fn set_double_speed(&mut self, enabled: bool) {
-        self.clock.set(|s| s.double_speed = enabled);
+    fn set_speed(&mut self, speed: PlaybackSpeed) {
+        self.clock.set(|s| s.speed = speed);
     }
     fn position(&self) -> Duration {
         self.clock.state().position

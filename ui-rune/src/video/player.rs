@@ -13,11 +13,11 @@ use rune::NativeSurface;
 use rune::native_surface::{ByteFrame, ColorInfo, Format, Matrix, Transfer};
 use teams_call::player::{Nv12Frame, Nv12Sink, Player};
 
-use super::{Handed, Playback};
+use super::{Handed, Playback, PlaybackSpeed};
 
 impl Playback for Player {
-    fn set_double_speed(&mut self, enabled: bool) {
-        Player::set_double_speed(self, enabled)
+    fn set_speed(&mut self, speed: PlaybackSpeed) {
+        Player::set_speed(self, speed)
     }
     fn position(&self) -> Duration {
         Player::position(self)

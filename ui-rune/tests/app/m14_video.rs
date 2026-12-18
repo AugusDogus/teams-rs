@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use rune::{Key, Mods, Runtime};
 use teams_model::AppView;
+use teams_model::call::PlaybackSpeed;
 use teams_rune::rec_scenes::{VIDEO_MSG, VIDEO_URL, notes_with_media, video_file, video_inline_fake, video_source};
 use teams_rune::testing::{self, element, press, settle, tap};
 use teams_rune::video::{CardState, FakeClock, Phase};
@@ -211,9 +212,9 @@ fn holding_the_picture_speeds_up_until_release_or_cancel_without_toggling() {
         for cancel in [false, true] {
             rt.pointer_down(x, y);
             ticks(&mut rt, 2);
-            assert!(!clock.state().double_speed);
+            assert!(clock.state().speed == PlaybackSpeed::Normal);
             ticks(&mut rt, 5);
-            assert!(clock.state().double_speed, "{mode}");
+            assert_eq!(clock.state().speed, PlaybackSpeed::Double, "{mode}");
             let speed = element(&rt, "video-speed");
             assert_eq!((speed.role, speed.label.as_deref()), ("status", Some("Playing at double speed")));
             let [left, top, width, height] = speed.rect;
@@ -224,7 +225,7 @@ fn holding_the_picture_speeds_up_until_release_or_cancel_without_toggling() {
                 rt.pointer_up(x, y);
             }
             ticks(&mut rt, 1);
-            assert!(!clock.state().double_speed && clock.state().playing);
+            assert!(clock.state().speed == PlaybackSpeed::Normal && clock.state().playing);
             assert!(rt.find("video-speed").is_none());
         }
         tap(&mut rt, key);
@@ -238,17 +239,77 @@ fn holding_the_picture_speeds_up_until_release_or_cancel_without_toggling() {
 }
 
 #[test]
+fn keyboard_speed_choice_keeps_playing_at_the_same_position() {
+    let (mut rt, clock) = playing(video_inline_fake(Duration::from_secs(1), true));
+    tap(&mut rt, "video-expand");
+    settle(&mut rt);
+    rt.update(|_, tx| tx.focus("video-rate-trigger", true));
+    settle(&mut rt);
+    press(&mut rt, Key::Enter, Mods::default());
+    settle(&mut rt);
+    press(&mut rt, Key::Up, Mods::default());
+    press(&mut rt, Key::Enter, Mods::default());
+    settle(&mut rt);
+    assert_eq!(clock.state().speed, PlaybackSpeed::ThreeQuarters);
+    assert_eq!(clock.state().position, Duration::from_secs(1));
+    assert!(clock.state().playing);
+    tap(&mut rt, "video-rate-trigger");
+    settle(&mut rt);
+    tap(&mut rt, "video-picture");
+    settle(&mut rt);
+    assert!(rt.find("video-rate-content").is_none());
+    assert!(clock.state().playing, "outside press dismisses just the menu");
+}
+
+#[test]
+fn speed_choice_survives_seeking_fullscreen_and_a_temporary_hold() {
+    let (mut rt, clock) = playing(video_inline_fake(Duration::from_secs(1), false));
+    tap(&mut rt, "video-expand");
+    settle(&mut rt);
+    tap(&mut rt, "video-rate-trigger");
+    settle(&mut rt);
+    testing::tap_label(&mut rt, "option", "1.5×");
+    settle(&mut rt);
+    assert_eq!(clock.state().speed, PlaybackSpeed::OneAndHalf);
+    assert!(!clock.state().playing);
+    press(&mut rt, Key::Text(" ".into()), Mods::default());
+    assert!(clock.state().playing);
+    tap(&mut rt, "video-scrub");
+    tap(&mut rt, "video-fullscreen");
+    settle(&mut rt);
+    let [x, y, w, h] = element(&rt, "video-picture").rect;
+    rt.pointer_down(x + w / 2.0, y + h / 2.0);
+    ticks(&mut rt, 7);
+    assert_eq!(clock.state().speed, PlaybackSpeed::Double);
+    rt.cancel_pointer();
+    settle(&mut rt);
+    assert_eq!(clock.state().speed, PlaybackSpeed::OneAndHalf);
+    tap(&mut rt, "video-rate-trigger");
+    settle(&mut rt);
+    press(&mut rt, Key::Escape, Mods::default());
+    settle(&mut rt);
+    assert!(rt.find("video-fullscreen-panel").is_some());
+    assert!(testing::find_label(&rt, "option", "1.5×").is_none());
+    assert!(clock.state().playing);
+}
+
+#[test]
 fn video_actions_and_full_screen_keep_the_same_player() {
     let (mut rt, clock) = playing(video_inline_fake(Duration::from_secs(1), false));
     tap(&mut rt, "video-expand");
     ticks(&mut rt, 3);
-    for width in [432.0, 1100.0] {
+    tap(&mut rt, "video-rate-trigger");
+    settle(&mut rt);
+    testing::tap_label(&mut rt, "option", "1.75×");
+    assert_eq!(clock.state().speed, PlaybackSpeed::OneAndThreeQuarters);
+    for width in [360.0, 432.0, 1100.0] {
         rt.set_viewport((width, 580.0), 1.0);
         settle(&mut rt);
         let [_, top, _, height] = element(&rt, "video-picture").rect;
-        for key in ["video-open", "video-dl", "video-fullscreen"] {
+        let [left, _, bar_width, _] = element(&rt, "video-controls").rect;
+        for key in ["video-rate-trigger", "video-open", "video-dl", "video-fullscreen"] {
             let [x, y, w, _] = element(&rt, key).rect;
-            assert!(x >= 0.0 && x + w <= width && y >= top + height - 0.5, "{key} below the picture at {width}");
+            assert!(x >= left && x + w <= left + bar_width && y >= top + height - 0.5, "{key} below the picture at {width}");
         }
         for key in ["video-scrub", "video-volume"] {
             let [x, y, w, h] = element(&rt, key).rect;

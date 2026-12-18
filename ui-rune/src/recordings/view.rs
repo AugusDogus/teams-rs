@@ -391,7 +391,7 @@ fn recording(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
         stage = crate::video::playback_surface(stage, v, t);
     }
     let controls = match (player, &r.player_error) {
-        (Some(v), _) => crate::video::controls(v.controls_state(), false, s.m.read().prefs.video_volume, t),
+        (Some(v), _) => crate::video::controls(v, player_w, s.m.read().prefs.video_volume, t),
         (None, Some((_, why))) => {
             let message = if t.streamer { "Cannot play this recording. Details hidden in streamer mode.".to_owned() } else { format!("Cannot play this recording: {why}") };
             let copy = crate::notice::error_copy(s, &message, "rec-error-copy").label("Copy playback error")

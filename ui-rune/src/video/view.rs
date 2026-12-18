@@ -6,7 +6,7 @@ use rune::{Color, Cursor, El, SurfaceFit, Tx, col, el, icon, row, text};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Slider};
 use teams_core::util::FileCard;
 
-use super::{CardState, Feedback, Phase, Presentation, Shown, VideoPlayer};
+use super::{CardState, Feedback, Phase, PlaybackSpeed, Presentation, VideoPlayer};
 use crate::chrome::{self, Dialog};
 use crate::icons;
 use crate::look::{self, Look};
@@ -141,7 +141,7 @@ fn inline(v: &VideoPlayer, media: &Media, volume: f32, size: (f32, f32), t: &Loo
         .fill(Color::BLACK.alpha(0.85))
         // A press on the strip is its own, not the picture's.
         .on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default)
-        .child(controls(v.controls_state(), true, volume, t));
+        .child(control_strip(v, true, volume, t, None, false));
     col().key("inline-video").size(size.0, size.1).radius(6.0).clip_rounded(6.0).fill(Color::BLACK).child(picture).child(bar)
 }
 
@@ -181,15 +181,42 @@ fn picture(v: &VideoPlayer, media: &Media, t: &Look) -> El {
     p
 }
 
-/// The inline strip always sits over darkened video, even in a light window.
-pub fn controls(shown: Shown, compact: bool, volume: f32, t: &Look) -> El {
-    control_strip(shown, compact, volume, t, None, false)
+#[cfg(feature = "calls")]
+pub fn controls(v: &VideoPlayer, width: f32, volume: f32, t: &Look) -> El {
+    control_strip(v, false, volume, t, None, width < 460.0)
 }
 
-fn control_strip(shown: Shown, compact: bool, volume: f32, t: &Look, actions: Option<El>, narrow: bool) -> El {
+fn speed_picker(v: &VideoPlayer, k: &rune_kit::Kit, floating: &mut Vec<El>) -> El {
+    rune_kit::Select::new("video-rate", &PlaybackSpeed::ALL.map(PlaybackSpeed::label))
+        .label("Playback speed").help("Playback speed")
+        .current(Some(v.speed.label())).open(v.speed_menu)
+        .control_size(ControlSize::Large).placement(rune_kit::Placement::TopEnd)
+        .menu_width(112.0).max_height(300.0)
+        .press_on_return(true).popup_autofocus(true).key_repeat(false)
+        .on_toggle(|s: &mut Teams| {
+            if let Some(v) = s.ui.layers.video_player.as_mut() {
+                v.speed_menu = !v.speed_menu;
+            }
+        })
+        .on_close(|s: &mut Teams| {
+            if let Some(v) = s.ui.layers.video_player.as_mut() {
+                v.speed_menu = false;
+            }
+        })
+        .on_choose(|s: &mut Teams, label, _| {
+            if let Some(rate) = PlaybackSpeed::ALL.into_iter().find(|rate| rate.label() == label) {
+                s.choose_video_speed(rate);
+            }
+        })
+        .build(k, floating).w(76.0).center()
+}
+
+/// The inline strip always sits over darkened video, even in a light window.
+fn control_strip(v: &VideoPlayer, compact: bool, volume: f32, t: &Look, actions: Option<El>, narrow: bool) -> El {
+    let shown = v.controls_state();
     let k = if compact { rune_theme_opencode::kit(true) } else { &t.kit };
     let button = |key: &str, glyph: &'static rune::Icon, tip: &str| {
-        let size = if compact { ControlSize::Large } else { ControlSize::ExtraLarge };
+        let size = if compact || narrow { ControlSize::Large } else { ControlSize::ExtraLarge };
         chrome::keeps_focus(IconButton::new(glyph).variant(IconButtonVariant::Ghost).control_size(size).label(tip).help(tip).build(k).key(key))
     };
     let silent = shown.muted || volume <= 0.0;
@@ -217,7 +244,7 @@ fn control_strip(shown: Shown, compact: bool, volume: f32, t: &Look, actions: Op
     let level = if shown.muted { 0.0 } else { volume.clamp(0.0, 1.0) };
     let loudness = Slider::new("video-volume", level)
         .label("Volume").hide_label().value_text(format!("{:.0}%", level * 100.0))
-        .knobless().width(if compact || narrow { 60.0 } else { 90.0 }).control_size(size)
+        .knobless().width(if compact { 60.0 } else if narrow { 48.0 } else { 90.0 }).control_size(size)
         .on_change(|s: &mut Teams, value, _| s.set_video_volume(value))
         .build(k).cursor(Cursor::Pointer);
     let playing = button("video-play", if shown.playing { &icons::PAUSE } else { &icons::PLAY }, if shown.playing { "Pause" } else { "Play" }).on_press(|s: &mut Teams| s.toggle_video());
@@ -228,20 +255,25 @@ fn control_strip(shown: Shown, compact: bool, volume: f32, t: &Look, actions: Op
         .h(if compact { INLINE_CONTROLS_H } else { 48.0 })
         .items_center()
         .gap(if compact || narrow { 4.0 } else { 10.0 })
-        .child(playing)
-        .child(text(time).key("video-time").font(if compact || narrow { look::META } else { look::LABEL.features("'tnum' 1") }).color(k.c.text_muted).truncate());
+        .child(playing);
+    let time = text(time).key("video-time").font(if compact || narrow { look::META } else { look::LABEL.features("'tnum' 1") }).color(k.c.text_muted).truncate();
     let mut track = col().grow(1.0).min_w(0.0);
     let mut bar = col().key("video-controls").w_full();
     if narrow {
-        bar = bar.child(col().w_full().px(12.0).child(scrub));
+        bar = bar.child(row().w_full().px(12.0).gap(8.0).items_center().child(time).child(col().grow(1.0).min_w(0.0).child(scrub)));
     } else {
+        strip = strip.child(time);
         track = track.child(scrub);
     }
-    strip = strip.child(track).child(mute).child(loudness).children(actions);
+    strip = strip.child(track).child(mute).child(loudness);
+    let mut floating = Vec::new();
+    if !compact && matches!(v.phase, Phase::Ready(_)) {
+        strip = strip.child(speed_picker(v, k, &mut floating));
+    }
     if compact {
         strip = strip.child(button("video-expand", &icons::MAXIMIZE_2, "Open over the chat").on_press(|s: &mut Teams| s.expand_video()));
     }
-    bar.child(strip)
+    bar.child(strip.children(actions)).children(floating)
 }
 
 /// A time as the player shows it: "m:ss", or "h:mm:ss" from an hour.
@@ -251,10 +283,10 @@ pub fn clock(ms: u64) -> String {
 }
 
 /// File actions share the transport bar and never take Space from playback.
-fn video_actions(v: &VideoPlayer, window_full: bool, k: &rune_kit::Kit) -> El {
+fn video_actions(v: &VideoPlayer, window_full: bool, narrow: bool, k: &rune_kit::Kit) -> El {
     let button = |key: &str, glyph, label: &str| {
         chrome::keeps_focus(IconButton::new(glyph).variant(IconButtonVariant::Ghost)
-            .control_size(ControlSize::ExtraLarge).label(label).help(label).build(k).key(key))
+            .control_size(if narrow { ControlSize::Large } else { ControlSize::ExtraLarge }).label(label).help(label).build(k).key(key))
     };
     let mut actions = row().key("video-actions").items_center().gap(2.0);
     if let super::Source::Share { url, .. } = &v.source {
@@ -283,8 +315,9 @@ pub fn layer_view(s: &Teams, size: [f32; 2], window_full: bool) -> Option<El> {
     let picture = col().key("video-picture").w_full().min_h(0.0).fill(Color::BLACK)
         .child(picture(v, &s.m.read().media, &t));
     let volume = s.m.read().prefs.video_volume;
-    let actions = video_actions(v, window_full, &t.kit);
-    let controls = control_strip(v.controls_state(), false, volume, &t, Some(actions), size[0] < 560.0);
+    let narrow = size[0] < 620.0;
+    let actions = video_actions(v, window_full, narrow, &t.kit);
+    let controls = control_strip(v, false, volume, &t, Some(actions), narrow);
     if full {
         return Some(col().key("video-fullscreen-panel").role("dialog").label(t.shown(&v.title))
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(t.raised)

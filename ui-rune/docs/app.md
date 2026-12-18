@@ -438,8 +438,11 @@ Keep the sidebar at the top when a new draft arrives there. Rune’s
 Click the picture or press Space to play or pause. The center icon
 briefly confirms the action and stays hidden on hover. Hold a playing
 picture for half a second for 2× playback. Rune's long press gesture
-restores normal speed on release or cancellation without toggling
-playback. A dark Anomaly card surface centers “2×” and Rune’s double
+restores the selected speed on release or cancellation without toggling
+playback. In the expanded player, full screen and local recordings, the
+Playback speed menu beside volume offers 0.5× through 2× in steps of 0.25×.
+Each video starts at 1× and keeps its choice through pauses and seeks.
+Audio crossfades matching windows to preserve pitch. A dark Anomaly card surface centers “2×” and Rune’s double
 chevron near the top of the picture. A status pill lacks an icon slot and
 its translucent wash alone cannot keep text legible over bright frames. The timeline
 and volume show a pointing hand.

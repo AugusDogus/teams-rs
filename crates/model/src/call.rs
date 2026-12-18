@@ -13,6 +13,39 @@ use serde::{Deserialize, Serialize};
 
 use crate::CallEvent;
 
+/// Available playback rates in quarter-speed steps, shared by the controls and decoder.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum PlaybackSpeed {
+    Half = 2,
+    ThreeQuarters,
+    #[default]
+    Normal,
+    OneAndQuarter,
+    OneAndHalf,
+    OneAndThreeQuarters,
+    Double,
+}
+
+impl PlaybackSpeed {
+    pub const ALL: [Self; 7] = [
+        Self::Half, Self::ThreeQuarters, Self::Normal, Self::OneAndQuarter,
+        Self::OneAndHalf, Self::OneAndThreeQuarters, Self::Double,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Half => "0.5×",
+            Self::ThreeQuarters => "0.75×",
+            Self::Normal => "1×",
+            Self::OneAndQuarter => "1.25×",
+            Self::OneAndHalf => "1.5×",
+            Self::OneAndThreeQuarters => "1.75×",
+            Self::Double => "2×",
+        }
+    }
+}
+
 /// A decoded picture's pixels.
 #[derive(Clone)]
 pub enum VideoPixels {

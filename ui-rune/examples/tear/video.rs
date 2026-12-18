@@ -30,7 +30,7 @@ pub(super) fn hold(rt: &mut Runtime<Teams>, cancel: bool) {
 pub(super) struct Video;
 
 impl Test for Video {
-    type State = (bool, bool);
+    type State = (bool, bool, &'static str);
     type Action = Action;
 
     fn info(&self) -> TestInfo {
@@ -48,7 +48,7 @@ impl Test for Video {
     }
 
     fn state(&self) -> Self::State {
-        (true, false)
+        (true, false, "1×")
     }
 
     fn choices(&self, w: &World<'_, Self::State>) -> Vec<Choice<Action>> {
@@ -58,6 +58,7 @@ impl Test for Video {
         let mut choices = vec![
             Choice::exact(Action::VideoToggle),
             Choice::exact(Action::VideoSeek),
+            Choice::exact(Action::VideoRate),
             Choice::generated("resize", size_gen("resize")),
         ];
         if w.state.0 {
@@ -71,6 +72,7 @@ impl Test for Video {
         match action {
             Action::VideoToggle => w.state.0 = !w.state.0,
             Action::VideoSeek => w.state.1 = true,
+            Action::VideoRate => w.state.2 = "1.75×",
             _ => {}
         }
         w.send(HOST, action);
@@ -79,8 +81,11 @@ impl Test for Video {
 
     fn check(&self, w: &World<'_, Self::State>) -> Result<(), Failure> {
         let snap = &w.app::<Window>(HOST).snap;
-        let (playing, sought) = *w.state;
+        let (playing, sought, rate) = *w.state;
         let expected = (playing, if sought { 1500 } else { 0 }, false);
+        if snap.started && snap.video_rate.as_deref() != Some(rate) {
+            return Err(Failure::assert("playback speed", format!("expected {rate}, got {:?} at {:?}", snap.video_rate, snap.size)));
+        }
         if snap.started && snap.video != Some(expected) {
             return Err(Failure::assert("playback", format!("expected {expected:?}, got {:?} at {:?}", snap.video, snap.size)));
         }

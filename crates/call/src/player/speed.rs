@@ -1,4 +1,4 @@
-//! Keep media time continuous when a hold starts or ends. With audio the
+//! Keep media time continuous when the playback rate changes. With audio the
 //! clock counts source frames consumed. Without a device it uses wall time.
 
 use std::collections::VecDeque;
@@ -7,28 +7,28 @@ use std::time::{Duration, Instant};
 #[derive(Default)]
 pub(super) struct WallClock {
     elapsed: Duration,
-    running: Option<(Instant, bool)>,
+    running: Option<(Instant, u8)>,
 }
 
 impl WallClock {
-    pub fn start(&mut self, fast: bool) {
+    pub fn start(&mut self, quarters: u8) {
         if self.running.is_none() {
-            self.running = Some((Instant::now(), fast));
+            self.running = Some((Instant::now(), quarters));
         }
     }
 
     pub fn pause(&mut self) {
-        if let Some((start, fast)) = self.running.take() {
-            self.elapsed += start.elapsed() * if fast { 2 } else { 1 };
+        if let Some((start, quarters)) = self.running.take() {
+            self.elapsed += start.elapsed() * u32::from(quarters) / 4;
         }
     }
 
-    pub fn millis(&mut self, fast: bool) -> u64 {
+    pub fn millis(&mut self, quarters: u8) -> u64 {
         if let Some((start, previous)) = &mut self.running {
             let now = Instant::now();
-            self.elapsed += (now - *start) * if *previous { 2 } else { 1 };
+            self.elapsed += (now - *start) * u32::from(*previous) / 4;
             *start = now;
-            *previous = fast;
+            *previous = quarters;
         }
         self.elapsed.as_millis() as u64
     }
@@ -37,51 +37,84 @@ impl WallClock {
 #[derive(Default)]
 pub(super) struct Sound {
     pub samples: VecDeque<f32>,
-    // Crossfades can span device callbacks. Finish one even on release.
-    overlap: usize,
+    // Crossfades can span device callbacks. Finish one even on a speed change.
+    splice: Option<Splice>,
+    // Requested minus played source time, in quarter frames.
+    balance: i32,
+    quarters: u8,
+}
+
+struct Splice {
+    lag: usize,
     offset: usize,
+    stretch: bool,
 }
 
 impl Sound {
     pub fn clear(&mut self) {
         self.samples.clear();
-        self.overlap = 0;
-        self.offset = 0;
+        self.splice = None;
+        self.balance = 0;
     }
 
-    /// At 2x, overlap two similar adjacent stretches at their original
-    /// sample rate. This keeps speech at its normal pitch. Use the same
-    /// splice for every channel and allocate nothing on the audio thread.
-    pub fn render(&mut self, buf: &mut [f32], channels: usize, rate: u32, gain: f32, fast: bool) -> u64 {
+    /// Alternate unmodified audio with 2x or half-speed stretches. Both
+    /// crossfade similar adjacent windows at the original pitch, using
+    /// one offset for all channels and no allocations on the audio thread.
+    pub fn render(&mut self, buf: &mut [f32], channels: usize, rate: u32, gain: f32, quarters: u8) -> u64 {
+        if self.quarters != quarters {
+            self.balance = 0;
+            self.quarters = quarters;
+        }
         let mut played = 0;
         for frame in buf.chunks_exact_mut(channels) {
             if self.samples.len() < channels {
                 frame.fill(0.0);
                 continue;
             }
-            if fast && self.overlap == 0 {
-                self.overlap = self.match_length(channels, rate);
+            let compress = quarters > 4 && self.balance >= 0;
+            let stretch = quarters < 4 && self.balance <= 0;
+            if self.splice.is_none() && (compress || stretch) {
+                let lag = self.match_length(channels, rate);
+                if lag > 0 {
+                    self.splice = Some(Splice { lag, offset: 0, stretch });
+                }
             }
-            if self.overlap == 0 {
+            let Some(splice) = &mut self.splice else {
                 for slot in frame {
                     *slot = gain * self.samples.pop_front().unwrap_or_default();
                 }
                 played += 1;
+                // A short tail cannot be spliced. Don't carry a deficit
+                // from an underrun into the next batch of audio.
+                self.balance = if compress || stretch { 0 } else { self.balance + i32::from(quarters) - 4 };
                 continue;
-            }
+            };
 
-            let mix = self.offset as f32 / self.overlap as f32;
-            for slot in frame {
-                let next = self.samples[self.overlap * channels];
-                let current = self.samples.pop_front().unwrap_or_default();
+            let Splice { lag, offset, stretch } = *splice;
+            // Compress two windows into one by fading forward. To stretch,
+            // play the first window, then fade back into it from the next.
+            let i = offset % lag;
+            let mix = if !stretch {
+                i as f32 / lag as f32
+            } else if offset < lag {
+                0.0
+            } else {
+                1.0 - i as f32 / lag as f32
+            };
+            for (channel, slot) in frame.iter_mut().enumerate() {
+                let current = self.samples[i * channels + channel];
+                let next = self.samples[(i + lag) * channels + channel];
                 *slot = gain * (current + mix * (next - current));
             }
-            played += 2;
-            self.offset += 1;
-            if self.offset == self.overlap {
-                self.samples.drain(..self.overlap * channels);
-                self.overlap = 0;
-                self.offset = 0;
+            let advance = if stretch { offset % 2 } else { 2 };
+            played += advance as u64;
+            self.balance += i32::from(quarters) - 4 * advance as i32;
+            splice.offset += 1;
+            let length = if stretch { 2 * lag } else { lag };
+            if splice.offset == length {
+                let consumed = if stretch { lag } else { 2 * lag };
+                self.samples.drain(..consumed * channels);
+                self.splice = None;
             }
         }
         played
