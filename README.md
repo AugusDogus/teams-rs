@@ -33,7 +33,7 @@ Both Mac apps are signed ad hoc and lack Apple notarization. The [Windows previe
 
 **Upgrading from v0.1.0 through v0.1.7?** Quit Teams and install the latest desktop package manually once. Those versions can download an update but exit before installing it.
 
-Teams downloads signed beta updates in the background. Choose **Restart to update** above your profile or in **Settings → About**, or quit normally to install without reopening. Keep the AppImage or app folder writable. Updates replace that file or the entire folder, so keep personal files elsewhere. To disable updates, launch with `TEAMS_NO_UPDATE=1`.
+Teams downloads signed beta updates in the background. When an update is ready, select the circled up arrow beside Activity or **Restart to update** in **Settings → About**. You can also quit normally to install without reopening. Keep the AppImage or app folder writable. Updates replace that file or the entire folder, so keep personal files elsewhere. To disable updates, launch with `TEAMS_NO_UPDATE=1`.
 
 ## A few things to try
 
