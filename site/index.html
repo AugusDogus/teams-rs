@@ -111,7 +111,7 @@
   <section id="stash" class="chapter spread" aria-labelledby="stash-title">
     <div class="story">
       <h2 id="stash-title">Finish that thought later.</h2>
-      <p>Stash a message with its files and mentions, or pick up a reply in its thread. For new chats, your draft feed shows names and avatars for people Teams recognizes. Hover over a name to check the email address.</p>
+      <p>Stash a message with its files and mentions, or pick up a reply in its thread. For new chats, your draft feed shows matching names and available photos. Hover over a name to check the email address.</p>
       <button class="jump" data-jump="stash-open">Open the stash</button>
       <button class="jump" data-jump="thread">Try a thread</button>
     </div>
@@ -178,7 +178,7 @@
   <section class="chapter recap" aria-labelledby="recap-title">
     <div class="story">
       <h2 id="recap-title">Who said what?</h2>
-      <p>When a Teams recording shows avatars, hover over them to see names from the attendance report, call roster or transcript. Pick a line in a local transcript to replay that moment.</p>
+      <p>Hover over avatars on Teams recordings to see names from the attendance report, call roster or transcript. Pick a line in a local transcript to replay it at speeds from 0.5× to 2×.</p>
     </div>
     <audio controls preload="none" src="stories/meeting.mp3"></audio>
     <div class="playback">
@@ -189,7 +189,18 @@
       <div class="waveform">
         <input type="range" aria-label="Recording position" min="0" max="11.34" step="0.01" value="0">
       </div>
-      <output class="elapsed" aria-live="off">0:00</output>
+      <div class="timing">
+        <output class="elapsed" aria-live="off">0:00</output>
+        <select aria-label="Playback speed" title="Playback speed">
+          <option value="0.5">0.5×</option>
+          <option value="0.75">0.75×</option>
+          <option value="1" selected>1×</option>
+          <option value="1.25">1.25×</option>
+          <option value="1.5">1.5×</option>
+          <option value="1.75">1.75×</option>
+          <option value="2">2×</option>
+        </select>
+      </div>
     </div>
     <div class="transcript" role="group" aria-label="Design review, sample transcript">
       <button data-start="0" disabled>
@@ -277,7 +288,7 @@ Explain what the connection can access, then wait for me to approve it in teams.
       </details>
       <details>
         <summary>Is this a native app?</summary>
-        <p>Yes. The app is written in Rust. After browser sign-in, it connects directly to Microsoft for chats, calls and notifications.</p>
+        <p>Yes. The Rust client connects directly to Microsoft after browser sign-in. Teams app links open the installation dialog in Teams on the web.</p>
       </details>
       <details>
         <summary>Where do recordings go?</summary>

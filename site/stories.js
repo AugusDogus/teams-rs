@@ -56,6 +56,7 @@
   const waveform = document.querySelector('.waveform');
   const position = waveform.querySelector('input');
   const elapsed = document.querySelector('.elapsed');
+  const speed = document.querySelector('.timing select');
   const cues = [...document.querySelectorAll('[data-start]')];
   const note = document.querySelector('.sample');
   const caption = note.textContent;
@@ -92,6 +93,10 @@
     }
   }
   listen.addEventListener('click', () => clip.paused ? play() : clip.pause());
+  speed.addEventListener('change', () => {
+    clip.defaultPlaybackRate = Number(speed.value);
+    clip.playbackRate = clip.defaultPlaybackRate;
+  });
   for (const cue of cues) {
     cue.disabled = false;
     cue.addEventListener('click', () => {
