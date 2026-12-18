@@ -522,6 +522,12 @@ fn stash_scene(open: bool) -> Teams {
 }
 
 pub const SCENES: &[crate::testing::Scene] = &[
+    ("rail-counts", |s| {
+        *s = crate::panel_scenes::with_activity();
+        s.m.write().prefs.teams_in_sidebar = Some(false);
+        let team = s.m.read().sidebar.team_of(crate::panel_scenes::INCIDENTS).map(str::to_owned);
+        s.change_space(team);
+    }),
     ("team-space", |s| {
         *s = crate::panel_scenes::channel();
         s.m.write().prefs.teams_in_sidebar = Some(false);

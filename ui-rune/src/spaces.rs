@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use rune::{Color, El, ScrollSpec, Tx, col, el, icon, text};
-use rune_kit::{Button, ButtonVariant};
+use rune_kit::{Badge, Button, ButtonVariant};
 use teams_model::AppView;
 
 use crate::{icons, look::Look, menus::MenuTarget, state::Teams};
@@ -43,8 +43,8 @@ pub fn view(s: &Teams, t: &Look) -> El {
         unread.iter().any(|chat| !teams_model::is_channel(&chat.id)), waiting, t,
         el().size(38.0, 38.0).center().radius(if active && current.is_none() { 12.0 } else { 19.0 })
             .fill(t.sidebar.mix(t.text, if active && current.is_none() { 0.2 } else { 0.12 }))
-            .child(icon(&icons::MESSAGE_SQUARE, 18.0).color(t.text))
-            .children((waiting > 0).then(|| count_pill(waiting, ground, t))))
+            .child(icon(&icons::MESSAGE_SQUARE, 18.0).color(t.text)))
+        .children((waiting > 0).then(|| count_pill(waiting, ground, t)))
         .on_press(|s: &mut Teams, tx: &mut Tx| s.show_space(None, tx));
     let mut ids: Vec<_> = model.sidebar.teams.iter().map(|team| team.id.as_str()).collect();
     ids.sort_unstable();
@@ -64,9 +64,9 @@ pub fn view(s: &Teams, t: &Look) -> El {
         let fill = crate::look::color(teams_model::theme::Rgba::hsla(hue, 0.5, lightness, 1.0))
             .mix(t.sidebar, if lit { 0.2 } else { 0.45 });
         let face = el().size(38.0, 38.0).center().radius(if lit { 12.0 } else { 19.0 }).fill(fill)
-            .child(text(label).font(t.kit.ty.ui_medium).color(crate::chrome::ink_on(&t.kit, fill)))
-            .children((count > 0).then(|| count_pill(count, ground, t)));
+            .child(text(label).font(t.kit.ty.ui_medium).color(crate::chrome::ink_on(&t.kit, fill)));
         tile(&format!("space-{id}"), &shown, lit, unread, count, t, face)
+            .children((count > 0).then(|| count_pill(count, ground, t)))
             .on_press(move |s: &mut Teams, tx: &mut Tx| s.show_space(Some(id.clone()), tx))
             .on_secondary_press(move |s: &mut Teams, p, tx| {
                 s.open_sidebar_menu(&menu_id, MenuTarget::Team, unread, (p.x, p.y));
@@ -98,8 +98,14 @@ fn tile(key: &str, label: &str, lit: bool, unread: bool, waiting: usize, t: &Loo
 /// the accent, ringed in the rail's ground so it reads as its own thing
 /// over the tile's edge (the GPUI app's).
 fn count_pill(count: usize, ground: Color, t: &Look) -> El {
-    crate::activity::waiting_count(count, t).key("space-count").h(18.0).border(2.0, ground)
-        .pin(None, None, Some(-5.0), Some(-5.0))
+    const SIDE: f32 = 18.0;
+    let label = if count > 99 { "99+".into() } else { count.to_string() };
+    let fill = t.accent.alpha(1.0);
+    let badge = Badge::new(label).a11y_label(count.to_string())
+        .colors(fill, crate::chrome::ink_on(&t.kit, fill), None)
+        .build(&t.kit).key("space-count").h(SIDE).radius(SIDE / 2.0).border(2.0, ground);
+    let badge = if count < 10 { badge.w(SIDE).px(0.0) } else { badge.px(4.0) };
+    badge.pin(None, None, Some(4.0), Some(0.0))
 }
 
 /// The letters on each team's tile, in the teams' order, in capitals: its

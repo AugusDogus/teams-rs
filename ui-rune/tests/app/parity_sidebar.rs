@@ -1022,3 +1022,37 @@ fn a_reminder_row_over_the_feed_acts_as_the_press_goes_down() {
     settle(&mut rt);
     assert!(rt.find("alert-fx-ev-pairing").is_none() && rt.state.ui.layers.event_modal.is_none(), "gone, and the release opened nothing");
 }
+
+#[test]
+fn rail_counts_stay_opaque_and_legible_over_home_and_team_tiles() {
+    for dark in [false, true] {
+        let mut rt = testing::runtime_with(with_rail(with_activity()), dark);
+        settle(&mut rt);
+        let team = format!("space-{ENGINEERING}");
+        tap(&mut rt, &team);
+        settle(&mut rt);
+        for tile in ["space-home", &team] {
+            let count = part(&rt, tile, "space-count");
+            assert_eq!(count.fill.a, 1.0);
+            assert!(testing::contrast(ink(&rt, &count), count.fill) >= 4.5);
+            assert_eq!(count.rect[2], count.rect[3]);
+            assert_eq!(count.radius, count.rect[3] / 2.0);
+        }
+        rt.update(|s, _| {
+            let mut reply = s.m.read().waiting_on_you().find(|a| a.thread_id == INCIDENTS).unwrap().clone();
+            let mut model = s.m.write();
+            for i in 0..100 {
+                reply.id = format!("fx-extra-{i}");
+                model.activity.rows.push(reply.clone());
+            }
+        });
+        settle(&mut rt);
+        for tile in ["space-home", &team] {
+            let count = part(&rt, tile, "space-count");
+            assert_eq!(texts_in(&rt, tile).last().map(String::as_str), Some("99+"));
+            assert!(count.rect[2] > count.rect[3]);
+            assert!(count.rect[0] >= testing::element(&rt, tile).rect[0]);
+            assert!(count.label.as_deref().and_then(|label| label.parse::<usize>().ok()).is_some_and(|n| n > 99));
+        }
+    }
+}
