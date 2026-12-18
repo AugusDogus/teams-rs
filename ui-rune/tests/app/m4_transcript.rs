@@ -540,3 +540,29 @@ fn the_transcript_is_drawn_in_the_themes_colours() {
         assert_eq!(jump.backdrop_blur, 3.0);
     }
 }
+
+#[test]
+fn starting_a_direct_chat_keeps_the_day_and_unread_dividers_without_a_membership_notice() {
+    let make = testing::scenes().iter().find(|(name, _)| *name == "new-dm").unwrap().1;
+    for (initiator, first, second) in [("fx-mira", "fx-mira", "fx-me"), ("fx-me", "fx-me", "fx-mira")] {
+        let mut s = testing::fixtures();
+        make(&mut s);
+        let event = teams_core::api::models::Message {
+            messagetype: Some("ThreadActivity/AddMember".into()),
+            content: Some(format!("<addmember><initiator>8:orgid:{initiator}</initiator><target>8:orgid:{first}</target><target>8:orgid:{second}</target></addmember>")),
+            ..Default::default()
+        };
+        {
+            let mut model = s.m.write();
+            let conv = model.conv_mut(Pane::Main).unwrap();
+            conv.unread_after = Some(0);
+            let teams_rune::History::Known(rows) = &mut conv.history else { panic!("missing DM history") };
+            rows[0].member_event = Some(teams_model::vm::parse_member_event(&event).unwrap());
+        }
+        let rt = shown(s);
+        assert!(rt.find("day").is_some() && rt.find("new-messages").is_some());
+        assert!(rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|text| text.contains("planning meeting"))));
+        assert!(!rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|text| text.contains("added "))));
+        assert_eq!(rt.elements().iter().filter(|e| e.role == "article").count(), 1);
+    }
+}

@@ -155,3 +155,18 @@ pub fn person_header(s: &mut Teams) {
     s.open(Pane::Main, "19:fx-me_fx-mira@unq.gbl.spaces", None);
     s.m.write().people.presence.insert("fx-mira".to_owned(), "Available".to_owned());
 }
+
+/// A new 1:1 starts with a service event naming the creator and us.
+pub fn new_dm(s: &mut Teams) {
+    person_header(s);
+    let mut model = s.m.write();
+    let Some(conv) = model.conv_mut(Pane::Main) else { return };
+    let Some(first) = conv.messages().first().cloned() else { return };
+    let mut notice = first.clone();
+    notice.id = "1793195999999".into();
+    notice.html.clear();
+    notice.member_event = Some(teams_model::MemberEvent {
+        added: true, initiator: Some("fx-mira".into()), targets: vec!["fx-mira".into(), "fx-me".into()], history: None,
+    });
+    conv.history = History::Known(vec![notice, first]);
+}

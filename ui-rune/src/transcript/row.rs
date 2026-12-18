@@ -410,6 +410,18 @@ impl PaneCache {
     }
 }
 
+/// Teams describes opening a DM as adding both participants, including
+/// the initiator. Keep the event as a scroll anchor for cached and live
+/// history, but don't announce it as a change in membership.
+fn direct_chat_setup(model: &Model, chat: &str, event: &teams_model::MemberEvent) -> bool {
+    let [a, b] = event.targets.as_slice() else { return false };
+    let me = &model.me.id;
+    let other = if a == me { b } else if b == me { a } else { return false };
+    event.added && !other.starts_with("28:") && event.initiator.as_ref().is_some_and(|id| id == me || id == other)
+        && (chat == teams_model::vm::one_on_one_thread_id(me, other)
+            || model.sidebar.find(chat).and_then(|c| c.user_id.as_ref()) == Some(other))
+}
+
 pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
     let model = s.m.read();
     let p = &model.panes[pane.ix()];
@@ -429,6 +441,7 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
     let pics_hash = hash_pics(&row.pics, media);
     let replies: &[MessageVm] = conv.threads.get(&m.id).map_or(&[], Vec::as_slice);
     let in_channel = teams_model::is_channel(&conv.id);
+    let setup = m.member_event.as_ref().is_some_and(|e| direct_chat_setup(&model, &conv.id, e));
     // A meeting's line: what it shows past its own event.
     let call = m.call_event.as_ref().map(|call| call_shown(s, pane, call, local_time, ended_call_folded));
     // The faces in a post's footer, as far as their pictures have come.
@@ -506,16 +519,13 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
             s.lit_stand_ins_hash(pane, &m.id),
             (&proposal, &proposed_reactions, s.ui.reacts.local.version(pane, &conv.id, &m.id)),
             (model.prefs.own_bubbles, model.prefs.message_spacing, run, followed, pane_w.to_bits()),
-            (in_channel, &call, repliers, gap),
+            (in_channel, &call, repliers, gap, setup),
         ),
     );
     // The same post can appear in both panes. Memo IDs are window-wide,
     // while scrolling and selection look up the row key within its pane.
     memo(row.memo_id.as_str(), version, || {
-        let author = if m.from_me { "You".into() } else { t.shown(&m.sender).into_owned() };
-        let body = teams_core::util::html_to_text(&m.html);
-        let spoken = if t.streamer { crate::streamer::scramble_names(&body, known_slice) } else { body };
-        let mut c = col().w_full().items_center().arrives_whole().role("article").label(format!("{author}, {}. {spoken}", m.display_time()));
+        let mut c = col().w_full().items_center().arrives_whole();
         if let Some(day) = day.as_deref() {
             // An instant scroll can cross the pin threshold without changing
             // visible rows. Refresh TopDay::pinned on that crossing even when
@@ -532,9 +542,15 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
         if unread {
             c = c.child(col().w_full().max_w(MAX_W).child(parts::divider("New messages", t.accent_text, "new-messages")));
         }
-        let edit = proposal.as_ref().map(|proposal| crate::composer::suggested::edits::view(pane, m, proposal, &t));
-        c = c.child(col().w_full().max_w(MAX_W)
-            .child(message(s, pane, m, replies, flash, &receipt, bar.as_ref(), known_slice, &t, run, followed, local_time, edit, &proposed_reactions, pane_w, call.clone())));
+        if !setup {
+            let author = if m.from_me { "You".into() } else { t.shown(&m.sender).into_owned() };
+            let body = teams_core::util::html_to_text(&m.html);
+            let spoken = if t.streamer { crate::streamer::scramble_names(&body, known_slice) } else { body };
+            c = c.role("article").label(format!("{author}, {}. {spoken}", m.display_time()));
+            let edit = proposal.as_ref().map(|proposal| crate::composer::suggested::edits::view(pane, m, proposal, &t));
+            c = c.child(col().w_full().max_w(MAX_W)
+                .child(message(s, pane, m, replies, flash, &receipt, bar.as_ref(), known_slice, &t, run, followed, local_time, edit, &proposed_reactions, pane_w, call.clone())));
+        }
         if let Some((after, loading)) = gap {
             let more = Button::new(if loading { "Loading messages…" } else { "Load messages in between" })
                 .size(ButtonSize::Small)
