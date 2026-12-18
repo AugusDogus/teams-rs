@@ -537,6 +537,7 @@ pub const SCENES: &[crate::testing::Scene] = &[
         s.refresh_sidebar();
     }),
     ("default", |s| *s = signed_in()),
+    ("notification-bot", crate::panel_scenes::notification_bot),
     #[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
     ("update-ready", |s| {
         *s = signed_in();

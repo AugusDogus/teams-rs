@@ -86,3 +86,20 @@ async fn submission_checks_the_write_gate_and_catalog_confirmation() {
         assert!(result.unwrap_err().to_string().contains(why));
     }
 }
+
+#[tokio::test]
+async fn personal_bot_lookup_reads_installed_apps_in_observer_mode() {
+    let (service, client) = Service::start(Mode::Observer).await;
+    let body = json!([{
+        "id": "fx-app", "name": "Larkspur Studio",
+        "bots": [{"id": "fx-studio", "isNotificationOnly": true}]
+    }]).to_string();
+    let path = "/api/mt/amer/beta/users/apps/entitlements";
+    let (result, request) = tokio::join!(client.installed_bots(), service.answer("GET", path, "200 OK", &body));
+    assert!(request.is_null());
+    let profiles = result.unwrap();
+    assert_eq!(profiles["28:fx-studio"].name, "Larkspur Studio");
+    assert!(profiles["28:fx-studio"].notification_only);
+    let (result, _) = tokio::join!(client.installed_bots(), service.answer("GET", path, "403 Forbidden", "{}"));
+    assert!(result.is_err());
+}

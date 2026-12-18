@@ -31,6 +31,9 @@ pub struct ChatVm {
     pub read_until: Option<i64>,
     /// The person's AAD object id for 1:1 chats (used for avatar + stable color).
     pub user_id: Option<String>,
+    /// Bot MRIs stay intact. They do not identify people in the directory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_mri: Option<String>,
     /// Other members' object ids, for naming/avataring unnamed group chats.
     pub member_ids: Vec<String>,
     /// The title came from the server (a named group, channel or 1:1)
@@ -77,7 +80,7 @@ impl ChatVm {
     /// A group chat: not a 1:1 (or the notes chat), not a meeting's. It
     /// can be named and its members changed.
     pub fn is_group(&self) -> bool {
-        self.user_id.is_none() && !self.is_meeting()
+        self.user_id.is_none() && self.bot_mri.is_none() && !self.is_meeting()
     }
 }
 

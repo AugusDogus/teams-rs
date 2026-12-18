@@ -371,6 +371,13 @@ pub fn member_sentence(event: &MemberEvent, names: &HashMap<String, String>, me:
         }
     };
     let by = event.initiator.as_deref();
+    // Creating a personal bot chat adds both us and the bot in one event.
+    if event.added && by == Some(me) && event.targets.len() == 2
+        && event.targets.iter().any(|id| id == me)
+        && let Some(bot) = event.targets.iter().find(|id| id.starts_with("28:"))
+    {
+        return format!("You added {} to the chat", names.get(bot).map(String::as_str).unwrap_or("a bot"));
+    }
     let self_service = event.targets.len() == 1 && by == Some(event.targets[0].as_str());
     let mut sentence = match (event.added, self_service, by) {
         (true, true, _) => format!("{} joined the chat", list(&event.targets)),

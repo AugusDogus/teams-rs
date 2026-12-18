@@ -136,6 +136,7 @@ impl Teams {
         self.retitle_panes();
         self.refresh_sidebar();
         self.resolve_profiles();
+        self.resolve_bots(cold);
         self.want_sidebar_faces();
         // Previews `/updates` left empty, read from history; the live
         // copy's caches fetched ahead and the sidebar saved (a partial
@@ -240,7 +241,7 @@ impl Teams {
     }
 
     /// Each open conversation takes its title from the sidebar.
-    fn retitle_panes(&mut self) {
+    pub(super) fn retitle_panes(&mut self) {
         for pane in Pane::ALL {
             let Some(id) = self.open_id(pane) else { continue };
             let Some(title) = self.m.read().sidebar.title_of(&id).filter(|t| !t.is_empty()).map(str::to_owned) else { continue };
@@ -285,7 +286,11 @@ impl Teams {
             .chats
             .iter()
             .filter_map(|c| c.last_message.as_ref())
-            .filter_map(|m| Some((m.from.as_deref()?.strip_prefix("8:orgid:")?.to_owned(), m.im_display_name.clone()?)))
+            .filter_map(|m| {
+                let mri = m.from.as_deref()?.rsplit('/').next()?;
+                let id = mri.strip_prefix("8:orgid:").or_else(|| mri.starts_with("28:").then_some(mri))?;
+                Some((id.to_owned(), m.im_display_name.clone()?))
+            })
             .collect();
         self.learn_names(pairs);
     }
@@ -316,7 +321,7 @@ impl Teams {
 
     /// The names known applied to chat titles: a 1:1 partner's, a group's
     /// members' (unless the group is named).
-    fn retitle_chats(&mut self) {
+    pub(super) fn retitle_chats(&mut self) {
         let mut g = self.m.write();
         let m = &mut *g;
         let sidebar = &mut m.sidebar;
@@ -326,7 +331,7 @@ impl Teams {
             if c.user_id.as_deref() == Some(my_id.as_str()) {
                 return;
             }
-            if let Some(name) = c.user_id.as_ref().and_then(|u| names.get(u)) {
+            if let Some(name) = c.user_id.as_ref().or(c.bot_mri.as_ref()).and_then(|u| names.get(u)) {
                 c.title = name.clone();
             } else if let Some(label) = members_label(&c.member_ids, names) {
                 if !c.titled {

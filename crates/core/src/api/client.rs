@@ -11,6 +11,8 @@ use crate::consts;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod apps;
+mod bots;
+pub use bots::{BotIcon, BotProfile};
 mod people;
 pub use people::{OrgChart, OrgPerson, PeopleCard, PersonRef, RES_PEOPLE_CARDS};
 

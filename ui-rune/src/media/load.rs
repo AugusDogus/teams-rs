@@ -115,7 +115,8 @@ impl Teams {
                 })
                 .collect();
             let people: Vec<String> = shown.iter().filter_map(|c| c.user_id.clone()).collect();
-            let pics: Vec<Pic> = shown.iter().flat_map(|c| crate::avatar::Face::people(c)).map(Pic::Avatar).collect();
+            let pics: Vec<Pic> = shown.iter().flat_map(|c| crate::avatar::Face::people(c)).map(Pic::Avatar)
+                .chain(shown.iter().filter_map(|c| m.sidebar.bot_icon(c))).collect();
             (people, pics)
         };
         for pic in &pics {

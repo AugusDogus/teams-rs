@@ -5,6 +5,7 @@
 //! result arrives through a named method (`on_updates`, `on_page`,
 //! `on_pushes`, ...), which tests call with fixtures.
 
+mod bots;
 mod live;
 mod messages;
 #[cfg(not(target_arch = "wasm32"))]
@@ -41,6 +42,8 @@ pub struct SyncState {
     pub read_marked: HashMap<String, i64>,
     /// The people whose profiles were asked for this session.
     pub names_asked: HashSet<String>,
+    bots_asked: HashSet<String>,
+    bot_fetch: Fetch,
     /// The poll's count of 3 s ticks.
     pub ticks: u64,
     /// Serialize presence writes so a late Busy cannot undo a hang-up.

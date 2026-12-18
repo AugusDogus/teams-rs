@@ -10,7 +10,8 @@ use teams_model::ChatVm;
 
 use crate::icons;
 use crate::look::{self, Look, color};
-use crate::media::{Media, Pic, Picture};
+use crate::media::{Pic, Picture};
+use crate::state::Model;
 
 /// How a chat's avatar is drawn, all of what it draws from.
 #[derive(Clone, Hash, PartialEq)]
@@ -38,13 +39,19 @@ impl Disc {
     }
 }
 
+pub(crate) fn chat_picture(chat: &ChatVm, model: &Model) -> Option<Picture> {
+    let pic = chat.user_id.clone().map(Pic::Avatar).or_else(|| model.sidebar.bot_icon(chat))?;
+    model.media.picture(&pic)
+}
+
 impl Face {
     /// A chat's face: a meeting's glyph; a group with known members as
     /// those members (their names from `members_label`, in their ids'
     /// order); else the chat's title, with its person's picture when it
     /// has one and it has come, on its person's hue (the chat's own when
     /// it has no person).
-    pub fn of(chat: &ChatVm, media: &Media) -> Face {
+    pub fn of(chat: &ChatVm, model: &Model) -> Face {
+        let media = &model.media;
         let picture = |id: &str| media.picture(&Pic::Avatar(id.to_owned()));
         if chat.is_meeting() {
             return Face::Meeting;
@@ -61,7 +68,7 @@ impl Face {
         Face::One(Disc {
             name: chat.title.clone(),
             key: chat.user_id.clone().unwrap_or_else(|| chat.id.clone()),
-            picture: chat.user_id.as_deref().and_then(picture),
+            picture: chat_picture(chat, model),
         })
     }
 

@@ -56,6 +56,14 @@ Region segment observed: `amer`. Common query header `behavioroverride: redirect
   → `{ chats:[], teams:[], channels:[], users:[], conversationFolders:{} }`
   chat item fields: `id`, `title`, `isRead`, `isOneOnOne`, `members`, `lastMessage{content,messageType,composeTime,imDisplayName}`, `chatType`.
 
+- **Personal bot chats** (middle tier)
+  `GET /api/mt/amer/beta/users/apps/entitlements` returns installed app definitions
+  in the web client's personal app lookup. Match a 1:1 member's `28:<id>`
+  to `bots[].id`, which can differ from the app ID. Use the app's `name`,
+  `largeImageUrl` or `smallImageUrl` and the matching bot's `isNotificationOnly`.
+  Only an explicit true flag disables replies. The parser follows the public
+  web client and synthetic fixtures. Tenant responses remain unverified.
+
 - **Messages in a conversation** — token: ic3
   `GET /api/chatsvc/amer/v1/users/ME/conversations/{convId}/messages?view=msnp24Equivalent|supportsMessageProperties&pageSize=200&startTime=1`
   (`convId` must be URL-encoded, e.g. `19%3A...%40thread.v2`)

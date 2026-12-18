@@ -104,7 +104,7 @@ pub fn view(s: &Teams, t: &Look, width: f32, cx: &Cx<Teams>, floating: &mut Vec<
             let chat = chat.and_then(|c| model.sidebar.find(&c.id));
             let identity = chat.map(|chat| {
                 model.sidebar.teams.iter().find(|team| team.channels.iter().any(|channel| channel.id == chat.id))
-                    .map_or_else(|| crate::avatar::Face::of(chat, &model.media).el(24.0), |team| {
+                    .map_or_else(|| crate::avatar::Face::of(chat, &model).el(24.0), |team| {
                         row().gap(8.0).items_center().child(t.name(&team.name).font(look::LABEL).color(t.secondary))
                             .child(text("/").font(look::LABEL).color(t.tertiary))
                     })
@@ -173,7 +173,7 @@ const MEETING_LABELLED_FROM: f32 = 820.0;
 fn beside_title(s: &Teams, chat: &ChatVm, width: f32, t: &Look) -> Beside {
     let model = s.m.read();
     let k = &t.kit;
-    if chat.user_id.as_deref().is_some_and(|u| !model.me.id.is_empty() && u == model.me.id) {
+    if chat.bot_mri.is_some() || chat.user_id.as_deref().is_some_and(|u| !model.me.id.is_empty() && u == model.me.id) {
         return Beside::default();
     }
     let labelled = width >= LABELLED_FROM;

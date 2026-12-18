@@ -27,7 +27,7 @@ use teams_model::{ChatVm, DraftRowVm, SideRow, TeamVm, ThreadRowVm};
 use crate::avatar::{self, Disc, Face};
 use crate::icons;
 use crate::look::{self, Look};
-use crate::media::{Media, Pic, Picture};
+use crate::media::{Pic, Picture};
 use crate::menus::MenuTarget;
 use crate::sidebar_drag::{Dragged, DropMark, DropRow, marked, user_section};
 use crate::state::{Model, Pane, RECENT_PAGE, Teams};
@@ -402,7 +402,7 @@ fn build_row(s: &Teams, i: usize, ctx: &RowCtx) -> El {
                 title: &chat.title,
                 preview: &chat.preview,
                 media: chat.preview_icon.map(PreviewMedia::of),
-                face: FaceState::of(chat, &model.media),
+                face: FaceState::of(chat, &model),
                 person: chat.user_id.as_deref(),
                 presence: chat.user_id.as_deref().and_then(|id| model.people.of(id)),
                 when: (!live).then(|| chat.last_time.as_deref().and_then(|iso| RelAge::parse(iso, ctx.now))).flatten(),
@@ -478,7 +478,7 @@ fn build_row(s: &Teams, i: usize, ctx: &RowCtx) -> El {
                 .chat
                 .as_ref()
                 .filter(|chat| !teams_model::is_channel(&chat.id))
-                .map(|chat| FaceState::of(chat, &model.media));
+                .map(|chat| FaceState::of(chat, &model));
             let preview = if draft.unsent && !ctx.t.streamer {
                 model.compose.drafts.get(&draft.conversation).and_then(|words| words.trim_start().lines().next())
                     .map(|line| line.chars().take(160).collect::<String>())
@@ -707,7 +707,8 @@ enum FaceState<'a> {
 }
 
 impl<'a> FaceState<'a> {
-    fn of(chat: &'a ChatVm, media: &Media) -> FaceState<'a> {
+    fn of(chat: &'a ChatVm, model: &Model) -> FaceState<'a> {
+        let media = &model.media;
         if chat.is_meeting() {
             return FaceState::Meeting;
         }
@@ -716,7 +717,7 @@ impl<'a> FaceState<'a> {
             let pics = std::array::from_fn(|k| ids.get(k).and_then(|id| media.picture(&Pic::Avatar(id.clone()))));
             return FaceState::Group { members_label: &chat.members_label, ids, pics };
         }
-        let pic = chat.user_id.as_deref().and_then(|id| media.picture(&Pic::Avatar(id.to_owned())));
+        let pic = avatar::chat_picture(chat, model);
         FaceState::One { key: chat.user_id.as_deref().unwrap_or(chat.id.as_str()), pic }
     }
 

@@ -86,6 +86,7 @@ pub fn sidebar_of(n: usize) -> Teams {
         unread: i.is_multiple_of(7),
         read_until: None,
         user_id: None,
+        bot_mri: None,
         member_ids: Vec::new(),
         titled: true,
         members_label: String::new(),

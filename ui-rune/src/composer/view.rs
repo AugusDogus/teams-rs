@@ -68,6 +68,10 @@ fn typing_line(line: &TypingLine, t: &Look) -> El {
 pub fn view(s: &Teams, pane: Pane, typing: Option<TypingLine>, t: &Look, floating: &mut Vec<El>) -> El {
     let c = s.composer(pane);
     let mut column = col().key("composer").w_full();
+    if s.notification_only(pane) {
+        let note = anomaly_rune_ui::Callout::new("bot-read-only", anomaly_rune_ui::Tone::Neutral, "You cannot send messages to this bot");
+        return column.pt(BOX_TOP_GAP).pb(16.0).child(composer_column(note.build(t.paint())));
+    }
     // WebGL can show the scrolled transcript through the gaps around the
     // avatar and text field. Fade it out just above the floating tabs.
     #[cfg(target_arch = "wasm32")]

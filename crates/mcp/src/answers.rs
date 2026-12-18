@@ -74,6 +74,7 @@ mod tests {
             unread: id.contains("unread"),
             read_until: None,
             user_id: None,
+            bot_mri: None,
             member_ids: Vec::new(),
             titled: true,
             members_label: String::new(),

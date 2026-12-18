@@ -186,9 +186,9 @@ pub struct Sidebar {
     /// them, as the last whole `/updates` gave it (none from the cache): a
     /// reorder of the user's sections is sent in it.
     pub folder_order: Vec<String>,
-    /// People's display names by object id, as the cache had them and the
-    /// service has told since: what chats are titled from.
+    /// Chat titles use object IDs for people and full MRIs for bots.
     pub names: HashMap<String, String>,
+    pub(crate) bots: HashMap<String, teams_core::api::client::BotProfile>,
     /// Open or closed, by section key or team id (a key not here is the
     /// row's default).
     pub expanded: HashMap<String, bool>,
@@ -657,6 +657,7 @@ impl Sidebar {
             teams: snap.teams,
             folder_order: Vec::new(),
             names: snap.names,
+            bots: HashMap::new(),
             expanded: snap.expanded,
             rows: Vec::new(),
             rev: 0,

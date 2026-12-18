@@ -93,7 +93,7 @@ impl Teams {
     /// Whether `pane`'s conversation takes messages from this copy (an
     /// observer's only the notes chat).
     pub fn can_send_here(&self, pane: Pane) -> bool {
-        self.open_id(pane).is_some_and(|conv| self.svc.permits(Change::Message(&conv)))
+        !self.notification_only(pane) && self.open_id(pane).is_some_and(|conv| self.svc.permits(Change::Message(&conv)))
     }
 
     /// Enter in the box, or its send button: the message goes as the
@@ -113,6 +113,7 @@ impl Teams {
     /// [`Teams::send`] without its scroll: whether a message was shown
     /// pending.
     pub fn send_now(&mut self, pane: Pane) -> bool {
+        if self.notification_only(pane) { return false; }
         let Some(conv) = self.open_id(pane) else { return false };
         let c = self.composer(pane);
         if c.sending.is_some() {
@@ -395,6 +396,7 @@ impl Teams {
 
     /// The toast's Retry: the failed send goes again, as it was.
     pub fn retry_failed_send(&mut self, pane: Pane) {
+        if self.notification_only(pane) { return; }
         let c = self.composer_mut(pane);
         if c.sending.is_some() {
             return;
@@ -722,6 +724,7 @@ impl Teams {
     /// once every 20 s, as the official client does, where the client
     /// takes it (an observer's, only in the notes chat).
     pub(crate) fn maybe_send_typing(&mut self, pane: Pane) {
+        if self.notification_only(pane) { return; }
         let Some(conv) = self.open_id(pane) else { return };
         let now = self.ui.clock.now();
         let c = self.composer(pane);

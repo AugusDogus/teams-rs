@@ -302,3 +302,34 @@ pub fn scene_activity_days(s: &mut Teams) {
 pub fn scene_activity_stack(s: &mut Teams) {
     *s = with_activity();
 }
+
+pub(crate) fn notification_bot(s: &mut Teams) {
+    use teams_core::api::client::{BotIcon, BotProfile};
+    use teams_core::api::models::MessagesPage;
+    const CHAT: &str = "19:fx-me_fx-studio@unq.gbl.spaces";
+    *s = crate::scenes::fixtures();
+    s.m.write().me = crate::testing::fixture_me();
+    let updates = serde_json::json!({"chats":[{
+        "id":CHAT, "isOneOnOne":true, "members":[{"mri":"8:orgid:fx-me"},{"mri":"28:fx-studio"}],
+        "lastMessage":{"id":"1793700000000","composeTime":"2026-11-03T08:00:00Z","messageType":"ThreadActivity/AddMember"}
+    }]});
+    s.on_updates(false, serde_json::from_value(updates).map_err(Into::into));
+    s.open(Pane::Main, CHAT, None);
+    let message = Message {
+        id: "1793700000000".into(),
+        messagetype: Some("ThreadActivity/AddMember".into()),
+        composetime: Some("2026-11-03T08:00:00Z".into()),
+        content: Some("<addmember><initiator>8:orgid:fx-me</initiator><target>8:orgid:fx-me</target><target>28:fx-studio</target></addmember>".into()),
+        ..Default::default()
+    };
+    s.on_page(Pane::Main, CHAT, false, Ok(MessagesPage { messages: vec![message], sync_state: None, backward_link: None }));
+    let bot = BotProfile {
+        name: "Larkspur Studio".into(),
+        icon: Some(BotIcon::Object("fx-studio-icon".into())),
+        notification_only: true,
+    };
+    s.on_bots(Ok(std::collections::HashMap::from([("28:fx-studio".into(), bot)])));
+    s.on_picture(&Pic::Message("fx-studio-icon".into()), Ok(Some(crate::fixture_art::landscape("studio", 64, 64))));
+    s.m.read().media.wait_decoding();
+    s.take_decoded_pictures();
+}

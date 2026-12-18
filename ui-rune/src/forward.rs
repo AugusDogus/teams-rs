@@ -90,7 +90,8 @@ impl Teams {
             return Vec::new();
         }
         let mut matches = self.chats_matching(&query, MATCHES + forward.targets.len());
-        matches.retain(|chat| !forward.targets.iter().any(|(picked, _)| picked == &chat.id));
+        let model = self.m.read();
+        matches.retain(|chat| !model.sidebar.notification_only(&chat.id) && !forward.targets.iter().any(|(picked, _)| picked == &chat.id));
         matches.truncate(MATCHES);
         matches
     }
@@ -167,6 +168,14 @@ impl Teams {
             self.wake_for_timers(tx);
             return;
         }
+        let blocked: Vec<_> = forward.targets.iter().filter(|(id, _)| self.m.read().sidebar.notification_only(id))
+            .map(|(_, title)| (title.clone(), "Remove this notification-only bot to continue.".to_owned())).collect();
+        if !blocked.is_empty() {
+            if let Some(forward) = &mut self.ui.forward {
+                forward.problem = blocked;
+            }
+            return;
+        }
         let source = forward.source.clone();
         let id = forward.message.id.clone();
         let cards = forward
@@ -238,7 +247,7 @@ fn field(label: &'static str, content: El, t: &Look) -> El {
 fn face(s: &Teams, id: &str, title: &str, size: f32) -> El {
     let model = s.m.read();
     match model.sidebar.find(id) {
-        Some(chat) => Face::of(chat, &model.media).el(size),
+        Some(chat) => Face::of(chat, &model).el(size),
         None => crate::avatar::disc(title, id, size),
     }
 }
@@ -292,7 +301,7 @@ pub fn view(s: &Teams, t: &Look, height: f32) -> Option<El> {
                     .child(t.name(&chat.title).font(k.ty.ui).color(t.text).truncate())
                     .children(s.chat_description(chat).map(|what| text(what).font(k.ty.small).color(t.tertiary).truncate()));
                 PopupItem::new(&chat.id, t.shown(&chat.title))
-                    .leading(Face::of(chat, &s.m.read().media).el(26.0))
+                    .leading(Face::of(chat, &s.m.read()).el(26.0))
                     .label_with(words)
             });
             let mut kit = k.clone();

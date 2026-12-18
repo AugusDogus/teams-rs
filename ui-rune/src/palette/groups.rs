@@ -210,6 +210,8 @@ impl Teams {
             if let Some(availability) = self.m.read().people.of(uid) {
                 parts.push(crate::people::label(Some(availability)).to_owned());
             }
+        } else if c.bot_mri.is_some() {
+            parts.push("Bot".to_owned());
         } else if !c.members_label.is_empty() && c.titled {
             parts.push(c.members_label.split(", ").map(|n| shown(streamer, n)).collect::<Vec<_>>().join(", "));
         } else {

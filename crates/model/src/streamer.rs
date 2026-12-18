@@ -120,6 +120,7 @@ mod tests {
         ChatVm {
             title: title.into(),
             user_id: user.map(str::to_string),
+            bot_mri: None,
             members_label: members.into(),
             ..crate::vm::synthesize_chat(&format!("19:{title}"), "", "")
         }

@@ -222,7 +222,7 @@ fn leading(s: &Teams, lead: &Leading, t: &Look) -> El {
     let slot = || col().size(26.0, 26.0).center();
     match lead {
         Leading::Chat(id) => match s.m.read().sidebar.find(id) {
-            Some(chat) => crate::avatar::Face::of(chat, &s.m.read().media).el(26.0),
+            Some(chat) => crate::avatar::Face::of(chat, &s.m.read()).el(26.0),
             None => crate::avatar::disc(id, id, 26.0),
         },
         Leading::Person { id, name } => {

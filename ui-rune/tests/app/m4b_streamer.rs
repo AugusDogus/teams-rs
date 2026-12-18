@@ -13,6 +13,7 @@ use teams_rune::{Pane, Teams};
 /// Everyone the fixtures and the scenes name.
 const PEOPLE: &[&str] = &[
     "Clara Whitmore",
+    "Larkspur Studio",
     "Felix Calder",
     "Sloane Avery",
     "Theo Hartley",

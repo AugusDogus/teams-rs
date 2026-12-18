@@ -120,6 +120,7 @@ pub fn build_sidebar(
                     unread: !c.is_message_read,
                     read_until: None,
                     user_id: None,
+                    bot_mri: None,
                     member_ids: Vec::new(),
                     titled: true,
                     members_label: String::new(),
@@ -189,8 +190,13 @@ pub fn merge_chat_delta(folders: &mut [FolderVm], recent: &mut Vec<ChatVm>, fres
             existing.preview_icon = fresh.preview_icon;
             existing.last_time = fresh.last_time.clone();
         }
-        if !fresh.title.is_empty() && !matches!(fresh.title.as_str(), "Direct chat" | "Group chat") {
+        if !fresh.title.is_empty() && !matches!(fresh.title.as_str(), "Direct chat" | "Group chat")
+            && !(fresh.bot_mri.is_some() && fresh.title == "Bot")
+        {
             existing.title = fresh.title.clone();
+        }
+        if fresh.bot_mri.is_some() {
+            existing.bot_mri = fresh.bot_mri.clone();
         }
         if fresh.user_id.is_some() {
             existing.user_id = fresh.user_id.clone();
@@ -252,6 +258,7 @@ pub fn synthesize_chat(conv_id: &str, my_id: &str, my_name: &str) -> ChatVm {
         unread: false,
         read_until: None,
         user_id: is_self.then(|| my_id.to_string()),
+        bot_mri: None,
         member_ids: Vec::new(),
         titled: true,
         members_label: String::new(),
@@ -310,6 +317,7 @@ pub fn build_chat_vm(my_mri: &str, my_name: &str, c: &Chat, names: &HashMap<Stri
     } else {
         None
     };
+    let bot_mri = other_mri.as_ref().filter(|mri| mri.starts_with("28:") && mri.len() > 3).cloned();
     let user_id = other_mri
         .as_deref()
         .and_then(|m| m.strip_prefix("8:orgid:"))
@@ -335,11 +343,15 @@ pub fn build_chat_vm(my_mri: &str, my_name: &str, c: &Chat, names: &HashMap<Stri
     let title = explicit_title
         .or_else(|| {
             // 1:1: prefer a cached resolved name for stability across rebuilds.
-            user_id.as_ref().and_then(|uid| names.get(uid).cloned())
+            user_id.as_ref().or(bot_mri.as_ref()).and_then(|uid| names.get(uid).cloned())
         })
         .or_else(|| group_name.clone())
         .or_else(|| {
             last.and_then(|m| {
+                if let Some(bot) = &bot_mri {
+                    let sender = m.from.as_deref()?.rsplit('/').next()?;
+                    return (sender == bot).then(|| m.im_display_name.clone()).flatten().filter(|name| !name.trim().is_empty());
+                }
                 if c.is_one_on_one && !c.is_last_message_from_me {
                     m.im_display_name.clone()
                 } else {
@@ -348,7 +360,9 @@ pub fn build_chat_vm(my_mri: &str, my_name: &str, c: &Chat, names: &HashMap<Stri
             })
         })
         .unwrap_or_else(|| {
-            if c.is_one_on_one {
+            if bot_mri.is_some() {
+                "Bot".into()
+            } else if c.is_one_on_one {
                 "Direct chat".into()
             } else {
                 "Group chat".into()
@@ -369,6 +383,7 @@ pub fn build_chat_vm(my_mri: &str, my_name: &str, c: &Chat, names: &HashMap<Stri
         unread: !c.is_read,
         read_until: c.consumption_horizon.as_ref().map(|h| h.original_arrival_time).filter(|t| *t > 0),
         user_id,
+        bot_mri,
         member_ids,
         titled,
         members_label: group_name.unwrap_or_default(),
@@ -794,6 +809,7 @@ mod delta_tests {
             unread: false,
             read_until: None,
             user_id: None,
+            bot_mri: None,
             member_ids: Vec::new(),
             titled: false,
             members_label: String::new(),
@@ -854,6 +870,24 @@ mod delta_tests {
         deleted.last_id = Some("2".into());
         merge_chat_delta(&mut folders, &mut recent, deleted, false);
         assert_eq!(recent[0].preview, "");
+    }
+
+    #[test]
+    fn a_bot_is_neither_a_directory_user_nor_a_group() {
+        let chat: Chat = serde_json::from_value(serde_json::json!({
+            "id": "19:fx-studio", "isOneOnOne": true,
+            "members": [{"mri":"8:orgid:fx-me"},{"mri":"28:fx-studio"}],
+            "lastMessage": {"from":"8:orgid:fx-me","imDisplayName":"Theo Hartley"}
+        })).unwrap();
+        let make = |names| build_chat_vm("8:orgid:fx-me", "Theo Hartley", &chat, &names);
+        let unknown = make(HashMap::new());
+        assert_eq!(unknown.bot_mri.as_deref(), Some("28:fx-studio"));
+        assert!(unknown.user_id.is_none() && !unknown.is_group());
+        assert_eq!(unknown.title, "Bot");
+        let named = make(HashMap::from([("28:fx-studio".into(), "Larkspur Studio".into())]));
+        let mut recent = vec![named];
+        merge_chat_delta(&mut [], &mut recent, unknown, false);
+        assert_eq!(recent[0].title, "Larkspur Studio");
     }
 
     #[test]

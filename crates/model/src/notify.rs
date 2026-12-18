@@ -257,6 +257,7 @@ mod tests {
             unread: false,
             read_until: None,
             user_id: user.map(str::to_owned),
+            bot_mri: None,
             member_ids: Vec::new(),
             titled: true,
             members_label: String::new(),

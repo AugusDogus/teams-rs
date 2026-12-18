@@ -176,14 +176,16 @@ pub fn view(s: &Teams, m: &MsgMenu) -> El {
                 tx.copy(selection.clone());
             }));
         }
-        let id = m.msg_id.clone();
-        panel = panel.item(MenuItem::new("Reply").key("msg-menu-reply").on_select_tx(move |s: &mut Teams, tx: &mut Tx| {
-            s.close_layer(Layer::MsgMenu);
-            // A channel post's thread opens, sliding open.
-            let was_open = s.thread_open();
-            s.start_reply(pane, &id);
-            s.thread_slides_open(was_open, tx);
-        }));
+        if !s.notification_only(pane) {
+            let id = m.msg_id.clone();
+            panel = panel.item(MenuItem::new("Reply").key("msg-menu-reply").on_select_tx(move |s: &mut Teams, tx: &mut Tx| {
+                s.close_layer(Layer::MsgMenu);
+                // A channel post's thread opens, sliding open.
+                let was_open = s.thread_open();
+                s.start_reply(pane, &id);
+                s.thread_slides_open(was_open, tx);
+            }));
+        }
         if from_me {
             let id = m.msg_id.clone();
             panel = panel.item(MenuItem::new("Edit message").key("msg-menu-edit").on_select(move |s: &mut Teams| {

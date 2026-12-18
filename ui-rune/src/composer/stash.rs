@@ -61,7 +61,7 @@ impl Teams {
 
     fn can_use_stash(&self, pane: Pane) -> bool {
         let composer = self.composer(pane);
-        self.open_id(pane).is_some() && composer.sending.is_none() && !matches!(composer.context, Context::Edit(_))
+        self.open_id(pane).is_some() && !self.notification_only(pane) && composer.sending.is_none() && !matches!(composer.context, Context::Edit(_))
     }
 
     fn toggle_stash(&mut self, pane: Pane) {

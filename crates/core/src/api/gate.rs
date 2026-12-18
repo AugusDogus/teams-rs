@@ -194,13 +194,14 @@ mod tests {
     const SOURCES: &[(&str, &str)] = &[
         ("client.rs", include_str!("client.rs")),
         ("client/apps.rs", include_str!("client/apps.rs")),
+        ("client/bots.rs", include_str!("client/bots.rs")),
         ("client/people.rs", include_str!("client/people.rs")),
         ("mail.rs", include_str!("mail.rs")),
         ("mail_rules.rs", include_str!("mail_rules.rs")),
         ("mail_filing.rs", include_str!("mail_filing.rs")),
     ];
     /// The api sources that make no requests.
-    const NO_REQUESTS: &[&str] = &["custom_emoji.rs", "gate.rs", "mod.rs", "models.rs"];
+    const NO_REQUESTS: &[&str] = &["client/bots_tests.rs", "custom_emoji.rs", "gate.rs", "mod.rs", "models.rs"];
 
     /// What in a function's body sends a request other than a GET.
     fn markers() -> Vec<String> {
