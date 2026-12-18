@@ -148,3 +148,83 @@ export class Camera {
     video.srcObject = null;
   }
 }
+
+// Decode only the bundled, synthetic meeting. The Rune player owns the
+// controls and clock. Browser playback needs no account or device access.
+export class Sample {
+  constructor(bytes, frame, wake) {
+    const video = this.video = document.createElement('video');
+    video.playsInline = true;
+    video.preload = 'auto';
+    this.url = URL.createObjectURL(new Blob([bytes], { type: 'video/webm' }));
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    let last = -1;
+    const draw = () => {
+      if (!this.url || video.readyState < 2 || video.seeking || last === video.currentTime) return;
+      last = video.currentTime;
+      if (canvas.width !== video.videoWidth) {
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+      }
+      ctx.drawImage(video, 0, 0);
+      frame(canvas.width, canvas.height, ctx.getImageData(0, 0, canvas.width, canvas.height).data);
+    };
+    // Copy only decoded frames, even on high refresh rate displays.
+    const schedule = video.requestVideoFrameCallback?.bind(video) ?? requestAnimationFrame;
+    const cancel = video.cancelVideoFrameCallback?.bind(video) ?? cancelAnimationFrame;
+    const tick = () => {
+      draw();
+      if (this.url && !video.paused) this.frame = schedule(tick);
+    };
+    this.cancel = () => { if (this.frame !== undefined) cancel(this.frame); };
+    video.onplaying = () => {
+      this.cancel();
+      tick();
+    };
+    video.onloadeddata = video.onseeked = () => { draw(); wake(); };
+    video.onpause = video.onended = video.ondurationchange = wake;
+    this.fail = () => {
+      this.failed = true;
+      wake();
+    };
+    video.onerror = this.fail;
+    this.hide = () => { if (document.hidden) video.pause(); };
+    document.addEventListener('visibilitychange', this.hide);
+    this.offscreen = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) video.pause();
+    });
+    this.offscreen.observe(document.getElementById('demo'));
+    video.src = this.url;
+  }
+
+  play() {
+    this.video.play().catch(error => {
+      if (this.url && error.name !== 'AbortError') this.fail();
+    });
+  }
+  pause() { this.video.pause(); }
+  seek(seconds) { this.video.currentTime = seconds; }
+  rate(value) { this.video.playbackRate = value; }
+  mute(value) { this.video.muted = value; }
+  volume(value) { this.video.volume = value; }
+  position() { return this.video.currentTime; }
+  duration() { return this.video.duration || 0; }
+  playing() { return !this.video.paused && !this.video.ended; }
+  ended() { return this.video.ended; }
+  muted() { return this.video.muted; }
+  error() { return Boolean(this.failed); }
+  close() {
+    document.removeEventListener('visibilitychange', this.hide);
+    this.offscreen.disconnect();
+    this.cancel();
+    const video = this.video;
+    video.onloadeddata = video.onseeked = video.onpause = video.onended = null;
+    video.onplaying = video.ondurationchange = video.onerror = null;
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+    URL.revokeObjectURL(this.url);
+    this.url = null;
+  }
+}

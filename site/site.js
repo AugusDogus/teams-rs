@@ -8,6 +8,12 @@ const explore = document.querySelector('#explore');
 const examples = document.querySelector('#examples');
 const sandbox = document.querySelector('#sandbox');
 const scenes = [...examples.querySelectorAll('button')];
+const searchExamples = document.querySelector('#find-example');
+const exampleList = examples.querySelector('.example-list');
+const chat = scenes.find(button => button.dataset.scene === 'chat');
+const featureText = scenes.map(scene => [
+  scene.dataset.scene, scene.textContent, scene.dataset.keywords, scene.parentElement.querySelector('h3').textContent,
+].join(' ').toLowerCase());
 const themes = [...document.querySelectorAll('.orb')];
 const gallery = document.querySelector('.swatches');
 const themeName = document.querySelector('#see-theme span');
@@ -27,7 +33,7 @@ const systemDark = matchMedia('(prefers-color-scheme: dark)');
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 let followSystem = true;
 let ownsFullscreen = false;
-let selection = { theme: themes[0], scene: scenes[0], dark: systemDark.matches };
+let selection = { theme: themes[0], scene: chat, dark: systemDark.matches };
 
 function apply({ theme, scene, dark }) {
   root.dataset.theme = theme.dataset.theme;
@@ -78,7 +84,7 @@ async function showPreview(next) {
   if (imagePath(next) !== imagePath(shown)) {
     const picture = renderImage(next);
     const img = picture.querySelector('img');
-    img.alt = `${next.scene.textContent} in teams.rs, ${next.theme.ariaLabel} ${next.dark ? 'dark' : 'light'}.`;
+    img.alt = `${next.scene.querySelector('span').firstChild.textContent} in teams.rs, ${next.theme.ariaLabel} ${next.dark ? 'dark' : 'light'}.`;
     try {
       await img.decode();
     } catch {
@@ -98,7 +104,7 @@ async function showPreview(next) {
 
 function navigateDemo() {
   const page = selection.scene.dataset.scene;
-  if (page === 'search-query' || page === 'suggested-edit') {
+  if (['search-query', 'suggested-edit', 'new-chat', 'commands', 'status', 'video', 'recording'].includes(page)) {
     canvas.focus({ preventScroll: true });
   }
   demo.navigate(page);
@@ -132,6 +138,8 @@ async function mountDemo() {
     demo?.free();
     demo = null;
     canvas.remove();
+    if (!selection.scene.hasAttribute('data-preview')) selection = { ...selection, scene: chat };
+    filterExamples();
     sandbox.ariaBusy = 'false';
     expand.disabled = zoom.disabled = true;
     notice.textContent = message;
@@ -216,7 +224,7 @@ document.addEventListener('fullscreenchange', () => {
   }
 });
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && stage.classList.contains('expanded')) {
+  if (event.key === 'Escape' && stage.classList.contains('expanded') && (event.target === expand || selection.scene.dataset.scene !== 'video')) {
     event.preventDefault();
     event.stopPropagation();
     collapse();
@@ -231,11 +239,39 @@ mode.addEventListener('click', () => {
   choose({ dark: !selection.dark });
 });
 
+function filterExamples() {
+  const terms = searchExamples.value.toLowerCase().trim().split(/\s+/);
+  scenes.forEach((scene, index) => {
+    scene.hidden = (!canvas.isConnected && !scene.hasAttribute('data-preview')) || !terms.every(term => featureText[index].includes(term));
+  });
+  for (const section of exampleList.querySelectorAll('section')) {
+    section.hidden = !section.querySelector('button:not([hidden])');
+  }
+  document.querySelector('#no-results').hidden = scenes.some(scene => !scene.hidden);
+  exampleList.scrollTop = 0;
+}
+
 function showExamples(open) {
   explore.ariaExpanded = String(open);
   examples.hidden = !open;
-  if (open) selection.scene.focus({ preventScroll: true });
+  if (!open) return;
+  if (explore.getBoundingClientRect().top < Math.min(390, innerHeight * .65)) {
+    explore.scrollIntoView({ block: 'end', behavior: 'instant' });
+  }
+  examples.style.setProperty('--menu-room', Math.max(160, explore.getBoundingClientRect().top - 14) + 'px');
+  searchExamples.value = '';
+  filterExamples();
+  if (matchMedia('(pointer: fine)').matches) searchExamples.focus({ preventScroll: true });
 }
+searchExamples.addEventListener('input', filterExamples);
+searchExamples.addEventListener('keydown', event => {
+  const first = scenes.find(scene => !scene.hidden);
+  if (first && (event.key === 'ArrowDown' || event.key === 'Enter')) {
+    event.preventDefault();
+    if (event.key === 'Enter') first.click();
+    else first.focus();
+  }
+});
 explore.addEventListener('click', () => showExamples(examples.hidden));
 document.addEventListener('pointerdown', event => {
   if (!examples.hidden && !event.target.closest('.explore')) showExamples(false);
@@ -250,11 +286,18 @@ examples.addEventListener('keydown', event => {
     explore.focus({ preventScroll: true });
   }
 });
+function showDemo(scene) {
+  document.querySelector('.recap audio').pause();
+  if (scene) choose({ scene });
+  const bounds = stage.getBoundingClientRect();
+  if (bounds.top < 0 || bounds.bottom > innerHeight) stage.scrollIntoView({ block: 'center' });
+}
+
 for (const scene of scenes) {
   scene.addEventListener('click', () => {
     showExamples(false);
     explore.focus({ preventScroll: true });
-    choose({ scene });
+    showDemo(scene);
   });
 }
 for (const theme of themes) {
@@ -262,12 +305,13 @@ for (const theme of themes) {
   theme.addEventListener('click', () => choose({ theme }));
 }
 for (const buttons of [scenes, themes, swatches]) {
-  buttons.forEach((button, index) => {
+  buttons.forEach(button => {
     button.addEventListener('keydown', event => {
       const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 }[event.key];
       if (!step) return;
       event.preventDefault();
-      const next = buttons[(index + step + buttons.length) % buttons.length];
+      const visible = buttons.filter(item => !item.hidden);
+      const next = visible[(visible.indexOf(button) + step + visible.length) % visible.length];
       next.focus();
       if (buttons !== scenes) next.click();
     });
@@ -277,9 +321,13 @@ for (const buttons of [scenes, themes, swatches]) {
 for (const button of document.querySelectorAll('[data-jump], #see-theme')) {
   button.addEventListener('click', () => {
     const scene = scenes.find(scene => scene.dataset.scene === button.dataset.jump);
-    if (scene) choose({ scene });
+    if (scene && !canvas.isConnected && !scene.hasAttribute('data-preview')) {
+      document.querySelector('.recap').scrollIntoView({ block: 'center' });
+      document.querySelector('.listen').focus({ preventScroll: true });
+      return;
+    }
+    showDemo(scene);
     (canvas.isConnected ? canvas : explore).focus({ preventScroll: true });
-    stage.scrollIntoView({ block: 'center' });
   });
 }
 

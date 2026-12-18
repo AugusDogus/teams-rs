@@ -13,7 +13,7 @@
   </a>
 </div>
 
-[Open the demo](https://teams.rs/) and send a message in **Design review**. Switch to the weekly calendar, open a channel thread or try a different theme. The demo runs the [Rune](https://github.com/anomalyco/rune) interface in your browser with sample conversations. You don't need a Microsoft account.
+[Open the demo](https://teams.rs/) and send a message in **Design review**. Choose **Sample recording** to play a meeting with generated voices, jump between speakers and try different speeds. Search **Explore demo** for more examples, including channel threads and the weekly calendar. The demo runs the [Rune](https://github.com/anomalyco/rune) interface in your browser with sample conversations. You don't need a Microsoft account.
 
 On desktop, a browser window opens for Microsoft sign-in. The native app then connects directly to the same services Teams uses on the web.
 

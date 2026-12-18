@@ -147,11 +147,15 @@ fn inline(v: &VideoPlayer, media: &Media, volume: f32, size: (f32, f32), t: &Loo
 
 /// The picture filling what holds it: the surface once a picture came,
 /// else the poster faded; what is on its way or failed over it.
-fn picture(v: &VideoPlayer, media: &Media, t: &Look) -> El {
+pub(crate) fn picture(v: &VideoPlayer, media: &Media, t: &Look) -> El {
     let mut p = col().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).center();
     match v.poster.as_ref().filter(|_| !t.streamer).and_then(|pic| media.picture(pic)) {
         Some(poster) if !v.shown.pictured => p = p.child(el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).opacity(0.6).pixels_fit(poster.pixels(), SurfaceFit::Fit)),
         _ => {}
+    }
+    #[cfg(target_arch = "wasm32")]
+    if let Phase::Ready(player) = &v.phase && let Some(pixels) = player.pixels() {
+        p = p.child(el().key("sample-video").role("image").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).pixels_fit(pixels, SurfaceFit::Fit));
     }
     if v.shown.pictured {
         p = p.child(el().key("video-surface").role("image").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).native_surface(&v.surface, SurfaceFit::Fit));
@@ -181,7 +185,7 @@ fn picture(v: &VideoPlayer, media: &Media, t: &Look) -> El {
     p
 }
 
-#[cfg(feature = "calls")]
+#[cfg(any(feature = "calls", target_arch = "wasm32"))]
 pub fn controls(v: &VideoPlayer, width: f32, volume: f32, t: &Look) -> El {
     control_strip(v, false, volume, t, None, width < 460.0)
 }

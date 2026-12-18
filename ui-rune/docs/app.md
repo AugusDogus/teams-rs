@@ -69,6 +69,16 @@ Open `site/index.html` offline in a headless browser. Check that the demo
 canvas stays mounted once `#sandbox` clears `aria-busy`, then exercise the
 examples, theme switcher and fullscreen controls. Switch from Suggested edit
 to Stash and back to Chat before the highlight fades. Chat should stay selected.
+Search Explore demo for playback. Meeting recording and Video player share
+`web/review.webm`, a synthetic Design review clip with the three generated
+voices from the site's audio sample. The browser decodes the clip into
+Rune pixels. The transport controls are shared with desktop. Pick each
+transcript line, scrub, change speed, hold for 2× and release, then expand
+and close the player. The chosen speed and position should survive. Leaving
+Recordings stops playback. Check the title bar shortcut on phones too.
+With the demo script blocked, only the eight static examples should be
+listed and the recording shortcut should take you to the audio sample.
+
 Enable Rune's browser bindings and image codecs explicitly when building
 without default features. Check for illustrated faces in chat and calls.
 The fallback images in `site/shots` use the same canvas at 1280 × 800 and

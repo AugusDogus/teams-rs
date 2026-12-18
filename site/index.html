@@ -56,6 +56,10 @@
         <div class="titlebar">
           <button id="zoom" aria-controls="sandbox" aria-label="Enter fullscreen" title="Enter fullscreen" disabled></button>
           <img src="glass/chat.webp" alt="" width="18" height="15">Teams
+          <button id="try-recording" data-jump="recording" aria-label="Open sample recording">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l6-3.5z" fill="currentColor"/></svg>
+            <span>Sample </span>recording
+          </button>
         </div>
         <div class="window">
           <div class="still">
@@ -76,15 +80,44 @@
             <span>Explore<span> demo</span></span>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>
           </button>
-          <div id="examples" role="group" aria-label="Jump to an example" hidden>
-            <button data-scene="chat"><img src="glass/chat.webp" alt="">Design review</button>
-            <button data-scene="thread"><img src="glass/channels.webp" alt="">Channel thread</button>
-            <button data-scene="calendar-week"><img src="glass/date.webp" alt="">Weekly calendar</button>
-            <button data-scene="call-6"><img src="glass/camera.webp" alt="">Team call</button>
-            <button data-scene="search-query"><img src="glass/lens.webp" alt="">Message search</button>
-            <button data-scene="suggested-several"><img src="glass/drafts.webp" alt="">Suggested drafts</button>
-            <button data-scene="suggested-edit"><img src="glass/pencil.webp" alt="">Suggested edit</button>
-            <button data-scene="stash-open"><img src="glass/archive.webp" alt="">Stashed messages</button>
+          <div id="examples" role="group" aria-label="Explore features" hidden>
+            <input id="find-example" type="search" aria-label="Search demo features" placeholder="Search features" autocomplete="off">
+            <div class="example-list">
+              <section><h3>Meetings</h3>
+                <button data-scene="recording" data-keywords="transcription speaker audio replay seek playback speed video captions"><img src="glass/mic.webp" alt=""><span>Meeting recording<small>Pick a transcript line to play it</small></span></button>
+                <button data-scene="video" data-keywords="playback recording fullscreen volume mute"><img src="glass/camera.webp" alt=""><span>Video player<small>Choose a speed or hold for 2×</small></span></button>
+                <button data-scene="call-6" data-preview data-keywords="meeting camera microphone grid devices"><img src="glass/camera.webp" alt=""><span>Team call<small>Try the roster, chat and layouts</small></span></button>
+                <button data-scene="calendar-week" data-preview data-keywords="agenda day month events"><img src="glass/date.webp" alt=""><span>Weekly calendar<small>Open a meeting or change views</small></span></button>
+                <button data-scene="schedule" data-keywords="new event calendar availability"><img src="glass/pencil.webp" alt=""><span>Schedule a meeting<small>Choose a time in Scheduler</small></span></button>
+              </section>
+              <section><h3>Conversations</h3>
+                <button data-scene="chat" data-preview data-keywords="conversation chat messages mentions quotes format edit forward attach reactions replies"><img src="glass/chat.webp" alt=""><span>Design review<small>Send a reply or react to a message</small></span></button>
+                <button data-scene="thread" data-preview data-keywords="posts teams"><img src="glass/channels.webp" alt=""><span>Channel thread<small>Follow a thread and reply</small></span></button>
+                <button data-scene="files" data-keywords="documents"><img src="glass/archive.webp" alt=""><span>Channel files<small>Browse the Postmortems folder</small></span></button>
+                <button data-scene="activity" data-keywords="unread reactions alerts"><img src="glass/activity.webp" alt=""><span>Activity<small>Catch up on mentions and replies</small></span></button>
+                <button data-scene="members" data-keywords="profiles people"><img src="glass/chat.webp" alt=""><span>Chat members<small>See who’s in Design review</small></span></button>
+                <button data-scene="emoji" data-keywords="reactions composer"><img src="glass/send.webp" alt=""><span>Emoji picker<small>Find an emoji for your message</small></span></button>
+              </section>
+              <section><h3>Drafts</h3>
+                <button data-scene="suggested-several" data-preview data-keywords="agents replies ai"><img src="glass/drafts.webp" alt=""><span>Suggested drafts<small>Review suggestions before inserting</small></span></button>
+                <button data-scene="suggested-edit" data-preview data-keywords="agents edits"><img src="glass/pencil.webp" alt=""><span>Suggested edit<small>Compare a proposed change</small></span></button>
+                <button data-scene="stash-open" data-preview data-keywords="drafts ctrl+s attachments"><img src="glass/archive.webp" alt=""><span>Stashed messages<small>Restore an unfinished message</small></span></button>
+              </section>
+              <section><h3>Search and people</h3>
+                <button data-scene="search-query" data-preview data-keywords="find messages"><img src="glass/lens.webp" alt=""><span>Message search<small>Search across sample chats</small></span></button>
+                <button data-scene="new-chat" data-keywords="dm group people"><img src="glass/chat.webp" alt=""><span>New chat<small>Look up Clara or Felix</small></span></button>
+                <button data-scene="commands" data-keywords="palette shortcuts ctrl+k"><img src="glass/lens.webp" alt=""><span>Commands<small>Find an action or a chat</small></span></button>
+                <button data-scene="status" data-keywords="available busy away"><img src="glass/activity.webp" alt=""><span>Presence<small>Change your status</small></span></button>
+              </section>
+              <section><h3>Settings</h3>
+                <button data-scene="appearance" data-keywords="contrast motion zoom font bubbles sidebar"><img src="glass/pencil.webp" alt=""><span>Appearance<small>Adjust text, spacing and themes</small></span></button>
+                <button data-scene="shortcuts" data-keywords="keybindings"><img src="glass/channels.webp" alt=""><span>Keyboard shortcuts<small>Look up a key or reassign it</small></span></button>
+                <button data-scene="notifications" data-keywords="privacy notifications receipts"><img src="glass/activity.webp" alt=""><span>General settings<small>Explore alerts and streamer mode</small></span></button>
+                <button data-scene="devices" data-keywords="background microphone speakers video"><img src="glass/camera.webp" alt=""><span>Call settings<small>Explore camera and audio options</small></span></button>
+                <button data-scene="agents" data-keywords="mcp feed access"><img src="glass/drafts.webp" alt=""><span>Agent settings<small>Preview desktop permissions</small></span></button>
+              </section>
+              <p id="no-results" role="status" hidden>No matches. Try “video” or “drafts”.</p>
+            </div>
           </div>
         </div>
         <div class="themes" role="group" aria-label="Appearance">
@@ -179,6 +212,8 @@
     <div class="story">
       <h2 id="recap-title">Who said what?</h2>
       <p>Hover over avatars on Teams recordings to see names from the attendance report, call roster or transcript. Pick a line in a local transcript to replay it at speeds from 0.5× to 2×.</p>
+      <button class="jump" data-jump="recording">Open the recording</button>
+      <button class="jump" data-jump="video">Try the video player</button>
     </div>
     <audio controls preload="none" src="stories/meeting.mp3"></audio>
     <div class="playback">
@@ -284,7 +319,7 @@ Explain what the connection can access, then wait for me to approve it in teams.
       <h2 id="faq-title">Good to know</h2>
       <details open>
         <summary>Can I use my work account?</summary>
-        <p>Sign in to the desktop app with your usual Teams account. Your organization’s sign-in policies still apply. The browser demo uses sample conversations.</p>
+        <p>Sign in to the desktop app with your usual Teams account. Your organization’s sign-in policies still apply. The browser demo uses sample conversations. Open <strong>Explore demo</strong> to search for features or choose <strong>Sample recording</strong> to try playback with generated voices.</p>
       </details>
       <details>
         <summary>Is this a native app?</summary>

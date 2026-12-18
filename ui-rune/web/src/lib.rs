@@ -2,13 +2,15 @@
 //! all conversations, calendars, calls and edits live in the fixture cache.
 mod camera;
 mod files;
+mod playback;
+pub(crate) mod recording;
 mod workspace;
 pub(crate) use files::Pick;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use crate::{History, Pane, Teams, cal_scenes, call, panel_scenes, scenes};
+use crate::{History, Pane, SearchMode, SettingsPage, Teams, cal_scenes, call, panel_scenes, scenes};
 use rune::{App, AppHandle};
 use teams_model::{AppView, calendar::CalView, theme::ThemePreference};
 use wasm_bindgen::prelude::*;
@@ -58,6 +60,8 @@ fn try_boot() -> Result<Teams, String> {
     // remains Offline and has no client, account, runtime or disk cache.
     s.svc.offline_mode = teams_core::api::Mode::Live;
     workspace::seed(&mut s)?;
+    s.on_activity(Ok((panel_scenes::fixture_feed(), Vec::new())));
+    s.on_followed(Ok(panel_scenes::fixture_followed()));
     // Load examples once. Dock navigation never replaces a visitor's changes.
     s.receive_draft_feed(teams_model::suggested::Feed::parse(include_str!("feed.json")).map_err(|e| format!("Invalid demo draft feed: {e:?}"))?);
     s.m.write().compose.message_stash.entries = serde_json::from_str(include_str!("../../tests/fixtures/drafts/stash.json")).map_err(|e| format!("Invalid stash fixture: {e}"))?;
@@ -141,15 +145,35 @@ impl Teams {
         if self.call_shown() {
             self.end_call();
         }
-        self.dismiss_top_layer();
+        while let Some(layer) = self.ui.layers.top() {
+            self.close_layer(layer);
+            if self.ui.layers.top() == Some(layer) {
+                return;
+            }
+        }
+        self.ui.files = None;
         self.composer_mut(Pane::Main).stash_selection = None;
         // Chat, Stash and Suggested edit share one conversation. A previous
         // jump must not reselect Suggested edit after switching examples.
         self.ui.transcript.jumps[Pane::Main.ix()] = None;
         self.ui.transcript.flash[Pane::Main.ix()] = None;
-        if page == "calendar-week" {
-            self.show_view(AppView::Calendar);
-            return;
+        match page {
+            "recording" | "video" => {
+                self.show_view(AppView::Recordings);
+                if page == "video" {
+                    self.expand_video();
+                }
+                return;
+            }
+            "activity" => return self.show_view(AppView::Activity),
+            "calendar-week" | "schedule" => {
+                self.show_view(AppView::Calendar);
+                if page == "schedule" {
+                    self.open_new_event();
+                }
+                return;
+            }
+            _ => {}
         }
         self.show_view(AppView::Chat);
         match page {
@@ -159,9 +183,14 @@ impl Teams {
                 self.tick_call();
             }
             "search-query" => crate::overlay_scenes::show_query(self),
-            "thread" => {
+            "thread" | "files" => {
+                self.close_thread();
                 self.open(Pane::Main, panel_scenes::INCIDENTS, None);
-                self.open_thread(panel_scenes::INCIDENT_POST);
+                if page == "files" {
+                    self.toggle_channel_files();
+                } else {
+                    self.open_thread(panel_scenes::INCIDENT_POST);
+                }
             }
             _ => {
                 self.close_thread();
@@ -170,6 +199,16 @@ impl Teams {
                     self.open(Pane::Main, chat, None);
                 }
                 match page {
+                    "new-chat" => self.open_new_chat(),
+                    "commands" => self.open_search(),
+                    "status" => self.open_palette(SearchMode::Status),
+                    "members" => self.open_members_menu(Pane::Main),
+                    "emoji" => self.open_composer_emoji(Pane::Main),
+                    "appearance" => self.open_settings_at(SettingsPage::Appearance),
+                    "shortcuts" => self.open_settings_at(SettingsPage::Keybindings),
+                    "notifications" => self.open_settings_at(SettingsPage::General),
+                    "devices" => self.open_settings_at(SettingsPage::Calls),
+                    "agents" => self.open_settings_at(SettingsPage::Agents),
                     "suggested-several" => self.composer_mut(Pane::Main).suggestions_folded = false,
                     "suggested-edit" => {
                         let target = self.m.read().compose.suggested.feed.as_ref().and_then(|feed| feed.edits.first()).map(|e| e.message.clone());
@@ -188,11 +227,40 @@ impl Teams {
         if self.call_drawn_here() {
             return "call-6";
         }
+        if let Some(page) = self.ui.settings.page {
+            return match page {
+                SettingsPage::Appearance => "appearance",
+                SettingsPage::Keybindings => "shortcuts",
+                SettingsPage::Calls => "devices",
+                SettingsPage::Agents => "agents",
+                _ => "notifications",
+            };
+        }
         if self.search_open() {
-            return "search-query";
+            return match self.ui.palette.mode {
+                SearchMode::People => "new-chat",
+                SearchMode::Status => "status",
+                _ if self.ui.palette.field.text.is_empty() => "commands",
+                _ => "search-query",
+            };
+        }
+        if self.ui.shell.view == AppView::Recordings {
+            return if self.ui.layers.video_player.as_ref().is_some_and(|v| !v.inline()) { "video" } else { "recording" };
+        }
+        if self.ui.shell.view == AppView::Activity {
+            return "activity";
         }
         if self.ui.shell.view == AppView::Calendar {
-            return "calendar-week";
+            return if self.ui.layers.new_event_form.is_some() { "schedule" } else { "calendar-week" };
+        }
+        if self.ui.layers.members_menu.is_some() {
+            return "members";
+        }
+        if self.ui.layers.reaction_picker.is_some() {
+            return "emoji";
+        }
+        if self.ui.files.is_some() {
+            return "files";
         }
         if self.thread_open() {
             return "thread";
@@ -294,9 +362,10 @@ pub fn mount(present: js_sys::Function, page: String, theme: String, dark: bool,
             let wake = std::sync::Arc::new(move || handle.update_if(|s, _| s.publish_pictures()));
             s.m.write().media = crate::media::Media::new(wake, None, crate::media::Limits::DEFAULT);
             // Image::wait cannot block on the web.
-            for (pic, bytes) in crate::reactions::bundled_art().chain(workspace::avatars()) {
+            for (pic, bytes) in workspace::avatars() {
                 s.on_picture(&pic, Ok(Some(bytes.to_vec())));
             }
+            workspace::seed_emoji(s);
             s.resize_demo(width);
             s.appearance(&theme, dark);
             s.navigate(&page);

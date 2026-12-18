@@ -79,6 +79,36 @@ fn prompt(title: &str) -> &'static str {
     }
 }
 
+/// The offline picker has no CDN. Offer the icons we can also draw in the
+/// composer and in a sent message, under their message and reaction keys.
+pub fn seed_emoji(s: &mut Teams) {
+    use teams_core::api::models::EmojiCatalog;
+    use teams_model::html::emoticon_asset_url;
+
+    let mut keys = std::collections::HashSet::new();
+    for (pic, bytes) in crate::reactions::bundled_art() {
+        let Pic::Reaction(key) = &pic else { continue };
+        let id = teams_model::emoji::reaction_art_key(key);
+        if *key != id {
+            s.on_picture(&Pic::Reaction(id.clone()), Ok(Some(bytes.to_vec())));
+        }
+        for target in [
+            pic,
+            Pic::Emoji(id.clone()),
+            Pic::EmojiFrame(emoticon_asset_url(&id, "20_f")),
+            Pic::EmojiFrame(emoticon_asset_url(&id, "40_f")),
+        ] {
+            s.on_picture(&target, Ok(Some(bytes.to_vec())));
+        }
+        keys.insert(id);
+    }
+    let mut categories = std::mem::take(&mut s.m.write().emoji.catalog);
+    for category in &mut categories {
+        category.emoticons.retain(|e| keys.contains(&e.id));
+    }
+    s.m.write().emoji.set_catalog(EmojiCatalog { categories }, crate::reactions::CatalogFrom::Table);
+}
+
 pub fn seed(s: &mut Teams) -> Result<(), String> {
     let mut model = s.m.write();
     let m = &mut *model;

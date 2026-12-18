@@ -43,7 +43,11 @@ use teams_model::call::PlaybackSpeed;
 
 pub use view::{card, layer_view};
 #[cfg(feature = "calls")]
-pub(crate) use view::{controls, playback_surface};
+pub(crate) use view::playback_surface;
+#[cfg(any(feature = "calls", target_arch = "wasm32"))]
+pub(crate) use view::controls;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use view::picture;
 
 use crate::media::Pic;
 use crate::state::{Pane, Teams};
@@ -66,6 +70,8 @@ pub fn is_video(ext: &str) -> bool {
 /// What the window reads and asks of a player: teams-call's, or a test's
 /// ([`Fake`]).
 pub trait Playback {
+    #[cfg(target_arch = "wasm32")]
+    fn pixels(&self) -> Option<&rune::Pixels> { None }
     fn position(&self) -> Duration;
     fn duration(&self) -> Duration;
     fn is_playing(&self) -> bool;
@@ -458,6 +464,14 @@ impl Teams {
         }
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn return_to_recording(&mut self) -> bool {
+        let Some(v) = self.ui.layers.video_player.as_mut() else { return false };
+        if !matches!(v.source, Source::Recording(_)) { return false; }
+        v.presentation = Presentation::Inline;
+        true
+    }
+
     fn toggle_video_full_screen(&mut self, was_full_screen: bool, tx: &mut Tx) {
         let Some(v) = self.ui.layers.video_player.as_mut() else { return };
         match v.presentation {
@@ -509,7 +523,11 @@ impl Teams {
                         && self.ui.shell.view == teams_model::AppView::Recordings
                         && self.ui.recordings.open.as_deref() == Some(_id.as_str())
                 }
-                #[cfg(not(feature = "calls"))]
+                #[cfg(target_arch = "wasm32")]
+                {
+                    self.ui.shell.view == teams_model::AppView::Recordings
+                }
+                #[cfg(not(any(feature = "calls", target_arch = "wasm32")))]
                 {
                     false
                 }

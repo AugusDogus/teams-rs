@@ -1,9 +1,11 @@
-//! The Recordings view in a build without calls (no `calls` feature): it
-//! has no teams-call to read the recordings or play them, so the view says
-//! so.
+//! Builds without calls have no local recording library. The browser
+//! demo provides a single bundled meeting with its own decoder.
 
-use rune::{El, Tx};
+use rune::Tx;
 
+#[cfg(target_arch = "wasm32")]
+pub use crate::web::recording::view;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::look::Look;
 use crate::state::Teams;
 
@@ -20,7 +22,10 @@ impl RecordingsUi {
 }
 
 impl Teams {
-    pub fn recordings_shown(&mut self) {}
+    pub fn recordings_shown(&mut self) {
+        #[cfg(target_arch = "wasm32")]
+        self.sample_meeting();
+    }
 
     pub fn recordings_started(&mut self) {}
 
@@ -31,12 +36,20 @@ impl Teams {
     }
 
     pub fn recordings_poll(&mut self, _: &mut Tx) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        if self.ui.shell.view != teams_model::AppView::Recordings
+            && self.ui.layers.video_player.as_ref().is_some_and(|v| matches!(v.source, crate::video::Source::Recording(_)))
+        {
+            self.ui.layers.video_player = None;
+            return true;
+        }
         false
     }
 }
 
 /// The note in the view's place.
-pub fn view(_: &Teams, _: f32) -> El {
+#[cfg(not(target_arch = "wasm32"))]
+pub fn view(_: &Teams, _: f32) -> rune::El {
     let t = Look::current();
     anomaly_rune_ui::EmptyState::new("view-placeholder", &crate::icons::RECORDINGS, "No recordings")
         .description("This build has no recordings. Open a build with calls enabled to view them.")

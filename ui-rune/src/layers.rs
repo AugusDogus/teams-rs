@@ -272,6 +272,10 @@ impl Teams {
         if layer == Layer::NewEventForm && self.ui.layers.new_event_form.as_ref().is_some_and(|f| f.sending) {
             return;
         }
+        #[cfg(target_arch = "wasm32")]
+        if layer == Layer::VideoPlayer && self.return_to_recording() {
+            return;
+        }
         self.ui.layers.close(layer);
         match layer {
             Layer::Lightbox => self.lightbox_closed(),

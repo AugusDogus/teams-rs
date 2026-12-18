@@ -301,34 +301,76 @@ h1 img {
 #explore svg:last-child { width: 15px; stroke-width: 2.1; }
 #explore[aria-expanded="true"] { background: var(--tint); }
 #explore[aria-expanded="true"] svg:last-child { rotate: 180deg; }
+#try-recording {
+  position: absolute;
+  right: 8px;
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  height: 28px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 550;
+  outline-offset: -2px;
+}
+#try-recording svg { margin-right: 5px; }
+#try-recording span { margin-right: .25em; }
+#try-recording:hover { background: var(--tint); }
 #examples {
   position: absolute;
   z-index: 2;
   bottom: calc(100% + 6px);
   left: 9px;
-  width: min(250px, 90vw);
-  max-height: min(70svh, 470px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 6px;
+  width: min(660px, 100cqw);
+  height: min(76svh, 630px, var(--menu-room, 100svh));
+  padding: 10px 6px 6px;
   background: var(--card);
-  font-size: 15px;
   border-radius: 17px;
   box-shadow: 0 0 0 1px #828ea03b, 0 8px 30px -8px #0a0c1e52;
 }
-#examples button {
+#examples:not([hidden]) { display: flex; flex-direction: column; }
+#find-example {
+  margin: 0 6px 6px;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 10px;
+  font: inherit;
+  color: inherit;
+  background: var(--tint);
+}
+.example-list { overflow-y: auto; overscroll-behavior: contain; }
+.example-list section:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; }
+.example-list h3, #no-results {
+  grid-column: 1 / -1;
+  margin: 12px 12px 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--secondary);
+}
+#examples button:not([hidden]) {
   display: flex;
   align-items: center;
-  width: 100%;
+  text-align: left;
+  font-size: 15px;
+  font-weight: 550;
   gap: 9px;
-  min-height: 44px;
+  min-height: 54px;
   border-radius: 11px;
-  padding: 0 12px 0 6px;
+  padding: 6px 10px;
   outline-offset: -2px;
 }
+#examples small { display: block; font-weight: 430; color: var(--secondary); }
 #examples button:focus-visible, #examples button:hover { background: var(--tint); }
 #examples [aria-pressed="true"]::after { content: "✓"; margin-left: auto; }
 #examples img { width: 32px; }
+@container (max-width: 600px) {
+  .example-list section:not([hidden]) { grid-template-columns: 1fr; }
+  #examples { left: 6px; }
+}
+@container (max-width: 405px) {
+  #try-recording span { display: none; }
+  #try-recording { text-transform: capitalize; right: 2px; }
+}
 .themes { --size: clamp(34px, 3.15cqw, 44px); }
 .orb, #mode, #expand {
   display: grid;
