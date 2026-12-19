@@ -65,9 +65,20 @@ def download(url):
         return dest.read_bytes()
 
 
-def verify(directory, version, sequence):
+def verify_target(file, entry, version, sequence, target):
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
+    name = TARGETS[target].format(version)
+    size = file.stat().st_size
+    sha = digest(file)
+    if (entry["url"], entry["size"], entry["sha256"]) != (f"{REPO}/releases/download/v{version}/{name}", size, sha):
+        raise ValueError(f"Update URL, length or checksum mismatch for {name}")
+    public = Ed25519PublicKey.from_public_bytes(PUBLIC_KEY.read_bytes())
+    message = f"rune-update-v1\0target\0teams-rune\0desktop\0beta\0{sequence}\0{version}\0{target}\0{size}\0sha256:{sha}\0"
+    public.verify(base64.b64decode(entry["signature"], validate=True), message.encode())
+
+
+def verify(directory, version, sequence):
     feed = json.loads((directory / "beta.json").read_bytes())
     release = feed["release"]
     if (feed["schema"], feed["app"], feed["artifact"], feed["channel"], feed["sequence"],
@@ -75,18 +86,11 @@ def verify(directory, version, sequence):
         raise ValueError("Unexpected signed beta identity, sequence or version")
     if set(release["targets"]) != TARGETS.keys():
         raise ValueError("Unexpected update targets")
-    public = Ed25519PublicKey.from_public_bytes(PUBLIC_KEY.read_bytes())
     files = {name: directory / name for name in ["SHA256SUMS", "beta.json"]}
     for target, pattern in TARGETS.items():
         name = pattern.format(version)
         file = files[name] = directory / name
-        entry = release["targets"][target]
-        size = file.stat().st_size
-        sha = digest(file)
-        if (entry["url"], entry["size"], entry["sha256"]) != (f"{REPO}/releases/download/v{version}/{name}", size, sha):
-            raise ValueError(f"Update URL, length or checksum mismatch for {name}")
-        message = f"rune-update-v1\0target\0teams-rune\0desktop\0beta\0{sequence}\0{version}\0{target}\0{size}\0sha256:{sha}\0"
-        public.verify(base64.b64decode(entry["signature"], validate=True), message.encode())
+        verify_target(file, release["targets"][target], version, sequence, target)
     sums = "".join(f"{digest(files[name])}  {name}\n" for name in sorted(files) if name != "SHA256SUMS")
     if set(directory.iterdir()) != set(files.values()) or files["SHA256SUMS"].read_text() != sums:
         raise ValueError("Unexpected release contents or inconsistent SHA256SUMS")
