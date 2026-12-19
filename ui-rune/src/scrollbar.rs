@@ -188,14 +188,12 @@ impl Bar {
 /// Every surface's scrollbar.
 pub struct Scrollbars {
     bars: HashMap<Surface, Bar>,
-    /// Next glide step on a window without vsync, on Rune's clock.
-    pub(crate) glide_at: f64,
 }
 
 impl Default for Scrollbars {
     fn default() -> Scrollbars {
         let plain = Plain::ALL.into_iter().map(Surface::Plain);
-        Scrollbars { bars: Surface::ALL.into_iter().chain(plain).map(|s| (s, Bar::default())).collect(), glide_at: 0.0 }
+        Scrollbars { bars: Surface::ALL.into_iter().chain(plain).map(|s| (s, Bar::default())).collect() }
     }
 }
 

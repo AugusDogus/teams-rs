@@ -17,15 +17,25 @@ class ResourceLimits(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 positive(bad, 3)
 
-    def test_independent_limits_include_growth_and_video(self):
+    def baseline(self):
         old = {
             f"{name}.{metric}": 1 for name in ("idle", "scrolling", "video_call") for metric in score["RESOURCE_LIMITS"]
         }
         old.update(dict.fromkeys(score["CHAT_LIMITS"], 10))
         old.update(switch_p95_ms=15, after_bytes=100 * 2**20, change_bytes=-1)
+        return old
+
+    def test_independent_limits_include_growth_and_video(self):
+        old = self.baseline()
         new = dict(old, change_bytes=15 * 2**20, wheel_ms=16, typing_ms=11)
         new.update({"video_call.cpu_percent": 1.4, "idle.pss_bytes": 0})
         self.assertEqual(set(score["regressions"](old, new)), {"change_bytes", "wheel_ms", "video_call.cpu_percent"})
+
+    def test_two_slow_releases_do_not_hide_a_scroll_regression(self):
+        row = self.baseline()
+        slow = {**row, "scrolling.cpu_percent": 98, "gaps_ms": 33}
+        self.assertEqual(set(score["regressions"](slow, slow)), {"scrolling.cpu_percent", "gaps_ms"})
+        self.assertEqual(score["regressions"](slow, row), {})
 
     def test_gap_includes_first_and_last_wait(self):
         burst = {"input_ms": list(range(0, 300, 50)), "update_ms": [30, 70, 100]}

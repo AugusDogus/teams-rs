@@ -1,0 +1,70 @@
+--- a/crates/rune-host/src/window/host/draw/settle_pace.rs
++++ b/crates/rune-host/src/window/host/draw/settle_pace.rs
+@@ -264,14 +264,6 @@
+                 self.on_compositor_wait(sample.submitted);
+                 return SettlePaceAction::ImmediateRedraw;
+             }
+-            if !sample.vsync_enabled {
+-                self.mode = UnpacedMode::Authoritative;
+-                self.pending_deadline = None;
+-                self.immediate_streak = 0;
+-                self.last_submitted = Some(sample.submitted);
+-                self.scheduled_wake = FrameWakeKind::SelfImmediate;
+-                return SettlePaceAction::ImmediateRedraw;
+-            }
+             let period = sample.grid.interval;
+             if let Some(prev) = self.grid
+                 && !poll_pace::periods_match(prev.interval, period)
+@@ -285,6 +277,11 @@
+                 self.grid = Some(sample.grid);
+                 self.grid_sampled_at = Some(sample.submitted);
+             }
++            // Teams uses unqueued presentation on Xwayland. Only defer the
++            // follow-up redraw. Input and timers can still wake us earlier.
++            if !sample.vsync_enabled {
++                return self.arm_deferred(sample.submitted, sample.grid, 0);
++            }
+             let slack = Duration::from_millis(1).min(period / 8);
+             // Symmetric with `deferred_wait >= period / 2`: tolerates modest dispatch/acquire
+             // overhead (e.g. ~3 ms on a feedbackless 60 Hz window) while staying well below a
+@@ -453,6 +450,11 @@
+     #[cfg(not(target_os = "windows"))]
+     {
+         let mhz = poll_pace::window_refresh_mhz(&win.window);
++        let previous = if present_mode_vsync_enabled(win.config.present_mode) {
++            previous
++        } else {
++            win.native.poll_pace.previous_grid().or(previous)
++        };
+         poll_pace::monitor_grid(mhz, previous, frame_start).unwrap_or(VSyncGrid {
+             timebase: frame_start,
+             interval: poll_pace::validated_refresh_interval(mhz),
+--- a/crates/rune-host/src/window/host/any_host/turn.rs
++++ b/crates/rune-host/src/window/host/any_host/turn.rs
+@@ -166,6 +166,13 @@
+             #[cfg(not(target_os = "windows"))]
+             {
+                 let mhz = crate::window::poll_pace::window_refresh_mhz(&w.window);
++                // The first of poll and self-redraw to sample the monitor
++                // supplies the phase for both on unqueued Xwayland windows.
++                let previous = if crate::window::surface::policy::present_mode_implies_vsync(w.config.present_mode) {
++                    previous
++                } else {
++                    previous.or_else(|| w.native.settle_pace.get().cached_grid())
++                };
+                 crate::window::poll_pace::monitor_grid(mhz, previous, polled)
+             }
+         });
+--- a/crates/rune-host/src/window/host/render/prepare.rs
++++ b/crates/rune-host/src/window/host/render/prepare.rs
+@@ -217,6 +217,10 @@
+                 renderer.supports_first_instance(),
+                 renderer.format(),
+             ) && !compositor_active
++                // The floating composer and date overlay break the rigid
++                // scroll copy. Keep ordinary partial damage on Xwayland,
++                // but skip searching for a reusable shifted framebuffer.
++                && (host.wayland || crate::window::surface::policy::present_mode_implies_vsync(l.config.present_mode))
+                 && crate::render::scroll_blit_fits(size, l.config.format);
+             let scrolling = rt.scrolling();
+             let suppressed_unfocused = renderer.core.is_damage_suppressed_unfocused();

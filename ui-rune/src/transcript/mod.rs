@@ -352,7 +352,10 @@ fn jump_button(pane: Pane, composer_h: f32, t: &Look) -> El {
         .border(1.0, k.c.border_muted)
         .on_press(move |s: &mut Teams, tx: &mut Tx| s.list_to_end(crate::scrollbar::Surface::Transcript(pane), tx));
     let button = crate::chrome::transcript_chip(t, button).key("jump-to-latest");
-    hrow().pin(Some(0.0), None, Some(0.0), Some(composer_h + 10.0)).justify_center().transition(rune::Transition::opacity()).motion(k.motion.overlay).child(button)
+    // Fade in during the glide. At the bottom, retire the button with the
+    // last scroll frame instead of painting an exit over a stationary chat.
+    let fade = rune::Transition::opacity().springs(rune::SpringPair::new(k.motion.overlay, rune::Spring::NONE));
+    hrow().pin(Some(0.0), None, Some(0.0), Some(composer_h + 10.0)).justify_center().transition(fade).child(button)
 }
 
 impl Teams {

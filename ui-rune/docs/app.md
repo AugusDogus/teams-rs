@@ -284,7 +284,7 @@ Rules (deadbolt's): what the hand does at speed is instant; motion only where so
 | Composer toast | app | rises 12 pt with a fade, its row carrying the pill's rise (a child mounted with its parent rides it in) |
 | Incoming call card | agent | comes down 12 pt from the top with a fade on `k.motion.overlay`, leaves the same way |
 | A call reaction sent | user | rises 12 pt with a fade (`chrome::rise`) over the stage's corner, gone after three seconds |
-| Jump to latest | scroll | fades in where it shows on `k.motion.overlay` |
+| Jump to latest | scroll | fades in on `k.motion.overlay` and disappears on reaching the bottom, without an exit animation |
 | Scrollbars | user | Rune-kit `ScrollBar` follows the system overlay preference. The thumb widens on hover. Clicking the track centres it at the pointer and starts a drag. Grabbing it stops a wheel glide. The transcript date appears while scrolling and fades with the overlay after 750 ms. |
 | Wheel notch, trackpad swipe on a list | user | the GPUI app's (`smooth.rs`, `fling.rs`, after Chromium's; `p2_scroll_feel`): a notch glides 120 pt on a 200 ms ease-in-out curve (shorter for larger deltas). A native notch starts at least one 60 Hz step into the curve so the first frame moves visibly. A notch mid-glide keeps its speed when retargeting, a swipe moves 1:1 and, off macOS, coasts on Chromium's fling once the fingers lift, a quick second swipe boosting it; any other hand on the list stops either and wins, as the GPUI app's `SmoothScroll` gives way to a move it didn't make: its thumb, Page Up, Page Down, Home and End, jump to latest, a send, a jump to a message, another chat opened, a reveal (Alt+Up and Alt+Down, the palette's arrows), middle-click autoscroll (rune applies the glide's step, asked by the poll before the frame's handlers, after a reveal or a move to the end, so those go as offsets after it or a frame later: `scrollbar.rs`, `p6_scroll_hands`); a trackpad's finger frames are timed as they arrived (`Tx::input_time`), two handed over in one frame keeping their own times for the fling's speed. The lists the GPUI app's `SmoothScroll` drives (the transcripts, sidebar, Activity, Settings, the calendar's grid, an event's body and tracking, New event's day, the viewers, the emoji and GIF pickers) and the ones with no bar watched as `Surface::Plain`, the wheel over a code block's sideways scroll gliding its list; the mention and attendee suggestions, New event's scheduler grid, the call's device menu and the composer's box step, as the GPUI app's do (none has a `SmoothScroll`; the GPUI app's suggestion lists don't scroll) |
 | Jump flash | user | lit at once, fades linearly over 1.6 s (`Transition::none`) |
@@ -504,13 +504,23 @@ so input passes through the app’s wheel handler.
 
 On Linux the main window checks for the XWAYLAND extension when Rune
 uses X11. Under Xwayland the compositor already schedules presentation.
-The main window uses Rune's automatic renderer, skips the extra FIFO
-queue and times wheel glides and trackpad momentum from the monitor
-refresh rate. A slightly late frame keeps the next deadline. A delay of
-half an interval or more starts a new cadence. The first wheel step
-still draws immediately. Direct X11, Wayland and the separate meeting
-window keep Rune's default vsync. When measuring scrolling, check both
-input latency and CPU during a burst. Rune can redraw between glide steps.
+The main window uses Rune's automatic renderer with unqueued presentation.
+Rune schedules the next glide or fling through `Tx::wake_after(Duration::ZERO)`.
+A second app deadline can discard an early refresh and stall the list for
+two display intervals. The first notch still moves on the input frame.
+
+The Linux build applies `build/rune/x11-pace.patch` to the private Rune
+sources. On an unqueued surface it schedules animation redraws on the
+same monitor clock as poll wakes. Input can still interrupt that wait.
+For this X11 path, keep ordinary partial redraws but skip the search for
+a strip of the previous frame that can be copied to a new scroll offset.
+With floating controls over the transcript, Rune spent time on that
+search and still painted the whole frame.
+Direct X11, Wayland and the separate meeting window keep default vsync.
+On Rune upgrades, check whether unqueued redraws are paced upstream.
+Compare repeated scroll bursts in a private Xwayland window, including
+typing mid-glide, CPU use, visible update intervals and the final return
+to the bottom. A headless clock alone cannot measure presentation.
 
 In a call, each incoming H.264 picture stays in I420 until the pump
 interleaves chroma for NV12. A slot change wakes the pump.

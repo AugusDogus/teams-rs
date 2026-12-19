@@ -19,6 +19,9 @@ CHAT_LIMITS = {
     "wheel_ms": (0.15, 4),
     "gaps_ms": (0.15, 4),
 }
+# Fixed 60 Hz lab. Flag a missed refresh at p95 or sustained use of
+# over a fifth of a core, even if the previous release was equally slow.
+SCROLL_CEILINGS = {"gaps_ms": 25, "scrolling.cpu_percent": 20}
 
 
 def positive(values, count):
@@ -74,7 +77,8 @@ def regressions(before, after):
     findings = {}
     for metric, (fraction, floor) in limits.items():
         previous, current = before[metric], after[metric]
-        if current - previous > max(floor, abs(previous) * fraction):
+        over_budget = metric in SCROLL_CEILINGS and current > SCROLL_CEILINGS[metric]
+        if over_budget or current - previous > max(floor, abs(previous) * fraction):
             findings[metric] = [previous, current]
     return findings
 
