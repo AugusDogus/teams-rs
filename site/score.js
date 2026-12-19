@@ -182,8 +182,23 @@ function createScore(context) {
     timer = setInterval(schedule, 65);
   }
 
-  // When scrubbing through the palettes, lead with a single note instead
-  // of piling entire arpeggios on top of one another.
+  // Keep the glass attack, but skip the delayed echo and room tail.
+  // Fade out unfinished notes as soon as another palette is selected.
+  let lastPalette;
+  function palette(notes, gain = .1) {
+    const now = context.currentTime;
+    lastPalette?.gain.setTargetAtTime(0, now, .01);
+    const output = context.createGain();
+    output.connect(mix);
+    lastPalette = output;
+    notes.forEach((note, i) => {
+      const at = now + i * .055;
+      const level = gain * (1 - .085 * i);
+      tone(output, glass, note, at, level, .42);
+      tone(output, null, note + 19.1, at, level * .23, .12, { attack: .002 });
+    });
+  }
+
   let lastPhrase = -1;
   function phrase(notes, gain = .1, spacing = .084, pan = 0) {
     const now = context.currentTime;
@@ -204,7 +219,7 @@ function createScore(context) {
   }
 
   return {
-    play, stop, phrase, pop, rustle,
+    play, stop, palette, phrase, pop, rustle,
     beats: () => (context.currentTime - start) / (4 * step),
     fadeOut: () => mix.gain.setTargetAtTime(0, context.currentTime, .021),
   };

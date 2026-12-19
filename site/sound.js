@@ -228,8 +228,8 @@
   document.addEventListener('click', event => {
     const button = event.target.closest?.('button, h1 a');
     if (!button) return;
-    if (button.matches('.orb, .swatches button')) effect()?.phrase(tunes[selection.theme.dataset.theme]);
-    else if (button === mode) effect()?.phrase(selection.dark ? [81, 76, 69] : [69, 76, 81], .078, .105);
+    if (button.matches('.orb, .swatches button')) effect()?.palette(tunes[selection.theme.dataset.theme]);
+    else if (button === mode) effect()?.palette(selection.dark ? [81, 76, 69] : [69, 76, 81], .078);
     else if (button.matches('.folder')) {
       const paper = effect();
       paper?.rustle();
