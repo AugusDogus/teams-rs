@@ -532,6 +532,13 @@ whole frames still applies. The same patch starts small Vulkan image
 and buffer pools at 1 MiB each on Linux. Larger allocations, subsequent
 slabs and host-visible staging buffers keep their original sizes.
 
+For an opaque Linux window the frame casts its own shadow so Rune can
+skip shading the hidden centre. Translucent frames keep a separate
+shadow. A raised reaction bar inherits the transcript clip. The Linux
+patch skips reopening a window-sized rounded mask if the inherited
+clip already fits inside it and there is no rotation. Check both cases
+in `p3_hover_press` and inspect the bar in a native window on upgrades.
+
 On Rune upgrades, check whether unqueued redraws are paced upstream.
 Compare repeated scroll bursts in a private Xwayland window, including
 typing mid-glide, CPU use, visible update intervals and the final return
@@ -608,6 +615,21 @@ after extracting the package. It uses a separate display, profile and
 non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
+
+### 61ddc2e, 2026-12-19
+
+[Rune dev](https://github.com/anomalyco/rune/compare/a3f59f2...61ddc2e)
+advanced 49 commits to `61ddc2ebce27ad5d65c9eba8110412aa083c9ac6`.
+Desktop, web and the showcase share this pin. Anomaly UI advanced to
+`146952b7b769ecbe5b02cbd39653bc295e255dc6`. Its lockfile now includes
+rune-dbus for rune-media-av, so the local lockfile hunk is gone.
+
+Native scrolling now uses spatial nodes by default. When only the
+scroll position changes, Rune can keep the uploaded drawing data and
+update offsets instead. It also preserves keyboard focus on virtualized
+controls scrolled out of view and fixes IME selection in the web renderer.
+The paint tests decode tagged primitives and translate their local bounds
+to window pixels before checking them. All four Linux patches still apply.
 
 ### a3f59f2, 2026-12-19
 

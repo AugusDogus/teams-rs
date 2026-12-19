@@ -112,3 +112,20 @@ const PRIMARY: rune::Mods = rune::Mods {
 fn shortcut(other: &'static str, mac: &'static str) -> &'static str {
     if cfg!(target_os = "macos") { mac } else { other }
 }
+
+/// Rune stores scrolled paint relative to a spatial node. Match element
+/// bounds in window pixels while preserving the original paint order.
+fn window_paint<S: 'static>(rt: &rune::Runtime<S>)
+    -> impl DoubleEndedIterator<Item = rune::render::Instance> + ExactSizeIterator + '_
+{
+    let nodes = rt.spatial_nodes();
+    rt.instances.iter().copied().map(move |mut i| {
+        let id = i.spatial_id();
+        if id != 0 {
+            let [x, y] = nodes[usize::from(id)].offset;
+            i.rect[0] += x;
+            i.rect[1] += y;
+        }
+        i
+    })
+}

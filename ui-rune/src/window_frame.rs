@@ -77,14 +77,22 @@ pub fn wrap(s: &Teams, cx: &Cx<Teams>, t: &Look, content: El) -> El {
     let rounding = |a: bool, b: bool| if a || b { 0.0 } else { 10.0 };
     let corners = [rounding(top, left), rounding(top, right), rounding(bottom, right), rounding(bottom, left)];
     let frame = el().w_full().h_full().corners(corners).clip_corners(corners).fill(t.canvas).child(content);
-    let shadow = (!tiled.any()).then(|| {
-        el().pin(Some(inset(left)), Some(inset(top)), Some(inset(right)), Some(inset(bottom)))
-            .corners(corners)
-            .box_shadow(Shadow { x: 0.0, y: 0.0, blur: 5.0, spread: 0.0, color: Color::BLACK.alpha(if t.dark { 0.5 } else { 0.25 }), inset: false })
-    });
+    // An opaque frame hides the centre of its shadow. Rune can shade
+    // just the edges if the fill and shadow belong to the same element.
+    let shadow = Shadow { x: 0.0, y: 0.0, blur: 5.0, spread: 0.0, color: Color::BLACK.alpha(if t.dark { 0.5 } else { 0.25 }), inset: false };
+    let (frame, behind) = if tiled.any() {
+        (frame, None)
+    } else if t.canvas.a == 1.0 {
+        (frame.box_shadow(shadow), None)
+    } else {
+        // A translucent canvas must still show the shadow through it.
+        let behind = el().pin(Some(inset(left)), Some(inset(top)), Some(inset(right)), Some(inset(bottom)))
+            .corners(corners).box_shadow(shadow);
+        (frame, Some(behind))
+    };
     el().key("client-window-frame").w_full().h_full()
         .pl(inset(left)).pt(inset(top)).pr(inset(right)).pb(inset(bottom))
-        .children(shadow).child(frame)
+        .children(behind).child(frame)
         .child(resize_edges(tiled))
 }
 

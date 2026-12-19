@@ -653,7 +653,7 @@ fn search_starts_at_the_top_and_navigation_stays_in_the_footer() {
 /// premultiplied sRGB (the window blends in sRGB).
 fn edges(rt: &Runtime<Teams>, key: &str) -> Vec<[f32; 4]> {
     let r = element(rt, key).rect;
-    rt.instances.iter().filter(|i| i.border[3] > 0.0 && i.params[0] > 0.0 && i.rect.iter().zip(r).all(|(a, b)| (a - b).abs() < 1.0)).map(|i| i.border).collect()
+    crate::window_paint(rt).filter(|i| i.border[3] > 0.0 && i.params[0] > 0.0 && i.rect.iter().zip(r).all(|(a, b)| (a - b).abs() < 1.0)).map(|i| i.border).collect()
 }
 
 fn edged_in(edges: &[[f32; 4]], c: Color) -> bool {

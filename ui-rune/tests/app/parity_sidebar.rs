@@ -600,7 +600,7 @@ fn a_narrow_footer_keeps_the_profile_and_navigation_apart() {
 // Rune encodes a linear fade as a negative width. Index 3 is the bottom edge.
 fn bottom_fade(rt: &Runtime<Teams>, key: &str) -> f32 {
     let [x, y, w, h] = testing::element(rt, key).rect;
-    rt.instances.iter()
+    crate::window_paint(rt)
         .filter(|i| (x..x + w).contains(&i.rect[0]) && (y..y + h).contains(&i.rect[1]))
         .map(|i| -rune::render::unpack_fade(i.fade).0[3])
         .fold(0.0, f32::max)

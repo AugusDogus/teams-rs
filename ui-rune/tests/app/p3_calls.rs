@@ -246,7 +246,7 @@ fn the_react_pickers_faces_are_wanted_as_it_opens_and_play_once_their_strips_are
 fn paint(rt: &Runtime<Teams>, key: &str) -> Vec<[f32; 4]> {
     let [x, y, w, h] = element(rt, key).rect;
     let inside = |r: [f32; 4]| r[0] >= x - 0.5 && r[1] >= y - 0.5 && r[0] + r[2] <= x + w + 0.5 && r[1] + r[3] <= y + h + 0.5;
-    rt.instances.iter().filter(|i| inside(i.rect)).map(|i| i.fill).collect()
+    crate::window_paint(rt).filter(|i| inside(i.rect)).map(|i| i.fill).collect()
 }
 
 /// What `key` draws at rest, under the pointer, then held down (let go

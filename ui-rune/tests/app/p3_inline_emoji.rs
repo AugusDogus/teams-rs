@@ -10,6 +10,7 @@
 //! or triple click on one takes it or its paragraph. The fixtures' emoji
 //! chat (`testing::emoji_chat`), offline, its art fed in by hand.
 
+use rune::render::Kind;
 use rune::{ElementInfo, Key, KeyEvent, Mods, Runtime};
 use teams_rune::html_view::TEXT;
 use teams_rune::testing::{self, FX_PARROT, art, element, emoji_art, emoji_chat, emoji_shown, settle};
@@ -36,12 +37,6 @@ const AGENDA: &str = "1761837900000";
 const CONGRATS: &str = "1761838200000";
 /// The emoticons the chat draws, the sparkle's aside.
 const KEYS: [&str; 8] = ["wave", "party", "smile", "like", "laugh", "heart", "fire", "rocket"];
-/// rune's image paint (`render::KIND_IMAGE`).
-const IMAGE: f32 = 7.0;
-/// rune's plain rect paint (`render::KIND_RECT`), a selection's among them.
-const RECT: f32 = 0.0;
-/// rune's text glyph paint (`render::KIND_GLYPH`).
-const GLYPH: f32 = 2.0;
 
 fn shown(state: Teams) -> Runtime<Teams> {
     let mut rt = testing::runtime(state);
@@ -77,11 +72,9 @@ fn inside(r: [f32; 4], (x, y): (f32, f32)) -> bool {
 /// emoji's character in the emoji font paints as an image too, the size of
 /// its glyph at the text's 14 pt (about 17 by 16).
 fn pictures_in(rt: &Runtime<Teams>, r: [f32; 4]) -> Vec<(usize, [f32; 4])> {
-    let mut out: Vec<(usize, [f32; 4])> = rt
-        .instances
-        .iter()
+    let mut out: Vec<(usize, [f32; 4])> = crate::window_paint(rt)
         .enumerate()
-        .filter(|(_, i)| i.params[1] == IMAGE && i.rect[2] >= 19.5 && i.rect[3] >= 19.5 && inside(r, centre(i.rect)))
+        .filter(|(_, i)| i.kind() == Some(Kind::Image) && i.rect[2] >= 19.5 && i.rect[3] >= 19.5 && inside(r, centre(i.rect)))
         .map(|(n, i)| (n, i.rect))
         .collect();
     out.sort_by(|a, b| (a.1[1].round(), a.1[0]).partial_cmp(&(b.1[1].round(), b.1[0])).unwrap_or(std::cmp::Ordering::Equal));
@@ -187,7 +180,7 @@ fn a_selection_across_emoji_tints_their_pictures_and_copies_their_characters() {
     // a picture in its band.
     for (n, p) in &pictures {
         let line_box = |r: [f32; 4]| (r[1] - para[1]).abs() < 1.0 && (r[3] - TEXT.line_px()).abs() < 1.0;
-        let tinted = rt.instances.iter().skip(n + 1).any(|i| i.params[1] == RECT && line_box(i.rect) && inside(i.rect, centre(*p)));
+        let tinted = crate::window_paint(&rt).skip(n + 1).any(|i| i.kind() == Some(Kind::Rect) && line_box(i.rect) && inside(i.rect, centre(*p)));
         assert!(tinted, "the selection over {p:?}");
     }
     rt.key(KeyEvent { key: Key::Command('c'), mods: Mods { cmd: true, ..Mods::default() } });
@@ -216,7 +209,7 @@ fn emoji_in_one_word_are_each_their_own_picture() {
 /// The text glyphs painted inside `r`, by where each is: what moves when
 /// a paragraph reflows.
 fn glyphs_in(rt: &Runtime<Teams>, r: [f32; 4]) -> Vec<[f32; 4]> {
-    rt.instances.iter().filter(|i| i.params[1] == GLYPH && inside(r, centre(i.rect))).map(|i| i.rect).collect()
+    crate::window_paint(rt).filter(|i| i.kind() == Some(Kind::Glyph) && inside(r, centre(i.rect))).map(|i| i.rect).collect()
 }
 
 #[test]
@@ -228,7 +221,7 @@ fn an_emoji_has_its_room_from_the_start_and_nothing_moves_when_its_art_comes() {
     // painted there, not even the character in the emoji font.
     assert!(pictures_in(&rt, before.rect).is_empty(), "no art yet");
     let glyphs = glyphs_in(&rt, before.rect);
-    let drawn = |r: [f32; 4]| rt.instances.iter().filter(|i| i.params[1] == IMAGE && i.rect[2] > 1.0 && inside(r, centre(i.rect))).count();
+    let drawn = |r: [f32; 4]| crate::window_paint(&rt).filter(|i| i.kind() == Some(Kind::Image) && i.rect[2] > 1.0 && inside(r, centre(i.rect))).count();
     assert_eq!(drawn(before.rect), 0, "no emoji font glyph in the rooms");
     assert_eq!(
         before.text.as_deref(),
@@ -390,9 +383,9 @@ fn a_line_may_end_between_a_picture_and_the_letters_beside_it() {
         let line = TEXT.line_px();
         // Each line's pieces left to right, each a picture or a letter.
         let mut lines: Vec<Vec<(f32, bool)>> = vec![Vec::new(); ((para[3] / line).round() as usize).max(1)];
-        for i in rt.instances.iter().filter(|i| inside(para, centre(i.rect))) {
-            let picture = i.params[1] == IMAGE && i.rect[2] >= 19.5;
-            if !picture && i.params[1] != GLYPH {
+        for i in crate::window_paint(&rt).filter(|i| inside(para, centre(i.rect))) {
+            let picture = i.kind() == Some(Kind::Image) && i.rect[2] >= 19.5;
+            if !picture && i.kind() != Some(Kind::Glyph) {
                 continue;
             }
             assert!(i.rect[0] + i.rect[2] <= para[0] + para[2] + 1.0, "nothing past {width} pt: {:?} in {para:?}", i.rect);

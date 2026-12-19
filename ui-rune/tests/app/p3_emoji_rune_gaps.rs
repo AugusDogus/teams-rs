@@ -15,6 +15,7 @@
 //! - The composer: a field ignores inline_icon. Rune's pill_inline_image
 //!   requires an atomic pill, while ordinary emoji remain editable text.
 
+use rune::render::Kind;
 use std::cell::Cell;
 
 use rune::{Color, Cursor, El, InlineIcon, Link, Pixels, Span, TextEdit};
@@ -22,10 +23,6 @@ use teams_rune::html_view::TEXT;
 use teams_rune::testing::{self, settle};
 use teams_rune::Teams;
 
-/// rune's image paint (`render::KIND_IMAGE`).
-const IMAGE: f32 = 7.0;
-/// rune's text glyph paint (`render::KIND_GLYPH`).
-const GLYPH: f32 = 2.0;
 
 /// How the prototype lays a picture out.
 #[derive(Clone, Copy, PartialEq)]
@@ -98,7 +95,7 @@ fn drawn(way: Way) -> rune::Runtime<Teams> {
 
 /// The pictures painted (images at least 19.5 pt across).
 fn rooms(rt: &rune::Runtime<Teams>) -> Vec<[f32; 4]> {
-    rt.instances.iter().filter(|i| i.params[1] == IMAGE && i.rect[2] >= 19.5).map(|i| i.rect).collect()
+    crate::window_paint(rt).filter(|i| i.kind() == Some(Kind::Image) && i.rect[2] >= 19.5).map(|i| i.rect).collect()
 }
 
 /// The text selected by a drag from `from` to `to` (x, on the line).
@@ -144,7 +141,7 @@ fn a_drag_ending_inside_a_picture_takes_it_by_the_room_not_by_its_middle() {
     let one = drawn(Way::Before);
     let (halves, before) = (rooms(&rt)[0], rooms(&one)[0]);
     assert!((halves[0] - before[0] - 10.0).abs() < 0.5, "the picture half a room right: {halves:?} against {before:?}");
-    let last = |rt: &rune::Runtime<Teams>| rt.instances.iter().filter(|i| i.params[1] == GLYPH).map(|i| i.rect[0]).fold(f32::MIN, f32::max);
+    let last = |rt: &rune::Runtime<Teams>| crate::window_paint(rt).filter(|i| i.kind() == Some(Kind::Glyph)).map(|i| i.rect[0]).fold(f32::MIN, f32::max);
     assert!((last(&rt) - last(&one) - 10.0).abs() < 0.5, "the text after it ten points on: {} against {}", last(&rt), last(&one));
 }
 

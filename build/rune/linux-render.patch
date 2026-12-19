@@ -40,3 +40,22 @@
 +                slab_cap = 1024 * 1024;
              }
          }
+--- a/crates/rune-runtime-paint/src/runtime/paint/build/cold.rs
++++ b/crates/rune-runtime-paint/src/runtime/paint/build/cold.rs
+@@ -472,6 +472,16 @@
+                     (mask, radii)
+                 };
+                 let (mw, mh) = ((mask[2] - mask[0]).max(0.0), (mask[3] - mask[1]).max(0.0));
++                // A raised control still inherits its rectangular clip. If that
++                // clip fits inside the rounded mask, no corner can touch it.
++                // Keep the layer for transformed subtrees and uncertain bounds.
++                let inner = pinh_clips.0;
++                if self.paint.inh_mod_of(pinh).turn == 0 && k == 0
++                    && inner[2] > inner[0] && inner[3] > inner[1]
++                    && inside_rounded(inner, mask, radii)
++                {
++                    continue;
++                }
+                 let start = self.instances.len();
+                 let mut marker =
+                     Instance::begin_layer([mask[0], mask[1], mw, mh], mask, Default::default());

@@ -14,7 +14,7 @@ use teams_rune::{Layer, SettingsPage, Teams};
 fn paint(rt: &Runtime<Teams>, key: &str) -> Vec<[f32; 4]> {
     let [x, y, w, h] = element(rt, key).rect;
     let inside = |r: [f32; 4]| r[0] >= x - 0.5 && r[1] >= y - 0.5 && r[0] + r[2] <= x + w + 0.5 && r[1] + r[3] <= y + h + 0.5;
-    rt.instances.iter().filter(|i| inside(i.rect)).map(|i| i.fill).collect()
+    crate::window_paint(rt).filter(|i| inside(i.rect)).map(|i| i.fill).collect()
 }
 
 fn centre(rt: &Runtime<Teams>, key: &str) -> (f32, f32) {
@@ -194,7 +194,7 @@ fn a_recorded_lines_time_turns_accent_under_the_pointer() {
 /// The fills drawn inside `rect`.
 fn paint_in(rt: &Runtime<Teams>, [x, y, w, h]: [f32; 4]) -> Vec<[f32; 4]> {
     let inside = |r: [f32; 4]| r[0] >= x - 0.5 && r[1] >= y - 0.5 && r[0] + r[2] <= x + w + 0.5 && r[1] + r[3] <= y + h + 0.5;
-    rt.instances.iter().filter(|i| inside(i.rect)).map(|i| i.fill).collect()
+    crate::window_paint(rt).filter(|i| inside(i.rect)).map(|i| i.fill).collect()
 }
 
 #[test]
@@ -229,4 +229,24 @@ fn send_and_join_fade_under_the_pointer() {
     let rest = paint(&rt, join);
     hover(&mut rt, join);
     assert_ne!(paint(&rt, join), rest, "Join fades under the pointer");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn raised_controls_keep_the_window_corners_only_where_their_clip_reaches_them() {
+    use rune::{App, AppSpec, Color, Env, el, render::Kind};
+
+    let size = (300.0, 180.0);
+    for inset in [0.0, 24.0] {
+        let app = App::new(AppSpec::new("Chat", size, || 0.0_f32, |top, _| {
+            let bar = el().size(300.0, 64.0).fill(Color::WHITE).raise();
+            let pane = el().absolute(0.0, *top).size(300.0, 48.0).clip_soft(0.0).child(bar);
+            el().w_full().h_full().clip_rounded(12.0).child(pane)
+        }));
+        let mut rt = app.init(move || inset).headless_runtime(size, Env::new(true, 1.0));
+        rt.frame(0.0);
+        let mask = rt.instances.iter().any(|i| i.kind() == Some(Kind::Layer) && i.fade[3] != 0);
+        assert_eq!(mask, inset == 0.0);
+        assert!(rt.instances.iter().any(|i| i.kind() == Some(Kind::Rect) && i.clip == [0.0, inset, 300.0, inset + 48.0]));
+    }
 }

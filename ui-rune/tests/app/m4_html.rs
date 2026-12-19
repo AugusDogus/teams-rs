@@ -2,6 +2,7 @@
 //! fixtures in `tests/fixtures/html` parsed into block trees, and the
 //! trees drawn in a transcript (texts, markers, cells side by side).
 
+use rune::render::Kind;
 use teams_rune::html_view::{Block, EmojiArt, Inline, Mark, parse};
 use teams_rune::testing::{self, element, settle};
 use teams_rune::{History, Pane};
@@ -242,7 +243,7 @@ fn a_quote_is_drawn_on_its_own_ground() {
 /// The paint of text glyphs (rune's glyph kind) inside `r`.
 fn glyphs_inside(rt: &rune::Runtime<teams_rune::Teams>, r: [f32; 4]) -> Vec<[f32; 4]> {
     let inside = |g: [f32; 4]| g[0] + g[2] / 2.0 >= r[0] && g[0] + g[2] / 2.0 <= r[0] + r[2] && g[1] + g[3] / 2.0 >= r[1] && g[1] + g[3] / 2.0 <= r[1] + r[3];
-    rt.instances.iter().filter(|i| i.params[1] == 2.0 && inside(i.rect)).map(|i| i.rect).collect()
+    crate::window_paint(rt).filter(|i| i.kind() == Some(Kind::Glyph) && inside(i.rect)).map(|i| i.rect).collect()
 }
 
 /// main's 2bd7a56 fixed the GPUI app's inline flow, which wrapped a

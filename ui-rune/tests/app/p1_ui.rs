@@ -7,6 +7,7 @@
 //! signing out. The live copy's paths are judged as the live copy
 //! (`offline_mode`), the client's answers fed in by hand; nothing goes out.
 
+use rune::render::Kind;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
@@ -58,7 +59,7 @@ fn within(rt: &Runtime<Teams>, key: &str) -> Vec<ElementInfo> {
 fn glyphs_in(rt: &Runtime<Teams>, key: &str) -> usize {
     let r = element(rt, key).rect;
     let inside = |x: f32, y: f32| x >= r[0] - 1.0 && x <= r[0] + r[2] + 1.0 && y >= r[1] - 1.0 && y <= r[1] + r[3] + 1.0;
-    rt.instances.iter().filter(|i| i.params[1] == 2.0 && inside(i.rect[0], i.rect[1])).count()
+    crate::window_paint(rt).filter(|i| i.kind() == Some(Kind::Glyph) && inside(i.rect[0], i.rect[1])).count()
 }
 
 /// Whether something in the element keyed `key` shows pressed while the

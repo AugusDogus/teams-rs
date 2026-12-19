@@ -37,7 +37,7 @@ fn wall_at(rt: &mut Runtime<Teams>, now: NaiveDateTime) {
 fn ringed(rt: &Runtime<Teams>, key: &str) -> bool {
     let [x, y, w, h] = element(rt, key).rect;
     let inside = |r: [f32; 4]| r[0] >= x - 1.0 && r[1] >= y - 1.0 && r[0] + r[2] <= x + w + 1.0 && r[1] + r[3] <= y + h + 1.0;
-    let drawn: Vec<_> = rt.instances.iter().filter(|i| inside(i.rect)).collect();
+    let drawn: Vec<_> = crate::window_paint(rt).filter(|i| inside(i.rect)).collect();
     let ring = drawn.iter().any(|i| i.params[0] > 0.0 && i.border[3] > 0.0);
     if !ring {
         eprintln!("{key} at {:?}: {:?}", [x, y, w, h], drawn.iter().map(|i| (i.rect, i.params, i.border)).collect::<Vec<_>>());
@@ -168,7 +168,7 @@ fn a_location_link_stays_selectable_and_keeps_its_menu() {
     let mut rt = testing::runtime(s);
     settle(&mut rt);
     let [x, y, w, h] = element(&rt, "ev-where-dlg").rect;
-    let line = rt.instances.iter().find(|i| i.rect[0] >= x - 0.5 && i.rect[1] >= y && i.rect[1] + i.rect[3] <= y + h + 0.5 && i.rect[3] <= 2.5 && i.rect[2] > 40.0);
+    let line = crate::window_paint(&rt).find(|i| i.rect[0] >= x - 0.5 && i.rect[1] >= y && i.rect[1] + i.rect[3] <= y + h + 0.5 && i.rect[3] <= 2.5 && i.rect[2] > 40.0);
     assert!(line.is_some(), "underlined, as a link");
     // Dragged across from past its end (a press on the link itself is
     // the link's), its words are selected.

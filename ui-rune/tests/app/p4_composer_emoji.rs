@@ -10,15 +10,11 @@
 //! and send give its character; a plain box draws characters. Offline on
 //! the fixtures, the art fed in by hand.
 
+use rune::render::Kind;
 use rune::{Ime, Key, KeyEvent, Mods, Runtime};
 use teams_rune::testing::{self, DESIGN_REVIEW, art, element, fixture_me, fixtures, press, settle};
 use teams_rune::{Pane, Pic, Teams};
 
-/// rune's image paint (`render::KIND_IMAGE`), the emoji font's glyphs
-/// among them.
-const IMAGE: f32 = 7.0;
-/// rune's plain rect paint (`render::KIND_RECT`).
-const RECT: f32 = 0.0;
 /// The box's line (`look::BODY`, 14 on 21).
 const LINE: f32 = 21.0;
 const SHIFT: Mods = Mods { shift: true, cmd: false, alt: false, ctrl: false, logo: false };
@@ -100,9 +96,8 @@ fn glyph_alphas(rt: &Runtime<Teams>) -> Vec<f32> {
     let b = element(rt, "composer-box").rect;
     let pics = pictures(rt);
     let a_picture = |r: [f32; 4]| pics.iter().any(|p| (p[0] - r[0]).abs() < 0.6 && (p[1] - r[1]).abs() < 0.6 && (p[2] - r[2]).abs() < 0.6);
-    rt.instances
-        .iter()
-        .filter(|i| i.params[1] == IMAGE && i.rect[2] > 12.0 && i.rect[2] < 19.0 && i.rect[0] >= b[0] && i.rect[0] < b[0] + b[2] && i.rect[1] >= b[1] && i.rect[1] < b[1] + b[3])
+    crate::window_paint(rt)
+        .filter(|i| i.kind() == Some(Kind::Image) && i.rect[2] > 12.0 && i.rect[2] < 19.0 && i.rect[0] >= b[0] && i.rect[0] < b[0] + b[2] && i.rect[1] >= b[1] && i.rect[1] < b[1] + b[3])
         .filter(|i| !a_picture(i.rect))
         .map(|i| i.fill[3])
         .collect()
@@ -249,23 +244,23 @@ fn the_selection_is_under_the_pictures_and_the_caret_over_them() {
     // Painted after the picture (the field's own, at the same place, before
     // it).
     let pic = pictures(&rt)[0];
-    let first = |rt: &Runtime<Teams>, r: [f32; 4], kind: f32| rt.instances.iter().position(|i| i.params[1] == kind && i.fill[3] > 0.0 && (i.rect[0] - r[0]).abs() < 0.6 && (i.rect[1] - r[1]).abs() < 0.6);
-    let last = rt.instances.iter().rposition(|i| i.params[1] == RECT && i.fill[3] > 0.0 && (i.rect[0] - copy[0]).abs() < 0.6 && (i.rect[1] - copy[1]).abs() < 0.6);
-    let p = first(&rt, pic, IMAGE);
+    let first = |rt: &Runtime<Teams>, r: [f32; 4], kind: Kind| crate::window_paint(rt).position(|i| i.kind() == Some(kind) && i.fill[3] > 0.0 && (i.rect[0] - r[0]).abs() < 0.6 && (i.rect[1] - r[1]).abs() < 0.6);
+    let last = crate::window_paint(&rt).rposition(|i| i.kind() == Some(Kind::Rect) && i.fill[3] > 0.0 && (i.rect[0] - copy[0]).abs() < 0.6 && (i.rect[1] - copy[1]).abs() < 0.6);
+    let p = first(&rt, pic, Kind::Image);
     assert!(matches!((p, last), (Some(p), Some(c)) if p < c), "picture {p:?} then caret {last:?}");
     // Elsewhere the caret is the field's alone.
     caret_to(&mut rt, 0);
     assert!(rt.elements().iter().all(|e| e.key.as_deref() != Some("emoji-caret")));
     // A selection across it paints under the picture.
     let line_band = |rt: &Runtime<Teams>| {
-        rt.instances.iter().position(|i| {
-            i.params[1] == RECT && i.fill[3] > 0.0 && (15.0..=25.0).contains(&i.rect[3]) && i.rect[0] <= pic[0] && i.rect[0] + i.rect[2] >= pic[0] + pic[2] && i.rect[1] <= pic[1] + pic[3] / 2.0 && i.rect[1] + i.rect[3] >= pic[1] + pic[3] / 2.0
+        crate::window_paint(rt).position(|i| {
+            i.kind() == Some(Kind::Rect) && i.fill[3] > 0.0 && (15.0..=25.0).contains(&i.rect[3]) && i.rect[0] <= pic[0] && i.rect[0] + i.rect[2] >= pic[0] + pic[2] && i.rect[1] <= pic[1] + pic[3] / 2.0 && i.rect[1] + i.rect[3] >= pic[1] + pic[3] / 2.0
         })
     };
     assert_eq!(line_band(&rt), None, "nothing selected yet");
     rt.key(KeyEvent { key: Key::Command('a'), mods: CMD });
     rt.frame(1.0 / 60.0);
-    let pic_at = first(&rt, pic, IMAGE).unwrap_or_else(|| panic!("no picture paint"));
+    let pic_at = first(&rt, pic, Kind::Image).unwrap_or_else(|| panic!("no picture paint"));
     let selection = line_band(&rt);
     assert!(matches!(selection, Some(s) if s < pic_at), "selection {selection:?} under picture {pic_at}");
 }
@@ -316,7 +311,7 @@ fn an_emoji_stays_visible_until_its_art_arrives() {
 /// The opaque rects (rune's caret, its copy) painted with their corner at
 /// `r`'s, in paint order.
 fn rects_at(rt: &Runtime<Teams>, r: [f32; 4]) -> Vec<usize> {
-    rt.instances.iter().enumerate().filter(|(_, i)| i.params[1] == RECT && i.fill[3] > 0.0 && (i.rect[0] - r[0]).abs() < 0.6 && (i.rect[1] - r[1]).abs() < 0.6).map(|(n, _)| n).collect()
+    crate::window_paint(rt).enumerate().filter(|(_, i)| i.kind() == Some(Kind::Rect) && i.fill[3] > 0.0 && (i.rect[0] - r[0]).abs() < 0.6 && (i.rect[1] - r[1]).abs() < 0.6).map(|(n, _)| n).collect()
 }
 
 #[test]
@@ -332,7 +327,7 @@ fn a_persons_card_over_the_window_leaves_the_caret_over_the_picture() {
     assert!(rt.find("profile-card").is_some(), "the card is drawn");
     assert!(rt.state.composer(Pane::Main).edit.focused, "the box keeps the keyboard");
     let pic = pictures(&rt)[0];
-    let picture = rt.instances.iter().position(|i| i.params[1] == IMAGE && i.fill[3] > 0.0 && (i.rect[0] - pic[0]).abs() < 0.6 && (i.rect[1] - pic[1]).abs() < 0.6);
+    let picture = crate::window_paint(&rt).position(|i| i.kind() == Some(Kind::Image) && i.fill[3] > 0.0 && (i.rect[0] - pic[0]).abs() < 0.6 && (i.rect[1] - pic[1]).abs() < 0.6);
     let carets = rects_at(&rt, copy);
     assert!(
         matches!((picture, carets.as_slice()), (Some(p), [own, .., again]) if *own < p && p < *again),

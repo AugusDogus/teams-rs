@@ -4,7 +4,7 @@ cargo-features = ["profile-rustflags"]
 
 [package]
 name = "teams-rune"
-version = "0.1.37"
+version = "0.1.38"
 edition = "2024"
 license = "GPL-3.0-only"
 description = "Native Microsoft Teams desktop client built with Rune"
@@ -17,13 +17,13 @@ autotests = false
 zip = { version = "2", default-features = false, features = ["deflate"] }
 anomaly-rune-ui = { path = "target/anomaly-rune-ui/crates/anomaly-rune-ui" }
 # Keep the app's snapshot and scene flags available in release builds.
-rune = { git = "https://github.com/anomalyco/rune", rev = "a3f59f27fcbab51ac90881cbfa0648a8ed6c0d23", features = ["native-file-dialog", "tooling"] }
-rune-update = { git = "https://github.com/anomalyco/rune", rev = "a3f59f27fcbab51ac90881cbfa0648a8ed6c0d23", optional = true }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "a3f59f27fcbab51ac90881cbfa0648a8ed6c0d23", features = ["markdown"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "61ddc2ebce27ad5d65c9eba8110412aa083c9ac6", features = ["native-file-dialog", "tooling"] }
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "61ddc2ebce27ad5d65c9eba8110412aa083c9ac6", optional = true }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "61ddc2ebce27ad5d65c9eba8110412aa083c9ac6", features = ["markdown"] }
 # OpenCode's design language as a Kit (the default theme, and the type,
 # radii, glyphs and motion every other theme keeps), with its Inter and
 # IBM Plex Mono; at rune's rev, as hokum and deadbolt pin it.
-rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "a3f59f27fcbab51ac90881cbfa0648a8ed6c0d23" }
+rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "61ddc2ebce27ad5d65c9eba8110412aa083c9ac6" }
 directories = "5"
 tempfile = "3"
 teams-core = { path = "../crates/core" }
@@ -62,7 +62,7 @@ uuid = { version = "1", features = ["v4"] }
 teams-call = { path = "../crates/call", optional = true }
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
-rune-notify = { git = "https://github.com/anomalyco/rune", rev = "a3f59f27fcbab51ac90881cbfa0648a8ed6c0d23" }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "61ddc2ebce27ad5d65c9eba8110412aa083c9ac6" }
 fontique = "0.12"
 
 [target.'cfg(windows)'.dependencies]
