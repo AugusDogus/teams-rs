@@ -1,0 +1,42 @@
+--- a/crates/rune-host/src/window/surface/setup.rs
++++ b/crates/rune-host/src/window/surface/setup.rs
+@@ -101,10 +101,14 @@
+     }
+     renderer.attach_gpu(gpu);
+     if params.retain_large_damage {
+-        renderer.core.set_retained_damage_policy(
+-            rune_render_core::damaged::RetainedDamagePolicy::for_adapter(Some(&gpu.adapter))
+-                .with_large_damage_opt_in(true),
+-        );
++        use rune_render_core::damaged::RetainedDamagePolicy;
++        // Teams opts its Xwayland meeting into partial redraws on discrete
++        // GPUs too. Keep the normal damage planner and whole-frame guards.
++        let policy = match renderer.core.retained_damage_policy() {
++            RetainedDamagePolicy::Disabled => RetainedDamagePolicy::Standard,
++            policy => policy.with_large_damage_opt_in(true),
++        };
++        renderer.core.set_retained_damage_policy(policy);
+     }
+     renderer.set_srgb_blend(effective_srgb_blend);
+     renderer.core.set_prewarm_effects_if_hooked(host_prewarm_effects(
+--- a/crates/rune-gpu/src/vulkan/allocator.rs
++++ b/crates/rune-gpu/src/vulkan/allocator.rs
+@@ -535,7 +535,7 @@
+         let wants_map = matches!(class, MemoryClass::HostUpload | MemoryClass::HostReadback);
+         let size = reqs.size.max(1);
+         let align = reqs.alignment.max(1);
+-        let slab_cap = if wants_map { HOST_SLAB_SIZE } else { GPU_ONLY_SLAB_SIZE };
++        let mut slab_cap = if wants_map { HOST_SLAB_SIZE } else { GPU_ONLY_SLAB_SIZE };
+
+         let large_host_buf = wants_map && matches!(kind, AllocationKind::Buffer(_)) && size >= DEDICATED_THRESHOLD;
+         let large_dev_img = !wants_map && matches!(kind, AllocationKind::Image(_)) && size >= DEDICATED_THRESHOLD;
+@@ -586,5 +586,9 @@
+                         });
+                     }
+                 }
++            } else if class == MemoryClass::GpuOnly && size <= 512 * 1024 {
++                // Small UI buffers and images use separate pools. Start
++                // each at 1 MiB, keeping the usual size for later slabs.
++                slab_cap = 1024 * 1024;
+             }
+         }

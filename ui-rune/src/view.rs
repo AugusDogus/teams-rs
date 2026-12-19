@@ -137,7 +137,10 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         let side = sidebar::view(s, &t);
         if show_spaces { side.pb(footer_h) } else { side.child(sidebar::footer(s, &t, shell.sidebar_w()).w_full()) }
     };
+    // The root already paints the same ground. Keep both fills when
+    // the palette is translucent and the second coat changes the colour.
     let split = SplitView::new(main);
+    let split = if t.sidebar.a == 1.0 { split.no_background() } else { split };
     let split = if drawer {
         split
     } else {

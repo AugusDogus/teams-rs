@@ -523,6 +523,15 @@ and switching on the first native video frame created another Vulkan
 device and delayed the first picture. On a GPU-backed stage, Rune draws
 the native video surface. Direct X11 and Wayland keep the CPU-first
 meeting window and its single-camera VA-API path.
+
+On Xwayland the meeting window opts into retaining the previous frame. The
+Linux build extends Rune's `retain_large_damage` option to discrete GPUs
+in `build/rune/linux-render.patch`. Rune can redraw the camera tile
+without repainting the entire meeting window. Its normal fallback to
+whole frames still applies. The same patch starts small Vulkan image
+and buffer pools at 1 MiB each on Linux. Larger allocations, subsequent
+slabs and host-visible staging buffers keep their original sizes.
+
 On Rune upgrades, check whether unqueued redraws are paced upstream.
 Compare repeated scroll bursts in a private Xwayland window, including
 typing mid-glide, CPU use, visible update intervals and the final return

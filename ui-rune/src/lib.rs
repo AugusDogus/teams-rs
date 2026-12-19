@@ -390,7 +390,9 @@ fn app(cache: &Cache) -> rune::App<Teams> {
         // A later CPU-to-GPU handover for video creates a second device.
         // Only chat needs unqueued presentation for wheel input.
         app = app.cpu_first(rune::CpuFirst::Auto).vsync(false);
-        meeting.cpu_first(rune::CpuFirst::Auto)
+        // Reuse the controls around the changing video tile. The Linux
+        // patch also honors this opt-in on discrete GPUs.
+        meeting.cpu_first(rune::CpuFirst::Auto).retain_large_damage(true)
     } else {
         meeting
     };
