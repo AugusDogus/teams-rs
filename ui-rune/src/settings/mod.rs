@@ -109,7 +109,9 @@ pub struct SettingsUi {
     #[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
     pub(crate) updater: Option<crate::updates::Status>,
     #[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
-    pub(crate) restart_focused: bool,
+    pub(crate) update_focused: bool,
+    #[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
+    pub(crate) update_hovered: bool,
     address_copy: anomaly_rune_ui::CopyButtonState,
     shortcut_filter: TextEdit,
     /// The typography pickers.

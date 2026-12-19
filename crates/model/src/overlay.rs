@@ -38,13 +38,15 @@ pub enum Layer {
     OrgModal,
     MattingSetup,
     DeleteConfirm,
+    UpdateReview,
 }
 
 impl Layer {
     /// Topmost first.
-    pub const STACK: [Layer; 29] = [
+    pub const STACK: [Layer; 30] = [
         Layer::MattingSetup,
         Layer::DeleteConfirm,
+        Layer::UpdateReview,
         Layer::AddMemberDialog,
         Layer::LinkMenu,
         Layer::SnoozeMenu,

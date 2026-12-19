@@ -112,10 +112,13 @@ def github_release(tag):
     return matches[0] if matches else None
 
 
-def create_draft(tag, sha):
+def create_draft(tag, sha, highlights):
     notes = (f"[Downloads and installation]({REPO}#download) · "
              f"[Checksums]({REPO}/releases/download/{tag}/SHA256SUMS)\n\n"
              "The macOS builds are signed ad hoc and lack notarization. The Windows preview is unsigned.")
+    if highlights:
+        bullets = "\n".join(f"- {line}" for line in highlights.splitlines())
+        notes = f"## What's changed\n\n{bullets}\n\n{notes}"
     # The releases list can lag creation. Use the POST response for all uploads.
     return json.loads(subprocess.check_output([
         "gh", "api", API, "-X", "POST", "-f", f"tag_name={tag}", "-f", f"target_commitish={sha}",
@@ -148,7 +151,10 @@ def wait_for_draft(release_id, tag, files):
 
 
 def publish(tag, sha, files):
-    item = github_release(tag) or create_draft(tag, sha)
+    item = github_release(tag)
+    if not item:
+        feed = json.loads(files["beta.json"].read_bytes())
+        item = create_draft(tag, sha, feed["release"].get("notes"))
     if item["tag_name"] != tag or item["prerelease"]:
         raise ValueError(f"Unexpected release for {tag}")
     missing = missing_assets(item["assets"], files)

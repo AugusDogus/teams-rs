@@ -28,7 +28,7 @@ pub(super) fn view(s: &Teams, t: &Look) -> El {
         .copy_version(t.paint(), &s.ui.settings.version_copy, |s: &mut Teams| &mut s.ui.settings.version_copy, |_, _| {});
     #[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
     if let Some(updater) = &s.ui.settings.updater {
-        return updater.show(pane, s).build(t.paint());
+        return updater.show(pane).build(t.paint());
     }
     let reason = if cfg!(target_arch = "wasm32") {
         "Reload the demo to get the latest version"

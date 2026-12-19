@@ -93,18 +93,20 @@ class Beta(unittest.TestCase):
     def test_publish_uses_creation_id_even_while_github_reads_are_stale(self):
         with tempfile.TemporaryDirectory() as directory:
             file = Path(directory) / "beta.json"
-            file.write_bytes(b"feed")
+            feed = json.dumps({"release": {"notes": "Choose a speed.\nSee photos sooner."}}).encode()
+            file.write_bytes(feed)
             draft = dict(id=42, tag_name="v1.2.3", prerelease=False, draft=True, assets=[])
-            asset = dict(name=file.name, state="uploaded", size=4, digest="sha256:" + beta.digest(file))
+            asset = dict(name=file.name, state="uploaded", size=len(feed), digest="sha256:" + beta.digest(file))
             replies = [json.dumps(item) for item in [[[]], draft, draft, dict(draft, assets=[asset])]]
             with patch.object(beta.subprocess, "check_output", side_effect=replies) as api, \
                  patch.object(beta.subprocess, "run") as run, patch.object(beta.time, "sleep") as sleep, \
-                 patch.object(beta, "download", return_value=b"feed"):
+                 patch.object(beta, "download", return_value=feed):
                 beta.publish("v1.2.3", "abc", {file.name: file})
             listing, create, stale, ready = api.call_args_list
             self.assertIn("--paginate", listing.args[0])
             self.assertIn("POST", create.args[0])
             self.assertIn("prerelease=false", create.args[0])
+            self.assertIn("- Choose a speed.\n- See photos sooner.", next(arg for arg in create.args[0] if arg.startswith("body=")))
             self.assertEqual(stale.args[0][2], beta.API + "/42")
             self.assertEqual(stale, ready)
             sleep.assert_called_once_with(2)

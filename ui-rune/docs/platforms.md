@@ -236,6 +236,11 @@ On macOS copy the app from its disk image to a writable Applications folder. On 
 
 Bump the numeric version in `ui-rune/Cargo.toml`, regenerate the lockfile with
 `scripts/remote-build.sh --rune update -p teams-rune`, and run the locked tests.
+Add up to six short, user-facing changes for the exact version to
+`ui-rune/release-notes.json`, one plain text line per change (160 characters
+maximum). The first two appear on hover. Packaging copies the matching
+notes into Rune’s optional `release.notes` field and the GitHub release.
+These are display text only. The signed target format stays the same.
 Push the reviewed commit to `main`. [Build Teams](../../.github/workflows/build.yml)
 skips the compiled dependency cache when the app version advances. Wait for
 the push run at that exact commit, including the tests and both Mac checks.
@@ -267,7 +272,8 @@ together on main. A separate job deploys that exact site tree to Vercel and
 waits for the live page, demo and both feeds to match.
 
 On a running Linux desktop, let Teams stage the signed update and use
-the circled up arrow in the sidebar or **Restart to update** in Settings > About. Replacing the
+the circled up arrow in the sidebar or **Review update** in Settings > About,
+then **Restart to update**. Replacing the
 installation under a live process invalidates the path its update helper
 checks. Quit Teams first if a manual installation is necessary.
 

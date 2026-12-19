@@ -96,6 +96,8 @@ pub struct Layers {
     pub snooze_menu: Option<crate::reminders::SnoozeMenu>,
 
     // M11: settings.
+    /// Version the user opened for review, never silently replaced by another.
+    pub(crate) update_review: Option<String>,
     /// Adding a theme (`add_theme_open`).
     pub add_theme_dialog: Option<crate::settings::AddThemeDialog>,
 
@@ -141,6 +143,7 @@ impl Layers {
         match layer {
             Layer::MsgMenu => self.msg_menu.is_some(),
             Layer::DeleteConfirm => self.delete_confirm.is_some(),
+            Layer::UpdateReview => self.update_review.is_some(),
             Layer::SidebarMenu => self.sidebar_menu.is_some(),
             Layer::LinkMenu => self.link_menu.is_some(),
             Layer::PresenceMenu => self.presence_menu.is_some(),
@@ -188,6 +191,7 @@ impl Layers {
         match layer {
             Layer::MsgMenu => self.msg_menu = None,
             Layer::DeleteConfirm => self.delete_confirm = None,
+            Layer::UpdateReview => self.update_review = None,
             Layer::SidebarMenu => self.sidebar_menu = None,
             Layer::LinkMenu => self.link_menu = None,
             Layer::PresenceMenu => self.presence_menu = None,
@@ -235,6 +239,7 @@ fn is_modal(layer: Layer) -> bool {
         Layer::ProfileCard | Layer::ReactionPicker | Layer::GifPicker => false,
         Layer::MsgMenu
         | Layer::DeleteConfirm
+        | Layer::UpdateReview
         | Layer::SidebarMenu
         | Layer::LinkMenu
         | Layer::PresenceMenu
@@ -344,6 +349,10 @@ fn draw(s: &Teams, layer: Layer, size: [f32; 2], cx: &rune::Cx<Teams>) -> Option
         // M7.
         Layer::MsgMenu => s.ui.layers.msg_menu.as_ref().map(|m| crate::menus::message::view(s, m)),
         Layer::DeleteConfirm => crate::delete_confirm::view(s),
+        #[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
+        Layer::UpdateReview => crate::updates::review(s),
+        #[cfg(not(all(feature = "desktop-launch", not(feature = "canary"))))]
+        Layer::UpdateReview => None,
         Layer::SidebarMenu => s.ui.layers.sidebar_menu.as_ref().map(|m| crate::menus::sidebar::view(s, m)),
         Layer::LinkMenu => s.ui.layers.link_menu.as_ref().map(crate::menus::message::link_view),
         Layer::PresenceMenu => s.ui.layers.presence_menu.as_ref().map(|m| crate::menus::presence::view(s, m)),

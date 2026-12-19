@@ -72,11 +72,25 @@ class Prerelease(unittest.TestCase):
             receipt = {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}
             archive.writestr("Teams/teams-beta.json", json.dumps(receipt))
 
+    def test_notes_match_only_the_packaged_version(self):
+        with patch.object(release, "ROOT", self.root):
+            notes = self.root / "ui-rune/release-notes.json"
+            notes.parent.mkdir()
+            notes.write_text(json.dumps({"1.2.3": ["One", "Two"]}))
+            self.assertEqual(release.release_notes("1.2.3"), "One\nTwo")
+            self.assertEqual(release.release_notes("1.2.4"), "")
+            for invalid in [["a\nb"], ["a" * 161], ["a"] * 7, "not a list"]:
+                notes.write_text(json.dumps({"1.2.3": invalid}))
+                with self.assertRaises(ValueError):
+                    release.release_notes("1.2.3")
+
     def test_layout_and_signatures(self):
+        self.enterContext(patch.object(release, "release_notes", return_value="Choose a speed.\nSee photos sooner."))
         release.package(self.args)
         out = self.args.output
         manifest = json.loads((out / "beta.json").read_bytes())
         self.assertEqual((manifest["schema"], manifest["sequence"], manifest["release"]["version"]), (1, 7, VERSION))
+        self.assertEqual(manifest["release"]["notes"], "Choose a speed.\nSee photos sooner.")
         targets = manifest["release"]["targets"]
         self.assertEqual(len(targets), 9)
         files = {}

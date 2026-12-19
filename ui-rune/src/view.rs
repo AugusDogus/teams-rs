@@ -50,10 +50,12 @@ pub(crate) fn window_appearance(s: &Teams, cx: &mut Cx<Teams>) -> std::rc::Rc<Lo
 pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     s.tell_sibling();
     let t = window_appearance(s, cx);
-    // Rune's focus tooltip setting is window-wide. Limit it to the restart button.
+    // Rune’s help style is window-wide. Give only the update preview extra room.
     #[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
-    if s.ui.settings.restart_focused {
-        cx.help_look(rune::HelpLook::system(t.dark).on_focus(true));
+    if s.ui.settings.update_focused || s.ui.settings.update_hovered {
+        cx.help_look(rune::HelpLook::system(t.dark).on_focus(s.ui.settings.update_focused)
+            .fill(t.raised).ink(t.text).ring(1.0, t.border_strong).radius(9.0)
+            .padding(12.0, 10.0).row_gap(6.0).gap(8.0).max_width(Some(340.0)));
     }
     let shell = &s.ui.shell;
     // Use the viewport on the first frame, then the root inside the Linux resize edges.

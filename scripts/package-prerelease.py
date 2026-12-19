@@ -122,6 +122,16 @@ def assets(args, version: str, scratch: Path, out: Path) -> dict[str, Path]:
     return paths
 
 
+def release_notes(version: str) -> str:
+    entries = json.loads((ROOT / "ui-rune/release-notes.json").read_text())
+    lines = entries.get(version, [])
+    if not isinstance(lines, list) or len(lines) > 6 or not all(
+        isinstance(line, str) and line.strip() and line.isprintable() and len(line) <= 160 for line in lines
+    ):
+        raise ValueError(f"Expected up to six short, plain text release notes for {version}")
+    return "\n".join(lines)
+
+
 def package(args) -> None:
     version = tomllib.loads((ROOT / "ui-rune/Cargo.toml").read_text())["package"]["version"]
     if not 0 < args.sequence < 2**64:
@@ -148,6 +158,8 @@ def package(args) -> None:
                                    signature=base64.b64encode(signature).decode("ascii"))
         feed = dict(schema=1, app="teams-rune", artifact="desktop", channel="beta", sequence=args.sequence,
                     release=dict(version=version, rollout_percent=100, targets=targets))
+        if notes := release_notes(version):
+            feed["release"]["notes"] = notes
         (out / "beta.json").write_text(json.dumps(feed, indent=2) + "\n")
         sums["beta.json"] = sha256(out / "beta.json")
         (out / "SHA256SUMS").write_text("".join(f"{sums[name]}  {name}\n" for name in sorted(sums)))
