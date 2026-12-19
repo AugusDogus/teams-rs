@@ -1,4 +1,8 @@
 {
+  "0.1.39": [
+    "On Linux with glibc, Teams releases large temporary graphics allocations sooner after startup.",
+    "Teams can reuse text measurements and limit redraws to changed areas when scrolling."
+  ],
   "0.1.38": [
     "Meeting windows on Xwayland can now redraw changing video without repainting the whole window.",
     "Scrolling reuses more of the previous frame, and keyboard focus stays on controls that scroll out of view.",

@@ -616,6 +616,24 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### 1eb32f6, 2026-12-19
+
+[Rune dev](https://github.com/anomalyco/rune/compare/61ddc2e...1eb32f6)
+advanced 16 commits to `1eb32f6e31fa77f8274c1f03f22a0182d0b825f7`.
+Desktop, web and the showcase share this pin. Anomaly UI remains at
+`146952b7b769ecbe5b02cbd39653bc295e255dc6`.
+
+Rune narrows scroll invalidation to affected areas and evaluates raised
+controls per scrollport. It also caches single-glyph text probes and
+fixes native caret placement on macOS inside spatial nodes. Retain the
+Xwayland pacing patch while the floating composer overlaps the transcript.
+The X11 state patch now applies around the new drag feedback fields.
+
+On glibc, compiling the new shaders left large temporary allocations
+resident in the process heap. The Linux launcher now sets a 16 MiB mmap
+threshold at startup unless glibc tuning is already configured. Recheck
+private memory after startup, scrolling and video on driver updates.
+
 ### 61ddc2e, 2026-12-19
 
 [Rune dev](https://github.com/anomalyco/rune/compare/a3f59f2...61ddc2e)

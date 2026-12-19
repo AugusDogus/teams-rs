@@ -1,24 +1,24 @@
 diff --git a/crates/rune-window/src/unix/x11/window/inner.rs b/crates/rune-window/src/unix/x11/window/inner.rs
-index d87f787..d12e1d2 100644
+index 96591e9d..8e15ef75 100644
 --- a/crates/rune-window/src/unix/x11/window/inner.rs
 +++ b/crates/rune-window/src/unix/x11/window/inner.rs
-@@ -72,6 +72,7 @@ pub(crate) struct X11WindowInner {
+@@ -71,6 +71,7 @@ pub(crate) struct X11WindowInner {
      pub(crate) cursor_cache: Arc<X11CursorCache>,
      pub(crate) state: Mutex<X11WindowState>,
      pub(crate) wm_state_changed: AtomicBool,
 +    net_wm_state: Mutex<Option<Vec<xproto::Atom>>>,
      pub(crate) redraw_requested: AtomicBool,
-     pub(crate) sync_counter: Mutex<Option<SyncCounter>>,
-     pub(crate) ime_tx: Sender<ImeRequest>,
-@@ -262,6 +263,7 @@ impl X11WindowInner {
+     pub(crate) dnd_feedback_managed: AtomicBool,
+     pub(crate) dnd_feedback: crate::platform::x11::X11DndFeedbackState,
+@@ -279,6 +280,7 @@ impl X11WindowInner {
                  cursor_grab: CursorGrabMode::None,
              }),
              wm_state_changed: AtomicBool::new(false),
 +            net_wm_state: Mutex::new(None),
              redraw_requested: AtomicBool::new(true),
-             sync_counter: Mutex::new(sync_counter),
-             ime_tx,
-@@ -579,7 +581,22 @@ impl X11WindowInner {
+             dnd_feedback_managed: AtomicBool::new(false),
+             dnd_feedback: crate::platform::x11::X11DndFeedbackState::default(),
+@@ -599,7 +601,22 @@ impl X11WindowInner {
          self.xconn.xcb().flush().ok();
      }
 
@@ -42,10 +42,10 @@ index d87f787..d12e1d2 100644
      }
 
 diff --git a/crates/rune-window/src/unix/x11/window/mod.rs b/crates/rune-window/src/unix/x11/window/mod.rs
-index 6d54b77..0010083 100644
+index 19b42760..6f139c56 100644
 --- a/crates/rune-window/src/unix/x11/window/mod.rs
 +++ b/crates/rune-window/src/unix/x11/window/mod.rs
-@@ -264,12 +264,7 @@ impl PlatformWindow for X11Window {
+@@ -261,12 +261,7 @@ impl WindowBackend for X11Window {
 
      fn is_minimized(&self) -> Option<bool> {
          let atoms = self.inner.xconn.atoms();
@@ -59,7 +59,7 @@ index 6d54b77..0010083 100644
      }
 
      fn set_maximized(&self, maximized: bool) {
-@@ -279,16 +274,8 @@ impl PlatformWindow for X11Window {
+@@ -276,16 +271,8 @@ impl WindowBackend for X11Window {
      fn is_maximized(&self) -> bool {
          let atoms = self.inner.xconn.atoms();
          self.inner
