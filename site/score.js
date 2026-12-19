@@ -1,5 +1,5 @@
-// An original eight-bar score. The same instruments play the page, the
-// slower mountain theme and the arrangement that builds under the chip.
+// The page and the chip concert share the same instruments.
+const concertBpm = 124;
 function createScore(context) {
   const mix = context.createGain();
   const room = context.createConvolver();
@@ -95,15 +95,15 @@ function createScore(context) {
     [43, [54, 57, 59, 62], [74, 71, 69, 66]],
     [45, [52, 55, 59, 61], [69, 71, 73, 76]],
   ];
-  let band, start, step, tick, timer, concert;
+  const step = 15 / concertBpm;
+  let band, start, tick, timer;
 
   function playStep(i, at) {
     const bar = Math.floor(i / 16);
     const pos = i % 16;
     const [low, chord, melody] = bars[bar % bars.length];
-    const night = document.documentElement.dataset.mode === 'dark';
-    const big = concert && bar >= 2 && bar % 16 !== 14;
-    const build = concert && (bar === 1 || bar % 16 === 15);
+    const big = bar >= 2 && bar % 16 !== 14;
+    const build = bar === 1 || bar % 16 === 15;
     const lift = big && bar % 8 >= 4;
     const chorus = big && bar % 16 >= 8 && !build;
     if (!pos) {
@@ -119,23 +119,11 @@ function createScore(context) {
     }
     const phrase = (bar >> 3) % 2 ? [0, 5, 8, 14] : [0, 3, 7, 10];
     const note = phrase.indexOf(pos);
-    if (note >= 0 && (concert || (bar % 2 === 0 && note !== 1) || note === 2)) {
+    if (note >= 0) {
       const key = melody[note];
-      if (concert) {
-        tone(band, reed, key - 12, at, .09, .67, { pan: .12, attack: .012, bend: note ? -.4 : -2, hold: chorus ? .22 : .055 });
-        chime(band, key, at, .065, -.24);
-        if (chorus) tone(band, felt, key + .08, at, .043, .73, { pan: .37, attack: .025, bend: -1, hold: .18 });
-      } else if (bar % 4 !== 3) {
-        chime(band, key - (night ? 12 : 0), at, .033, .32 * Math.cos(i));
-      }
-    }
-    if (!concert) {
-      if (pos === 0 || pos === 10) tone(band, bass, low, at, pos ? .042 : .088, 1.84, { attack: .045, hold: .26 });
-      if (pos === 6 || pos === 14) tone(band, felt, chord[bar % 4] + 12, at, .026, .7, { pan: -.38 });
-      if (!night && bar % 4 === 3 && pos >= 12) tone(band, glass, chord[pos - 12] + 24, at, .023, .83, { pan: .4 });
-      if (night && pos === 8) tone(band, reed, chord[2] - 12, at, .027, 1.8, { pan: .35, attack: .42, bend: -.18 });
-      if (bar % 8 >= 4 && pos % 4 === 2) brush(band, at, 6400, .018, .12, .3);
-      return;
+      tone(band, reed, key - 12, at, .09, .67, { pan: .12, attack: .012, bend: note ? -.4 : -2, hold: chorus ? .22 : .055 });
+      chime(band, key, at, .065, -.24);
+      if (chorus) tone(band, felt, key + .08, at, .043, .73, { pan: .37, attack: .025, bend: -1, hold: .18 });
     }
 
     // Sixteenths climb into the downbeat. A brief break at bar 14
@@ -185,11 +173,9 @@ function createScore(context) {
     band = null;
   }
 
-  function play(fast) {
+  function play() {
     stop();
-    concert = fast;
     band = bus();
-    step = 15 / (concert ? 124 : 90);
     start = context.currentTime + .015;
     tick = 0;
     schedule();
@@ -220,6 +206,6 @@ function createScore(context) {
   return {
     play, stop, phrase, pop, rustle,
     beats: () => (context.currentTime - start) / (4 * step),
-    fade: audible => mix.gain.setTargetAtTime(audible ? 1 : 0, context.currentTime, .021),
+    fadeOut: () => mix.gain.setTargetAtTime(0, context.currentTime, .021),
   };
 }

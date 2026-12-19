@@ -1,57 +1,7 @@
-#sound[hidden] { display: none; }
-#sound {
-  margin-left: auto;
-  padding-inline: .85em;
-  white-space: nowrap;
-  min-width: 8em;
-}
+#sound[hidden], #sound[aria-pressed=true] .cross, #sound[aria-pressed=false] .waves { display: none; }
+#sound { margin-left: auto; min-width: 44px; padding: 0; aspect-ratio: 1; }
+#sound svg { width: 21px; height: 21px; }
 #sound:not([hidden]) + .actions { margin-left: calc(9px - clamp(20px, 2vw, 36px)); }
-#sound[aria-pressed=true], #quiet {
-  color: var(--paper);
-  background: var(--ink);
-  outline-color: var(--ink);
-}
-.equalizer { display: flex; height: 23px; gap: 2px; align-items: center; }
-.equalizer i {
-  width: 2px;
-  height: 5px;
-  background: currentColor;
-  border-radius: 2px;
-}
-.equalizer i:nth-child(2), .equalizer i:nth-child(6) { height: 11px; }
-.equalizer i:nth-child(3) { height: 19px; }
-.equalizer i:nth-child(4) { height: 12px; }
-.equalizer i:nth-child(5) { height: 16px; }
-#sound[aria-pressed=true] i { background: light-dark(#58f9fc, #086994); }
-#sound[aria-pressed=true] i:nth-child(n+3) { background: light-dark(#bbacff, #6f3dc4); }
-#sound[aria-pressed=true] i:nth-child(n+5) { background: light-dark(#ff96ce, #a41368); }
-:root:not([data-paused]) #sound.playing i {
-  animation: equalize .67s ease-in-out var(--delay, 0s) infinite alternate;
-}
-#sound i:nth-child(2n) { --delay: -.48s; }
-#sound i:nth-child(3n) { --delay: -.24s; }
-#sound i:nth-child(5) { --delay: -.76s; }
-@keyframes equalize {
-  0% { transform: scaleY(.38); }
-  36% { transform: scaleY(1.15); }
-  72% { transform: scaleY(.6); }
-  100% { transform: scaleY(1); }
-}
-#quiet {
-  position: fixed;
-  z-index: 5;
-  right: max(14px, env(safe-area-inset-right));
-  bottom: max(14px, env(safe-area-inset-bottom));
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  box-shadow: 0 3px 16px #09081828, 0 0 0 1px var(--tint);
-}
-#quiet svg { margin: auto; width: 22px; height: 22px; }
-@media (max-width: 990px) {
-  #sound { min-width: 44px; padding: 0; }
-  .sound-label { display: none; }
-}
 @media (min-width: 821px) and (max-width: 865px) {
   .github span { display: none; }
   .github { width: 44px; padding: 0; }
@@ -61,11 +11,13 @@
   #sound:not([hidden]) + .actions { grid-column: 2; grid-row: 1; margin-left: 53px; }
 }
 @media (max-width: 520px) {
-  #sound { grid-row: 2; justify-self: end; background: var(--card); color: var(--ink); }
+  #sound { grid-row: 2; justify-self: end; }
   #sound:not([hidden]) + .actions { margin-left: auto; }
   .intro:has(#sound:not([hidden])) p { padding-right: 48px; font-size: min(4.45vw, 21px); }
   .hero:has(#sound:not([hidden])) .sun { display: none; }
 }
+
+.signal { touch-action: pan-y pinch-zoom; }
 
 /* The chip itself and the hint share one press target. */
 #concert {

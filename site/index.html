@@ -43,9 +43,12 @@
     <header class="intro">
       <h1 id="title" aria-label="teams.rs">teams<a href="#shortcuts" aria-label="Explore keyboard shortcuts"><img src="glass/chat.webp" alt="." width="80" height="68"></a>rs</h1>
       <p>A Rust client for Microsoft Teams. <br>Linux, macOS and Windows preview.</p>
-      <button id="sound" class="pill" aria-pressed="false" aria-label="Music and sound effects" title="Turn on music and sound effects" hidden>
-        <span class="equalizer" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
-        <span class="sound-label">Sound off</span>
+      <button id="sound" class="pill" aria-pressed="true" aria-label="Site sounds" title="Mute site sounds" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M3 9h4l5-4v14l-5-4H3z"/>
+          <path class="waves" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/>
+          <path class="cross" d="M16 10l5 5m0-5-5 5"/>
+        </svg>
       </button>
       <div class="actions">
         <button class="pill primary" data-open="download" aria-haspopup="dialog">
@@ -297,8 +300,8 @@ Explain what the connection can access, then wait for me to approve it in teams.
     <div class="circuit">
       <canvas id="aurora" aria-hidden="true"></canvas>
       <img src="stories/chip.webp" alt="" loading="lazy" width="1040" height="1040">
-      <button id="concert" aria-label="Hold to play music" aria-keyshortcuts="ArrowRight" hidden>
-        <span>Hold for music <kbd>→</kbd></span>
+      <button id="concert" aria-label="Hold to play music" aria-keyshortcuts="ArrowLeft ArrowRight" hidden>
+        <span>Press and hold <kbd>←</kbd><kbd>→</kbd></span>
       </button>
     </div>
     <div class="story">
@@ -369,9 +372,6 @@ Explain what the connection can access, then wait for me to approve it in teams.
     </div>
   </section>
 </main>
-<button id="quiet" aria-label="Mute music and sound effects" title="Mute music and sound effects" hidden>
-  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3zM16 10l5 5m0-5-5 5"/></svg>
-</button>
 <footer>
   <span>Independent and open source. Unaffiliated with Microsoft.</span>
   <nav aria-label="Footer">
