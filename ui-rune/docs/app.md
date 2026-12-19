@@ -580,6 +580,20 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### e6df70f, 2026-12-18
+
+[Rune dev](https://github.com/anomalyco/rune/compare/a2829ac...e6df70f)
+advanced 75 commits to `e6df70fea0684ca43284ae7137ea8e5b7e67f7f7`.
+Desktop, web and the Anomaly UI showcase share this pin. Anomaly UI
+remains at `3e682293f5a6d15a90f30be658b7d221862db377`. Both Linux
+window patches still apply.
+
+Rune reuses text, layout and rendering buffers and defers more work
+on offscreen rows. It fixes a frozen window after restoring on macOS
+and scales line-based wheel events on the web. Hover tracking and
+help tooltips now use node paths. Check the update arrow with both the
+pointer and keyboard, including when a call prevents a restart.
+
 ### a2829ac, 2026-12-18
 
 [Rune dev](https://github.com/anomalyco/rune/compare/9abba7e...a2829ac)
