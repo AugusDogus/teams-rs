@@ -378,18 +378,22 @@ fn app(cache: &Cache) -> rune::App<Teams> {
         .on_focus(|s, focused, _| s.on_focus(focused))
         .on_window(|handle| native_window::made(host::Win::Main, handle))
         .on_quit(quit::on_quit);
-    #[cfg(target_os = "linux")]
-    if window_frame::xwayland() {
-        // Use Rune's accelerated presentation and refresh clock for chat.
-        // The detached meeting still uses shared buffers for VA-API video.
-        app = app.cpu_first(rune::CpuFirst::Auto).vsync(false);
-    }
     let meeting = window_frame::configure(with_field_menu(rune::App::new(meeting_spec_with(&fonts))))
         .windowless()
         .on_close(windows::meeting_closed)
         .on_focus(|s, focused, _| s.on_focus(focused))
         .on_window(|handle| native_window::made(host::Win::Meeting, handle))
         .on_quit(quit::on_quit);
+    #[cfg(target_os = "linux")]
+    let meeting = if window_frame::xwayland() {
+        // Opening both windows on Auto lets Rune reuse the chat GPU.
+        // A later CPU-to-GPU handover for video creates a second device.
+        // Only chat needs unqueued presentation for wheel input.
+        app = app.cpu_first(rune::CpuFirst::Auto).vsync(false);
+        meeting.cpu_first(rune::CpuFirst::Auto)
+    } else {
+        meeting
+    };
     let (meeting, _) = app.window(rune::WindowSpec::from_app("meeting", meeting));
     windows::made(app.handle(), meeting);
     app

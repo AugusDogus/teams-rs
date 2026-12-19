@@ -517,6 +517,12 @@ a strip of the previous frame that can be copied to a new scroll offset.
 With floating controls over the transcript, Rune spent time on that
 search and still painted the whole frame.
 Direct X11, Wayland and the separate meeting window keep default vsync.
+On Xwayland the meeting window also opens with `CpuFirst::Auto`, so Rune
+can share the chat window's GPU device. Starting that window on the CPU
+and switching on the first native video frame created another Vulkan
+device and delayed the first picture. On a GPU-backed stage, Rune draws
+the native video surface. Direct X11 and Wayland keep the CPU-first
+meeting window and its single-camera VA-API path.
 On Rune upgrades, check whether unqueued redraws are paced upstream.
 Compare repeated scroll bursts in a private Xwayland window, including
 typing mid-glide, CPU use, visible update intervals and the final return
@@ -545,7 +551,11 @@ The camera menu and Settings keep their background thumbnails in the
 shared cache while each gallery is open, even if the other window is idle.
 
 Use the windowed `incoming-video` fixture for a 960 × 540 camera at 20 fps
-without network or audio. On a machine with VA-API user-pointer support,
+without network or audio. On a private Xwayland display with hardware
+Vulkan, check `RUNE_GPU_LOG=1` for one device serving two surfaces. Time
+the first moving picture with both fresh and warm caches. Move the meeting
+aside and check that the camera keeps moving while scrolling chat.
+On a machine with VA-API user-pointer support,
 run the ignored `hardware_tile_matches_rune_at_sd_and_hd` test to check the
 result against Rune's color conversion.
 
