@@ -586,7 +586,8 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 advanced 75 commits to `e6df70fea0684ca43284ae7137ea8e5b7e67f7f7`.
 Desktop, web and the Anomaly UI showcase share this pin. Anomaly UI
 remains at `3e682293f5a6d15a90f30be658b7d221862db377`. Both Linux
-window patches still apply.
+window patches still apply. The Anomaly UI patch also updates its standalone
+lockfile for Rune’s new `rune-alloc` and `rune-core` dependencies.
 
 Rune reuses text, layout and rendering buffers and defers more work
 on offscreen rows. It fixes a frozen window after restoring on macOS

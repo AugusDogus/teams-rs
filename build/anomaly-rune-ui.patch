@@ -1,3 +1,44 @@
+diff --git a/Cargo.lock b/Cargo.lock
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -205,4 +205,5 @@
+  "js-sys",
+  "libc",
++ "rune-alloc",
+  "rune-json",
+  "rune-motion",
+@@ -306,4 +307,5 @@
+ source = "git+https://github.com/anomalyco/rune?rev=92819f25cdc4095386f09e4dc01f67701f904b90#92819f25cdc4095386f09e4dc01f67701f904b90"
+ dependencies = [
++ "rune-alloc",
+  "rune-unicode",
+ ]
+@@ -431,4 +433,5 @@
+  "procwatch",
+  "rune",
++ "rune-core",
+  "rune-headless",
+  "rune-motion",
+@@ -483,4 +486,7 @@
+ version = "0.1.0"
+ source = "git+https://github.com/anomalyco/rune?rev=92819f25cdc4095386f09e4dc01f67701f904b90#92819f25cdc4095386f09e4dc01f67701f904b90"
++dependencies = [
++ "rune-alloc",
++]
+
+ [[package]]
+@@ -547,4 +553,5 @@
+  "bytemuck",
+  "procwatch",
++ "rune-alloc",
+  "rune-core",
+  "rune-gpu",
+@@ -677,4 +684,5 @@
+ source = "git+https://github.com/anomalyco/rune?rev=92819f25cdc4095386f09e4dc01f67701f904b90#92819f25cdc4095386f09e4dc01f67701f904b90"
+ dependencies = [
++ "rune-core",
+  "rune-gpu",
+ ]
 diff --git a/crates/anomaly-rune-ui/src/button_tests.rs b/crates/anomaly-rune-ui/src/button_tests.rs
 index 6d8c847..9efd159 100644
 --- a/crates/anomaly-rune-ui/src/button_tests.rs
