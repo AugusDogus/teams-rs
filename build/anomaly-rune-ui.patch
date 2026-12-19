@@ -1,3 +1,14 @@
+diff --git a/Cargo.lock b/Cargo.lock
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -447,6 +447,7 @@
+  "js-sys",
+  "libc",
+  "rune-core",
++ "rune-dbus",
+  "rune-gpu",
+  "rune-image",
+  "rune-media-surface",
 diff --git a/crates/anomaly-rune-ui/src/button_tests.rs b/crates/anomaly-rune-ui/src/button_tests.rs
 index 6d8c847..9efd159 100644
 --- a/crates/anomaly-rune-ui/src/button_tests.rs

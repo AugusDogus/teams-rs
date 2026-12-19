@@ -213,6 +213,9 @@ fn local_emoji_tab_switches_with_the_keyboard_and_leaves_existing_reactions_inta
     rt.update(|s, _| s.open_reaction_picker_at(Pane::Main, PickerFor::Composer, &Place::At(200.0, 200.0)));
     settle(&mut rt);
     assert!(rt.find("emoji-source").is_none());
+    assert!(rt.find("emoji-rows").is_some());
+    press(&mut rt, Key::Text("like".to_owned()), Mods::default());
+    settle(&mut rt);
     assert!(rt.find("emoji-like").is_some());
 }
 

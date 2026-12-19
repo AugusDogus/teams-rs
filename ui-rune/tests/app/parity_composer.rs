@@ -746,6 +746,9 @@ fn a_masked_forward_option_picks_the_chat_and_focuses_the_message() {
 #[test]
 fn forwarding_in_a_short_window_keeps_the_actions_and_selected_chat_visible() {
     let mut rt = forwarding();
+    // Capture the full list before the short popup virtualizes the lower rows.
+    let recipients = teams_rune::testing::keys(&rt, "forward-option-");
+    assert_eq!(recipients.len(), 6);
     rt.set_viewport((720.0, 480.0), 1.25);
     settle(&mut rt);
     let check = |rt: &Runtime<Teams>| {
@@ -755,8 +758,6 @@ fn forwarding_in_a_short_window_keeps_the_actions_and_selected_chat_visible() {
         }
     };
     check(&rt);
-    let recipients = teams_rune::testing::keys(&rt, "forward-option-");
-    assert_eq!(recipients.len(), 6);
     for id in recipients.iter().skip(1) {
         key(&mut rt, rune::Key::Down);
         let [_, top, _, height] = element(&rt, "forward-destinations").rect;

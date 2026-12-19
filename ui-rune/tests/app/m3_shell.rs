@@ -578,6 +578,8 @@ fn mutes_set_on_this_computer_quiet_their_channels_and_teams() {
     assert_eq!(channel(&s, "19:fx-ops-rota@thread.tacv2").map(|(muted, _)| muted), Some(true), "a channel of a team muted here");
     let mut rt = testing::runtime(s);
     settle(&mut rt);
+    rt.update(|_, tx| tx.scroll_key_to(format!("sidebar/sidebar-rows/ch-{BUILDS}"), 64.0));
+    settle(&mut rt);
     let row = element(&rt, &format!("ch-{BUILDS}")).path;
     let under: Vec<_> = rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{row}/"))).collect();
     assert_eq!(under.iter().filter(|e| e.role == "icon").count(), 1, "the bell-off mark");

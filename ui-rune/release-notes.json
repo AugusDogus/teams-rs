@@ -1,4 +1,9 @@
 {
+  "0.1.37": [
+    "Chat lists reuse more of their layout when you switch conversations or load older messages.",
+    "Improved Chinese font selection on macOS.",
+    "On Windows, the updater now detects when Teams has restarted without repeatedly checking for it."
+  ],
   "0.1.36": [
     "Chat scrolling on Linux under Xwayland now follows the display refresh rate, reducing stutter and CPU use.",
     "Separate meeting windows on Xwayland reuse the chat window’s GPU, reducing video memory use and showing incoming video sooner.",

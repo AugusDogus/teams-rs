@@ -600,6 +600,20 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### a3f59f2, 2026-12-19
+
+[Rune dev](https://github.com/anomalyco/rune/compare/d3b3f3f...a3f59f2)
+advanced 89 commits to `a3f59f27fcbab51ac90881cbfa0648a8ed6c0d23`.
+Desktop, web and the Anomaly UI showcase share the pin. Anomaly UI
+remains at `aa6adf0413ac86e4b6a2cce671f43d3538db49cc`. Its standalone
+lockfile patch adds the new rune-dbus dependency of rune-media-av.
+
+Rune changes how virtual lists keep rows across switches and prepends,
+fixes pointer coordinates for forwarded web events and adjusts CJK
+font fallback on Apple platforms. All three Linux patches still apply.
+Upstream now paces unchanged frames under AutoVsync. The Xwayland
+chat window still needs pacing for unqueued presentation.
+
 ### d3b3f3f, 2026-12-19
 
 [Rune dev](https://github.com/anomalyco/rune/compare/e6df70f...d3b3f3f)
