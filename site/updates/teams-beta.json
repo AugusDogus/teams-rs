@@ -3,66 +3,66 @@
   "app": "teams-rune",
   "artifact": "desktop",
   "channel": "beta",
-  "sequence": 38,
+  "sequence": 39,
   "release": {
-    "version": "0.1.37",
+    "version": "0.1.38",
     "rollout_percent": 100,
     "targets": {
       "linux-x64-appimage": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.37/teams.AppImage",
-        "size": 75901432,
-        "sha256": "1aed081ad270eb53ee29c576a6e3e92ce90a9f5d7561a518796b0747e0979469",
-        "signature": "VVy34JsVnlqg3Yj1gXsRsoB2LOTcxBOwyziw4ADAwsFksaCZR6QlpzEZTSqSyodcZ++ZurUaFljW6V0TYtUcCw=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.38/teams.AppImage",
+        "size": 76253688,
+        "sha256": "fcae1b2361835854dd4b4744cb7735132b0236c098edd5466571ce111787df3b",
+        "signature": "JmS4w8qLf0I1xsADUt68NboalX9XaDIAr6WE8d9+f9uHWQ8N2y9F+k0tV4F59h0n6hait6941rcBcEK8T4DMDg=="
       },
       "linux-x64-tar": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.37/Teams-0.1.37-linux-x64.tar.zst",
-        "size": 68924053,
-        "sha256": "906ea3edc360f3a54a5cb533eaba9664400a94bcfdc5d829e1a14ef4a591338a",
-        "signature": "bhddOXYoRnmuE+t4F13op6Q2x79KpvD9ZaH6ym+yB10SVpVUs5tMg4ILwI0bkt4x1vz6VOiNWP5lZzdZm4ODDQ=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.38/Teams-0.1.38-linux-x64.tar.zst",
+        "size": 69295495,
+        "sha256": "74130e1ffb0367ba016e436f904be76ec8c35b41ecfdfa19fcedf3b1e3bb5ae5",
+        "signature": "4+3u80OCSNzqcYWB/PydaLgkSjAGsK58u+472xoUOxjoazW2ucHAKgQv4b5PcakPVfmKn0FC1hfoyJrBBaUJDQ=="
       },
       "linux-x64-zst": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.37/Teams-0.1.37-linux-x64-update.tar.zst",
-        "size": 68923468,
-        "sha256": "3708a71b02ec0c2e2e8137e44715f5534a1208ab346d21cc4830b6a0517ec539",
-        "signature": "zaLXKfwmRIAwsrCeqaN8MCQ3sFYoAVDpgAOr4z6RcHinTpKK1fkM7SVm+Un6HcTJ8QstIg7Hx54za7oxdSs/CA=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.38/Teams-0.1.38-linux-x64-update.tar.zst",
+        "size": 69294936,
+        "sha256": "c70c04f4d91f329363bb36442a119c0118ae94b891d7de8f194366f7a3215f06",
+        "signature": "Z/KsePMwPQKCbDgWL+TDxMSzPpzWdi+BrN5NT/oQDHvYJ7Nqx+9MEYhKDjf6TMVM6ZViOTOrNzehF2KbTz3rDg=="
       },
       "macos-arm64-dmg": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.37/Teams-0.1.37-macos-arm64.dmg",
-        "size": 73042187,
-        "sha256": "e440dfaffbc0b56a2e1b9df0787f95c458d4de567d32e067139caa9a986b5bf6",
-        "signature": "A9Kfm1n7IjhCHHHn11Bo7Py6nOVis29Bb1GEpZm6Py8p74E4LB0CMkcQzSkx3xLrq2yxxZ7biAPUtnw7mT/lBw=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.38/Teams-0.1.38-macos-arm64.dmg",
+        "size": 73499935,
+        "sha256": "8549e5d241ae753197352b428a1444019566db18bde670c95b66513fc1e4d910",
+        "signature": "7MXMjbn2HSBukp2IX9iOwd7qxdCcPlKdOiZM/knyojKybQ33lIfl2j/E+7JwV6P0svuYVcOhPBdnmVW4GQJfAQ=="
       },
       "macos-arm64-zst": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.37/Teams-0.1.37-macos-arm64.tar.zst",
-        "size": 55456500,
-        "sha256": "6b826f6da8a6fa5e0bcbc12f599d7d4e1e7b7151c56737003c1923625af7ec2b",
-        "signature": "7qGAbTYbhlJBwB5Ffvk+veZX0x6H0QcPX41+XS/DKaKZYodmNEuQ1mChhEu20kLk5PUoNj/WyLObdte2+5v2Dw=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.38/Teams-0.1.38-macos-arm64.tar.zst",
+        "size": 55812705,
+        "sha256": "2a4b20e726a406dba9a84407dd00949d8b45bf74ccf47029254305f7b27093c0",
+        "signature": "D4IZK8bOlklWTH+yx0j5v+l2t3UFJEOPuiBUUu9gVbdy/VEgRqdf3iICLL1U6T1mydFdZCC8o1KOsbx83tMEBQ=="
       },
       "macos-x64-dmg": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.37/Teams-0.1.37-macos-x64.dmg",
-        "size": 64419765,
-        "sha256": "8e4340d43e2811e672ae9f3c5e6127138da4d72d24fdf28a9ff7464d9bc9d0cf",
-        "signature": "kB8k0Wu4QqVo3qn+I3BF/uNIHfslyUfHWZqDJVG9ZjoEAFhcsewGDjbPIz3LjiREU4/8NIX+XgpCtbOsjGAHBA=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.38/Teams-0.1.38-macos-x64.dmg",
+        "size": 64998514,
+        "sha256": "6426ccdb195ba204fcdc24669c552a4ad7b23c5b6a7d77fe560add9b0f379791",
+        "signature": "w5boswYfKnp7GRoagkwA8CbOfV/hSd0nMrQjesSIIDc0gksCGmTbXEdt2rXHtCXLVwJMXMV0vwyS7PwZVTmsCg=="
       },
       "macos-x64-zst": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.37/Teams-0.1.37-macos-x64.tar.zst",
-        "size": 48782004,
-        "sha256": "5e08be6a47c5ea093d8225bc546b3a98ac4f4986db26c16882e9aea17cae18d6",
-        "signature": "cd2MVgIvS/cxqCajhQ570sp/KW/SxQGH6p/L4GkLrXNPWEEyosDFanhofqWEGtWVqa3qJYyPDgiTiOr9KoScAg=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.38/Teams-0.1.38-macos-x64.tar.zst",
+        "size": 49228935,
+        "sha256": "527858ffdf32a174611d8c4780970bf9c7e2d048f199ad5b74c8be1350d7ef11",
+        "signature": "WsoVtAABz90OQpfzP4cTTyZRW+XcPeqJ/atZmdm/G7c+tUHC9tqfpyUaRJvqhnnzNFPNnmFaGGkRBZtv33UEAQ=="
       },
       "windows-x64-zip": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.37/Teams-0.1.37-windows-x64.zip",
-        "size": 67806492,
-        "sha256": "d933ab40dd6e6dc70b65106cb00f0618e5e166faac3bb1d02dbf36616cf4e879",
-        "signature": "DuoNT53rllQ8uPf0qBYTA7KQzL2b+QK6mreb4JMKUeDxgytiRAAB2UIPiV1bGqdRTGBCF40HfGpsplCpAEjeDw=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.38/Teams-0.1.38-windows-x64.zip",
+        "size": 68325801,
+        "sha256": "bf5f7fb87bb283b76e4a02d9030c6ec49b4279532a89f703f996a02d6f2c62fb",
+        "signature": "5089J+iNw1gqIQnqwjdKQCjsXqyDsm9ft1wQR5nQbYtCCUtW2Btb8F0zcXgUbpdTTaV6FimChPQP4AZM1pIvBg=="
       },
       "windows-x64-zst": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.37/Teams-0.1.37-windows-x64.tar.zst",
-        "size": 60506757,
-        "sha256": "8e1133075ec8c00fcca5730c47f6d095ba9df050c940054bb7e8f30605e87bca",
-        "signature": "jZKkAZjGA2amC0xfw02++Y6Enod3hmtCdQTc+VZ1rTOVkr8KCf1PnKBGxIRdXkU4g8cL0rlo/OCl6rxlXBNPCw=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.38/Teams-0.1.38-windows-x64.tar.zst",
+        "size": 60893544,
+        "sha256": "9e159392427e0ab949f855d28ae48742aeaa89ab1d470d02dee483e091c56bf3",
+        "signature": "AxY4bLOuo91faNEWig/HSOl74AVOXlgiwS3p0jViySWLB+gNnH9iefxUhhVJKF73gzYUDIj5eGtK/eH8esQ0Cw=="
       }
     },
-    "notes": "Chat lists reuse more of their layout when you switch conversations or load older messages.\nImproved Chinese font selection on macOS.\nOn Windows, the updater now detects when Teams has restarted without repeatedly checking for it."
+    "notes": "Meeting windows on Xwayland can now redraw changing video without repainting the whole window.\nScrolling reuses more of the previous frame, and keyboard focus stays on controls that scroll out of view.\nThe web demo tracks the caret and selection while composing text with an input method."
   }
 }
