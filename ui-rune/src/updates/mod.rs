@@ -1,9 +1,6 @@
 //! Only the packaged live window owns an updater. Checking and staging
 //! run off the UI thread. Normal quit installs silently. Only an explicit
 //! restart asks Rune's supervisor to launch the replacement.
-mod review;
-pub(crate) use review::{review, sidebar};
-
 use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 use std::thread;
@@ -88,8 +85,31 @@ pub(crate) struct Status {
     sender: mpsc::Sender<Event>,
 }
 
+// Notes are display text, outside the signed target payload. Read only
+// the manifest Rune already fetched, never a URL from the notes.
+fn highlights(body: &str, version: &str) -> Option<Vec<String>> {
+    let feed: serde_json::Value = serde_json::from_str(body).ok()?;
+    let release = feed.get("release")?;
+    if release.get("version")?.as_str()? != version {
+        return None;
+    }
+    let notes = release.get("notes")?.as_str()?;
+    Some(notes.lines().map(str::trim).filter(|line| {
+        !line.is_empty() && line.chars().count() <= 160 && !line.chars().any(char::is_control)
+    }).take(6).map(str::to_owned).collect())
+}
+
 impl Status {
-    pub(crate) fn show(&self, pane: anomaly_rune_ui::AboutPane) -> anomaly_rune_ui::AboutPane {
+    fn new(view: &View, sender: &mpsc::Sender<Event>, engine: &UpdateEngine) -> Self {
+        let notes = match view {
+            View::Ready(version) => engine.cache().get(MANIFEST)
+                .and_then(|entry| highlights(&entry.body, version)).unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        Self { view: view.clone(), sender: sender.clone(), notes }
+    }
+
+    pub(crate) fn show(&self, pane: anomaly_rune_ui::AboutPane, s: &crate::Teams) -> anomaly_rune_ui::AboutPane {
         use anomaly_rune_ui::UpdateStatus;
         let sender = self.sender.clone();
         let check = move |s: &mut crate::Teams, tx: &mut rune::Tx| {
@@ -105,8 +125,13 @@ impl Status {
             View::Downloading(_) => UpdateStatus::Downloading,
             View::Installing(version) => return pane.update(UpdateStatus::Disabled { reason: format!("Installing version {version}") })
                 .update_action_label("Restarting…"),
-            View::Ready(version) => return pane.update(UpdateStatus::Available { version: version.clone() })
-                .update_action_label("Review update").on_update(review::open),
+            View::Ready(version) => {
+                if let Some(reason) = restart_hold(s) {
+                    return pane.update(UpdateStatus::Disabled { reason: reason.into() }).update_action_label(RESTART);
+                }
+                return pane.update(UpdateStatus::Available { version: version.clone() })
+                    .update_action_label(RESTART).on_update(restart);
+            }
             View::DownloadRequired(version) => return pane.update(UpdateStatus::Disabled { reason: format!("Version {version} requires a manual download") })
                 .update_action_label("Manual update"),
             View::Error(_) => UpdateStatus::Failed { reason: "Could not check for updates".into() },
@@ -118,7 +143,6 @@ impl Status {
 const RESTART: &str = "Restart to update";
 
 fn stopped(s: &mut crate::Teams, tx: &mut rune::Tx) {
-    s.close_layer(crate::layers::Layer::UpdateReview);
     s.ui.settings.updater = None;
     s.ui.settings.toasts.push(anomaly_rune_ui::Toast::warning("The updater stopped").description("Restart Teams to check again."), tx);
 }
@@ -152,15 +176,32 @@ fn restart_hold(s: &crate::Teams) -> Option<&'static str> {
     None
 }
 
+pub(crate) fn sidebar(s: &crate::Teams, t: &crate::look::Look, side: f32) -> Option<rune::El> {
+    let status = s.ui.settings.updater.as_ref()?;
+    let View::Ready(version) = &status.view else { return None };
+    let button = rune_kit::IconButton::new(&crate::icons::CIRCLE_ARROW_UP)
+        .variant(rune_kit::IconButtonVariant::Ghost)
+        .side(side)
+        .label(RESTART);
+    let hold = restart_hold(s);
+    let button = if hold.is_some() { button.aria_disabled(true) } else { button.on_press(restart) };
+    let mut button = button.build(&t.kit).key("sidebar-update").shrink_by(0.0)
+        .help(format!("Teams {version} is ready")).help_above().press_on_return();
+    for note in &status.notes {
+        button = button.help_row(format!("• {note}"));
+    }
+    Some(button.help_row(hold.unwrap_or("Click to restart and update."))
+        .on_hover_change(|s: &mut crate::Teams, hovered, _| s.ui.settings.update_hovered = hovered)
+        .on_focus_change(|s: &mut crate::Teams, focused, _| s.ui.settings.update_focused = focused))
+}
+
 fn restart(s: &mut crate::Teams, tx: &mut rune::Tx) {
     if restart_hold(s).is_some() {
         return;
     }
-    let Some(reviewed) = s.ui.layers.update_review.take() else { return };
     let Some(status) = &mut s.ui.settings.updater else { return };
     let View::Ready(version) = &status.view else { return };
-    if version != &reviewed { return; }
-    if status.sender.send(Event::Restart(reviewed)).is_ok() {
+    if status.sender.send(Event::Restart(version.clone())).is_ok() {
         status.view = View::Installing(version.clone());
     } else {
         stopped(s, tx);
@@ -252,7 +293,7 @@ impl Updates {
                 }
                 if changed || !matches!(event, Event::Wake) {
                     let status = Status::new(&service.snapshot().state, &requests, &engine);
-                    app.update(move |s, _| status.apply(s));
+                    app.update(move |s, _| s.ui.settings.updater = Some(status));
                     match &service.snapshot().state {
                         View::Error(e) => log::warn!("update failed: {e}"),
                         View::Ready(version) => log::info!("update {version} ready for quit"),
@@ -286,4 +327,4 @@ pub(crate) fn ready_scene(s: &mut crate::Teams) {
 }
 
 #[cfg(test)]
-mod review_tests;
+mod update_tests;

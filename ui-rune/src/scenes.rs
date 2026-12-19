@@ -550,12 +550,6 @@ pub const SCENES: &[crate::testing::Scene] = &[
         s.set_sidebar_collapsed(false, &mut rune::Tx::default());
     }),
     #[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
-    ("update-review", |s| {
-        *s = signed_in();
-        crate::updates::ready_scene(s);
-        s.ui.layers.update_review = Some("1.2.3".into());
-    }),
-    #[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
     ("update-in-call", |s| {
         *s = crate::call::scenes::call_apart(2).0;
         s.m.write().prefs.teams_in_sidebar = Some(false);

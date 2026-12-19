@@ -19,9 +19,6 @@ fn about_checks_then_offers_restart_only_after_staging() {
     settle(&mut rt);
     assert_eq!(element(&rt, "status-ready").text.as_deref(), Some("Version 1.2.3 is ready to install"));
     tap(&mut rt, "update-action");
-    assert!(matches!(requests.try_recv(), Err(mpsc::TryRecvError::Empty)));
-    settle(&mut rt);
-    tap(&mut rt, "update-restart");
     assert!(matches!(requests.try_recv(), Ok(Event::Restart(version)) if version == "1.2.3"));
 }
 
@@ -42,7 +39,7 @@ fn restart_fits_the_account_bar_without_moving_navigation_or_either_list() {
         settle(&mut rt);
         assert_eq!(keys.map(|key| element(&rt, key).rect), before);
         let update = element(&rt, "sidebar-update");
-        assert_eq!(update.label.as_deref(), Some("Review Teams 1.2.3 update"));
+        assert_eq!(update.label.as_deref(), Some(RESTART));
         let [x, y, w, h] = update.rect;
         let [profile, _, profile_w, _] = element(&rt, "me-avatar").rect;
         let [bell, bell_y, bell_w, bell_h] = before[1];
@@ -76,9 +73,6 @@ fn sidebar_offers_a_single_restart_only_for_a_ready_update() {
     let profile = element(&rt, "me-avatar").rect;
     assert!(profile[0] + profile[2] <= x && x + w <= bell[0]);
     tap(&mut rt, "sidebar-update");
-    assert!(matches!(requests.try_recv(), Err(mpsc::TryRecvError::Empty)));
-    settle(&mut rt);
-    tap(&mut rt, "update-restart");
     assert!(matches!(requests.try_recv(), Ok(Event::Restart(version)) if version == "1.2.3"));
     settle(&mut rt);
     assert!(rt.find("sidebar-update").is_none());
@@ -131,15 +125,13 @@ fn attachments_require_a_fresh_restart_click_after_they_are_removed() {
     settle(&mut rt);
     let reason = "Send or stash your draft attachments before restarting.";
     let button = element(&rt, "sidebar-update");
-    assert!(!button.disabled && button.focusable);
+    assert!(button.disabled && button.focusable);
     assert!(!rt.elements().iter().any(|e| e.text.as_deref() == Some(reason)));
     rt.update(|_, tx| tx.focus("sidebar-update", true));
     settle(&mut rt);
     assert!(rt.help_tooltip().is_some_and(|(tip, _)| tip.contains(reason)));
     crate::testing::press(&mut rt, rune::Key::Enter, rune::Mods::default());
-    settle(&mut rt);
-    assert!(element(&rt, "update-restart").disabled);
-    tap(&mut rt, "update-later");
+    tap(&mut rt, "sidebar-update");
     rt.update(|s, _| s.remove_staged_file(Pane::Main, 0));
     settle(&mut rt);
     let ready = element(&rt, "sidebar-update");
@@ -148,31 +140,28 @@ fn attachments_require_a_fresh_restart_click_after_they_are_removed() {
     assert!(ready.help.is_some_and(|tip| tip.contains("1.2.3") && !tip.contains(reason)));
     assert!(matches!(requests.try_recv(), Err(mpsc::TryRecvError::Empty)));
     tap(&mut rt, "sidebar-update");
-    assert!(matches!(requests.try_recv(), Err(mpsc::TryRecvError::Empty)));
-    settle(&mut rt);
-    tap(&mut rt, "update-restart");
     assert!(matches!(requests.try_recv(), Ok(Event::Restart(version)) if version == "1.2.3"));
 }
 
 #[test]
 fn notes_are_bounded_plain_text_only_for_the_staged_version() {
     let body = r#"{"release":{"version":"1.2.3","notes":"One\nTwo\n\nBad\u001erow"}}"#;
-    assert_eq!(review::highlights(body, "1.2.3").unwrap(), ["One", "Two"]);
-    assert_eq!(review::highlights(body, "1.2.4"), None);
-    assert_eq!(review::highlights("{}", "1.2.3"), None);
+    assert_eq!(highlights(body, "1.2.3").unwrap(), ["One", "Two"]);
+    assert_eq!(highlights(body, "1.2.4"), None);
+    assert_eq!(highlights("{}", "1.2.3"), None);
     let long = "x".repeat(161);
     let body = serde_json::json!({"release": {"version":"1", "notes":format!("{long}\n{}", "ok\n".repeat(10))}});
-    assert_eq!(review::highlights(&body.to_string(), "1").unwrap(), ["ok"; 6]);
+    assert_eq!(highlights(&body.to_string(), "1").unwrap(), ["ok"; 6]);
 }
 
 #[test]
-fn hover_previews_changes_and_review_can_be_dismissed_or_superseded() {
+fn hover_shows_highlights_and_one_click_restarts_without_a_dialog() {
     let (sender, requests) = mpsc::channel();
     let mut state = fixtures();
-    let first = "Choose a playback speed.";
-    let last = "Open Teams app links.";
-    Status { view: View::Ready("1.2.3".into()), sender: sender.clone(),
-        notes: vec![first.into(), "See photos sooner.".into(), last.into()] }.apply(&mut state);
+    let notes = ["Choose a playback speed.", "See photos sooner.", "Open Teams app links."];
+    state.ui.settings.updater = Some(Status {
+        view: View::Ready("1.2.3".into()), sender, notes: notes.map(str::to_owned).into(),
+    });
     let mut rt = runtime(state);
     settle(&mut rt);
     let (x, y) = rt.find("sidebar-update").unwrap();
@@ -181,22 +170,13 @@ fn hover_previews_changes_and_review_can_be_dismissed_or_superseded() {
         rt.frame(1.0 / 60.0);
     }
     let (tip, rect) = rt.help_tooltip().unwrap();
-    assert!(tip.contains("1.2.3") && tip.contains(first) && !tip.contains(last), "{tip}");
+    assert!(tip.contains("1.2.3") && notes.iter().all(|note| tip.contains(note)), "{tip}");
+    assert!(tip.contains("Click to restart and update."));
     assert!(rect[1] + rect[3] <= element(&rt, "sidebar-update").rect[1]);
+    assert!(matches!(requests.try_recv(), Err(mpsc::TryRecvError::Empty)));
     tap(&mut rt, "sidebar-update");
+    assert!(matches!(requests.try_recv(), Ok(Event::Restart(version)) if version == "1.2.3"));
     settle(&mut rt);
-    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(last)));
-    crate::testing::press(&mut rt, rune::Key::Escape, rune::Mods::default());
-    settle(&mut rt);
-    assert!(rt.find("update-restart").is_none());
-    tap(&mut rt, "sidebar-update");
-    settle(&mut rt);
-    rt.update(move |s, tx| {
-        Status { view: View::Ready("1.2.4".into()), sender, notes: vec![] }.apply(s);
-        restart(s, tx);
-    });
-    settle(&mut rt);
-    assert!(rt.find("update-restart").is_none());
-    assert_eq!(element(&rt, "sidebar-update").label.as_deref(), Some("Review Teams 1.2.4 update"));
+    assert!(!rt.elements().iter().any(|e| e.role == "dialog"));
     assert!(matches!(requests.try_recv(), Err(mpsc::TryRecvError::Empty)));
 }
