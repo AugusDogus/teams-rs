@@ -19,7 +19,6 @@
 
 .signal { touch-action: pan-y pinch-zoom; }
 
-/* The chip itself and the hint share one press target. */
 #concert {
   position: absolute;
   inset: 0;
@@ -30,31 +29,6 @@
   -webkit-user-select: none;
   -webkit-touch-callout: none;
 }
-#concert span {
-  display: inline-flex;
-  align-items: center;
-  gap: .7em;
-  position: absolute;
-  left: 50%;
-  top: 100%;
-  translate: -50% 18px;
-  white-space: nowrap;
-  min-height: 44px;
-  font-size: 15px;
-  font-weight: 540;
-  color: var(--secondary);
-}
-#concert kbd {
-  color: inherit;
-  font: inherit;
-  font-size: 1.17em;
-  padding-inline: .48em;
-  border-radius: 7px;
-  background: var(--card);
-  box-shadow: 0 2px 0 var(--tint), 0 0 0 1px var(--tint);
-}
-#concert:hover span, #concert:focus-visible span { color: var(--ink); }
-#concert:active kbd { box-shadow: 0 0 0 1px var(--tint); translate: 0 2px; }
 #aurora {
   position: absolute;
   width: 176%;
@@ -66,14 +40,6 @@
 }
 .circuit img { pointer-events: none; }
 .benchmarks .story { position: relative; }
-@media (max-width: 820px) {
-  .benchmarks { row-gap: 88px; }
-  #concert span { translate: -50% 12px; }
-}
-@media (pointer: coarse) {
-  #concert kbd { display: none; }
-}
-.circuit.playing #concert span { opacity: 0; }
 .circuit.playing #aurora { opacity: 1; }
 .circuit.playing img {
   transform: perspective(1300px) rotateX(12deg) rotateZ(-9deg);
@@ -84,7 +50,6 @@
   scale: calc(.96 + var(--beat) * .07);
 }
 @media (prefers-reduced-motion: no-preference) {
-  #concert span { transition: opacity .16s ease-out; }
   :root:not([data-paused]) #aurora { transition: opacity .42s ease-out; }
   :root:not([data-paused]) .playing #aurora { transition-duration: .14s; }
 }
