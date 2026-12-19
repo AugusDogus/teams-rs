@@ -21,6 +21,7 @@ let frameId;
 
 function select(index) {
   selected = index;
+  desk.dispatchEvent(new CustomEvent('shortcut', { detail: index }));
   const { keys, title, text, glow } = shortcuts[index];
   const caps = keys.replace('Mod', modifier).split(' ').map(word => {
     const cap = document.createElement('kbd');
@@ -136,6 +137,9 @@ function collide(a, b) {
   const shareA = drag?.piece === a ? 0 : drag?.piece === b ? 1 : .5;
   const shareB = 1 - shareA;
   const impulse = 1.68 * Math.max(0, (a.vx - b.vx) * nx + (a.vy - b.vy) * ny);
+  if (impulse > .22) {
+    desk.dispatchEvent(new CustomEvent('impact', { detail: { impulse, x: a.x / width } }));
+  }
   a.x -= nx * overlap * shareA;
   a.y -= ny * overlap * shareA;
   b.x += nx * overlap * shareB;

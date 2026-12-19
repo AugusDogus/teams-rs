@@ -1,0 +1,138 @@
+#sound[hidden] { display: none; }
+#sound {
+  margin-left: auto;
+  padding-inline: .85em;
+  white-space: nowrap;
+  min-width: 8em;
+}
+#sound:not([hidden]) + .actions { margin-left: calc(9px - clamp(20px, 2vw, 36px)); }
+#sound[aria-pressed=true], #quiet {
+  color: var(--paper);
+  background: var(--ink);
+  outline-color: var(--ink);
+}
+.equalizer { display: flex; height: 23px; gap: 2px; align-items: center; }
+.equalizer i {
+  width: 2px;
+  height: 5px;
+  background: currentColor;
+  border-radius: 2px;
+}
+.equalizer i:nth-child(2), .equalizer i:nth-child(6) { height: 11px; }
+.equalizer i:nth-child(3) { height: 19px; }
+.equalizer i:nth-child(4) { height: 12px; }
+.equalizer i:nth-child(5) { height: 16px; }
+#sound[aria-pressed=true] i { background: light-dark(#58f9fc, #086994); }
+#sound[aria-pressed=true] i:nth-child(n+3) { background: light-dark(#bbacff, #6f3dc4); }
+#sound[aria-pressed=true] i:nth-child(n+5) { background: light-dark(#ff96ce, #a41368); }
+:root:not([data-paused]) #sound.playing i {
+  animation: equalize .67s ease-in-out var(--delay, 0s) infinite alternate;
+}
+#sound i:nth-child(2n) { --delay: -.48s; }
+#sound i:nth-child(3n) { --delay: -.24s; }
+#sound i:nth-child(5) { --delay: -.76s; }
+@keyframes equalize {
+  0% { transform: scaleY(.38); }
+  36% { transform: scaleY(1.15); }
+  72% { transform: scaleY(.6); }
+  100% { transform: scaleY(1); }
+}
+#quiet {
+  position: fixed;
+  z-index: 5;
+  right: max(14px, env(safe-area-inset-right));
+  bottom: max(14px, env(safe-area-inset-bottom));
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  box-shadow: 0 3px 16px #09081828, 0 0 0 1px var(--tint);
+}
+#quiet svg { margin: auto; width: 22px; height: 22px; }
+@media (max-width: 990px) {
+  #sound { min-width: 44px; padding: 0; }
+  .sound-label { display: none; }
+}
+@media (min-width: 821px) and (max-width: 865px) {
+  .github span { display: none; }
+  .github { width: 44px; padding: 0; }
+}
+@media (max-width: 820px) {
+  #sound { margin-left: 0; grid-column: 2; grid-row: 1; justify-self: start; }
+  #sound:not([hidden]) + .actions { grid-column: 2; grid-row: 1; margin-left: 53px; }
+}
+@media (max-width: 520px) {
+  #sound { grid-row: 2; justify-self: end; background: var(--card); color: var(--ink); }
+  #sound:not([hidden]) + .actions { margin-left: auto; }
+  .intro:has(#sound:not([hidden])) p { padding-right: 48px; font-size: min(4.45vw, 21px); }
+  .hero:has(#sound:not([hidden])) .sun { display: none; }
+}
+
+/* The chip itself and the hint share one press target. */
+#concert {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  border-radius: 2em;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+#concert span {
+  display: inline-flex;
+  align-items: center;
+  gap: .7em;
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  translate: -50% 18px;
+  white-space: nowrap;
+  min-height: 44px;
+  font-size: 15px;
+  font-weight: 540;
+  color: var(--secondary);
+}
+#concert kbd {
+  color: inherit;
+  font: inherit;
+  font-size: 1.17em;
+  padding-inline: .48em;
+  border-radius: 7px;
+  background: var(--card);
+  box-shadow: 0 2px 0 var(--tint), 0 0 0 1px var(--tint);
+}
+#concert:hover span, #concert:focus-visible span { color: var(--ink); }
+#concert:active kbd { box-shadow: 0 0 0 1px var(--tint); translate: 0 2px; }
+#aurora {
+  position: absolute;
+  width: 176%;
+  height: auto;
+  aspect-ratio: 1;
+  pointer-events: none;
+  opacity: 0;
+  mask-image: radial-gradient(closest-side, black 60%, transparent 94%);
+}
+.circuit img { pointer-events: none; }
+.benchmarks .story { position: relative; }
+@media (max-width: 820px) {
+  .benchmarks { row-gap: 88px; }
+  #concert span { translate: -50% 12px; }
+}
+@media (pointer: coarse) {
+  #concert kbd { display: none; }
+}
+.circuit.playing #concert span { opacity: 0; }
+.circuit.playing #aurora { opacity: 1; }
+.circuit.playing img {
+  transform: perspective(1300px) rotateX(12deg) rotateZ(-9deg);
+  filter: drop-shadow(0 12px 12px #09153754) drop-shadow(0 0 27px #79d4ff88);
+}
+:root:not([data-paused]) .circuit.playing img {
+  rotate: var(--tilt);
+  scale: calc(.96 + var(--beat) * .07);
+}
+@media (prefers-reduced-motion: no-preference) {
+  #concert span { transition: opacity .16s ease-out; }
+  :root:not([data-paused]) #aurora { transition: opacity .42s ease-out; }
+  :root:not([data-paused]) .playing #aurora { transition-duration: .14s; }
+}

@@ -17,12 +17,16 @@
   <meta name="twitter:card" content="summary_large_image">
   <link rel="stylesheet" href="site.css">
   <link rel="stylesheet" href="stories.css">
+  <link rel="stylesheet" href="sound.css">
   <link rel="preload" as="script" href="teams-demo.js" fetchpriority="high">
   <script defer src="site.js"></script>
   <script defer src="shortcuts.js"></script>
   <script defer src="motion.js"></script>
   <script defer src="stories/measurements.js"></script>
   <script defer src="stories.js"></script>
+  <script defer src="score.js"></script>
+  <script defer src="concert.js"></script>
+  <script defer src="sound.js"></script>
 </head>
 <body>
 <main>
@@ -39,6 +43,10 @@
     <header class="intro">
       <h1 id="title" aria-label="teams.rs">teams<a href="#shortcuts" aria-label="Explore keyboard shortcuts"><img src="glass/chat.webp" alt="." width="80" height="68"></a>rs</h1>
       <p>A Rust client for Microsoft Teams. <br>Linux, macOS and Windows preview.</p>
+      <button id="sound" class="pill" aria-pressed="false" aria-label="Music and sound effects" title="Turn on music and sound effects" hidden>
+        <span class="equalizer" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+        <span class="sound-label">Sound off</span>
+      </button>
       <div class="actions">
         <button class="pill primary" data-open="download" aria-haspopup="dialog">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
@@ -286,8 +294,12 @@ Explain what the connection can access, then wait for me to approve it in teams.
   </section>
 
   <section class="chapter spread benchmarks" id="benchmarks" aria-labelledby="bench-title">
-    <div class="circuit" aria-hidden="true">
+    <div class="circuit">
+      <canvas id="aurora" aria-hidden="true"></canvas>
       <img src="stories/chip.webp" alt="" loading="lazy" width="1040" height="1040">
+      <button id="concert" aria-label="Hold to play music" aria-keyshortcuts="ArrowRight" hidden>
+        <span>Hold for music <kbd>→</kbd></span>
+      </button>
     </div>
     <div class="story">
       <h2 id="bench-title">Linux benchmarks</h2>
@@ -357,6 +369,9 @@ Explain what the connection can access, then wait for me to approve it in teams.
     </div>
   </section>
 </main>
+<button id="quiet" aria-label="Mute music and sound effects" title="Mute music and sound effects" hidden>
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3zM16 10l5 5m0-5-5 5"/></svg>
+</button>
 <footer>
   <span>Independent and open source. Unaffiliated with Microsoft.</span>
   <nav aria-label="Footer">
