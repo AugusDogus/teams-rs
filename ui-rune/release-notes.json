@@ -1,4 +1,9 @@
 {
+  "0.1.36": [
+    "Chat scrolling on Linux under Xwayland now follows the display refresh rate, reducing stutter and CPU use.",
+    "Separate meeting windows on Xwayland reuse the chat window’s GPU, reducing video memory use and showing incoming video sooner.",
+    "Fixed the cursor position while composing Korean text on Windows."
+  ],
   "0.1.35": [
     "Hover over the update arrow for release highlights. Click once to restart and update.",
     "Fixed a macOS issue that could leave the window frozen after restoring it from the Dock."

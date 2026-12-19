@@ -600,6 +600,21 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### d3b3f3f, 2026-12-19
+
+[Rune dev](https://github.com/anomalyco/rune/compare/e6df70f...d3b3f3f)
+advanced 163 commits to `d3b3f3f7da1eee18cf593bf7e7bed56457178dab`.
+Desktop, web and the showcase use this pin. Anomaly UI advanced to
+`aa6adf0413ac86e4b6a2cce671f43d3538db49cc`. Its updated lockfile
+already includes the dependencies added by our previous lockfile patch.
+
+Rune reuses more layout and paint work during scrolling and defers
+accessibility tree updates during motion. It also fixes the Korean IME
+caret on Windows. All three Linux patches still apply. Upstream now
+backs off unsuccessful scroll copies, but the unqueued presentation
+path still needs refresh pacing. Recheck both the wheel and video
+fixtures on Xwayland after changing the pin.
+
 ### e6df70f, 2026-12-18
 
 [Rune dev](https://github.com/anomalyco/rune/compare/a2829ac...e6df70f)
