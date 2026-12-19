@@ -25,6 +25,24 @@ fn startup_error(error: impl std::fmt::Display) -> ! {
     std::process::exit(1);
 }
 
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn configure_heap() {
+    // glibc raises its mmap threshold after freeing large buffers. Vulkan
+    // shader compilation then leaves tens of MiB in long-lived arenas.
+    // Keep ordinary video buffers on the heap and map large scratch blocks
+    // separately so freeing them returns their pages to the OS.
+    let overrides = ["GLIBC_TUNABLES", "MALLOC_MMAP_THRESHOLD_", "MALLOC_MMAP_MAX_", "MALLOC_TOP_PAD_", "MALLOC_TRIM_THRESHOLD_"];
+    if overrides.iter().any(|key| std::env::var_os(key).is_some()) {
+        return;
+    }
+    // SAFETY: glibc takes two integers. Set the process-wide option during
+    // single-threaded startup, before creating the runtime or GPU device.
+    #[allow(unsafe_code, reason = "glibc allocation policy at startup")]
+    if unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, 16 * 1024 * 1024) } == 0 {
+        eprintln!("Teams could not set the glibc allocation threshold. Keeping the system default.");
+    }
+}
+
 fn main() {
     #[cfg(windows)]
     {
@@ -57,6 +75,8 @@ fn main() {
     if teams_rune::updates::early() {
         return;
     }
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    configure_heap();
     // Keep Rune's window backend and GPU selection on X11 when requested.
     if x11_asked(std::env::var_os("TEAMS_RUNE_X11").as_deref()) {
         // SAFETY: the first thing `main` does, before any other thread

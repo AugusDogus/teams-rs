@@ -6918,6 +6918,7 @@ dependencies = [
  "futures",
  "icu_normalizer",
  "image",
+ "libc",
  "log",
  "rune",
  "rune-kit",

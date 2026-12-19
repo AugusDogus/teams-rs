@@ -72,6 +72,9 @@ windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "W
 # Detect the XWAYLAND extension before creating the main window.
 x11rb = "0.13"
 
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+libc = "0.2"
+
 [build-dependencies]
 cc = "1"
 
