@@ -23,8 +23,9 @@ await Bun.write(entry, `
     await init({ module_or_path: new Response(stream, { headers: { 'Content-Type': 'application/wasm' } }) });
   }
   window.startTeamsDemo = async (present, page, theme, dark, width) => {
+    const gpu = navigator.gpu?.requestAdapter().catch(() => null);
     await (ready ??= load().catch(error => { ready = null; throw error; }));
-    const adapter = await navigator.gpu?.requestAdapter().catch(() => null);
+    const adapter = await gpu;
     return mount(present, page, theme, dark, width, !adapter);
   };
 `);

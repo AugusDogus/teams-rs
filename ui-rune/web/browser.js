@@ -149,19 +149,37 @@ export class Camera {
   }
 }
 
+// A separate classic script keeps the video out of the initial download
+// and avoids a tainted canvas when browsing an offline file:// checkout.
+let recording;
+function loadRecording() {
+  return recording ??= new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'stories/review.js';
+    script.onload = () => window.teamsReviewVideo ? resolve(window.teamsReviewVideo) : reject();
+    script.onerror = reject;
+    document.head.append(script);
+  }).catch(error => {
+    recording = undefined;
+    throw error;
+  });
+}
+
 // Decode only the bundled, synthetic meeting. The Rune player owns the
 // controls and clock. Browser playback needs no account or device access.
 export class Sample {
-  constructor(bytes, frame, wake) {
+  constructor(frame, wake) {
     const video = this.video = document.createElement('video');
     video.playsInline = true;
     video.preload = 'auto';
-    this.url = URL.createObjectURL(new Blob([bytes], { type: 'video/webm' }));
+    this.closed = false;
+    // A transcript tap can arrive while the clip is still downloading.
+    this.pending = { position: 0, playing: false };
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     let last = -1;
     const draw = () => {
-      if (!this.url || video.readyState < 2 || video.seeking || last === video.currentTime) return;
+      if (this.closed || video.readyState < 2 || video.seeking || last === video.currentTime) return;
       last = video.currentTime;
       if (canvas.width !== video.videoWidth) {
         canvas.width = video.videoWidth;
@@ -175,7 +193,7 @@ export class Sample {
     const cancel = video.cancelVideoFrameCallback?.bind(video) ?? cancelAnimationFrame;
     const tick = () => {
       draw();
-      if (this.url && !video.paused) this.frame = schedule(tick);
+      if (!this.closed && !video.paused) this.frame = schedule(tick);
     };
     this.cancel = () => { if (this.frame !== undefined) cancel(this.frame); };
     video.onplaying = () => {
@@ -189,28 +207,47 @@ export class Sample {
       wake();
     };
     video.onerror = this.fail;
-    this.hide = () => { if (document.hidden) video.pause(); };
+    this.hide = () => { if (document.hidden) this.pause(); };
     document.addEventListener('visibilitychange', this.hide);
     this.offscreen = new IntersectionObserver(([entry]) => {
-      if (!entry.isIntersecting) video.pause();
+      if (!entry.isIntersecting) this.pause();
     });
     this.offscreen.observe(document.getElementById('demo'));
-    video.src = this.url;
+    loadRecording().then(url => {
+      if (this.closed) return;
+      const { position, playing } = this.pending;
+      this.pending = null;
+      video.src = url;
+      if (position) video.currentTime = position;
+      if (playing) this.play();
+    }, () => {
+      if (!this.closed) this.fail();
+    });
   }
 
   play() {
+    if (this.pending) {
+      this.pending.playing = true;
+      return;
+    }
     this.video.play().catch(error => {
-      if (this.url && error.name !== 'AbortError') this.fail();
+      if (!this.closed && error.name !== 'AbortError') this.fail();
     });
   }
-  pause() { this.video.pause(); }
-  seek(seconds) { this.video.currentTime = seconds; }
-  rate(value) { this.video.playbackRate = value; }
+  pause() {
+    if (this.pending) this.pending.playing = false;
+    else this.video.pause();
+  }
+  seek(seconds) {
+    if (this.pending) this.pending.position = seconds;
+    else this.video.currentTime = seconds;
+  }
+  rate(value) { this.video.defaultPlaybackRate = this.video.playbackRate = value; }
   mute(value) { this.video.muted = value; }
   volume(value) { this.video.volume = value; }
-  position() { return this.video.currentTime; }
+  position() { return this.pending?.position ?? this.video.currentTime; }
   duration() { return this.video.duration || 0; }
-  playing() { return !this.video.paused && !this.video.ended; }
+  playing() { return this.pending?.playing ?? (!this.video.paused && !this.video.ended); }
   ended() { return this.video.ended; }
   muted() { return this.video.muted; }
   error() { return Boolean(this.failed); }
@@ -224,8 +261,7 @@ export class Sample {
     video.pause();
     video.removeAttribute('src');
     video.load();
-    URL.revokeObjectURL(this.url);
-    this.url = null;
+    this.closed = true;
   }
 }
 
@@ -235,4 +271,22 @@ export function downloadSample(name, bytes) {
   link.download = name;
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+}
+
+// Use one private canvas for the visible emoji rows. The browser supplies
+// its own color emoji font, so opening the picker never downloads artwork.
+let emojiContext;
+export function emojiPixels(glyph, size) {
+  if (!emojiContext) {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    emojiContext = canvas.getContext('2d', { willReadFrequently: true });
+    if (!emojiContext) return new Uint8Array();
+    emojiContext.font = `${size * .78}px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", emoji`;
+    emojiContext.textAlign = 'center';
+    emojiContext.textBaseline = 'middle';
+  }
+  emojiContext.clearRect(0, 0, size, size);
+  emojiContext.fillText(glyph, size / 2, size / 2, size);
+  return emojiContext.getImageData(0, 0, size, size).data;
 }

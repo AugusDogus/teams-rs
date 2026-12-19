@@ -4,3 +4,4 @@ ui-rune/src/updates/beta.pub binary
 build/anomaly-rune-ui.patch text eol=lf
 build/rune/*.patch text eol=lf
 scripts/prepare-anomaly.sh text eol=lf
+site/stories/review.js binary linguist-generated=true

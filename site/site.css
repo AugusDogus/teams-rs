@@ -260,25 +260,35 @@ h1 img {
 .still { position: relative; z-index: 1; pointer-events: none; }
 .still img { width: 100%; height: auto; }
 #sandbox[aria-busy="true"] { pointer-events: none; }
-/* The poster has a fixed aspect ratio. Only the live canvas can match the
-   window at every size, so bring its first frame into focus in place. */
+/* Show the selected preview while Rune starts. The canvas keeps its
+   final dimensions, so the controls below it stay put on first paint. */
+.starting { display: none; }
 @media (scripting: enabled) {
   .window:has(canvas) { height: var(--app-height); }
-  .window:has(canvas) .still { display: none; }
-  #sandbox::after {
-    content: "";
-    pointer-events: none;
+  .window:has(canvas) .still {
     position: absolute;
     inset: 0;
-    opacity: 0;
-    background:
-      url(glass/chat.webp) center / 82px auto no-repeat,
-      radial-gradient(ellipse 180px 140px, #878aff21, transparent);
+    overflow: hidden;
+    background: light-dark(#fff, #171717);
   }
-  #sandbox[aria-busy="true"]::after {
-    opacity: 1;
-    background-color: light-dark(#fafafa, #161616);
-    backdrop-filter: blur(13px);
+  .window:has(canvas) .still picture {
+    display: block;
+    max-height: 100%;
+    mask-image: linear-gradient(black calc(100% - 94px), transparent);
+    overflow: hidden;
+  }
+  .window:has(#sandbox[aria-busy="false"] canvas) .still { display: none; }
+  #sandbox[aria-busy="true"] .starting {
+    display: block;
+    position: absolute;
+    z-index: 2;
+    bottom: 16px;
+    left: 0;
+    right: 0;
+    text-align: center;
+    color: var(--secondary);
+    font-size: 13px;
+    font-weight: 500;
   }
 }
 #notice:not(:empty) {
@@ -712,7 +722,6 @@ pre {
 }
 @media (prefers-reduced-motion: no-preference) {
   html { scroll-behavior: smooth; }
-  #sandbox::after { transition: backdrop-filter .25s var(--ease), opacity .2s ease-out; }
   .keys:not(.panning) { transition: translate .3s var(--ease); }
   button, .pill, .key img, h1 img { transition: transform .19s var(--ease), filter .18s ease; }
   :root:not([data-paused]) .signal:has(~ [data-copied]) #mesh { animation: pulse .65s ease-out; }

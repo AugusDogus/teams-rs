@@ -54,3 +54,5 @@ unwrap_used = "warn"
 [profile.release]
 opt-level = "s"
 strip = "debuginfo"
+lto = true
+codegen-units = 1

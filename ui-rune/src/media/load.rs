@@ -39,6 +39,20 @@ impl Teams {
     /// Fetch `pic` from the service; offline nothing goes out, and it stays
     /// asked for.
     fn fetch_picture(&mut self, pic: Pic) {
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            let mut model = self.m.write();
+            let model = &mut *model;
+            if let Some((size, rgba)) = crate::web::emoji::pixels(&pic, &model.emoji) {
+                let media = &mut model.media;
+                if let Some(entry) = media.entries.get_mut(&pic) {
+                    let image = media.cache.rgba(size, size, rgba);
+                    entry.slot = super::Slot::Decoding { image, from: super::Origin::Service, stale: None };
+                    media.decoding.push(pic);
+                }
+            }
+            return;
+        }
         let asked = pic.clone();
         self.svc.spawn(move |client| async move { fetch(&client, &asked).await }, move |s: &mut Teams, result, _| s.on_picture(&pic, result));
     }

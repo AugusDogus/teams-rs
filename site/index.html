@@ -17,7 +17,7 @@
   <meta name="twitter:card" content="summary_large_image">
   <link rel="stylesheet" href="site.css">
   <link rel="stylesheet" href="stories.css">
-  <link rel="preload" as="script" href="teams-demo.js">
+  <link rel="preload" as="script" href="teams-demo.js" fetchpriority="high">
   <script defer src="site.js"></script>
   <script defer src="shortcuts.js"></script>
   <script defer src="motion.js"></script>
@@ -67,10 +67,10 @@
               <source media="(max-width: 660px) and (prefers-color-scheme: dark)" srcset="shots/chat-opencode-dark-sm.webp">
               <source media="(max-width: 660px)" srcset="shots/chat-opencode-light-sm.webp">
               <source media="(prefers-color-scheme: dark)" srcset="shots/chat-opencode-dark.webp">
-              <img src="shots/chat-opencode-light.webp" loading="lazy" alt="Design review group chat in teams.rs." width="1280" height="800" draggable="false">
+              <img src="shots/chat-opencode-light.webp" fetchpriority="high" alt="Design review group chat in teams.rs." width="1280" height="800" draggable="false">
             </picture>
           </div>
-          <div id="sandbox" aria-busy="true"><canvas id="demo" aria-label="Teams with sample conversations"></canvas></div>
+          <div id="sandbox" aria-busy="true"><span class="starting" role="status">Loading demo…</span><canvas id="demo" aria-label="Teams with sample conversations"></canvas></div>
         </div>
       </div>
       <div class="toolbar">

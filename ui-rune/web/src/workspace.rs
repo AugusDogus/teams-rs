@@ -79,13 +79,11 @@ fn prompt(title: &str) -> &'static str {
     }
 }
 
-/// The offline picker has no CDN. Offer the icons we can also draw in the
-/// composer and in a sent message, under their message and reaction keys.
+/// Keep the bundled reactions under their message and reaction keys.
+/// Other emoji are drawn on demand from the same catalog the picker uses.
 pub fn seed_emoji(s: &mut Teams) {
-    use teams_core::api::models::EmojiCatalog;
     use teams_model::html::emoticon_asset_url;
 
-    let mut keys = std::collections::HashSet::new();
     for (pic, bytes) in crate::reactions::bundled_art() {
         let Pic::Reaction(key) = &pic else { continue };
         let id = teams_model::emoji::reaction_art_key(key);
@@ -100,13 +98,11 @@ pub fn seed_emoji(s: &mut Teams) {
         ] {
             s.on_picture(&target, Ok(Some(bytes.to_vec())));
         }
-        keys.insert(id);
     }
-    let mut categories = std::mem::take(&mut s.m.write().emoji.catalog);
-    for category in &mut categories {
-        category.emoticons.retain(|e| keys.contains(&e.id));
-    }
-    s.m.write().emoji.set_catalog(EmojiCatalog { categories }, crate::reactions::CatalogFrom::Table);
+    let model = s.m.read();
+    teams_model::html::set_emoji_table(model.emoji.catalog.iter().flat_map(|c| &c.emoticons)
+        .filter_map(|e| Some((e.unicode.clone()?, e.id.clone(), e.description.clone())))
+        .collect());
 }
 
 pub(super) fn email(name: &str) -> String {

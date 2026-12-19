@@ -11,7 +11,7 @@ use wasm_bindgen::prelude::*;
 extern "C" {
     type Sample;
     #[wasm_bindgen(constructor)]
-    fn new(bytes: &[u8], frame: JsValue, wake: JsValue) -> Sample;
+    fn new(frame: JsValue, wake: JsValue) -> Sample;
     #[wasm_bindgen(method)]
     fn play(this: &Sample);
     #[wasm_bindgen(method)]
@@ -81,7 +81,7 @@ impl Teams {
         let output = pixels.clone();
         let frame = Closure::<dyn Fn(u32, u32, Vec<u8>)>::new(move |w, h, bytes| output.set(w, h, bytes));
         let wake = Closure::<dyn Fn()>::new(move || app.update(|_, _| {}));
-        let clip = Sample::new(include_bytes!("../review.webm"), frame.into_js_value(), wake.into_js_value());
+        let clip = Sample::new(frame.into_js_value(), wake.into_js_value());
         self.ui.layers.video_player = Some(slot);
         self.video_ready(&source, Ok(Box::new(Player { clip, pixels })));
     }

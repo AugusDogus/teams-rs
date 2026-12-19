@@ -3,6 +3,7 @@
 mod calendar;
 mod camera;
 pub(crate) mod drive;
+pub(crate) mod emoji;
 mod files;
 mod playback;
 pub(crate) mod recording;
@@ -21,7 +22,6 @@ pub(crate) struct Browser {
     pub width: f32,
     app: Option<AppHandle<Teams>>,
     event_number: u64,
-    portraits_ready: bool,
     camera: rune::Pixels,
     pub slide: Option<rune::Pixels>,
     pub backgrounds: HashMap<PathBuf, Vec<u8>>,
@@ -36,7 +36,6 @@ impl Default for Browser {
             width: 1280.0,
             app: None,
             event_number: 0,
-            portraits_ready: false,
             slide: None,
             camera: rune::Pixels::from_rgba(1, 1, vec![0; 4]),
             backgrounds: HashMap::new(),
@@ -94,18 +93,6 @@ fn try_boot() -> Result<Teams, String> {
 }
 
 impl Teams {
-    fn publish_pictures(&mut self) -> bool {
-        let changed = self.take_decoded_pictures();
-        if !self.ui.web.portraits_ready {
-            let model = self.m.read();
-            if !workspace::avatars().any(|(pic, _)| model.media.pending(&pic)) {
-                self.ui.web.portraits_ready = true;
-                return true;
-            }
-        }
-        changed
-    }
-
     // In the browser there is no presence service to push the reset.
     pub(crate) fn poll_sample_presence(&mut self, tx: &mut rune::Tx) -> bool {
         let web = &mut self.ui.web;
@@ -351,9 +338,6 @@ pub fn mount(present: js_sys::Function, page: String, theme: String, dark: bool,
     let mut initial = try_boot()?;
     let mut spec = crate::spec();
     spec.min_size = None;
-    // An offscreen portrait can finish last. Rune skips identical frames,
-    // so draw the window only when its first frame can clear the overlay.
-    spec.view = |s, cx| if s.ui.web.portraits_ready { crate::view::root(s, cx) } else { rune::el() };
     let mut shown = None;
     let mut last_camera = None;
     let app = crate::with_field_menu(App::new(spec));
@@ -369,7 +353,7 @@ pub fn mount(present: js_sys::Function, page: String, theme: String, dark: bool,
             let s = &mut initial;
             s.ui.web.app = Some(handle.clone());
             s.ui.web.camera = camera_pixels;
-            let wake = std::sync::Arc::new(move || handle.update_if(|s, _| s.publish_pictures()));
+            let wake = std::sync::Arc::new(move || handle.update_if(|s, _| s.take_decoded_pictures()));
             s.m.write().media = crate::media::Media::new(wake, None, crate::media::Limits::DEFAULT);
             // Image::wait cannot block on the web.
             for (pic, bytes) in workspace::avatars() {
@@ -383,9 +367,6 @@ pub fn mount(present: js_sys::Function, page: String, theme: String, dark: bool,
         })
         .on_frame_drawn(move |runtime| {
             camera::sync(&runtime.state, &camera, &mut last_camera);
-            if !runtime.state.ui.web.portraits_ready {
-                return;
-            }
             let scene = runtime.state.current_scene();
             if shown != Some(scene) {
                 match present.call1(&JsValue::NULL, &scene.into()) {

@@ -73,7 +73,10 @@ function choose(change) {
   selection = { ...selection, ...change };
   if (!canvas.isConnected) return showPreview(selection);
   apply(selection);
-  if (!demo) return;
+  if (!demo) {
+    if (selection.scene.hasAttribute('data-preview')) showPreview(selection);
+    return;
+  }
   if (change.scene) navigateDemo();
   else demo.appearance(selection.theme.dataset.theme, selection.dark);
 }
@@ -88,7 +91,7 @@ async function showPreview(next) {
     try {
       await img.decode();
     } catch {
-      if (next === selection) {
+      if (next === selection && !canvas.isConnected) {
         selection = shown;
         apply(shown);
         notice.textContent = 'Couldn’t load that view. Select it again to retry.';
