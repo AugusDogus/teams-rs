@@ -1,0 +1,121 @@
+import json
+import runpy
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+scripts = Path(__file__).parents[1]
+score = runpy.run_path(str(scripts / "bench/score.py"))
+
+
+class ResourceLimits(unittest.TestCase):
+    def test_incomplete_samples_cannot_pass(self):
+        positive = score["positive"]
+        for bad in ([1, 1], [1, 1, float("nan")], [1, 1, True], [0, -1, 1]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                positive(bad, 3)
+
+    def test_independent_limits_include_growth_and_video(self):
+        old = {
+            f"{name}.{metric}": 1 for name in ("idle", "scrolling", "video_call") for metric in score["RESOURCE_LIMITS"]
+        }
+        old.update(dict.fromkeys(score["CHAT_LIMITS"], 10))
+        old.update(switch_p95_ms=15, after_bytes=100 * 2**20, change_bytes=-1)
+        new = dict(old, change_bytes=15 * 2**20, wheel_ms=16, typing_ms=11)
+        new.update({"video_call.cpu_percent": 1.4, "idle.pss_bytes": 0})
+        self.assertEqual(set(score["regressions"](old, new)), {"change_bytes", "wheel_ms", "video_call.cpu_percent"})
+
+    def test_gap_includes_first_and_last_wait(self):
+        burst = {"input_ms": list(range(0, 300, 50)), "update_ms": [30, 70, 100]}
+        self.assertEqual(score["gap"]([burst] * 24), 50)
+        for changes in ([], [151], [50, 25], [10, 10]):
+            with self.assertRaises(ValueError):
+                score["gap"]([dict(burst, update_ms=changes)] * 24)
+
+
+sys.path.insert(0, str(scripts / "bench"))
+controller = runpy.run_path(str(scripts / "bench/controller.py"))
+sys.path.pop(0)
+
+
+class LabAutomation(unittest.TestCase):
+    def test_multiple_promotions_are_measured_in_order(self):
+        promotions = controller["promotions"]
+        feeds = {
+            key: {"sequence": n, "release": {"version": f"1.0.{n}"}}
+            for n, key in enumerate([controller["BASE"], "older", "latest"], 10)
+        }
+        with patch.dict(promotions.__globals__, git=lambda *args: "older\nlatest", feed_at=feeds.get):
+            self.assertEqual([(a["sequence"], b["sequence"]) for a, b in promotions()], [(10, 11), (11, 12)])
+            feeds["latest"]["sequence"] += 1
+            with self.assertRaisesRegex(ValueError, "Gap"):
+                list(promotions())
+
+    def test_superseded_measurements_cannot_deploy(self):
+        publish = controller["publish"]
+        with patch.dict(
+            publish.__globals__,
+            sync=lambda: None,
+            feed_at=lambda key: {"sequence": 21},
+            current_live=lambda feed: self.fail("Attempted to publish stale results"),
+        ):
+            publish({"release": {"version": "1.0.0"}}, {"sequence": 20})
+
+    def test_flagged_run_is_saved_without_publishing_or_repeating(self):
+        process = controller["process"]
+        feed = {"release": {"version": "1.0.0"}}
+        old = {"release": {"version": "0.9.0"}}
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            (folder / "1.0.0.json").write_text(json.dumps({"release": feed, "previous_release": old}))
+            with patch.dict(
+                process.__globals__,
+                RESULTS=folder,
+                metadata=lambda release: release,
+                review=lambda _: {"scrolling.cpu_percent": [10, 20]},
+                publish=lambda *args: self.fail("A flagged run must be reviewed"),
+                measure=lambda *args: self.fail("A completed run must be reused"),
+            ):
+                with self.assertRaisesRegex(ValueError, "scrolling.cpu_percent"):
+                    process(old, feed)
+                self.assertTrue((folder / "1.0.0.review").is_file())
+                process(old, feed)
+
+    def test_failed_deploy_can_retry_the_same_measurements(self):
+        process = controller["process"]
+        feed = {"release": {"version": "1.0.0"}}
+        old = {"release": {"version": "0.9.0"}}
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            (folder / "1.0.0.json").write_text(json.dumps({"release": feed, "previous_release": old}))
+            with (
+                patch.dict(
+                    process.__globals__,
+                    RESULTS=folder,
+                    metadata=lambda release: release,
+                    review=lambda _: {},
+                    measure=lambda *args: self.fail("A failed deployment must reuse the existing run"),
+                ),
+                patch.dict(process.__globals__, publish=lambda *_: None),
+            ):
+                with (
+                    patch.dict(process.__globals__, publish=lambda *_: sys.exit("deploy failed")),
+                    self.assertRaises(SystemExit),
+                ):
+                    process(old, feed)
+                self.assertFalse((folder / "1.0.0.done").exists())
+                process(old, feed)
+                self.assertTrue((folder / "1.0.0.done").exists())
+
+
+class Stability(unittest.TestCase):
+    def test_one_outlier_keeps_the_median_but_three_disjoint_samples_need_review(self):
+        row = {metric: [4] * 15 for metric in score["CHAT_LIMITS"]}
+        for workload in ("idle", "video_call", "scrolling"):
+            row[workload] = [dict.fromkeys(score["RESOURCE_LIMITS"], 10) for _ in range(3)]
+        row["scrolling"][2]["cpu_percent"] = 100
+        self.assertEqual(score["unstable"](row), [])
+        row["scrolling"][0]["cpu_percent"] = 1
+        self.assertEqual(score["unstable"](row), ["scrolling.cpu_percent"])

@@ -1,0 +1,249 @@
+"""Run from the private timer installation. The public checkout is data only."""
+
+import argparse
+import contextlib
+import fcntl
+import json
+import os
+import re
+import runpy
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+from pathlib import Path
+
+from score import readings, regressions, unstable
+
+SCRIPTS = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SCRIPTS))
+import beta
+
+release_check = runpy.run_path(str(SCRIPTS / "bench-release.py"))
+LAB = "/mnt/cache/dev/teams-release-bench"
+BASE = "551c6e171b8464a0a6e6730db5007b489ea85838"
+ROOT = Path.home() / ".local/share/teams-bench"
+RESULTS = ROOT / "reports"
+
+
+def run(*args):
+    return subprocess.check_output(args, text=True).strip()
+
+
+def git(*args):
+    return run("git", *args)
+
+
+def api(path):
+    return json.loads(run("gh", "api", f"repos/{beta.REPOSITORY}/{path}"))
+
+
+def sync():
+    if git("status", "--porcelain"):
+        raise ValueError("Uncommitted benchmark work in the private checkout")
+    git("fetch", "-q", "--no-tags", "origin", "main")
+    git("switch", "--quiet", "--detach", "origin/main")
+    if beta.PUBLIC_KEY.read_bytes() != (SCRIPTS.parent / beta.PUBLIC_KEY).read_bytes():
+        raise ValueError("Review the new beta verification key before measuring binaries")
+
+
+def feed_at(commit):
+    return json.loads(git("show", f"{commit}:{beta.FEED}"))
+
+
+def promotions():
+    previous = feed_at(BASE)
+    for commit in git(
+        "log", "--first-parent", "--reverse", "--format=%H", BASE + "..HEAD", "--", beta.FEED
+    ).splitlines():
+        feed = feed_at(commit)
+        if feed == previous:
+            continue
+        version = feed["release"]["version"]
+        if beta.next_sequence(previous, version, f"v{version}") != feed["sequence"]:
+            raise ValueError("Gap in signed beta sequence")
+        yield previous, feed
+        previous = feed
+
+
+def metadata(feed):
+    version = feed["release"]["version"]
+    beta.version_tuple(version)
+    tag = "v" + version
+    release = api(f"releases/tags/{tag}")
+    commit = release["target_commitish"]
+    if (
+        release["draft"]
+        or release["prerelease"]
+        or release["tag_name"] != tag
+        or not re.fullmatch("[a-f0-9]{40}", commit)
+    ):
+        raise ValueError(f"Expected the published release {tag}")
+    if api("git/ref/tags/" + tag)["object"]["sha"] != commit:
+        raise ValueError("Public release and tag disagree")
+    if json.loads(beta.download(f"{beta.REPO}/releases/download/{tag}/beta.json")) != feed:
+        raise ValueError("Release and promoted manifest disagree")
+    runs = api(f"actions/workflows/release.yml/runs?head_sha={commit}&status=success")["workflow_runs"]
+    for workflow in runs:
+        if workflow["head_branch"] == tag and workflow["head_sha"] == commit:
+            jobs = api(f"actions/runs/{workflow['id']}/jobs")["jobs"]
+            success = {j["name"] for j in jobs if j["conclusion"] == "success"}
+            if {"publish", "deploy"} <= success:
+                break
+    else:
+        raise ValueError(f"Waiting for the production release of {tag}")
+    cargo = tomllib.loads(git("show", commit + ":ui-rune/Cargo.toml"))
+    if cargo["package"]["version"] != version:
+        raise ValueError("Tag differs from app version")
+    return {
+        "version": version,
+        "sequence": feed["sequence"],
+        "commit": commit,
+        "rune": cargo["dependencies"]["rune"]["rev"],
+        "workflow": workflow["id"],
+        "archive_sha256": feed["release"]["targets"]["linux-x64-tar"]["sha256"],
+    }
+
+
+def measure(before, after):
+    host = os.environ["TEAMS_BUILD_HOST"]
+    ssh = ["ssh", "-oBatchMode=yes", "-oServerAliveInterval=30", host]
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp)
+        for name, feed in (("previous", before), ("current", after)):
+            release_check["fetch"](feed, path / (name + ".tar.zst"))
+        stage = path / "scripts"
+        stage.mkdir()
+        for script in (SCRIPTS / "bench").glob("*"):
+            if script.suffix in (".sh", ".py"):
+                shutil.copy(script, stage)
+        for name in ("bench-linux.py", "bench-rune.py", "rune_inspector.py", "callharness/native-session.sh"):
+            shutil.copy(SCRIPTS / name, stage)
+        scratch = run(*ssh, f"mktemp -d {LAB}/run.XXXXXXXX")
+        if not re.fullmatch(re.escape(LAB) + r"/run\.[a-zA-Z0-9]{8}", scratch):
+            raise ValueError("Invalid benchmark workspace")
+        try:
+            subprocess.run(["rsync", "-a", tmp + "/", host + ":" + scratch + "/"], check=True)
+            command = (
+                f"cd {scratch} && flock -w 120 ../run.lock timeout 4h bash scripts/remote.sh >&2 && cat result.json"
+            )
+            return json.loads(run(*ssh, command))
+        finally:
+            subprocess.run([*ssh, f"rm -rf -- {scratch}"], check=True)
+
+
+def review(data):
+    current = data["clients"]
+    for key in ("teams", "previous", "chrome", "teams-for-linux"):
+        readings(current[key])
+    issues = regressions(readings(current["previous"]), readings(current["teams"]))
+    for key, row in current.items():
+        if flags := unstable(row):
+            issues[f"unstable.{key}"] = flags
+    stats = data["offline_ms"]
+    for metric in release_check["slower"](stats["previous"], stats["teams"]):
+        issues["offline." + metric] = "requires repeat"
+    return issues
+
+
+def report(samples, before, after):
+    result = {**samples, "previous_release": metadata(before), "release": metadata(after)}
+    result["review"] = review(result)
+    result["method"] = json.loads((SCRIPTS / "bench/method.json").read_text())
+    return result
+
+
+def current_live(feed):
+    if api("releases/latest")["tag_name"] != "v" + feed["release"]["version"]:
+        raise ValueError("Latest release changed during measurement")
+    if json.loads(beta.download(beta.SITE + "/updates/teams-beta.json")) != feed:
+        raise ValueError("Wait for the promoted feed")
+
+
+def publish(data, feed):
+    version = data["release"]["version"]
+    sync()
+    if feed != feed_at("HEAD"):
+        print("Newer promotion found, archived the completed comparison locally")
+        return
+    current_live(feed)
+    name = f"stories/linux-{version}.json"
+    source = Path("site", name)
+    if not source.exists():
+        beta.check_live()
+        source.write_text(json.dumps(data, indent=2, allow_nan=False) + "\n")
+        run("bun", SCRIPTS / "bench-site.mjs", version)
+        run("bun", SCRIPTS / "bench-site.mjs", "--check")
+        git("add", source, "site/index.html", "site/stories/measurements.js")
+        git("diff", "--cached", "--check")
+        git("commit", "-m", f"Refresh Linux measurements for v{version}")
+        git("push", "origin", "HEAD:main")
+    elif json.loads(source.read_bytes()) != data:
+        raise ValueError("Release already has different public samples")
+    else:
+        # A failed deploy may leave the report on main. Revalidate before retrying.
+        run("bun", SCRIPTS / "bench-site.mjs", "--check", version)
+    git("fetch", "-q", "--no-tags", "origin", "main")
+    if git("rev-parse", "HEAD:site") != git("rev-parse", "origin/main:site"):
+        raise ValueError("Site changed before deployment")
+    current_live(feed)
+    if beta.download(beta.SITE + "/") != Path("site/index.html").read_bytes():
+        with tempfile.TemporaryDirectory() as deploy:
+            tar = subprocess.check_output(["git", "archive", "HEAD:site"])
+            subprocess.run(["tar", "xf", "-"], cwd=deploy, input=tar, check=True)
+            subprocess.run(["vercel", "deploy", "--prod", "--yes"], cwd=deploy, check=True)
+    beta.check_live()
+    for asset in (name, "stories/measurements.js"):
+        if beta.download(beta.SITE + "/" + asset) != Path("site", asset).read_bytes():
+            raise ValueError(f"Production differs for {asset}")
+
+
+def process(before, after):
+    version = after["release"]["version"]
+    path = RESULTS / (version + ".json")
+    if path.with_suffix(".done").exists() or path.with_suffix(".review").exists():
+        return
+    if not path.exists():
+        metadata(after)
+        if after == feed_at("HEAD"):
+            current_live(after)
+        result = report(measure(before, after), before, after)
+        path.with_suffix(".tmp").write_text(json.dumps(result, allow_nan=False))
+        path.with_suffix(".tmp").replace(path)
+    data = json.loads(path.read_bytes())
+    if data["release"] != metadata(after) or data["previous_release"] != metadata(before):
+        raise ValueError("Saved report has a different release identity")
+    if issues := review(data):
+        path.with_suffix(".review").write_text(json.dumps(issues))
+        raise ValueError(f"Check v{version} regression candidates: {', '.join(issues)}")
+    publish(data, after)
+    path.with_suffix(".done").touch()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", help="Read-only verification of the newest promotion")
+    args = parser.parse_args()
+    os.umask(0o077)
+    RESULTS.mkdir(exist_ok=True)
+    with (ROOT / "run.lock").open("w") as lock, contextlib.chdir(ROOT / "public"):
+        if not args.check:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                print("A release comparison is already running")
+                return
+        sync()
+        history = list(promotions())
+        if args.check:
+            before, after = history[-1]
+            current_live(after)
+            print(metadata(before), metadata(after))
+            return
+        for before, after in history:
+            process(before, after)
+
+
+if __name__ == "__main__":
+    main()

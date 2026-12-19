@@ -1,0 +1,28 @@
+# Linux release measurements
+
+Every new Linux candidate runs `scripts/bench-release.py` in Build Teams. It verifies the previous promoted Linux tar archive with the beta public key, then interleaves it with the candidate on the same runner using `scripts/bench-rune.py`. Each interaction must produce the expected UI state. Four rounds of 20 samples follow three warm-ups per round. A slowdown must exceed both a relative and absolute budget on the same statistic twice to fail the build.
+
+| Offline statistic | Relative | Absolute |
+| --- | ---: | ---: |
+| Median | 20% | 0.5 ms |
+| p95 | 35% | 1 ms |
+
+These checks cover two chat switches, edits before and after a scroll, and the first wheel frame through Rune's inspector. They include IPC. The signed-in Xwayland measurements run separately after promotion.
+
+## Private lab
+
+The operator's user timer checks the first-parent history of the beta feed every ten minutes, starting with v0.1.35. Each sequence must advance by one. The controller verifies the public release, tag, successful publish and deploy jobs, promoted manifest, and both Linux archive signatures. A private SSH job runs the installed, reviewed harness in a unique directory on the GPU host. The lab runs signed packages and receives no code from pull requests. GitHub runners receive no test profiles.
+
+Use only the dedicated accounts and empty test meeting from [the call harness](../callharness/README.md). Keep the private copy of the meeting checksum beside the lab tools. Each window runs inside its own container, with private Weston, Xwayland, audio and D-Bus. Native chat tests are read-only. Only the windowed meeting receiver uses a disposable live profile. No chat message is sent. Recording is off. The other browser supplies a generated pattern and test audio.
+
+The lab is a fixed installation. `remote.sh` checks its kernel, CPU, container image and tool hashes. The chart uses the same client versions and hardware described in [method.json](method.json). Review these together whenever the environment changes. Pin a new lab image only after validating the display, GPU counters and test targets. A changed Teams web UI can invalidate the pixel references. A failed check requires a new series.
+
+Run `TEAMS_BUILD_HOST=... bash scripts/bench/install.sh` from a reviewed checkout to install or update the operator's timer. It uses an independent sparse public checkout and a separate copy of the harness. The account needs authenticated SSH to the lab, GitHub CLI and Git access, Vercel project access, Bun and Python 3.11+ with cryptography. The operator's environment contains the host and Vercel project identifiers. No sign-in or release key belongs in this repository.
+
+## Results and failures
+
+Run `python3 -B scripts/bench/controller.py --check` to verify the latest promotion without measuring or publishing. Inspect `journalctl --user -u teams-bench.service` for errors. Inspect `~/.local/share/teams-bench/reports/` for numeric samples and review flags. A service failure requests a desktop notification. The local service and the remote job both lock against overlapping runs. Strobe locks its own recordings.
+
+Each complete report compares two adjacent signed packages in the same run. [score.py](score.py) holds separate relative and absolute tolerances for memory, CPU, GPU, VRAM, context switches, launch, interaction latency, scroll gaps and two-hour memory change. Changes within these tolerances can still affect individual users. A median isolated from the other readings, a missing counter or a regression candidate prevents unattended publication. Preserve the samples when investigating a flag. Repeat the same workload under quiet conditions and correct confirmed regressions before releasing another build.
+
+The chart uses only the newest applicable clean report. Superseded runs stay in the private archive. A completed or flagged run is skipped on subsequent timer ticks. Publication uses a fast-forward push and deploys the tracked site only after rechecking the live version and current site tree. The signed feeds and demo stay untouched. Verify the checked-in chart with `bun scripts/bench-site.mjs --check`. Regenerate it from a reviewed report with `bun scripts/bench-site.mjs VERSION`.
