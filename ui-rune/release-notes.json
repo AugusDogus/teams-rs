@@ -1,4 +1,8 @@
 {
+  "0.1.40": [
+    "Scrolling can now reuse more of the previous frame while the pointer rests on a list or a section header stays pinned.",
+    "Linux now smooths small steps from high-resolution mouse wheels while keeping touchpad movement direct."
+  ],
   "0.1.39": [
     "On Linux with glibc, Teams releases large temporary graphics allocations sooner after startup.",
     "Teams can reuse text measurements and limit redraws to changed areas when scrolling."

@@ -616,6 +616,30 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### deb89e9, 2026-12-19
+
+[Rune dev](https://github.com/anomalyco/rune/compare/1eb32f6...deb89e9)
+advanced 34 commits to `deb89e99daa61682827d19c7c29dfbd970179f81`.
+Desktop, web and the showcase share this pin. Anomaly UI remains at
+`146952b7b769ecbe5b02cbd39653bc295e255dc6`.
+
+Rune can reuse paint during scrolling with steady hover, sticky virtual
+rows, unchanged sticky shadows and scrollbars. Linux distinguishes high
+resolution mouse wheels from touchpads. The update also fixes modal focus
+on the web and restores software caret drawing by default on macOS.
+The web split loader limits its build identifier to the active hook.
+Rune also skips offscreen draw batches, reuses more unchanged paint
+data and updates loop animations without a full repaint when possible.
+The lightbox explicitly focuses its picture menu on secondary press so
+Copy image keeps keyboard focus inside the nested modal.
+
+The Linux render patch keeps the direct typed animation lookups from
+before Rune `b8fb475a`. In two interleaved offline runs the median time
+to type in a newly opened chat rose from about 8.5 ms to 11 ms with
+the property mask checks. Direct lookups restored it to under 9 ms.
+The mask is still maintained for other callers. Recheck the typing
+and scrolling samples before retiring the patch.
+
 ### 1eb32f6, 2026-12-19
 
 [Rune dev](https://github.com/anomalyco/rune/compare/61ddc2e...1eb32f6)

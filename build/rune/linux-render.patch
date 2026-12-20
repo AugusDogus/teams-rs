@@ -59,3 +59,38 @@
                  let start = self.instances.len();
                  let mut marker =
                      Instance::begin_layer([mask[0], mask[1], mw, mh], mask, Default::default());
+--- a/crates/rune-motion/src/store/typed.rs
++++ b/crates/rune-motion/src/store/typed.rs
+@@ -258,5 +258,5 @@
+     #[inline]
+     pub fn get<T: Animatable>(&self, node: NodeId, prop: Prop<T>) -> Option<T> {
+-        if !self.has_prop_bucket(prop.id) {
++        if self.index.is_empty() {
+             return None;
+         }
+@@ -270,5 +270,5 @@
+     #[inline]
+     pub fn velocity<T: Animatable>(&self, node: NodeId, prop: Prop<T>) -> Option<T> {
+-        if !self.has_prop_bucket(prop.id) {
++        if self.index.is_empty() {
+             return None;
+         }
+@@ -380,5 +380,5 @@
+     #[inline]
+     pub fn target<T: Animatable>(&self, node: NodeId, prop: Prop<T>) -> Option<T> {
+-        if !self.has_prop_bucket(prop.id) {
++        if self.index.is_empty() {
+             return None;
+         }
+@@ -401,5 +401,4 @@
+     pub fn is_animating<T>(&self, node: NodeId, prop: Prop<T>) -> bool {
+         !self.active.is_empty()
+-            && self.has_prop_bucket(prop.id)
+             && self.index.get(&(node.0, prop.id.0)).is_some_and(|&t| self.t_slot[t as usize] != NONE)
+     }
+@@ -410,5 +409,4 @@
+     pub fn is_moving<T>(&self, node: NodeId, prop: Prop<T>) -> bool {
+         !self.active.is_empty()
+-            && self.has_prop_bucket(prop.id)
+             && self.index.get(&(node.0, prop.id.0)).is_some_and(|&t| {
+                 let t = t as usize;

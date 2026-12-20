@@ -341,7 +341,11 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
         let image = if matches!(viewed, Viewed::Remote(_)) {
             image
         } else {
-            image.on_secondary_press(move |s: &mut Teams, p: PointerPress, _| s.open_image_menu_on(viewed.clone(), (p.x, p.y)))
+            image.on_secondary_press(move |s: &mut Teams, p: PointerPress, tx: &mut Tx| {
+                s.open_image_menu_on(viewed.clone(), (p.x, p.y));
+                // The lightbox is itself a modal. Give its nested menu focus without a pointer focus ring.
+                tx.focus("image-menu", false);
+            })
         };
         backdrop = backdrop.child(image);
     }
