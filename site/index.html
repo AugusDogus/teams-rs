@@ -304,7 +304,7 @@ Explain what the connection can access, then wait for me to approve it in teams.
     </div>
     <div class="story">
       <h2 id="bench-title">Linux benchmarks</h2>
-      <p data-benchmark="0.1.40">Three clients, one Teams account, one Linux machine running Xwayland. We tested <a href="https://github.com/AugusDogus/teams-rs/commit/7159739159ae7b8ecf31e9d0abe426d0dfc31d22">teams.rs 0.1.40</a> on December 20, 2026.</p>
+      <p data-benchmark="0.1.41">Three clients, one Teams account, one Linux machine running Xwayland. We tested <a href="https://github.com/AugusDogus/teams-rs/commit/a41c82ae0ed3fc0d1d2649dc18d4c5ae1c3356b0">teams.rs 0.1.41</a> on December 20, 2026.</p>
       <div class="workloads" role="radiogroup" aria-label="Activity"></div>
       <div class="metrics" role="radiogroup" aria-label="Measurement"></div>
       <figure class="readings" aria-live="polite" aria-atomic="true" hidden>
@@ -323,7 +323,7 @@ Explain what the connection can access, then wait for me to approve it in teams.
         <p>For idle, scrolling and calls, we took the median of three 30-second samples per app, including helpers and the full Chrome process tree. RAM is Linux proportional set size (PSS), which splits shared pages among processes. RAM and VRAM are end readings. <a href="https://github.com/anomalyco/strobe">Strobe 0.44.1</a> averaged CPU and GPU 3D use over each sample. The 3D counter excludes video engines.</p>
         <p>Once a second, we scrolled three wheel steps up and three down, 50 ms apart. One more step down settled the chat at the bottom. We checked that the transcript moved and returned each time.</p>
         <p>We timed five launches with warm caches, including navigation, and 15 trials each for chat switching, typing and the first wheel step. Times are medians to a visible response. For scroll gaps, we sent three wheel steps 50 ms apart, 24 times. Each 150 ms window includes the wait for motion and the time after the last change.</p>
-        <p><a data-samples href="stories/linux-0.1.40.json">Raw samples and test setup</a> · <a href="https://github.com/AugusDogus/teams-rs/tree/main/scripts/bench">Measurement scripts</a></p>
+        <p><a data-samples href="stories/linux-0.1.41.json">Raw samples and test setup</a> · <a href="https://github.com/AugusDogus/teams-rs/tree/main/scripts/bench">Measurement scripts</a></p>
         <p>Earlier runs include the <a href="stories/linux-0.1.35.json">0.1.35 comparison</a>, <a href="stories/linux-0.1.7.json">0.1.7 candidate</a>, <a href="stories/linux.json">pre-0.1.3 comparison</a>, <a href="stories/linux-0.1.3.json">partial 0.1.3 retest</a> and <a href="stories/linux-software.json">software rendering results</a>.</p>
       </details>
     </div>
