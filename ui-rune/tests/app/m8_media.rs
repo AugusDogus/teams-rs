@@ -271,7 +271,9 @@ fn copy_image_puts_the_picture_on_the_clipboard_from_its_menu() {
     let bytes = jpeg.into_inner();
     rt.update_if(move |s, _| s.on_image_for_copy("fx-img-1", Ok((bytes, true))));
     rt.state.m.read().media.wait_decoding();
-    settle(&mut rt);
+    // The web worker's wake must request the poll without another input.
+    assert!(rt.update_if(|s, _| s.take_decoded_pictures()));
+    rt.frame(1.0 / 60.0);
     let copied = clipboard.content().and_then(|c| c.image().map(|i| (i.size(), i.png().starts_with(b"\x89PNG"))));
     assert_eq!(copied, Some(((300, 150), true)));
     assert_eq!(rt.state.notice_text(), Some("Image copied"));

@@ -68,7 +68,7 @@ impl Teams {
     }
 
     /// The poll's part: take the pictures the decoder finished, and fetch
-    /// those it says to. Whether the view changed. The model is lent to
+    /// those it says to. Whether a frame is needed. The model is lent to
     /// change only when there is something to take, so a poll's own
     /// change isn't the other window's to draw.
     pub fn take_decoded_pictures(&mut self) -> bool {

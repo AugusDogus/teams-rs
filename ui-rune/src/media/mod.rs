@@ -514,7 +514,7 @@ impl Media {
             || self.decoding.iter().any(|pic| matches!(self.entries.get(pic).map(|e| &e.slot), Some(Slot::Decoding { image, .. }) if decoded(image)))
     }
 
-    /// Take what the decoder finished: whether what is drawn changed, and
+    /// Take what the decoder finished: whether a frame is needed, and
     /// the pictures to fetch now (a cached copy that didn't decode, or one
     /// past its age, drawn meanwhile).
     pub fn take_decoded(&mut self, now: f64) -> (bool, Vec<Pic>) {
@@ -569,7 +569,9 @@ impl Media {
         if changed {
             self.trim();
         }
-        (changed, fetch)
+        // The web wake only schedules a poll for a changed frame. The poll
+        // delivers the copy (or its error) even if no picture changed.
+        (changed || self.has_copies(), fetch)
     }
 
     /// A pane may move between windows, so consult the shared registry
