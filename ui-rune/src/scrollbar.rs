@@ -225,9 +225,32 @@ impl Scrollbars {
     pub(crate) fn ask(&mut self, surface: Surface, to: f32, tx: &mut Tx) {
         let Some(bar) = self.bars.get(&surface) else { return };
         let mut seen = bar.seen.get();
-        seen.asked = Some(to);
+        let previous = seen.asked.replace(to);
         bar.seen.set(seen);
-        tx.scroll_to_instant(surface.key(), 0.0, to);
+        if let Surface::Transcript(_) = surface && let Some(pos) = seen.pos {
+            // The patched runtime carries row measurements through a relative
+            // jump. Consecutive requests in the same frame accumulate there.
+            if option_env!("TEAMS_RUNE_RELATIVE_ANCHORS").is_some() {
+                let from = previous.unwrap_or(pos.offset[1]);
+                tx.scroll_by_f64(surface.key(), None, Some(f64::from(to) - f64::from(from)));
+                return;
+            }
+            // A step can mount taller rows or land after a page was prepended.
+            // Keep the displacement relative to the last drawn row, even for
+            // several wheel events before the next frame.
+            let dy = to - pos.offset[1];
+            let list = format!("{}/messages", surface.key());
+            tx.read_anchor(list.clone(), move |_: &mut Teams, anchor, tx| {
+                tx.live_only();
+                if let Some((key, y)) = anchor {
+                    tx.scroll_key_to(format!("{list}/{key}"), y - dy);
+                } else {
+                    tx.scroll_to_instant(surface.key(), 0.0, to);
+                }
+            });
+        } else {
+            tx.scroll_to_instant(surface.key(), 0.0, to);
+        }
     }
 
     /// The lists whose glide or fling is under way.
@@ -339,7 +362,7 @@ pub fn watch(s: &Teams, surface: Surface, viewport: El) -> El {
     glides(Some(surface), viewport).chain_scroll_offset(move |at: ScrollPos| {
         let (by_hand, instant, _) = rune::scroll_watch_state();
         let before = seen.get();
-        seen.set(Seen { pos: Some(at), ..glide_saw(before, at, by_hand) });
+        seen.set(Seen { pos: Some(at), ..glide_saw(surface, before, at, by_hand) });
         if matches!(surface, Surface::Transcript(_)) && by_hand && !instant {
             day.pulse(1.0, 0.0, HOLD);
         }
@@ -377,9 +400,19 @@ fn window_height() -> f32 {
 /// list (`by_hand`, as rune says: the wheel, a key, a drag, a jump), or
 /// the list moved with no hand on it (rows measured above the view, its
 /// end followed), which the glide rides.
-fn glide_saw(before: Seen, at: ScrollPos, by_hand: bool) -> Seen {
+fn glide_saw(surface: Surface, before: Seen, at: ScrollPos, by_hand: bool) -> Seen {
     let mut seen = Seen { asked: None, ..before };
     let Some(prev) = before.pos else { return seen };
+    if let Surface::Transcript(_) = surface
+        && let Some(asked) = before.asked
+        && at.source == rune::ScrollSource::Programmatic
+        && at.max[1] != prev.max[1]
+    {
+        // The anchor carried us by this much in addition to our step.
+        // Content added below the anchor changes the maximum alone.
+        seen.drift += at.offset[1] - asked;
+        return seen;
+    }
     let moved = at.offset[1] - prev.offset[1];
     if moved.abs() <= 0.01 {
         return seen;
@@ -451,9 +484,13 @@ impl Teams {
     }
 
     pub fn scrollbars_poll(&mut self, t: f64, tx: &mut Tx) {
-        // A step asked for in an earlier frame that moved nothing was never
-        // reported: this frame's are the ones still to come.
+        // Input can queue the first step before this poll, with no viewport
+        // report in between. Keep its target so we only add the difference.
+        // After the glide, discard any unreported step that moved nothing.
         for bar in self.ui.scrollbars.bars.values() {
+            if bar.smooth.running() {
+                continue;
+            }
             let mut seen = bar.seen.get();
             seen.asked = None;
             bar.seen.set(seen);

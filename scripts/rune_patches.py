@@ -48,8 +48,8 @@ def prepare(rev, source, target, names, patches):
 
 
 def patched_config(packages):
-    names = ("rune-motion", "rune-host", "rune-window", "rune-gpu", "rune-runtime-paint")
-    patches = [PATCHES / name for name in ("alpha.patch", "x11-state.patch", "x11-pace.patch", "linux-render.patch")]
+    names = ("rune-motion", "rune-host", "rune-window", "rune-gpu", "rune-runtime-paint", "rune-render-core", "rune-render-fx", "rune-runtime")
+    patches = [PATCHES / name for name in ("alpha.patch", "x11-state.patch", "x11-pace.patch", "linux-render.patch", "blur.patch", "relative.patch")]
     rev = tomllib.loads((APP / "Cargo.toml").read_text())["dependencies"]["rune"]["rev"]
     source = f"git+{URL}?rev={rev}#{rev}"
     rune = next(p for p in packages if p["name"] == "rune" and p["source"] == source)
@@ -69,6 +69,7 @@ def patched_config(packages):
         for name in names
     )
     config.write_text(
+        '[env]\nTEAMS_RUNE_RELATIVE_ANCHORS = "1"\n'
         f'[resolver]\nlockfile-path = {json.dumps(str(target / "Cargo.lock"))}\n'
         f'[patch."{URL}"]\n{entries}')
     return config

@@ -505,6 +505,41 @@ fn an_older_page_goes_in_above_without_moving_what_the_reader_sees() {
 }
 
 #[test]
+fn a_wheel_reversal_keeps_its_distance_as_older_rows_arrive() {
+    let mut reference = Vec::new();
+    for arrival in [None, Some(4), Some(9), Some(15)] {
+        let mut rt = window();
+        tap(&mut rt, &format!("c-{DESIGN_REVIEW}"));
+        settle(&mut rt);
+        let (x, y) = rt.find("transcript").unwrap_or_else(|| panic!("no transcript"));
+        rt.pointer_move(x, y);
+        rt.frame(1.0 / 60.0);
+        let mut path = Vec::new();
+        for frame in 0..28 {
+            // Three clicks each way, both edges of each X11 click in one frame.
+            if frame < 18 && frame % 3 == 0 {
+                let dir = if frame < 9 { 1.0 } else { -1.0 };
+                for _ in 0..2 {
+                    rt.wheel_event(rune::WheelEvent::new(0.0, 120.0 * dir).at(x, y).notch(true).ticks(Some(dir)));
+                }
+            }
+            if Some(frame) == arrival {
+                let older = page((1..=24).map(|i| message_json(1_793_000_000_000 + i, "fx-lena", &format!("Older {i}"))).collect());
+                rt.update_if(|s, _| s.on_older(Pane::Main, DESIGN_REVIEW, "https://x/older".to_owned(), Ok(older)));
+            }
+            rt.frame(1.0 / 60.0);
+            path.push(below_bottom(&rt));
+        }
+        assert!(path[8] > 120.0 && path[27].abs() < 0.5, "lost the return trip: {path:?}");
+        if arrival.is_none() {
+            reference = path;
+        } else {
+            assert!(path.iter().zip(&reference).all(|(a, b)| (a - b).abs() < 0.5), "page at {arrival:?}: {path:?} vs {reference:?}");
+        }
+    }
+}
+
+#[test]
 fn a_channel_shows_its_roots_with_their_reply_counts() {
     let mut rt = window();
     let posts: PostsResponse = serde_json::from_value(json!({"posts": [

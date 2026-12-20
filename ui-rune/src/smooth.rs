@@ -16,8 +16,8 @@
 //!   ([`crate::fling`]), off macOS, whose own momentum comes as deltas.
 //!
 //! The list's `on_wheel` takes each vertical delta before rune scrolls it,
-//! and the poll steps the glide with
-//! `Tx::scroll_to_instant`, which rune gives an app stepping its own glide.
+//! and the poll steps the glide with an instant offset or, in a transcript,
+//! a displacement from a visible message so row measurements carry it along.
 //! Offsets here are rune's: points down from the content's top.
 
 use std::time::Duration;
@@ -331,12 +331,20 @@ impl Smooth {
                 }
             };
         }
-        let Some(curve) = &self.curve else { return Tick { to: None, running: false } };
+        let Some(curve) = &mut self.curve else { return Tick { to: None, running: false } };
         let t = curve.t(now);
         let to = view.clamp(curve.value(t));
-        if curve.finished(t) || view.hit_end(to, to - shown) {
+        let hit = view.hit_end(to, to - shown);
+        if curve.finished(t) || (hit && view.hit_end(curve.target, to - shown)) {
             self.curve = None;
             return Tick { to: Some(to as f32), running: false };
+        }
+        if hit {
+            // A reversal carries the old velocity into the edge. Lose that
+            // velocity, but keep the return target and its original deadline.
+            curve.initial = to;
+            curve.last_retarget = t;
+            curve.timing = ease_in_out(None);
         }
         Tick { to: Some(to as f32), running: true }
     }
@@ -419,6 +427,30 @@ mod tests {
 
     fn at(ms: u64) -> f64 {
         ms as f64 / 1000.0
+    }
+
+    #[test]
+    fn a_poll_before_the_first_wheel_step_lands_does_not_repeat_it() {
+        use crate::testing;
+        let mut rt = testing::runtime(testing::fixtures());
+        testing::tap(&mut rt, &format!("c-{}", testing::DESIGN_REVIEW));
+        testing::settle(&mut rt);
+        let list = Surface::Transcript(crate::state::Pane::Main);
+        let distance = |s: &Teams| {
+            let pos = s.scroll_pos(list).expect("visible transcript");
+            pos.max[1] - pos.offset[1]
+        };
+        assert!(distance(&rt.state) < 0.5);
+        rt.update(move |s, tx| {
+            let event = WheelEvent::new(0.0, 120.0).notch(true).ticks(Some(1.0));
+            assert!(s.smooth_wheel(list, &event, 760.0, tx));
+            s.scrollbars_poll(s.ui.clock.now(), tx);
+        });
+        for _ in 0..16 {
+            rt.frame(1.0 / 60.0);
+        }
+        let travelled = distance(&rt.state);
+        assert!((travelled - 120.0).abs() < 0.5, "one notch moved {travelled}");
     }
 
     #[test]

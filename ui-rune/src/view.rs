@@ -17,7 +17,7 @@ use teams_model::AppView;
 
 use crate::look::Look;
 use crate::state::{Pane, Teams};
-use crate::{sidebar, status, topbar};
+use crate::{sidebar, status, topbar, window_frame};
 
 /// The sidebar's control and row inset, matching GPUI's `GUTTER`.
 pub(crate) const PANE_PAD: f32 = 12.0;
@@ -188,9 +188,13 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     let window = col()
         .key("root")
         .w_full()
-        .fill(t.sidebar)
         .child(split)
         .children(settings.map(|page| page.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))));
+    let window = if window_frame::backs_main(s, cx, &t) {
+        window.border(window_frame::EDGE, t.sidebar)
+    } else {
+        window.fill(t.sidebar)
+    };
     // A drop on the sidebar or a margin belongs to the chat only while it is visible.
     let window = if chat_visible && !s.modal_open() && s.ui.forward.is_none() {
         window.on_drop_files(|s: &mut Teams, files, _| s.drop_files(Pane::Main, files))
@@ -200,7 +204,13 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     // is no bar.
     let whole = match status::view(&s.m.read().status) {
         None => window.h_full(),
-        Some(bar) => col().key("window").w_full().h_full().fill(t.sidebar).child(window.grow(1.0).min_h(0.0)).child(bar),
+        Some(bar) => {
+            let outer = col().key("window").w_full().h_full();
+            // The root and status bar already cover the middle. Preserve
+            // both coats at the rounded window edges and for translucent themes.
+            let outer = if t.sidebar.a == 1.0 { outer.border(window_frame::EDGE, t.sidebar) } else { outer.fill(t.sidebar) };
+            outer.child(window.grow(1.0).min_h(0.0)).child(bar)
+        }
     };
     // A call's surface covers the window, the notice over it; the
     // palette replaces nothing: it floats over them, under the layers;
@@ -237,7 +247,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .children(crate::mcp::approval_card(s))
         .children(crate::sidebar_drag::ghost(s, cx))
         .children(crate::autoscroll::overlay(s));
-    crate::window_frame::wrap(s, cx, &t, content)
+    window_frame::wrap(s, cx, &t, content)
 }
 
 /// A strip `width` points from the dialog's left that drags the sidebar's

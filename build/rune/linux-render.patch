@@ -94,3 +94,55 @@
 -            && self.has_prop_bucket(prop.id)
              && self.index.get(&(node.0, prop.id.0)).is_some_and(|&t| {
                  let t = t as usize;
+--- a/crates/rune-host/src/window/host/draw/settle.rs
++++ b/crates/rune-host/src/window/host/draw/settle.rs
+@@ -512,7 +512,12 @@
+         } else {
+             l.coast_pacing();
+             self.host.meter.set_pacing(l.pacing_state(false));
+-            if let Some((_, renderer)) = self.host.gpu.as_mut() {
++            // A video producer wakes us for each frame. Between those wakes
++            // the host can coast even while video is playing. Keep the standby
++            // upload textures until a frame leaves the surfaces unchanged.
++            if let Some((_, renderer)) = self.host.gpu.as_mut()
++                && renderer.core.first_changed_surface_before().is_none()
++            {
+                 renderer.core.trim_unused_surfaces();
+             }
+         }
+--- a/crates/rune-render-core/src/draw/runs.rs
++++ b/crates/rune-render-core/src/draw/runs.rs
+@@ -747,7 +747,9 @@
+         for (run, slot) in pipeline_runs(kinds, span, ready, lcd_pass) { emit(run, slot); }
+         return true;
+     }
+-    if few_pipeline_runs(kinds, span.clone(), ready, lcd_pass, policy) {
++    // Avoid switching pipelines for every short label between fills.
++    let batch_labels = policy == SpanRunPolicy::VulkanWide;
++    if !batch_labels && few_pipeline_runs(kinds, span.clone(), ready, lcd_pass, policy) {
+         for (run, slot) in coalesced_pipeline_runs(kinds, span, ready, lcd_pass) { emit(run, slot); }
+         return true;
+     }
+@@ -759,6 +761,9 @@
+     let mut buf: [(std::ops::Range<u32>, RunPipeline); MAX_IMAGE_SPAN_RUNS] =
+         std::array::from_fn(|_| (0..0, RunPipeline::General));
+     for tier in [HybridTier::Full, HybridTier::LongGlyphs, HybridTier::FillHeavy, HybridTier::ImagesOnly] {
++        if batch_labels && matches!(tier, HybridTier::Full | HybridTier::LongGlyphs) {
++            continue;
++        }
+         if matches!(tier, HybridTier::LongGlyphs)
+             && !(policy == SpanRunPolicy::VulkanWide && ready[variant::PINNED_SLOT_GLYPH_ATLAS])
+         {
+--- a/crates/rune-render-core/src/draw/compact_glyph.rs
++++ b/crates/rune-render-core/src/draw/compact_glyph.rs
+@@ -41,8 +41,8 @@
+
+ /// Minimum contiguous eligible gray-glyph run length routed through the `24 B` compact GPU stream.
+ /// Shorter runs stay on the wide `128 B` stream to avoid paying an extra pipeline + vertex-buffer
+-/// switch for 1–7 glyph labels.
+-pub const MIN_COMPACT_GLYPH_RUN: usize = 8;
++/// switch for short labels.
++pub const MIN_COMPACT_GLYPH_RUN: usize = 64;
+
+ /// Effective minimum compact glyph run length. When `uber-shaders` is disabled, the primary
+ /// `Uber::FlatCore` pipeline (`rect_fast`) cannot render wide glyphs, so runs of length `>= 1`

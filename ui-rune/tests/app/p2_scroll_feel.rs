@@ -134,6 +134,28 @@ fn notches_in_a_glide_retarget_it_and_never_reverse() {
 }
 
 #[test]
+fn reversing_near_the_top_keeps_the_return_notch() {
+    let mut rt = sidebar();
+    let (x, y) = over(&mut rt, "sidebar");
+    let list = Surface::Sidebar;
+    rt.wheel_event(WheelEvent::new(0.0, -2.0 * LINE).at(x, y).precise(false));
+    frames(&mut rt, 14);
+    assert_eq!(offset(&rt, list), 240.0);
+
+    // Carry enough upward speed into the reversal to touch the top
+    // before the curve turns back towards the new target.
+    rt.wheel_event(WheelEvent::new(0.0, 2.0 * LINE).at(x, y).precise(false));
+    frames(&mut rt, 8);
+    let before = offset(&rt, list);
+    assert!(before > 0.0 && before < 120.0);
+    let back = after_notch(&mut rt, list, (x, y), true, 14);
+    let turn = back.iter().position(|&y| y == 0.0).unwrap_or_else(|| panic!("never reached the edge: {back:?}"));
+    assert!(back[turn + 1] > 0.0, "stalled at the edge: {back:?}");
+    assert!(back[turn..].windows(2).all(|p| p[0] <= p[1]));
+    assert_eq!(back[12], 120.0, "the reverse notch was lost or late: {back:?}");
+}
+
+#[test]
 fn a_notch_at_the_end_does_nothing_and_the_glide_stops_at_the_end() {
     let mut rt = sidebar();
     let at = over(&mut rt, "sidebar");
@@ -369,6 +391,36 @@ fn a_glide_up_the_transcript_rides_rows_measured_above_it_without_a_jump() {
     assert!(steps.iter().all(|d| *d >= -0.01 && *d < 40.0), "down the screen in glide-sized steps: {steps:?}");
     let total = seen.last().copied().unwrap_or_default() - seen[0];
     assert!((total - 840.0).abs() < 1.0, "seven notches, 840 points: {total} over {steps:?}");
+}
+
+#[test]
+fn reversing_a_wheel_burst_returns_to_the_newest_uneven_row() {
+    let mut rt = testing::runtime_sized(uneven_chat(120), (1280.0, 820.0));
+    settle(&mut rt);
+    let (x, y) = over(&mut rt, "transcript");
+    let distance = |rt: &Runtime<Teams>| {
+        let pos = rt.state.scroll_pos(Surface::Transcript(Pane::Main)).unwrap_or_else(|| panic!("no transcript"));
+        pos.max[1] - pos.offset[1]
+    };
+    assert!(distance(&rt) < 0.5);
+    // Check newly measured rows and then repeat over the same rows.
+    // X11 can deliver both edges of a synthetic click as notches.
+    for ticks in [2, 2, 1] {
+        let mut travel = Vec::new();
+        for direction in [1.0, 1.0, 1.0, -1.0, -1.0, -1.0] {
+            for _ in 0..ticks {
+                rt.wheel_event(WheelEvent::new(0.0, direction * 120.0).at(x, y).notch(true).ticks(Some(direction)));
+            }
+            for _ in 0..3 {
+                rt.frame(FRAME);
+                travel.push(distance(&rt));
+            }
+        }
+        assert!(travel[8] > 120.0, "no upward glide: {travel:?}");
+        assert!(travel[17] < travel[8], "did not turn back: {travel:?}");
+        frames(&mut rt, 10);
+        assert!(distance(&rt) < 0.5, "still {} points from the end: {travel:?}", distance(&rt));
+    }
 }
 
 #[test]

@@ -508,6 +508,16 @@ The main window uses Rune's automatic renderer with unqueued presentation.
 Rune schedules the next glide or fling through `Tx::wake_after(Duration::ZERO)`.
 A second app deadline can discard an early refresh and stall the list for
 two display intervals. The first notch still moves on the input frame.
+When the wheel reverses near either end, the old velocity can carry the
+list into the edge. Resume from rest there and reach the new target on
+the original deadline. A notch aimed into the edge still stops there.
+In transcripts, move a visible row by the requested distance. Rune can
+measure new rows or prepend history in that frame. Carry the resulting
+offset change into the glide so the return trip reaches the same message.
+The Linux wrapper applies `build/rune/relative.patch` and sets
+`TEAMS_RUNE_RELATIVE_ANCHORS` at compile time. Relative steps then keep
+Rune's measured row adjustment when it reapplies a jump. Other builds
+read the visible message key and place that row explicitly.
 
 The Linux build applies `build/rune/x11-pace.patch` to the private Rune
 sources. On an unqueued surface it schedules animation redraws on the
@@ -538,6 +548,23 @@ shadow. A raised reaction bar inherits the transcript clip. The Linux
 patch skips reopening a window-sized rounded mask if the inherited
 clip already fits inside it and there is no rotation. Check both cases
 in `p3_hover_press` and inspect the bar in a native window on upgrades.
+The Linux frame can paint the main window's opaque background in the
+same pass. The root keeps a narrow band over the canvas at the rounded
+edges. Clip the content itself so the frame border never insets it.
+The observer bar paints its own background, so its outer container
+also needs only that band. Translucent themes keep every coat.
+
+On Linux, `build/rune/blur.patch` skips unused rows in the shared backdrop
+texture. A date pill, a reaction bar and the composer can span most of the
+window while reading only narrow bands. Mark the padded blur regions
+before packing. Use the same offset for each copy and its first downsample.
+Other effects that read the whole target still get an unpacked copy.
+On Rune upgrades, compare the settled pixels before scrolling, over a
+message, and back at the bottom, including fractional display scales.
+On Vulkan, batch short text and small fills on the general pipeline
+while retaining dedicated draws for large fills, shadows and images.
+Reserve the compact glyph stream for longer runs when the wide shader
+can draw the same text.
 
 On Rune upgrades, check whether unqueued redraws are paced upstream.
 Compare repeated scroll bursts in a private Xwayland window, including
@@ -553,6 +580,13 @@ keeps drawing the surrounding controls. A driver without shared buffers,
 multiple feeds, screen sharing or a GPU-backed stage uses Rune's native
 surfaces. The separate meeting window keeps its solid pre-join background.
 The pre-join overlay over chat keeps its blur.
+
+On Linux the camera wakes the window for each frame. Rune can consider
+the window idle between frames. The Linux render patch skips trimming
+surface buffers when a surface just changed, so the next video upload can
+reuse the spare texture pair. Unchanged frames and rest still trim them.
+On Rune upgrades, check that steady video reuses the upload ring and
+that visible motion keeps pace with the source.
 
 Joining and leaving update the live presence endpoint immediately. The
 five-minute heartbeat remains a fallback. A late response to the previous

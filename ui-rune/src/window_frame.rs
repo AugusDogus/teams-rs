@@ -61,6 +61,25 @@ pub fn buttons(cx: &Cx<Teams>, t: &Look) -> Option<El> {
         .children((actions.close != Some(false)).then(|| button("wc-close", "Close", &component::WINDOW_CLOSE, Tx::close_window))))
 }
 
+const RADIUS: f32 = 10.0;
+// Cover the entire antialiased corner, including at fractional scales.
+pub const EDGE: f32 = RADIUS + 2.0;
+
+#[cfg(not(target_arch = "wasm32"))]
+fn framed(s: &Teams, cx: &Cx<Teams>) -> bool {
+    cfg!(target_os = "linux") && crate::native_window::has_native_window(s.m.win()) && !cx.is_maximized() && !cx.is_full_screen()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn backs_main(s: &Teams, cx: &Cx<Teams>, t: &Look) -> bool {
+    s.m.win() == crate::host::Win::Main && t.canvas.a == 1.0 && t.sidebar.a == 1.0 && framed(s, cx)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn backs_main(_: &Teams, _: &Cx<Teams>, _: &Look) -> bool {
+    false
+}
+
 #[cfg(target_arch = "wasm32")]
 pub fn wrap(_: &Teams, _: &Cx<Teams>, _: &Look, content: El) -> El {
     content
@@ -68,15 +87,23 @@ pub fn wrap(_: &Teams, _: &Cx<Teams>, _: &Look, content: El) -> El {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn wrap(s: &Teams, cx: &Cx<Teams>, t: &Look, content: El) -> El {
-    if !cfg!(target_os = "linux") || !crate::native_window::has_native_window(s.m.win()) || cx.is_maximized() || cx.is_full_screen() {
+    if !framed(s, cx) {
         return content;
     }
     let tiled = cx.tiled_edges().unwrap_or_default();
     let TiledEdges { top, right, bottom, left, .. } = tiled;
     let inset = |tiled: bool| if tiled { 0.0 } else { 10.0 };
-    let rounding = |a: bool, b: bool| if a || b { 0.0 } else { 10.0 };
+    let rounding = |a: bool, b: bool| if a || b { 0.0 } else { RADIUS };
     let corners = [rounding(top, left), rounding(top, right), rounding(bottom, right), rounding(bottom, left)];
-    let frame = el().w_full().h_full().corners(corners).clip_corners(corners).fill(t.canvas).child(content);
+    let frame = el().w_full().h_full().corners(corners);
+    let frame = if backs_main(s, cx, t) {
+        // Paint the root's opaque ground here. Only the antialiased edge
+        // shows the canvas beneath it. Clip on the child so the border
+        // doesn't inset the content or its hit targets.
+        frame.fill(t.sidebar).border(4.0, t.canvas).child(content.clip_corners(corners))
+    } else {
+        frame.fill(t.canvas).clip_corners(corners).child(content)
+    };
     // An opaque frame hides the centre of its shadow. Rune can shade
     // just the edges if the fill and shadow belong to the same element.
     let shadow = Shadow { x: 0.0, y: 0.0, blur: 5.0, spread: 0.0, color: Color::BLACK.alpha(if t.dark { 0.5 } else { 0.25 }), inset: false };

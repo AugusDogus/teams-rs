@@ -20,7 +20,9 @@ def main():
     metadata.extend(arg for arg in args if arg in ("--locked", "--offline", "--frozen"))
     packages = json.loads(subprocess.check_output(metadata))["packages"]
     config = patched_config(packages)
-    os.execvp("cargo", ["cargo", "--config", str(config), *args])
+    # Clippy starts a second Cargo process. Pass the configuration after
+    # the subcommand so it checks the same patched crates as the build.
+    os.execvp("cargo", ["cargo", *args[:1], "--config", str(config), *args[1:]])
 
 
 if __name__ == "__main__":

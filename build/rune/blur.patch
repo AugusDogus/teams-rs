@@ -1,0 +1,222 @@
+--- a/crates/rune-render-core/src/layers_core/mod.rs
++++ b/crates/rune-render-core/src/layers_core/mod.rs
+@@ -73,6 +73,7 @@
+     pub plan: Vec<CoreLayer>,
+     pub target_binds: Vec<Option<TargetBinds>>,
+     pub viewport: (u32, u32),
++    pub backdrop_rows: Option<crate::pass::BackdropRows>,
+     pub page_bindings: PageBindings,
+     pub bindings: u64,
+     pub atlas_content_gen: u64,
+@@ -112,6 +113,7 @@
+             plan: Vec::new(),
+             target_binds: Vec::new(),
+             viewport: (0, 0),
++            backdrop_rows: None,
+             page_bindings: PageBindings::default(),
+             bindings: 0,
+             atlas_content_gen: 1,
+--- a/crates/rune-render-core/src/pass/blit.rs
++++ b/crates/rune-render-core/src/pass/blit.rs
+@@ -173,6 +173,7 @@
+     Empty,
+     Single(CopyRect),
+     Many(&'a [[f32; 4]]),
++    Packed(&'a [[f32; 4]], super::BackdropRows),
+ }
+
+ impl CopyPlan<'_> {
+@@ -199,6 +200,7 @@
+         match self {
+             Self::Empty => true,
+             Self::Single(c) => c.pack_offset().is_some(),
++            Self::Packed(..) => false,
+             Self::Many(rects) => rects
+                 .iter()
+                 .filter_map(|&r| clamp_copy_rect(r, origin, src_size, bd_origin, bd_size))
+@@ -217,6 +219,15 @@
+         match self {
+             Self::Empty => {}
+             Self::Single(c) => f(c),
++            Self::Packed(rects, rows) => {
++                // Different strips can have different offsets. A union copy would
++                // put skipped rows back in the texture and overwrite other reads.
++                for &r in rects {
++                    if let Some(c) = clamp_copy_rect(r, origin, src_size, rows.origin(bd_origin, r), bd_size) {
++                        f(c);
++                    }
++                }
++            }
+             Self::Many(rects) => {
+                 for &r in rects {
+                     if let Some(c) = clamp_copy_rect(r, origin, src_size, bd_origin, bd_size) {
+--- a/crates/rune-render-core/src/pass/split.rs
++++ b/crates/rune-render-core/src/pass/split.rs
+@@ -360,7 +360,10 @@
+         let src_tex = owned.view.texture();
+         let bd_size = [bd.texture.width(), bd.texture.height()];
+         let src_size = [size[0].min(src_tex.width()), size[1].min(src_tex.height())];
+-        let plan = blit::plan_copy(copy, origin, src_size, bd.origin, bd_size);
++        let plan = match (renderer.layers.backdrop_rows, copy) {
++            (Some(rows), Some(rects)) => blit::CopyPlan::Packed(rects, rows),
++            _ => blit::plan_copy(copy, origin, src_size, bd.origin, bd_size),
++        };
+         let mut path = bd.select_copy_path(src_tex)?;
+         if path == blit::BackdropCopyPath::RenderPassBlit
+             && !plan.all_offsets_packable(origin, src_size, bd.origin, bd_size)
+@@ -398,7 +401,10 @@
+         let src_tex = owned.view.texture();
+         let bd_size = [bd.texture.width(), bd.texture.height()];
+         let src_size = [size[0].min(src_tex.width()), size[1].min(src_tex.height())];
+-        let plan = blit::plan_copy(copy, origin, src_size, bd.origin, bd_size);
++        let plan = match (renderer.layers.backdrop_rows, copy) {
++            (Some(rows), Some(rects)) => blit::CopyPlan::Packed(rects, rows),
++            _ => blit::plan_copy(copy, origin, src_size, bd.origin, bd_size),
++        };
+         let Some(path) = bd.select_copy_path(src_tex) else {
+             return SplitFailure::UnsupportedCopyPath {
+                 src_format: src_tex.format(),
+--- a/crates/rune-render-core/src/pass.rs
++++ b/crates/rune-render-core/src/pass.rs
+@@ -16,6 +16,40 @@
+ pub use split::SplitFailure;
+ #[doc(hidden)]
+ pub use split::report_missing_backdrop_copy_usage;
++
++/// A mask of horizontal strips covered by any padded blur region.
++/// Omit only whole unused strips between the first and last reads.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub struct BackdropRows {
++    used: u64,
++    step: u32,
++}
++
++impl BackdropRows {
++    pub fn new(height: u32) -> Self {
++        Self { used: 0, step: height.div_ceil(64).max(1) }
++    }
++
++    pub fn include(&mut self, top: u32, end: u32) {
++        // plan_region clips non-empty regions to the viewport before rounding.
++        debug_assert!(top < end && (end - 1) / self.step < 64);
++        let first = top / self.step;
++        let last = (end - 1) / self.step;
++        self.used |= (u64::MAX << first) & (u64::MAX >> (63 - last));
++    }
++
++    pub fn skipped(self, y: u32) -> u32 {
++        // The pooled origin already excludes the rows above the first read.
++        let strip = y / self.step;
++        let missing = (!self.used & ((1u64 << strip) - 1)).count_ones();
++        (missing - self.used.trailing_zeros()) * self.step
++    }
++
++    pub fn origin(self, mut corner: [u32; 2], region: [f32; 4]) -> [u32; 2] {
++        corner[1] += self.skipped(region[1] as u32);
++        corner
++    }
++}
+
+ pub struct Backdrop {
+     pub format: rune_gpu::TextureFormat,
+--- a/crates/rune-render-fx/src/backdrop_blur/draw.rs
++++ b/crates/rune-render-fx/src/backdrop_blur/draw.rs
+@@ -191,8 +191,8 @@
+             .find(|b| b.format == main_format && b.retention == pass::BackdropRetention::Active)
+             .or_else(|| self.backdrops.iter().find(|b| b.retention == pass::BackdropRetention::Active))
+             .or_else(|| self.backdrops.first())
+-            .map_or(([0.0; 2], [vw as f32, vh as f32]), |b| {
+-                ([b.origin[0] as f32, b.origin[1] as f32], [b.texture.width() as f32, b.texture.height() as f32])
++            .map_or(([0; 2], [vw as f32, vh as f32]), |b| {
++                (b.origin, [b.texture.width() as f32, b.texture.height() as f32])
+             });
+         let Some(blur) = self.backdrop_blur.blur_mut() else { return };
+         blur.prev_unsubmitted_flush = unsubmitted_flush;
+@@ -297,7 +297,8 @@
+                     filter_preserves_alpha: true,
+                 };
+                 blur.records[input_idx] = rec;
+-                let place = write_record_uniforms(&mut blur.levels, &rec, inp.plan.share, pyramid_size, corner, held);
++                let corner = layers.backdrop_rows.map_or(corner, |rows| rows.origin(corner, rec.region));
++                let place = write_record_uniforms(&mut blur.levels, &rec, inp.plan.share, pyramid_size, corner.map(|x| x as f32), held);
+                 if !pending_filters.is_empty()
+                     && instances.get(inp.at as usize).is_some_and(|inst| inst.params[2] == BACKDROP_FILTER_PARAM)
+                     && let Ok(fi) = pending_filters.binary_search_by_key(&inp.at, |f| f.instance)
+--- a/crates/rune-render-fx/src/layers/rest.rs
++++ b/crates/rune-render-fx/src/layers/rest.rs
+@@ -264,7 +264,15 @@
+     /// steps so a region that grows or moves by a few pixels makes no texture, and a texture
+     /// stays while it holds them and isn't four times their area. (A frosted pill in a
+     /// 2560x1440 window keeps kilobytes where two copies of the window were 43 MB.)
+-    fn backdrop_frame(&self, (vw, vh): (u32, u32), cull_root_blurs: bool) -> ([u32; 2], [u32; 2]) {
++    fn backdrop_frame(&self, viewport: (u32, u32), cull: bool) -> ([u32; 2], [u32; 2]) {
++        let (origin, size, _) = self.packed_backdrop_frame(viewport, cull);
++        (origin, size)
++    }
++
++    fn packed_backdrop_frame(&self, (vw, vh): (u32, u32), cull_root_blurs: bool)
++        -> ([u32; 2], [u32; 2], Option<pass::BackdropRows>)
++    {
++        let mut rows = pass::BackdropRows::new(vh);
+         let mut reads: Option<[u32; 4]> = None;
+         for (at, i) in &self.effects {
+             let is_blur = i.kind() == Some(Kind::BackdropBlur);
+@@ -283,15 +291,20 @@
+                     (r[3].ceil().max(0.0) as u32).min(vh),
+                 ]
+             } else {
+-                return ([0, 0], [vw.max(1), vh.max(1)]);
++                return ([0, 0], [vw.max(1), vh.max(1)], None);
+             };
++            rows.include(rect[1], rect[3]);
+             reads = Some(match reads {
+                 Some(b) => [b[0].min(rect[0]), b[1].min(rect[1]), b[2].max(rect[2]), b[3].max(rect[3])],
+                 None => rect,
+             });
+         }
+         let b = reads.unwrap_or([0, 0, 1, 1]);
+-        let need = [b[2].saturating_sub(b[0]), b[3].saturating_sub(b[1])]
++        // Keep the normal union copy for nearby regions and Metal blits.
++        let skip = reads.map_or(0, |bounds| rows.skipped(bounds[3] - 1));
++        let packed = !self.prefer_backdrop_blit && skip >= 2 * pass::BACKDROP_STEP;
++        let height = b[3].saturating_sub(b[1]) - if packed { skip } else { 0 };
++        let need = [b[2].saturating_sub(b[0]), height]
+             .map(|v| v.max(1).next_multiple_of(pass::BACKDROP_STEP));
+         let area = |s: [u32; 2]| s[0] as u64 * s[1] as u64;
+         let existing = self
+@@ -308,7 +321,7 @@
+             }
+             _ => need,
+         };
+-        ([b[0], b[1]], size)
++        ([b[0], b[1]], size, packed.then_some(rows))
+     }
+
+     /// Ensures pooled backdrop copies exist only for target formats that have an active, visible
+@@ -320,6 +333,7 @@
+     /// left it in `self.extra`. Unused copies age out via [`pass::BackdropRetention`], unbinding
+     /// their `BackdropBlur` source bind groups so `wgpu` releases the GPU textures.
+     fn prepare_backdrops(&mut self, device: &rune_gpu::Device, viewport: (u32, u32), cull_root_blurs: bool) {
++        self.layers.backdrop_rows = None;
+         if self.effects.is_empty() && self.backdrops.is_empty() {
+             self.backdrop_used = false;
+             return;
+@@ -348,7 +362,8 @@
+         if self.backdrop_used {
+             // Every active pooled copy holds the same part of the window, so a backdrop reads the
+             // same texels whichever format its pass draws in.
+-            let (origin, size) = self.backdrop_frame(viewport, cull_root_blurs);
++            let (origin, size, rows) = self.packed_backdrop_frame(viewport, cull_root_blurs);
++            self.layers.backdrop_rows = rows;
+             if main_used {
+                 self.ensure_backdrop(device, main_format, origin, size);
+                 for index in 0..self.extra.len() {
+@@ -602,6 +617,8 @@
+     #[cfg(all(feature = "alloc-sites", not(target_arch = "wasm32")))]
+     fn report_pools(&self);
+     fn backdrop_frame(&self, p0: (u32, u32), p1: bool) -> ([u32; 2], [u32; 2]);
++    fn packed_backdrop_frame(&self, viewport: (u32, u32), cull: bool)
++        -> ([u32; 2], [u32; 2], Option<pass::BackdropRows>);
+     fn prepare_backdrops(&mut self, p0: &rune_gpu::Device, p1: (u32, u32), p2: bool);
+     fn give_back(&mut self, p0: bool, p1: &mut rune_core::HashMap<u64, u64>, p2: &ImageAtlas) -> bool;
+     #[cfg(any(test, feature = "test-hooks"))]

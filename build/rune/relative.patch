@@ -1,0 +1,34 @@
+--- a/crates/rune-runtime/src/runtime/scroll/offset.rs
++++ b/crates/rune-runtime/src/runtime/scroll/offset.rs
+@@ -69,6 +69,7 @@
+         let mut jumps = Vec::new();
+         // Anchored jumps, placed again from the new layout once virtual rows land.
+         let mut anchors = Vec::new();
++        let mut relative = Vec::new();
+         let (mut any_hand, mut any_glide, mut hand_moved): (bool, bool, Vec<NodeId>) = (false, false, Vec::new());
+         for r in requests {
+             any_hand |= r.hand;
+@@ -190,6 +191,9 @@
+                     started_glide = true;
+                 } else {
+                     st.halt();
++                    if r.relative {
++                        relative.push((jumps.len(), st.frame_keep_y, to));
++                    }
+                     jumps.push((id, false, to, r.source, r.hand));
+                 }
+             }
+@@ -227,6 +231,13 @@
+             self.commit_virtual_scroll(app, &Tx { commit: Commit::Instant, ..Tx::default() });
+             for v in self.commit.virtuals.values_mut() { v.set_instant_pose_fill(false); }
+             self.step_scroll(0.0);
++            // Relative steps follow the viewport through row measurements.
++            // Reapplying the old absolute offset would undo the anchor shift.
++            for &(j, keep, to) in &relative {
++                if let Some(st) = self.scroll.scrolls.get(&jumps[j].0) {
++                    jumps[j].2 = (to + (st.frame_keep_y - keep)).max(0.0);
++                }
++            }
+             for (j, key, at, mode) in &anchors {
+                 if let Some((vi, horiz, raw_to)) = self.anchor_offset(key, *at, *mode) {
+                     let max = self.scroll.scrolls.get(&self.tree.node(vi).id).map_or(0.0, |st| if horiz { st.x.max } else { st.max });
