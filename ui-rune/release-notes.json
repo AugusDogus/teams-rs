@@ -1,4 +1,9 @@
 {
+  "0.1.41": [
+    "Screen readers can now announce more keyboard shortcuts on Linux, macOS and Windows.",
+    "Text layout refreshes when a missing font becomes available. Mixed Arabic and Latin text in Markdown tables follows the reading direction.",
+    "On Linux, Teams can reuse Vulkan framebuffers while drawing the window."
+  ],
   "0.1.40": [
     "Scrolling can now reuse more of the previous frame while the pointer rests on a list or a section header stays pinned.",
     "Linux now smooths small steps from high-resolution mouse wheels while keeping touchpad movement direct."

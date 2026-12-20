@@ -616,6 +616,20 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### 0e5f8f9, 2026-12-20
+
+[Rune dev](https://github.com/anomalyco/rune/compare/deb89e9...0e5f8f9)
+advanced 141 commits to `0e5f8f964e8aec95c4381af0bb019e2b6d19f865`.
+Anomaly UI advanced to `766067fa8803830ee56dd3144e38022cc478b396`.
+Its only change was a Rune bump to `23ebebb22`. The preparation script
+pins the library and showcase to the same revision as desktop and web.
+
+Rune refreshes measured text when fallback fonts arrive, handles mixed
+right-to-left Markdown and exposes keyboard shortcuts to desktop assistive
+technology. Virtual lists resolve missing row heights before restoring an
+anchor after eviction. Vulkan reuses framebuffers and swapchain views.
+The Linux window, pacing and typed animation patches remain in place.
+
 ### deb89e9, 2026-12-19
 
 [Rune dev](https://github.com/anomalyco/rune/compare/1eb32f6...deb89e9)
