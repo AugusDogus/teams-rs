@@ -3,8 +3,9 @@ import runpy
 import sys
 import tempfile
 import unittest
+from contextlib import chdir
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 scripts = Path(__file__).parents[1]
 score = runpy.run_path(str(scripts / "bench/score.py"))
@@ -63,15 +64,48 @@ class LabAutomation(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Gap"):
                 list(promotions())
 
+    def test_late_report_advances_only_the_chart_on_the_current_site(self):
+        publish = controller["publish"]
+        measured = {"sequence": 20, "release": {"version": "1.0.9"}}
+        latest = {"sequence": 21, "release": {"version": "1.0.10"}}
+        data = {"release": measured["release"], "review": {}}
+        live = Mock()
+        git = Mock(return_value="same-site")
+        beta = Mock(version_tuple=controller["beta"].version_tuple, SITE="https://teams.rs")
+        with tempfile.TemporaryDirectory() as tmp, chdir(tmp):
+            Path("site/stories").mkdir(parents=True)
+            index = Path("site/index.html")
+            index.write_text('<p data-benchmark="1.0.8"></p>')
+            Path("site/stories/measurements.js").write_text("measured")
+            beta.download.side_effect = lambda url: Path("site", url.removeprefix(beta.SITE + "/") or "index.html").read_bytes()
+            with patch.dict(
+                publish.__globals__, sync=lambda: None, feed_at=lambda _: latest, current_live=live,
+                promotions=lambda: [(None, measured), (measured, latest)], beta=beta, git=git, run=Mock(),
+            ):
+                publish(data, measured)
+            self.assertEqual(json.loads(Path("site/stories/linux-1.0.9.json").read_text()), data)
+            self.assertEqual([args[0] for args, _ in live.call_args_list], [latest, latest])
+            git.assert_any_call("push", "origin", "HEAD:main")
+
+    def test_unrelated_measurements_cannot_deploy(self):
+        publish = controller["publish"]
+        with patch.dict(
+            publish.__globals__, sync=lambda: None, feed_at=lambda _: {"sequence": 21}, promotions=lambda: [],
+        ), self.assertRaisesRegex(ValueError, "promotion history"):
+            publish({"release": {"version": "1.0.9"}}, {"sequence": 20})
+
     def test_superseded_measurements_cannot_deploy(self):
         publish = controller["publish"]
+        measured = {"sequence": 20, "release": {"version": "1.0.9"}}
+        latest = {"sequence": 21, "release": {"version": "1.0.10"}}
         with patch.dict(
             publish.__globals__,
             sync=lambda: None,
-            feed_at=lambda key: {"sequence": 21},
+            feed_at=lambda key: latest,
+            promotions=lambda: [(None, measured), (measured, latest)],
             current_live=lambda feed: self.fail("Attempted to publish stale results"),
-        ):
-            publish({"release": {"version": "1.0.0"}}, {"sequence": 20})
+        ), patch.object(Path, "read_text", return_value='<p data-benchmark="1.0.10"></p>'):
+            publish({"release": measured["release"]}, measured)
 
     def test_flagged_run_is_saved_without_publishing_or_repeating(self):
         process = controller["process"]

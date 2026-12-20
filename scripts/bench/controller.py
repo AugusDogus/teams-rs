@@ -161,11 +161,19 @@ def current_live(feed):
         raise ValueError("Wait for the promoted feed")
 
 
-def publish(data, feed):
+def publish(data, measured):
     version = data["release"]["version"]
     sync()
-    if feed != feed_at("HEAD"):
-        print("Newer promotion found, archived the completed comparison locally")
+    # A release can ship during the two-hour run. Advance the chart independently,
+    # but only on the current live site and for a release still in its history.
+    feed = feed_at("HEAD")
+    if measured != feed and not any(after == measured for _, after in promotions()):
+        raise ValueError("Measured release is missing from the current promotion history")
+    markers = re.findall(r'<p data-benchmark="([^"]+)">', Path("site/index.html").read_text())
+    if len(markers) != 1:
+        raise ValueError("Expected one measured version on the benchmark chart")
+    if beta.version_tuple(version) < beta.version_tuple(markers[0]):
+        print("Newer measurements already published, keeping the current chart")
         return
     current_live(feed)
     name = f"stories/linux-{version}.json"
