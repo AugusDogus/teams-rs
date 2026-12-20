@@ -1,4 +1,10 @@
 {
+  "0.1.42": [
+    "Reversing the mouse wheel keeps your place when older messages load.",
+    "On Linux, scrolling batches short labels and uses less temporary space for blurred backgrounds.",
+    "On Windows, tooltips show text again and input methods keep the selection in place during composition.",
+    "The web demo copies images without waiting for another click or keypress."
+  ],
   "0.1.41": [
     "Screen readers can now announce more keyboard shortcuts on Linux, macOS and Windows.",
     "Text layout refreshes when a missing font becomes available. Mixed Arabic and Latin text in Markdown tables follows the reading direction.",

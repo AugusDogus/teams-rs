@@ -650,6 +650,22 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### 3ae20b2, 2026-12-20
+
+[Rune dev](https://github.com/anomalyco/rune/compare/0e5f8f9...3ae20b2)
+advanced 102 commits to `3ae20b2b9a8d6bde75acc44f4e355cacb72f11cf`.
+Anomaly UI advanced to `770a90fed813b63d56054d51a5a93d8f52e385f9`,
+a Rune pin update to `430bfc101`. The preparation script aligns the
+library and showcase with desktop and web.
+
+Rune reuses text shaping and layout work, fixes Windows composition
+ranges and restores text in layered tooltips. The web host preserves
+the caret and selection during Gboard composition. Linux update
+readiness uses file notifications. The direct animation lookups in
+the Linux patch now target Rune's shared lane helpers. Keep the
+relative jump adjustment until Rune carries measured row shifts
+when reapplying a step.
+
 ### 0e5f8f9, 2026-12-20
 
 [Rune dev](https://github.com/anomalyco/rune/compare/deb89e9...0e5f8f9)
