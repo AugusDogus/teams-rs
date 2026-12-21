@@ -109,7 +109,7 @@ async function showPreview(next) {
 
 function navigateDemo() {
   const page = selection.scene.dataset.scene;
-  if (['search-query', 'suggested-edit', 'new-chat', 'commands', 'status', 'video', 'recording'].includes(page)) {
+  if (['search-query', 'suggested-edit', 'new-chat', 'emoji', 'commands', 'status', 'video', 'recording'].includes(page)) {
     canvas.focus({ preventScroll: true });
   }
   demo.navigate(page);
