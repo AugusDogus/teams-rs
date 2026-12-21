@@ -39,6 +39,15 @@ const GLANCE: usize = 80;
 /// How long the Copy button shows its tick, in seconds.
 const COPIED_FOR: f64 = 1.5;
 
+/// Why a notice is showing, so transient sync failures can clear themselves
+/// when a later poll succeeds without dismissing unrelated notices.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NoticeKind {
+    #[default]
+    General,
+    UpdatesFailed,
+}
+
 /// The notice showing.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Notice {
@@ -48,6 +57,7 @@ pub struct Notice {
     /// When it goes, on the poll clock.
     pub until: f64,
     pub copy: CopyButtonState,
+    pub kind: NoticeKind,
 }
 
 /// The failed request `said` tells of, if it does: its first line, read
@@ -105,9 +115,10 @@ pub fn error_copy(s: &Teams, message: &str, key: &'static str) -> anomaly_rune_u
 
 /// Keep the full service error selectable as well as offering one-click Copy.
 pub fn error_callout(s: &Teams, message: &str, text_key: &'static str, copy_key: &'static str, t: &Look) -> El {
+    let clean = teams_model::failure::sanitize_error_text(message);
     let k = &t.kit;
-    let copy = error_copy(s, message, copy_key).show_label(true).build(t.paint()).help("Copy what went wrong");
-    Callout::danger().role("alert").child(error_text(message, text_key, t)).action(copy).build(k)
+    let copy = error_copy(s, &clean, copy_key).show_label(true).build(t.paint()).help("Copy what went wrong");
+    Callout::danger().role("alert").child(error_text(&clean, text_key, t)).action(copy).build(k)
 }
 
 fn error_text(message: &str, key: &'static str, t: &Look) -> El {
@@ -117,7 +128,8 @@ fn error_text(message: &str, key: &'static str, t: &Look) -> El {
 
 /// Scroll long service responses independently of a dialog's retry actions.
 pub fn dialog_error(message: &str, key: &'static str, t: &Look) -> Callout {
-    let words = rune_kit::popover::fit_scroll(error_text(message, key, t)).max_h(120.0);
+    let clean = teams_model::failure::sanitize_error_text(message);
+    let words = rune_kit::popover::fit_scroll(error_text(&clean, key, t)).max_h(120.0);
     Callout::danger().role("alert").child(words)
 }
 
@@ -201,19 +213,35 @@ impl Teams {
     /// takes reading ([`long`]). The same text while it shows keeps the
     /// one notice, its time unchanged.
     pub fn notify(&mut self, text: impl Into<String>) {
-        self.show_notice(text.into(), None);
+        self.show_notice(text.into(), None, NoticeKind::General);
     }
 
     pub(crate) fn notify_private(&mut self, text: String, masked: impl Into<String>) {
-        self.show_notice(text, Some(masked.into()));
+        self.show_notice(text, Some(masked.into()), NoticeKind::General);
     }
 
-    fn show_notice(&mut self, text: String, masked: Option<String>) {
-        if self.ui.menus.notice.as_ref().is_some_and(|n| n.text == text && n.masked == masked) {
+    pub(crate) fn notify_updates_failed(&mut self, text: String, masked: impl Into<String>) {
+        self.show_notice(text, Some(masked.into()), NoticeKind::UpdatesFailed);
+    }
+
+    /// Clear a chat-list sync failure notice once a later poll succeeds,
+    /// leaving any unrelated notice untouched.
+    pub(crate) fn clear_updates_failed_notice(&mut self) -> bool {
+        if self.ui.menus.notice.as_ref().is_some_and(|n| n.kind == NoticeKind::UpdatesFailed) {
+            self.ui.menus.notice = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn show_notice(&mut self, text: String, masked: Option<String>, kind: NoticeKind) {
+        let text = teams_model::failure::sanitize_error_text(&text);
+        if self.ui.menus.notice.as_ref().is_some_and(|n| n.text == text && n.masked == masked && n.kind == kind) {
             return;
         }
         let until = self.ui.clock.now() + shown_for(&text);
-        self.ui.menus.notice = Some(Notice { text, masked, until, copy: CopyButtonState::new() });
+        self.ui.menus.notice = Some(Notice { text, masked, until, copy: CopyButtonState::new(), kind });
         self.ui.timers.arm(until, Timer::NoticeOver);
     }
 

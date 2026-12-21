@@ -261,6 +261,102 @@ async fn interrupted_chat_reads_retry_once_without_exposing_the_request_url() {
 }
 
 #[tokio::test]
+async fn transient_updates_5xx_html_retries_cleanly_surfaces_on_exhaustion_and_autoclears() {
+    let html_503 = "<!DOCTYPE html PUBLIC '-//W3C//DTD XHTML 1.0 Transitional//EN'>\n\
+        <html><head><title>Service Unavailable</title></head><body>\n\
+        <p>Ref A: 0123456789ABCDEF Ref B: FXEDGE0100001 Ref C: 2026-10-29T12:00:00Z</p>\n\
+        </body></html>";
+    let html_504 = "<html><body><h1>504 Gateway Timeout</h1></body></html>";
+    let avatar_me = "/api/mt/amer/beta/users/fx-me/profilepicturev2/8:orgid:fx-me?displayname=&size=HR64x64";
+    let (service, client) = Service::start(Mode::Live).await;
+    let handle = tokio::runtime::Handle::current();
+    let mut rt = testing::online_runtime(testing::no_cache(), client, Role::Live);
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    // Start from an established sync token so load_updates(true) issues background delta polls.
+    rt.update(|s, _| {
+        let mut m = s.m.write();
+        m.sync.updates.token = Some("fx-sync-0".to_owned());
+        m.sync.updates.cold_at = Some(std::time::Instant::now());
+        m.status.refreshed(false);
+    });
+
+    // Transient 503 + 504 on a background poll retry silently and surface no toast.
+    rt.update(|s, _| s.load_updates(true));
+    let mut attempt = 0;
+    let recovered = service
+        .drive(&mut rt, &handle, |path, req| match (req.method.as_str(), path) {
+            ("GET", UPDATES) => {
+                attempt += 1;
+                match attempt {
+                    1 => ("503 Service Unavailable", html_503.to_owned()),
+                    2 => ("504 Gateway Timeout", html_504.to_owned()),
+                    3 => ("200 OK", r#"{"chats":[],"teams":[],"metadata":{"syncToken":"fx-recovered"}}"#.to_owned()),
+                    n => panic!("unexpected updates attempt {n}"),
+                }
+            }
+            ("GET", p) if p == avatar_me => ("404 Not Found", String::new()),
+            (method, other) => panic!("unexpected request: {method} {other}"),
+        })
+        .await;
+    assert_eq!(count_requests(&service, &recovered, "GET", UPDATES), 3);
+    assert_eq!(rt.state.m.read().sync.updates.token.as_deref(), Some("fx-recovered"));
+    assert_eq!(rt.state.notice_text(), None, "transient 503/504 recovered on retry without a toast");
+
+    // Exhausted 503 retries surface a clean toast without raw HTML (rendered and copied).
+    rt.update(|s, _| s.load_updates(true));
+    let exhausted = service
+        .drive(&mut rt, &handle, |path, req| match (req.method.as_str(), path) {
+            ("GET", UPDATES) => ("503 Service Unavailable", html_503.to_owned()),
+            ("GET", p) if p == avatar_me => ("404 Not Found", String::new()),
+            (method, other) => panic!("unexpected request: {method} {other}"),
+        })
+        .await;
+    assert_eq!(count_requests(&service, &exhausted, "GET", UPDATES), 3);
+    settle(&mut rt);
+    let notice = rt.state.notice_text().expect("updates failure toast").to_owned();
+    assert_eq!(notice, "Failed to load chats: updates request returned HTTP 503 Service Unavailable (Ref A: 0123456789ABCDEF, Ref B: FXEDGE0100001)");
+    assert!(!notice.contains("<!DOCTYPE") && !notice.contains("<html"));
+    assert_eq!(element(&rt, "notice-text").text.as_deref(), Some("Failed to load chats"));
+    assert_eq!(
+        element(&rt, "notice-text-codes").text.as_deref(),
+        Some("HTTP 503 Service Unavailable (Ref A: 0123456789ABCDEF, Ref B: FXEDGE0100001)")
+    );
+    assert!(rt.find("notice-text-rest").is_none(), "no multiline HTML body rendered in the toast");
+    tap(&mut rt, "notice-copy");
+    let copied = clipboard.text().unwrap_or_default();
+    assert_eq!(copied.as_str(), notice);
+    assert!(!copied.contains('<'));
+
+    // A later successful poll auto-clears the chat-load failure toast.
+    rt.update(|s, _| s.load_updates(true));
+    let cleared = service
+        .drive(&mut rt, &handle, |path, req| match (req.method.as_str(), path) {
+            ("GET", UPDATES) => ("200 OK", r#"{"chats":[],"teams":[],"metadata":{"syncToken":"fx-cleared"}}"#.to_owned()),
+            ("GET", p) if p == avatar_me => ("404 Not Found", String::new()),
+            (method, other) => panic!("unexpected request: {method} {other}"),
+        })
+        .await;
+    assert_eq!(count_requests(&service, &cleared, "GET", UPDATES), 1);
+    assert_eq!(rt.state.notice_text(), None, "successful updates poll clears the failure toast");
+
+    // A later successful poll leaves an unrelated notice alone.
+    rt.update(|s, _| s.notify("Link copied"));
+    settle(&mut rt);
+    rt.update(|s, _| s.load_updates(true));
+    let steady = service
+        .drive(&mut rt, &handle, |path, req| match (req.method.as_str(), path) {
+            ("GET", UPDATES) => ("200 OK", r#"{"chats":[],"teams":[],"metadata":{"syncToken":"fx-steady"}}"#.to_owned()),
+            ("GET", p) if p == avatar_me => ("404 Not Found", String::new()),
+            (method, other) => panic!("unexpected request: {method} {other}"),
+        })
+        .await;
+    assert_eq!(count_requests(&service, &steady, "GET", UPDATES), 1);
+    assert_eq!(rt.state.m.read().sync.updates.token.as_deref(), Some("fx-steady"));
+    assert_eq!(rt.state.notice_text(), Some("Link copied"));
+}
+
+#[tokio::test]
 async fn an_observer_cannot_forward_but_can_read_a_page_and_its_delta() {
     let (service, client) = Service::start(Mode::Observer).await;
     let error = client.forward_messages(DESIGN_REVIEW, &["1".into()], &["48:notes".into()], "", &json!("[]")).await.expect_err("observer refusal");
@@ -729,13 +825,13 @@ async fn burst_sidebar_updates_coalesce_retry_with_sync_token_and_avoid_duplicat
             (method, other) => panic!("unexpected Phase 1 updates request: {method} {other}"),
         })
         .await;
-    assert_eq!(phase1.len(), 6);
+    assert_eq!(phase1.len(), 8);
     let phase1_tokens: Vec<Option<&str>> = phase1
         .iter()
         .filter(|r| r.method == "GET" && service.path_of(r) == updates_path)
         .map(|r| r.header("x-ms-synctoken"))
         .collect();
-    assert_eq!(phase1_tokens, vec![Some(cold_token.as_str()), Some("fx-sync-1")]);
+    assert_eq!(phase1_tokens, vec![Some(cold_token.as_str()), Some("fx-sync-1"), Some("fx-sync-1"), Some("fx-sync-1")]);
     assert_eq!(count_requests(&service, &phase1, "POST", profiles_path), 1);
     assert_eq!(count_requests(&service, &phase1, "GET", avatar_me), 1);
     assert_eq!(count_requests(&service, &phase1, "GET", avatar_mira), 1);

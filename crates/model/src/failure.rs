@@ -6,6 +6,48 @@
 //! their own. The words whole are still what is copied.
 
 use serde_json::Value;
+use teams_core::api::client::{extract_html_refs, looks_like_html};
+
+/// Strip raw HTML error pages from user-facing error strings, toasts and
+/// copy-error text, preserving any HTTP status and edge `Ref` identifiers.
+pub fn sanitize_error_text(text: &str) -> String {
+    let Some(html_at) = find_html_start(text) else {
+        return text.to_owned();
+    };
+    let (before_raw, html_tail) = text.split_at(html_at);
+    let refs = extract_html_refs(html_tail);
+    let before = before_raw.trim_end().trim_end_matches(':').trim_end();
+    if before.is_empty() {
+        return match refs {
+            Some(refs) => format!("HTTP error ({refs})"),
+            None => "The server returned an HTML error page.".to_owned(),
+        };
+    }
+    let normalized = normalize_returned_http(before);
+    match refs {
+        Some(refs) => format!("{normalized} ({refs})"),
+        None => normalized,
+    }
+}
+
+fn find_html_start(text: &str) -> Option<usize> {
+    let lower = text.to_ascii_lowercase();
+    ["<!doctype", "<html", "<?xml", "<head", "<body", "<title"]
+        .into_iter()
+        .filter_map(|needle| lower.find(needle))
+        .min()
+        .or_else(|| looks_like_html(text).then_some(0))
+}
+
+fn normalize_returned_http(before: &str) -> String {
+    if let Some((head, status)) = before.rsplit_once(" returned ") {
+        let status = status.trim();
+        if status.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+            return format!("{head} returned HTTP {status}");
+        }
+    }
+    before.to_owned()
+}
 
 /// A failed request, as the toast draws it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,9 +65,14 @@ impl Failure {
     /// (`<what>: ` may be missing). `None` for anything else: words that
     /// are already a sentence are drawn as they are.
     pub fn read(words: &str) -> Option<Failure> {
-        let (before, after) = words.split_once(" returned ")?;
-        let (status, answer) = after.split_once(": ").unwrap_or((after, ""));
-        if !status.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+        let cleaned = sanitize_error_text(words);
+        let (before, after) = cleaned.split_once(" returned ")?;
+        let (status, answer) = match after.split_once(": ") {
+            Some((status, answer)) if !status.contains('(') => (status, answer),
+            _ => (after, ""),
+        };
+        let status_body = status.trim().strip_prefix("HTTP ").unwrap_or(status.trim());
+        if !status_body.chars().next().is_some_and(|c| c.is_ascii_digit()) {
             return None;
         }
         let what = match before.split_once(": ") {
@@ -170,5 +217,22 @@ mod tests {
     fn words_that_are_already_a_sentence_are_left_alone() {
         assert_eq!(Failure::read("Link copied"), None);
         assert_eq!(Failure::read("The meeting returned to the lobby: nobody was let in"), None);
+    }
+
+    #[test]
+    fn html_error_bodies_are_stripped_and_read_as_clean_http_status() {
+        let raw = "Failed to load chats: updates request returned 503 Service Unavailable: <!DOCTYPE html PUBLIC '-//W3C//DTD XHTML 1.0 Transitional//EN'>\n<html><style>body { color: #000; }</style><body>Ref A: 0123456789ABCDEF Ref B: FXEDGE01</body></html>";
+        let clean = sanitize_error_text(raw);
+        assert_eq!(clean, "Failed to load chats: updates request returned HTTP 503 Service Unavailable (Ref A: 0123456789ABCDEF, Ref B: FXEDGE01)");
+        assert!(!clean.contains('<') && !clean.contains('\n'));
+        let parsed = Failure::read(&clean).expect("a clean HTTP failure");
+        assert_eq!(parsed.what, "Failed to load chats");
+        assert_eq!(parsed.reason, None);
+        assert_eq!(parsed.codes, "HTTP 503 Service Unavailable (Ref A: 0123456789ABCDEF, Ref B: FXEDGE01)");
+        assert_eq!(Failure::read(raw), Some(parsed));
+
+        let no_ref = sanitize_error_text("Failed to load chats: updates request returned 504 Gateway Timeout: <html><body>timeout</body></html>");
+        assert_eq!(no_ref, "Failed to load chats: updates request returned HTTP 504 Gateway Timeout");
+        assert_eq!(sanitize_error_text("Link copied"), "Link copied");
     }
 }

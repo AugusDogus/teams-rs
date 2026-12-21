@@ -59,6 +59,7 @@ impl Teams {
         let waited = self.m.write_here().sync.updates.loading_since.take().is_some();
         let changed = match result {
             Ok(updates) => {
+                let cleared = self.clear_updates_failed_notice();
                 let empty_delta = !cold
                     && !updates.metadata.is_partial_data
                     && updates.chats.is_empty()
@@ -69,7 +70,7 @@ impl Teams {
                     if let Some(token) = updates.metadata.sync_token {
                         self.m.write_here().sync.updates.token = Some(token);
                     }
-                    waited
+                    waited || cleared
                 } else {
                     let kept = self.apply_updates(cold, updates);
                     self.m.write().status.refreshed(kept);
@@ -83,9 +84,15 @@ impl Teams {
                 // silent poll's failure too, as the GPUI app's toast does.
                 if self.live_copy() {
                     if teams_core::api::client::interrupted_chat_read(&e) {
-                        self.notify("Connection interrupted. The chat list may be out of date. Retrying automatically.");
+                        self.notify_updates_failed(
+                            "Connection interrupted. The chat list may be out of date. Retrying automatically.".to_owned(),
+                            "Connection interrupted. The chat list may be out of date. Retrying automatically.",
+                        );
                     } else {
-                        self.notify_private(format!("Failed to load chats: {e}"), "Could not load chats.");
+                        self.notify_updates_failed(
+                            format!("Failed to load chats: {}", crate::status::whole(&e)),
+                            "Could not load chats.",
+                        );
                     }
                 }
                 true

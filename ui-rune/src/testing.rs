@@ -250,6 +250,20 @@ pub fn online_with(state: Teams, client: teams_core::api::TeamsClient, role: cra
     state.online(fixture_me(), crate::services::Online::new(app, rt, std::sync::Arc::new(client), role))
 }
 
+/// `state` online as `role` through `client` on the current tokio runtime,
+/// drawn by the app's full window spec, after its first frame.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn online_runtime(state: Teams, client: teams_core::api::TeamsClient, role: crate::services::Role) -> Runtime<Teams> {
+    let spec = crate::spec();
+    let size = spec.size;
+    let app = rune::App::new(spec);
+    let online = crate::services::Online::new(app.handle(), tokio::runtime::Handle::current(), std::sync::Arc::new(client), role);
+    let state = state.online(fixture_me(), online);
+    let mut rt = app.init(move || state).headless_runtime(size, Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt
+}
+
 /// Press `key` with `mods` held, and the frame after it.
 pub fn press(rt: &mut Runtime<Teams>, key: rune::Key, mods: rune::Mods) {
     let event = rune::KeyEvent { key, mods };

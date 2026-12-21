@@ -546,6 +546,7 @@ impl Teams {
     /// Show `text` in `pane`'s toast for a while: [`TOAST_FOR`], or
     /// longer where it takes reading (`notice::shown_for`).
     pub(super) fn show_toast(&mut self, pane: Pane, text: String, masked: Option<&str>) {
+        let text = teams_model::failure::sanitize_error_text(&text);
         let now = self.ui.clock.now();
         let shown_for = crate::notice::shown_for(&text).max(TOAST_FOR);
         self.composer_mut(pane).toast = Some(Toast { text, masked: masked.map(str::to_owned), at: now, copy: rune_kit::CopyButtonState::new() });

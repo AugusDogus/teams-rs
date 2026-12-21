@@ -161,14 +161,15 @@ pub fn short(error: &anyhow::Error) -> String {
     whole(error)
 }
 
-/// An error and what it came of, on one line.
+/// An error and what it came of, on one line, with any raw HTML stripped.
 pub fn whole(error: &anyhow::Error) -> String {
-    format!("{error:#}").split_whitespace().collect::<Vec<_>>().join(" ")
+    let cleaned = teams_model::failure::sanitize_error_text(&format!("{error:#}"));
+    cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The status bar's short form. The tooltip carries the whole error.
 fn brief(error: &anyhow::Error) -> String {
-    let text = error.to_string();
+    let text = teams_model::failure::sanitize_error_text(&error.to_string());
     let line = text.lines().next().unwrap_or_default();
     match line.char_indices().nth(60) {
         Some((at, _)) => format!("{}…", &line[..at]),

@@ -16,31 +16,144 @@ pub use bots::{BotIcon, BotProfile};
 mod people;
 pub use people::{OrgChart, OrgPerson, PeopleCard, PersonRef, RES_PEOPLE_CARDS};
 
+/// A non-success HTTP response with any raw HTML stripped from its detail.
+#[derive(Debug)]
+pub struct HttpStatusError {
+    pub kind: String,
+    pub status: reqwest::StatusCode,
+    pub detail: String,
+    pub html: bool,
+}
+
+impl HttpStatusError {
+    pub fn from_response(kind: impl Into<String>, status: reqwest::StatusCode, body: &str) -> Self {
+        let kind = kind.into();
+        if looks_like_html(body) {
+            Self { kind, status, detail: extract_html_refs(body).unwrap_or_default(), html: true }
+        } else {
+            Self { kind, status, detail: truncate_plain(body), html: false }
+        }
+    }
+}
+
+impl std::fmt::Display for HttpStatusError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.html {
+            if self.detail.is_empty() {
+                write!(f, "{} returned HTTP {}", self.kind, self.status)
+            } else {
+                write!(f, "{} returned HTTP {} ({})", self.kind, self.status, self.detail)
+            }
+        } else if self.detail.is_empty() {
+            write!(f, "{} returned HTTP {}", self.kind, self.status)
+        } else {
+            write!(f, "{} returned {}: {}", self.kind, self.status, self.detail)
+        }
+    }
+}
+
+impl std::error::Error for HttpStatusError {}
+
+/// Whether `body` looks like an HTML/XHTML error page (e.g. an Azure Front Door
+/// 502/503/504 page) rather than a structured API response.
+pub fn looks_like_html(body: &str) -> bool {
+    let trimmed = body.trim_start_matches(['\u{feff}', ' ', '\t', '\r', '\n']);
+    let head: String = trimmed.chars().take(512).collect();
+    let lower = head.to_ascii_lowercase();
+    lower.starts_with("<!doctype")
+        || lower.starts_with("<html")
+        || lower.starts_with("<head")
+        || lower.starts_with("<body")
+        || lower.starts_with("<title")
+        || lower.starts_with("<?xml")
+        || lower.contains("<!doctype html")
+        || lower.contains("<html")
+        || lower.contains("</html>")
+        || lower.contains("<body")
+}
+
+/// Extract safe Azure Front Door / edge reference identifiers (`Ref A`, `Ref B`)
+/// from an HTML error page without keeping any markup.
+pub fn extract_html_refs(body: &str) -> Option<String> {
+    let mut parts = Vec::new();
+    for label in ["Ref A:", "Ref B:"] {
+        if let Some(value) = extract_ref_value(body, label) {
+            parts.push(format!("{label} {value}"));
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join(", "))
+}
+
+fn extract_ref_value(body: &str, label: &str) -> Option<String> {
+    let lower = body.to_ascii_lowercase();
+    let at = lower.find(&label.to_ascii_lowercase())?;
+    let rest = body.get(at + label.len()..)?.trim_start();
+    let token: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
+        .take(48)
+        .collect();
+    (!token.is_empty()).then_some(token)
+}
+
 /// A transport failure while fetching a chat page or the sidebar. Decoding
 /// JSON happens after the transfer, so malformed payloads are not retried.
 pub fn interrupted_chat_read(error: &anyhow::Error) -> bool {
-    error.downcast_ref::<reqwest::Error>().is_some_and(|e| e.is_request() || e.is_body() || e.is_decode())
+    error.downcast_ref::<reqwest::Error>().is_some_and(|e| {
+        e.is_timeout() || e.is_connect() || e.is_request() || e.is_body() || e.is_decode()
+    })
 }
 
-/// Replay only these idempotent GETs, once, with the original cursor.
+/// Whether an HTTP status indicates a transient upstream/gateway outage.
+pub fn transient_http_status(status: reqwest::StatusCode) -> bool {
+    matches!(status.as_u16(), 502 | 503 | 504)
+}
+
+/// A transient failure on an idempotent chat read: transport drop/timeout or
+/// upstream 502 / 503 / 504 gateway response.
+pub fn transient_chat_read(error: &anyhow::Error) -> bool {
+    interrupted_chat_read(error)
+        || error.downcast_ref::<HttpStatusError>().is_some_and(|e| transient_http_status(e.status))
+}
+
+/// Replay idempotent GETs with the original cursor: `/updates` polls retry
+/// transient 502/503/504 and network failures with short backoff; message
+/// reads retry an interrupted transfer once.
 async fn chat_get(kind: &str, get: impl Fn() -> reqwest::RequestBuilder) -> Result<String> {
+    let is_updates = kind == "updates";
+    let backoffs: &[std::time::Duration] = if is_updates {
+        &[std::time::Duration::from_millis(300), std::time::Duration::from_millis(900)]
+    } else {
+        &[std::time::Duration::ZERO]
+    };
     let read = || async {
         let resp = get().send().await.map_err(reqwest::Error::without_url)
             .with_context(|| format!("{kind} request failed"))?;
         let status = resp.status();
         if !status.is_success() {
             let text = resp.text().await.unwrap_or_else(|e| e.without_url().to_string());
-            bail!("{kind} request returned {status}: {}", truncate(&text));
+            return Err(HttpStatusError::from_response(format!("{kind} request"), status, &text).into());
         }
         resp.text().await.map_err(reqwest::Error::without_url)
             .with_context(|| format!("reading {kind} body"))
     };
-    match read().await {
-        Err(e) if interrupted_chat_read(&e) => {
-            log::debug!("interrupted {kind} GET, retrying once: {e:#}");
-            read().await
+    let mut attempt = 0;
+    loop {
+        match read().await {
+            Err(e) if attempt < backoffs.len() && if is_updates { transient_chat_read(&e) } else { interrupted_chat_read(&e) } => {
+                let delay = backoffs[attempt];
+                attempt += 1;
+                log::debug!(
+                    "transient {kind} GET failure (attempt {attempt}/{}), retrying in {} ms: {e:#}",
+                    backoffs.len() + 1,
+                    delay.as_millis()
+                );
+                if !delay.is_zero() {
+                    tokio::time::sleep(delay).await;
+                }
+            }
+            result => return result,
         }
-        result => result,
     }
 }
 
@@ -435,7 +548,7 @@ impl TeamsClient {
         let status = resp.status();
         let text = resp.text().await.context("reading updates body")?;
         if !status.is_success() {
-            bail!("updates returned {status}: {}", truncate(&text));
+            return Err(HttpStatusError::from_response("updates", status, &text).into());
         }
         Ok(text)
     }
@@ -3641,10 +3754,17 @@ fn one_on_one_members(conv_id: &str) -> Option<[String; 2]> {
 }
 
 /// A service's answer for an error's words: whole where it is an answer
-/// (they are read for what they say, `teams_model::failure`), cut where it
-/// is a page.
+/// (they are read for what they say, `teams_model::failure`), stripped where
+/// it is an HTML page, and cut where it is overly long.
 fn truncate(s: &str) -> String {
-    s.chars().take(2000).collect()
+    if looks_like_html(s) {
+        return extract_html_refs(s).unwrap_or_else(|| "HTML error response".to_owned());
+    }
+    truncate_plain(s)
+}
+
+fn truncate_plain(s: &str) -> String {
+    s.trim().chars().take(2000).collect()
 }
 
 /// Minimal percent-encoding for query values (encodes `:` and `+` in ISO times).
@@ -3734,6 +3854,39 @@ mod folder_request_tests {
         assert!(LoopFile::from_link("https://example-my.sharepoint.com/:fl:/g/personal/someone/IQAbc").is_none());
         // nav without d and f
         assert!(LoopFile::from_link("https://example-my.sharepoint.com/:fl:/g/personal/someone/IQAbc?nav=cz0lMkZwZXJzb25hbA").is_none());
+    }
+}
+
+#[cfg(test)]
+mod http_error_tests {
+    use super::*;
+
+    #[test]
+    fn html_error_pages_are_stripped_to_status_and_edge_refs() {
+        let html = "<!DOCTYPE html PUBLIC '-//W3C//DTD XHTML 1.0 Transitional//EN' 'http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd'>\n\
+            <html><head><title>Service Unavailable</title></head><body>\n\
+            <p>Our services aren't available right now</p>\n\
+            <p>Ref A: 0123456789ABCDEF0123456789ABCDEF Ref B: FXEDGE0100001 Ref C: 2026-10-29T12:00:00Z</p>\n\
+            </body></html>";
+        assert!(looks_like_html(html));
+        let err = HttpStatusError::from_response("updates request", reqwest::StatusCode::SERVICE_UNAVAILABLE, html);
+        let text = err.to_string();
+        assert_eq!(text, "updates request returned HTTP 503 Service Unavailable (Ref A: 0123456789ABCDEF0123456789ABCDEF, Ref B: FXEDGE0100001)");
+        assert!(!text.contains('<') && !text.contains("DOCTYPE"));
+        let wrapped: anyhow::Error = err.into();
+        assert!(transient_chat_read(&wrapped));
+
+        let plain_html = "<html><body><h1>502 Bad Gateway</h1></body></html>";
+        let err = HttpStatusError::from_response("updates request", reqwest::StatusCode::BAD_GATEWAY, plain_html);
+        assert_eq!(err.to_string(), "updates request returned HTTP 502 Bad Gateway");
+        assert!(transient_chat_read(&err.into()));
+
+        let forbidden = HttpStatusError::from_response("updates request", reqwest::StatusCode::FORBIDDEN, r#"{"errorCode":209}"#);
+        assert_eq!(forbidden.to_string(), r#"updates request returned 403 Forbidden: {"errorCode":209}"#);
+        assert!(!transient_chat_read(&forbidden.into()));
+
+        assert_eq!(truncate(html), "Ref A: 0123456789ABCDEF0123456789ABCDEF, Ref B: FXEDGE0100001");
+        assert_eq!(truncate(plain_html), "HTML error response");
     }
 }
 
