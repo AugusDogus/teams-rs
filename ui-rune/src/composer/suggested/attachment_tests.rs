@@ -208,10 +208,76 @@ fn withdrawal_preserves_edited_words_and_a_manually_reattached_file() {
 }
 
 #[test]
-fn undoing_an_insertion_also_detaches_its_file() {
+fn clearing_text_keeps_draft_attachments_and_allows_attachment_only_send() {
+    let mut teams = fixtures();
+    teams.svc.offline_mode = teams_core::api::Mode::Live;
+    teams.open(MAIN, DESIGN_REVIEW, None);
+    let mut video_feed = feed();
+    video_feed.drafts[0].attachments = vec![DraftFile {
+        name: "clip.mp4".into(),
+        url: "https://larkspur.example/files/clip.mp4".into(),
+        size: None,
+    }];
+    teams.receive_draft_feed(video_feed);
+    teams.insert_suggestion_with_files(MAIN, DRAFT, vec![b"video-bytes".to_vec()]);
+
+    teams.composer_mut(MAIN).replace_text("");
+    teams.composer_changed(MAIN);
+
+    let composer = teams.composer(MAIN);
+    assert!(composer.text().is_empty());
+    assert_eq!(composer.staged.files.len(), 1);
+    assert_eq!(composer.staged.files[0].name.own, "clip.mp4");
+    assert_eq!(&*composer.staged.files[0].bytes, b"video-bytes");
+    assert!(composer.has_content());
+    assert_eq!(teams.m.read().compose.suggested.in_box.get(DESIGN_REVIEW).map(String::as_str), Some(DRAFT));
+    assert!(teams.suggestion_list(MAIN).is_empty());
+
+    // Switching chats and returning keeps the attachment-only draft intact.
+    teams.open(MAIN, "48:notes", None);
+    teams.open(MAIN, DESIGN_REVIEW, None);
+    assert!(teams.composer(MAIN).text().is_empty());
+    assert_eq!(teams.composer(MAIN).staged.files.len(), 1);
+    assert_eq!(teams.m.read().compose.suggested.in_box.get(DESIGN_REVIEW).map(String::as_str), Some(DRAFT));
+
+    // Sending an attachment-only message succeeds and keeps the draft submission attached.
+    assert!(teams.send_now(MAIN));
+    match teams.composer(MAIN).sending.as_ref() {
+        Some(crate::composer::Sending::Message { outgoing, suggestion, .. }) => {
+            assert!(outgoing.html.is_empty());
+            assert_eq!(outgoing.files.len(), 1);
+            assert_eq!(outgoing.files[0].1, "clip.mp4");
+            assert!(suggestion.is_some());
+        }
+        other => panic!("expected attachment-only Sending::Message, got {}", other.is_some()),
+    }
+}
+
+#[test]
+fn removing_both_text_and_draft_attachments_detaches_the_draft() {
     let mut teams = with_files();
     teams.composer_mut(MAIN).replace_text("");
     teams.composer_changed(MAIN);
+    assert_eq!(teams.composer(MAIN).staged.files.len(), 2, "clearing text alone keeps the draft's attachment");
+    assert_eq!(teams.m.read().compose.suggested.in_box.get(DESIGN_REVIEW).map(String::as_str), Some(DRAFT));
+
+    teams.remove_staged_file(MAIN, 1);
     only_mine(&teams);
+    assert!(!teams.m.read().compose.suggested.in_box.contains_key(DESIGN_REVIEW));
+    assert_eq!(teams.suggestion_list(MAIN).len(), 1);
+}
+
+#[test]
+fn clearing_text_on_text_only_draft_still_detaches_it() {
+    let mut teams = fixtures();
+    teams.open(MAIN, DESIGN_REVIEW, None);
+    let mut text_only = feed();
+    text_only.drafts[0].attachments.clear();
+    teams.receive_draft_feed(text_only);
+    teams.insert_suggestion_with_files(MAIN, DRAFT, Vec::new());
+
+    teams.composer_mut(MAIN).replace_text("");
+    teams.composer_changed(MAIN);
+    assert!(!teams.m.read().compose.suggested.in_box.contains_key(DESIGN_REVIEW));
     assert_eq!(teams.suggestion_list(MAIN).len(), 1);
 }

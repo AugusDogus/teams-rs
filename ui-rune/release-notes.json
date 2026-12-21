@@ -1,4 +1,7 @@
 {
+  "0.1.48": [
+    "Clearing all text from a suggested draft in the composer keeps its staged attachments so you can send attachment-only messages."
+  ],
   "0.1.47": [
     "Background chat list polls retry transient 502, 503, 504, and network errors with backoff and clear the notice once a later poll succeeds.",
     "HTTP error notices, toasts, and copied errors strip raw HTML pages down to a short status and reference code."

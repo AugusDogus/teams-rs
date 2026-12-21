@@ -910,12 +910,17 @@ impl Teams {
         if composer.sending.is_some() || matches!(composer.context, Context::Edit(_)) {
             return;
         }
-        let empty = composer.text().is_empty();
+        let text_empty = composer.text().is_empty();
+        let in_box_id = self.m.read().compose.suggested.in_box.get(conversation).cloned();
+        let empty = match &in_box_id {
+            Some(id) => text_empty && !composer.staged.has_draft(id),
+            None => text_empty,
+        };
         let needed = {
             let model = self.m.read();
             let inbox = &model.compose.suggested;
             if empty {
-                inbox.in_box.contains_key(conversation)
+                in_box_id.is_some()
             } else {
                 inbox.displaced.contains_key(conversation)
             }

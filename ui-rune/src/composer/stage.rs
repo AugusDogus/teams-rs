@@ -55,6 +55,11 @@ impl Staged {
         }
     }
 
+    pub(super) fn has_draft(&self, id: &str) -> bool {
+        self.files.iter().any(|file| file.draft.as_deref() == Some(id))
+            || self.images.iter().any(|image| image.draft.as_deref() == Some(id))
+    }
+
     pub fn is_empty(&self) -> bool {
         self.images.is_empty() && self.files.is_empty()
     }
@@ -242,6 +247,7 @@ impl Teams {
         let staged = &mut self.composer_mut(pane).staged;
         if ix < staged.files.len() {
             staged.files.remove(ix);
+            self.composer_changed(pane);
         }
     }
 
