@@ -125,7 +125,7 @@ pub fn view(s: &Teams, t: &Look, width: f32, cx: &Cx<Teams>, floating: &mut Vec<
             }
         }
     };
-    if let Some(controls) = crate::window_frame::buttons(cx, t) {
+    if let Some(controls) = crate::window_frame::buttons(s, cx, t) {
         bar.trailing(rune_kit::Divider::vertical().build(&t.kit).key("window-controls-divider").h(16.0).mx(6.0)).trailing(controls)
     } else {
         bar

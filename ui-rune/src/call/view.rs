@@ -39,7 +39,7 @@ pub fn view(s: &Teams, size: [f32; 2], cx: &Cx<Teams>, floating: &mut Vec<El>) -
         Some(surface(s, call, size, &t, cx, floating))
     } else {
         m.call.prejoin.as_ref().map(|pre| {
-            let controls = crate::window_frame::buttons(cx, &t);
+            let controls = crate::window_frame::buttons(s, cx, &t);
             prejoin::view(s, pre, size, &t, floating)
                 .children(controls.map(|controls| controls.pin(None, Some(11.0), Some(12.0), None)))
         })
@@ -119,7 +119,7 @@ fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look, cx: &Cx<Teams
     if compact {
         toolbar = toolbar.trailing(switches(s, call, t));
     }
-    if let Some(controls) = crate::window_frame::buttons(cx, t) {
+    if let Some(controls) = crate::window_frame::buttons(s, cx, t) {
         toolbar = toolbar.trailing(controls);
     }
     let meeting_backed = s.m.win() == crate::host::Win::Meeting

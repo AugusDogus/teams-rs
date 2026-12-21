@@ -1,10 +1,12 @@
 //! The GPUI-style Linux caption buttons and compositor resize handles.
 
-use rune::{Cx, El, Tx, el, row};
+use rune::{Cx, El, el};
 #[cfg(not(target_arch = "wasm32"))]
-use rune::{Color, ResizeEdge, Shadow, TiledEdges};
+use rune::{Color, ResizeEdge, Shadow, TiledEdges, Tx, row};
 
-use crate::{icons::component, look::Look, sidebar::icon_button, state::Teams};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::{icons::component, sidebar::icon_button};
+use crate::{look::Look, state::Teams};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn configure(app: rune::App<Teams>) -> rune::App<Teams> {
@@ -36,11 +38,14 @@ pub fn xwayland() -> bool {
     query.reply().is_ok_and(|reply| reply.present)
 }
 
-pub fn buttons(cx: &Cx<Teams>, t: &Look) -> Option<El> {
-    // The site positions its fullscreen toggle in the caption area.
-    if cfg!(target_arch = "wasm32") {
-        return Some(el().size(48.0, 26.0));
-    }
+#[cfg(target_arch = "wasm32")]
+pub fn buttons(s: &Teams, _: &Cx<Teams>, _: &Look) -> Option<El> {
+    // Only the expanded demo places its exit button over the toolbar.
+    s.ui.web.expanded.then(|| el().size(48.0, 26.0))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn buttons(_: &Teams, cx: &Cx<Teams>, t: &Look) -> Option<El> {
     if !cfg!(target_os = "linux") || cx.is_full_screen() {
         return None;
     }

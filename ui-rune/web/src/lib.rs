@@ -20,6 +20,7 @@ use wasm_bindgen::prelude::*;
 
 pub(crate) struct Browser {
     pub width: f32,
+    pub expanded: bool,
     app: Option<AppHandle<Teams>>,
     event_number: u64,
     camera: rune::Pixels,
@@ -34,6 +35,7 @@ impl Default for Browser {
     fn default() -> Self {
         Self {
             width: 1280.0,
+            expanded: false,
             app: None,
             event_number: 0,
             slide: None,
@@ -324,8 +326,11 @@ impl Demo {
     pub fn appearance(&self, theme: String, dark: bool) {
         self.0.update(move |s, _| s.appearance(&theme, dark));
     }
-    pub fn resize(&self, width: f32) {
-        self.0.update(move |s, _| s.resize_demo(width));
+    pub fn resize(&self, width: f32, expanded: bool) {
+        self.0.update(move |s, _| {
+            s.ui.web.expanded = expanded;
+            s.resize_demo(width);
+        });
     }
     pub fn close(&self) {
         self.1.stop();

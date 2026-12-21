@@ -175,7 +175,7 @@ async function mountDemo() {
       return;
     }
     demo = app;
-    demo.resize(sandbox.clientWidth);
+    resizeDemo();
     if (selection.theme !== initial.theme || selection.dark !== initial.dark) demo.appearance(selection.theme.dataset.theme, selection.dark);
     if (selection.scene !== initial.scene) navigateDemo();
   } catch (error) {
@@ -188,13 +188,17 @@ async function mountDemo() {
 // covers browsers where the Fullscreen API is unavailable or denied.
 const stage = document.querySelector('.stage');
 const outside = document.querySelectorAll('.intro, main > :not(.hero), footer');
-new ResizeObserver(() => demo?.resize(sandbox.clientWidth)).observe(sandbox);
+function resizeDemo() {
+  demo?.resize(sandbox.clientWidth, stage.classList.contains('expanded'));
+}
+new ResizeObserver(resizeDemo).observe(sandbox);
 
 function setExpanded(value) {
   if (value) root.style.setProperty('--hero-height', `${stage.parentElement.offsetHeight}px`);
   else root.style.removeProperty('--hero-height');
   stage.classList.toggle('expanded', value);
   root.toggleAttribute('data-expanded', value);
+  resizeDemo();
   for (const element of outside) element.inert = value;
   expand.ariaExpanded = String(value);
   expand.title = expand.ariaLabel = value ? 'Exit fullscreen' : 'Expand demo';
