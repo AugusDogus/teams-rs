@@ -157,7 +157,7 @@
   <section id="stash" class="chapter spread" aria-labelledby="stash-title">
     <div class="story">
       <h2 id="stash-title">Finish that thought later.</h2>
-      <p>Stash a message with its files and mentions, or pick up a reply in its thread. For new chats, your draft feed shows matching names and available photos. Hover over a name to check the email address.</p>
+      <p>Stash a message with its files and mentions, or pick up a reply in its thread. To send just the files from a suggested draft, insert it and clear the text.</p>
       <button class="jump" data-jump="stash-open">Open the stash</button>
       <button class="jump" data-jump="thread">Try a thread</button>
     </div>
@@ -317,7 +317,7 @@ Explain what the connection can access, then wait for me to approve it in teams.
       </figure>
       <details class="method">
         <summary>How we measured</summary>
-        <p>We benchmark each signed Linux release. The chart keeps the last verified results while we test newer builds or investigate possible regressions.</p>
+        <p>We paused signed-in comparisons after 0.1.44 to move to new hardware. We still test each Linux release candidate offline against the previous signed release.</p>
         <p>We compared the signed Linux package with Teams for Linux 2.33.1 and Chrome 159 on a Ryzen 9 5950X with an Intel Arc A750. Each client had 1280 × 820 pixels on a separate virtual display.</p>
         <p>All three opened the same group chat. We sampled memory every minute for two hours. We also ran the previous signed teams.rs release to check for regressions. Both teams.rs builds used read-only profiles for idle and chat tests.</p>
         <p>Each client joined a two-person test meeting separately, with its camera and mic off. The sender streamed a 640 × 360 test pattern at 20 frames per second. Default video layouts differ.</p>
