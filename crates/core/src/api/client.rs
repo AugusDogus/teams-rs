@@ -100,7 +100,11 @@ fn extract_ref_value(body: &str, label: &str) -> Option<String> {
 /// JSON happens after the transfer, so malformed payloads are not retried.
 pub fn interrupted_chat_read(error: &anyhow::Error) -> bool {
     error.downcast_ref::<reqwest::Error>().is_some_and(|e| {
-        e.is_timeout() || e.is_connect() || e.is_request() || e.is_body() || e.is_decode()
+        #[cfg(not(target_arch = "wasm32"))]
+        if e.is_connect() {
+            return true;
+        }
+        e.is_timeout() || e.is_request() || e.is_body() || e.is_decode()
     })
 }
 
