@@ -75,10 +75,7 @@ function choose(change) {
   selection = { ...selection, ...change };
   if (!canvas.isConnected) return showPreview(selection);
   apply(selection);
-  if (!demo) {
-    if (selection.scene.hasAttribute('data-preview')) showPreview(selection);
-    return;
-  }
+  if (!demo) return;
   if (change.scene) navigateDemo();
   else demo.appearance(selection.theme.dataset.theme, selection.dark);
 }
