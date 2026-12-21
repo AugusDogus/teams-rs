@@ -3,66 +3,66 @@
   "app": "teams-rune",
   "artifact": "desktop",
   "channel": "beta",
-  "sequence": 44,
+  "sequence": 45,
   "release": {
-    "version": "0.1.43",
+    "version": "0.1.44",
     "rollout_percent": 100,
     "targets": {
       "linux-x64-appimage": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.43/teams.AppImage",
-        "size": 77220344,
-        "sha256": "a3a5e714494ef36be94c3d833d036e2e1e413d21d6e1a0e51e027a8e6b0da032",
-        "signature": "U3yifFsr0UknktoyjjHgaLv69v0mcnDu47ogqEhwo6mIxYopNnZMYfu7i8DycMJzhOfMGzMyQrmGSKPy2JZjBQ=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.44/teams.AppImage",
+        "size": 77314552,
+        "sha256": "962c6450774db20f403c3bf817f9ebc74087888c01c24677b28564505ac0a79a",
+        "signature": "zAOt38zF1GWl7mb4GttlsiTpnlsUbLWc6WwtMsLPiPOsPciE05cVqA2BVjfbm6OhzziPybj9bPDRFiycOIwZBQ=="
       },
       "linux-x64-tar": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.43/Teams-0.1.43-linux-x64.tar.zst",
-        "size": 70078608,
-        "sha256": "d9acc3f5c66565dbf3aff4ff2a0f864a7e2095a843652d24ae3c56f796109f42",
-        "signature": "nqE2E2SHYJz07rF1dn7lcWOB/ZBG65wqbPiN2HVN/GKLasWLGI4fma2i/24Rif8sw8dYnxiwYQsQfmZTiudZBA=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.44/Teams-0.1.44-linux-x64.tar.zst",
+        "size": 70148882,
+        "sha256": "60682dd2ae4a373c33c3c52077b5bf6a697f2be4208d477954e55804c1c3bdd9",
+        "signature": "qoexfNc41hyTJQGpnhmLawt6UpZi1ORxBqXYubFoQD2H0pgmhXBFksAwQR8jpaAlN5SU5G7GYO/Wj7JgUA2/DQ=="
       },
       "linux-x64-zst": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.43/Teams-0.1.43-linux-x64-update.tar.zst",
-        "size": 70080741,
-        "sha256": "79c3732302be2270ef3faf99c09d8b562b49e87760a41a4939536e1e25c6a1a1",
-        "signature": "sT0atJ0yMmquReNFVIzQeKxbfNWR9XsH5/8kALR+9ZA1RiP7MesV/XYI1GDfUvn8tPsgAZRWQAP8NZFujPjxDA=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.44/Teams-0.1.44-linux-x64-update.tar.zst",
+        "size": 70147021,
+        "sha256": "1ecde6136dcf7be1be5874762f1acfee19d8ea2baf1016b12c8ce1c8516f0b3b",
+        "signature": "nFi/W8G3zYKEeMKuSf7bOlzSGCTVYwRu2Q2Osqe/iHFNdlrJ7Thr8fv7I+ZNhTRNnVSlOZDBXFSiXXIaRPMiAA=="
       },
       "macos-arm64-dmg": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.43/Teams-0.1.43-macos-arm64.dmg",
-        "size": 74177074,
-        "sha256": "82da939e37fb45867234dac42205009e4809215c5e7551ea5766dcab5785caa6",
-        "signature": "V13uxW3giePvw/f4jd0aGgOonELF78ZQ4drVM14AodMdMFLk1j1Ruxoa0vh+VVfmhXyZ6c9g16isaVtlq6W0DQ=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.44/Teams-0.1.44-macos-arm64.dmg",
+        "size": 74295037,
+        "sha256": "13e6fecc1b580a20c9d6215cec051a2957000eab143288e4128bc753a6ad4c1c",
+        "signature": "PXGwWflP3gBgj/YbeipwlMA05sijp7g6ZsStIzlwh9vgu03KGSRYh+9diskuMb4KhTXqqjcR9FwZFE/UbT7PBQ=="
       },
       "macos-arm64-zst": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.43/Teams-0.1.43-macos-arm64.tar.zst",
-        "size": 56404944,
-        "sha256": "a2f5bc2ca61e973bab33c88510b2bb7c06fa47e2b81f3da775d261559c8a8318",
-        "signature": "RO+npcAdSnzkXuPA9sgcyThC2YkBw7md9S+iUbHzG7052wXp5PG28C4x+KpOONA82LcHQyqBBn/NgsH/9PhWBw=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.44/Teams-0.1.44-macos-arm64.tar.zst",
+        "size": 56500418,
+        "sha256": "cd5cef57f04938924df63fd9a0d4f74c11fb4fc115a2fa2cdc0a9114405ee219",
+        "signature": "4rVWUC/n6+UPFaadvYhdeiZ7pQ+IWxmev7kB+lc8J6MIjf3dkWIvTBaYlnbCQIkgwqu+6rjGDGU0lzPMvMIjCw=="
       },
       "macos-x64-dmg": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.43/Teams-0.1.43-macos-x64.dmg",
-        "size": 65703732,
-        "sha256": "718def9e5a8a3eee985df76646aaa165542f0a4aca567348464268a5a088100a",
-        "signature": "U2zD5haGEEwzwIlqal/54L+EtcYJiyAWippwxT5OOGPK/Ae96loeAva6JZFtG5x9K3STLi7vwg54sNd/vFebAg=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.44/Teams-0.1.44-macos-x64.dmg",
+        "size": 65787970,
+        "sha256": "dcaa0210b853379121e8fd4119c5414fd052442507c7203ae0cc7153585801f7",
+        "signature": "+AoMYY7AI85EtEh2PqQr0rQnLY35clW0floitrtOpjvrt/4SgXYc0iC7NMMvHgTfksaRQDZE4bNRraqR/90RAQ=="
       },
       "macos-x64-zst": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.43/Teams-0.1.43-macos-x64.tar.zst",
-        "size": 49796325,
-        "sha256": "91544e70b0956a431be2e68ac80891ff8fda2887643249b996d9dcef5dbf09db",
-        "signature": "nHAiebu/QnrBljLztnRq0pq7QmUcd2xF73y87nFwAFk8Fnj4taeRujmlMNUa4y4JEol0uKp2Wzdv6AoIQGU6CA=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.44/Teams-0.1.44-macos-x64.tar.zst",
+        "size": 49868788,
+        "sha256": "2adf7d212fc896d87770b4e55c9ef74bb54aa6dcf162a1e253b9580b55c08921",
+        "signature": "z6CpxXd3f1Z9epa7kD6r2z5E8eqc4+cZ2w2216davQuZlEUSJ475CLNmzKT5XNe8hVoi92GRxBtnK5LLewy/CQ=="
       },
       "windows-x64-zip": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.43/Teams-0.1.43-windows-x64.zip",
-        "size": 68894594,
-        "sha256": "e350d6b66ca19e23dede515c05fa7d615bcd8c32ef08d1e0027e015699ae8d7d",
-        "signature": "7JP+ywQHsEPr/YvdyIj8yvVbT2YXS6A8+vFvpHxn+21I0JIPJe1vOWCKbq09CeDUUH7Ee7t67kNMl6hBxSE4Bg=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.44/Teams-0.1.44-windows-x64.zip",
+        "size": 69022072,
+        "sha256": "ccb857d3a35d68388485deedc5bdcdefcfb69b394e3403335e34690f17bbd435",
+        "signature": "9DD1Ruwd/upEpZyUmi2oc0x/NQwfCY1ebMSWmgpPmZoaNtvQuBAMt3g9/sJIIQa4f4H7PIiwKte+0I0yiqg1Cw=="
       },
       "windows-x64-zst": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.43/Teams-0.1.43-windows-x64.tar.zst",
-        "size": 61394001,
-        "sha256": "e5113323b5294ce112b885c3eb8782a3b5a0445740c45f9eb2154d7ad500c25e",
-        "signature": "Oin6OoXAOrANcDxbiOdFPf+92ge4TdijO04q0Ehnng0jtSSYhz8I4m9VJ1+uqwkuOZO8ueRki75nW4m1oL0kDA=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.44/Teams-0.1.44-windows-x64.tar.zst",
+        "size": 61489101,
+        "sha256": "d30cf192fdb2196ec1d32294293501c55fc7a5cc5a589651a15c4e5b1b07c087",
+        "signature": "Q4mHsejQCJylxNs81+n8/NapBuGNQR5WRLFXrkx4FxBXMEuLufMLSa8ZHayrXWrtlM3E4enZrD+BRRQxNadICQ=="
       }
     },
-    "notes": "On Linux, frosted glass uses a two-pass separable blur and folds the scrollbar layer, cutting scrolling GPU use and video memory.\nUpdated Rune and Anomaly UI with upstream text, layout, scrolling, and Linux window-state improvements."
+    "notes": "Call panels (People, Notes and Chat) now use the full window width on narrow screens.\nUpdated Rune with layout, text, scrolling, video color conversion, and macOS and Linux windowing improvements."
   }
 }
