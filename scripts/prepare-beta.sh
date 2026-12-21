@@ -14,8 +14,9 @@ for arch in arm64 x64; do
    test -x Teams.app/Contents/MacOS/teams)
 done
 test -s "$artifacts/teams-web/teams-demo.js"
+test -s "$artifacts/teams-web/teams-demo.wasm"
 mkdir -p "$2"
-cp "$artifacts/teams-web/teams-demo.js" "$2/"
+cp "$artifacts/teams-web/teams-demo.js" "$artifacts/teams-web/teams-demo.wasm" "$2/"
 python3 -B scripts/package-prerelease.py \
   --linux "$linux/teams/bin" --appimage "$linux/teams.AppImage" \
   --arm "$artifacts/teams-macos-arm64/Teams-$version-macos-arm64.dmg" \

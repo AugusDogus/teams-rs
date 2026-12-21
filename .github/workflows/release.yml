@@ -137,7 +137,7 @@ jobs:
           git diff --exit-code "$GITHUB_SHA" origin/main -- ui-rune/src/updates/beta.pub
           git switch --detach origin/main
           /usr/bin/python3 -B "$RUNNER_TEMP/beta.py" publish --directory "$RUNNER_TEMP/beta" --tag "$GITHUB_REF_NAME" --sha "$GITHUB_SHA"
-          git add README.md site/index.html site/updates/teams-beta.json site/teams-demo.js
+          git add README.md site/index.html site/updates/teams-beta.json site/teams-demo.js site/teams-demo.wasm
           if ! git diff --cached --quiet; then
             git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
               commit -m "Publish $GITHUB_REF_NAME downloads, demo and signed beta feed"

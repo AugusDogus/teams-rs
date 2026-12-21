@@ -250,11 +250,12 @@ jobs:
           curl --fail --location --retry 3 "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/wasm-bindgen-$version-x86_64-unknown-linux-musl.tar.gz" -o bindgen.tar.gz
           echo '82d12bb940e2d4e72e0d5605387fc1b8ca179044e012b620f0ce4e7440e8320e  bindgen.tar.gz' | sha256sum -c -
           tar xzf bindgen.tar.gz --strip-components=1 --wildcards '*/wasm-bindgen'
-          rm site/teams-demo.js
+          rm -f site/teams-demo.js site/teams-demo.wasm
           PATH="$PWD:$PATH" ui-rune/web/build.sh
           test -s site/teams-demo.js
+          test -s site/teams-demo.wasm
           mkdir dist
-          cp site/teams-demo.js dist/
+          cp site/teams-demo.js site/teams-demo.wasm dist/
 
       - name: Record package checksums
         if: matrix.target != 'rune-tests' && matrix.target != 'anomaly-tests'

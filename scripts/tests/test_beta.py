@@ -129,7 +129,7 @@ class Beta(unittest.TestCase):
 
     def test_live_check_waits_for_a_consistent_deployment_and_stops_on_persistent_drift(self):
         with patch.object(Path, "read_bytes", return_value=b"new"), patch.object(beta.time, "sleep") as sleep, \
-             patch.object(beta, "download", side_effect=[b"new", b"old"] + [b"new"] * 4) as fetch:
+             patch.object(beta, "download", side_effect=[b"new", b"old"] + [b"new"] * 5) as fetch:
             beta.check_live()
             sleep.assert_called_once_with(2)
             self.assertEqual(fetch.call_args_list[0], fetch.call_args_list[2])

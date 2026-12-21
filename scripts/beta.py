@@ -183,7 +183,7 @@ def verify_downloads(tag, files):
 def check_live():
     # A new alias may briefly return the previous deployment with HTTP 200.
     # Recheck the whole set together, including the legacy updater.
-    paths = ["index.html", "teams-demo.js", "updates/teams-beta.json", "updates/beta.json"]
+    paths = ["index.html", "teams-demo.js", "teams-demo.wasm", "updates/teams-beta.json", "updates/beta.json"]
     expected = {name: (Path("site") / name).read_bytes() for name in paths}
     for delay in (0, 2, 4, 8, 16, 30, 60):
         if delay:
@@ -226,13 +226,14 @@ def promote(directory, tag, sha):
         if len(downloads) != (6 if path.name == "README.md" else 5) or not set(downloads) <= files.keys():
             raise ValueError(f"Check download links in {path} before publishing")
         pages[path] = content
-    if not (directory / "teams-demo.js").stat().st_size:
+    if not (directory / "teams-demo.js").stat().st_size or not (directory / "teams-demo.wasm").stat().st_size:
         raise ValueError("Missing WebAssembly demo")
     publish(tag, sha, files)
     for path, content in pages.items():
         path.write_text(content)
     shutil.copyfile(files["beta.json"], FEED)
     shutil.copyfile(directory / "teams-demo.js", "site/teams-demo.js")
+    shutil.copyfile(directory / "teams-demo.wasm", "site/teams-demo.wasm")
 
 
 if __name__ == "__main__":

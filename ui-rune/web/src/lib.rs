@@ -7,7 +7,7 @@ pub(crate) mod emoji;
 mod files;
 mod playback;
 pub(crate) mod recording;
-mod workspace;
+pub(crate) mod workspace;
 pub(crate) use files::Pick;
 
 use std::collections::HashMap;
@@ -360,11 +360,8 @@ pub fn mount(present: js_sys::Function, page: String, theme: String, dark: bool,
             s.ui.web.camera = camera_pixels;
             let wake = std::sync::Arc::new(move || handle.update_if(|s, _| s.take_decoded_pictures()));
             s.m.write().media = crate::media::Media::new(wake, None, crate::media::Limits::DEFAULT);
-            // Image::wait cannot block on the web.
-            for (pic, bytes) in workspace::avatars() {
-                s.on_picture(&pic, Ok(Some(bytes.to_vec())));
-            }
-            workspace::seed_emoji(s);
+            // Avatars and bundled emoji decode lazily on demand in fetch_picture.
+            workspace::init_emoji_table(s);
             s.resize_demo(width);
             s.appearance(&theme, dark);
             s.navigate(&page);

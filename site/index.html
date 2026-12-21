@@ -18,7 +18,8 @@
   <link rel="stylesheet" href="site.css">
   <link rel="stylesheet" href="stories.css">
   <link rel="stylesheet" href="sound.css">
-  <link rel="preload" as="script" href="teams-demo.js" fetchpriority="high">
+  <link rel="preload" as="fetch" href="teams-demo.wasm" crossorigin fetchpriority="high">
+  <script defer src="teams-demo.js"></script>
   <script defer src="site.js"></script>
   <script defer src="shortcuts.js"></script>
   <script defer src="motion.js"></script>
@@ -95,38 +96,38 @@
             <input id="find-example" type="search" aria-label="Search demo features" placeholder="Search features" autocomplete="off">
             <div class="example-list">
               <section><h3>Meetings</h3>
-                <button data-scene="recording" data-keywords="transcription speaker audio replay seek playback speed video captions"><img src="glass/mic.webp" alt=""><span>Meeting recording<small>Pick a transcript line to play it</small></span></button>
-                <button data-scene="video" data-keywords="playback recording fullscreen volume mute"><img src="glass/camera.webp" alt=""><span>Video player<small>Choose a speed or hold for 2×</small></span></button>
-                <button data-scene="call-6" data-preview data-keywords="meeting camera microphone grid devices"><img src="glass/camera.webp" alt=""><span>Team call<small>Try the roster, chat and layouts</small></span></button>
-                <button data-scene="share" data-keywords="screen sharing presentation zoom meeting"><img src="glass/camera.webp" alt=""><span>Sample screen share<small>Zoom in on a slide in a team call</small></span></button>
-                <button data-scene="calendar-week" data-preview data-keywords="agenda day month events"><img src="glass/date.webp" alt=""><span>Weekly calendar<small>Open a meeting or change views</small></span></button>
-                <button data-scene="schedule" data-keywords="new event calendar availability scheduler attendees free busy"><img src="glass/pencil.webp" alt=""><span>Schedule a meeting<small>Add Clara and find a free time</small></span></button>
+                <button data-scene="recording" data-keywords="transcription speaker audio replay seek playback speed video captions"><img src="glass/mic.webp" loading="lazy" alt=""><span>Meeting recording<small>Pick a transcript line to play it</small></span></button>
+                <button data-scene="video" data-keywords="playback recording fullscreen volume mute"><img src="glass/camera.webp" loading="lazy" alt=""><span>Video player<small>Choose a speed or hold for 2×</small></span></button>
+                <button data-scene="call-6" data-preview data-keywords="meeting camera microphone grid devices"><img src="glass/camera.webp" loading="lazy" alt=""><span>Team call<small>Try the roster, chat and layouts</small></span></button>
+                <button data-scene="share" data-keywords="screen sharing presentation zoom meeting"><img src="glass/camera.webp" loading="lazy" alt=""><span>Sample screen share<small>Zoom in on a slide in a team call</small></span></button>
+                <button data-scene="calendar-week" data-preview data-keywords="agenda day month events"><img src="glass/date.webp" loading="lazy" alt=""><span>Weekly calendar<small>Open a meeting or change views</small></span></button>
+                <button data-scene="schedule" data-keywords="new event calendar availability scheduler attendees free busy"><img src="glass/pencil.webp" loading="lazy" alt=""><span>Schedule a meeting<small>Add Clara and find a free time</small></span></button>
               </section>
               <section><h3>Conversations</h3>
-                <button data-scene="chat" data-preview data-keywords="conversation chat messages mentions quotes format edit forward attach reactions replies"><img src="glass/chat.webp" alt=""><span>Design review<small>Send a reply or react to a message</small></span></button>
-                <button data-scene="thread" data-preview data-keywords="posts teams follow"><img src="glass/channels.webp" alt=""><span>Channel thread<small>Reply to a post in Incidents</small></span></button>
-                <button data-scene="files" data-keywords="documents spreadsheet workbook runbooks downloads"><img src="glass/archive.webp" alt=""><span>Channel files<small>Open a spreadsheet or a runbook</small></span></button>
-                <button data-scene="activity" data-keywords="unread reactions alerts"><img src="glass/activity.webp" alt=""><span>Activity<small>Catch up on mentions and replies</small></span></button>
-                <button data-scene="members" data-keywords="profiles people"><img src="glass/chat.webp" alt=""><span>Chat members<small>See who’s in Design review</small></span></button>
-                <button data-scene="emoji" data-keywords="reactions composer"><img src="glass/send.webp" alt=""><span>Emoji picker<small>Find an emoji for your message</small></span></button>
+                <button data-scene="chat" data-preview data-keywords="conversation chat messages mentions quotes format edit forward attach reactions replies"><img src="glass/chat.webp" loading="lazy" alt=""><span>Design review<small>Send a reply or react to a message</small></span></button>
+                <button data-scene="thread" data-preview data-keywords="posts teams follow"><img src="glass/channels.webp" loading="lazy" alt=""><span>Channel thread<small>Reply to a post in Incidents</small></span></button>
+                <button data-scene="files" data-keywords="documents spreadsheet workbook runbooks downloads"><img src="glass/archive.webp" loading="lazy" alt=""><span>Channel files<small>Open a spreadsheet or a runbook</small></span></button>
+                <button data-scene="activity" data-keywords="unread reactions alerts"><img src="glass/activity.webp" loading="lazy" alt=""><span>Activity<small>Catch up on mentions and replies</small></span></button>
+                <button data-scene="members" data-keywords="profiles people"><img src="glass/chat.webp" loading="lazy" alt=""><span>Chat members<small>See who’s in Design review</small></span></button>
+                <button data-scene="emoji" data-keywords="reactions composer"><img src="glass/send.webp" loading="lazy" alt=""><span>Emoji picker<small>Find an emoji for your message</small></span></button>
               </section>
               <section><h3>Drafts</h3>
-                <button data-scene="suggested-several" data-preview data-keywords="agents replies ai"><img src="glass/drafts.webp" alt=""><span>Suggested drafts<small>Review suggestions before inserting</small></span></button>
-                <button data-scene="suggested-edit" data-preview data-keywords="agents edits"><img src="glass/pencil.webp" alt=""><span>Suggested edit<small>Compare a proposed change</small></span></button>
-                <button data-scene="stash-open" data-preview data-keywords="drafts ctrl+s attachments"><img src="glass/archive.webp" alt=""><span>Stashed messages<small>Restore an unfinished message</small></span></button>
+                <button data-scene="suggested-several" data-preview data-keywords="agents replies ai"><img src="glass/drafts.webp" loading="lazy" alt=""><span>Suggested drafts<small>Review suggestions before inserting</small></span></button>
+                <button data-scene="suggested-edit" data-preview data-keywords="agents edits"><img src="glass/pencil.webp" loading="lazy" alt=""><span>Suggested edit<small>Compare a proposed change</small></span></button>
+                <button data-scene="stash-open" data-preview data-keywords="drafts ctrl+s attachments"><img src="glass/archive.webp" loading="lazy" alt=""><span>Stashed messages<small>Restore an unfinished message</small></span></button>
               </section>
               <section><h3>Search and people</h3>
-                <button data-scene="search-query" data-preview data-keywords="find messages"><img src="glass/lens.webp" alt=""><span>Message search<small>Search across sample chats</small></span></button>
-                <button data-scene="new-chat" data-keywords="dm group people"><img src="glass/chat.webp" alt=""><span>New chat<small>Look up Clara or Felix</small></span></button>
-                <button data-scene="commands" data-keywords="palette shortcuts ctrl+k"><img src="glass/lens.webp" alt=""><span>Commands<small>Find an action or a chat</small></span></button>
-                <button data-scene="status" data-keywords="available busy away"><img src="glass/activity.webp" alt=""><span>Presence<small>Change your status</small></span></button>
+                <button data-scene="search-query" data-preview data-keywords="find messages"><img src="glass/lens.webp" loading="lazy" alt=""><span>Message search<small>Search across sample chats</small></span></button>
+                <button data-scene="new-chat" data-keywords="dm group people"><img src="glass/chat.webp" loading="lazy" alt=""><span>New chat<small>Look up Clara or Felix</small></span></button>
+                <button data-scene="commands" data-keywords="palette shortcuts ctrl+k"><img src="glass/lens.webp" loading="lazy" alt=""><span>Commands<small>Find an action or a chat</small></span></button>
+                <button data-scene="status" data-keywords="available busy away"><img src="glass/activity.webp" loading="lazy" alt=""><span>Presence<small>Change your status</small></span></button>
               </section>
               <section><h3>Settings</h3>
-                <button data-scene="appearance" data-keywords="contrast motion zoom font bubbles sidebar"><img src="glass/pencil.webp" alt=""><span>Appearance<small>Adjust text, spacing and themes</small></span></button>
-                <button data-scene="shortcuts" data-keywords="keybindings"><img src="glass/channels.webp" alt=""><span>Keyboard shortcuts<small>Look up a key or reassign it</small></span></button>
-                <button data-scene="notifications" data-keywords="privacy notifications receipts"><img src="glass/activity.webp" alt=""><span>General settings<small>Explore alerts and streamer mode</small></span></button>
-                <button data-scene="devices" data-keywords="background microphone speakers video"><img src="glass/camera.webp" alt=""><span>Call settings<small>Explore camera and audio options</small></span></button>
-                <button data-scene="agents" data-keywords="mcp feed access"><img src="glass/drafts.webp" alt=""><span>Agent settings<small>Preview desktop permissions</small></span></button>
+                <button data-scene="appearance" data-keywords="contrast motion zoom font bubbles sidebar"><img src="glass/pencil.webp" loading="lazy" alt=""><span>Appearance<small>Adjust text, spacing and themes</small></span></button>
+                <button data-scene="shortcuts" data-keywords="keybindings"><img src="glass/channels.webp" loading="lazy" alt=""><span>Keyboard shortcuts<small>Look up a key or reassign it</small></span></button>
+                <button data-scene="notifications" data-keywords="privacy notifications receipts"><img src="glass/activity.webp" loading="lazy" alt=""><span>General settings<small>Explore alerts and streamer mode</small></span></button>
+                <button data-scene="devices" data-keywords="background microphone speakers video"><img src="glass/camera.webp" loading="lazy" alt=""><span>Call settings<small>Explore camera and audio options</small></span></button>
+                <button data-scene="agents" data-keywords="mcp feed access"><img src="glass/drafts.webp" loading="lazy" alt=""><span>Agent settings<small>Preview desktop permissions</small></span></button>
               </section>
               <p id="no-results" role="status" hidden>No matches. Try “video” or “drafts”.</p>
             </div>

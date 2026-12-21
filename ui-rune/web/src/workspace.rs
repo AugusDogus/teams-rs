@@ -12,18 +12,19 @@ use teams_model::{ChatVm, MessageVm};
 pub const STANDUP: &str = "19:fx-ops-standup@thread.v2";
 
 /// The same fixture ID follows a person from the chat list into a call.
-pub fn avatars() -> impl Iterator<Item = (Pic, &'static [u8])> {
+pub(crate) fn avatar(id: &str) -> Option<&'static [u8]> {
     macro_rules! faces {
         ($($id:literal),* $(,)?) => {
-            [$(($id, include_bytes!(concat!("../avatars/", $id, ".png")).as_slice())),*]
+            match id {
+                $($id => Some(include_bytes!(concat!("../avatars/", $id, ".png")).as_slice()),)*
+                _ => None,
+            }
         };
     }
     faces!(
         "fx-me", "fx-lena", "fx-sam", "fx-mira", "fx-tomas", "fx-priya", "fx-jonah", "fx-kenji", "fx-ada", "fx-ruth", "fx-oskar", "fx-yara",
         "fx-felix", "fx-nina", "fx-theo",
     )
-    .into_iter()
-    .map(|(id, png)| (Pic::Avatar(id.to_owned()), png))
 }
 
 fn conversations(sidebar: &Sidebar) -> impl Iterator<Item = &ChatVm> {
@@ -79,30 +80,34 @@ fn prompt(title: &str) -> &'static str {
     }
 }
 
-/// Keep the bundled reactions under their message and reaction keys.
-/// Other emoji are drawn on demand from the same catalog the picker uses.
-pub fn seed_emoji(s: &mut Teams) {
-    use teams_model::html::emoticon_asset_url;
+/// Serve the bundled reaction PNGs on demand under their reaction, emoji,
+/// and CDN frame keys without decoding every image during startup.
+pub(crate) fn bundled_emoji(pic: &Pic) -> Option<&'static [u8]> {
+    let key = match pic {
+        Pic::Reaction(key) | Pic::Emoji(key) => key.as_str(),
+        Pic::EmojiFrame(url) => url.strip_prefix(crate::media::EMOJI_CDN)?.strip_prefix("v2/assets/emoticons/")?.split_once("/default/")?.0,
+        _ => return None,
+    };
+    crate::reactions::bundled(key).or_else(|| {
+        crate::reactions::bundled_art().find_map(|(pic, bytes)| match pic {
+            Pic::Reaction(k) if teams_model::emoji::reaction_art_key(&k) == key => Some(bytes),
+            _ => None,
+        })
+    })
+}
 
-    for (pic, bytes) in crate::reactions::bundled_art() {
-        let Pic::Reaction(key) = &pic else { continue };
-        let id = teams_model::emoji::reaction_art_key(key);
-        if *key != id {
-            s.on_picture(&Pic::Reaction(id.clone()), Ok(Some(bytes.to_vec())));
-        }
-        for target in [
-            pic,
-            Pic::Emoji(id.clone()),
-            Pic::EmojiFrame(emoticon_asset_url(&id, "20_f")),
-            Pic::EmojiFrame(emoticon_asset_url(&id, "40_f")),
-        ] {
-            s.on_picture(&target, Ok(Some(bytes.to_vec())));
-        }
-    }
+/// Register the catalog in the process-global HTML emoji table once at boot.
+pub(crate) fn init_emoji_table(s: &Teams) {
     let model = s.m.read();
-    teams_model::html::set_emoji_table(model.emoji.catalog.iter().flat_map(|c| &c.emoticons)
-        .filter_map(|e| Some((e.unicode.clone()?, e.id.clone(), e.description.clone())))
-        .collect());
+    teams_model::html::set_emoji_table(
+        model
+            .emoji
+            .catalog
+            .iter()
+            .flat_map(|c| &c.emoticons)
+            .filter_map(|e| Some((e.unicode.clone()?, e.id.clone(), e.description.clone())))
+            .collect(),
+    );
 }
 
 pub(super) fn email(name: &str) -> String {

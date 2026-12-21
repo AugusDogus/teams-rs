@@ -52,7 +52,8 @@ todo = "warn"
 unwrap_used = "warn"
 
 [profile.release]
-opt-level = "s"
+opt-level = "z"
+panic = "abort"
 strip = "debuginfo"
 lto = true
 codegen-units = 1
