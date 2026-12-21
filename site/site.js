@@ -30,6 +30,7 @@ const swatches = themes.map(theme => {
 });
 const mode = document.querySelector('#mode');
 const systemDark = matchMedia('(prefers-color-scheme: dark)');
+const smallPreview = matchMedia('(max-width: 660px)');
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 let followSystem = true;
 let ownsFullscreen = false;
@@ -58,7 +59,7 @@ function renderImage(view) {
   const img = new Image();
   img.alt = '';
   const path = imagePath(view);
-  portrait.media = '(max-width: 660px)';
+  portrait.media = smallPreview.media;
   portrait.srcset = path.replace('.webp', '-sm.webp');
   picture.append(portrait, img);
   img.src = path;
@@ -66,6 +67,7 @@ function renderImage(view) {
 }
 
 let shown = selection;
+let fallbackNotice = '';
 let demo;
 apply(shown);
 
@@ -85,23 +87,26 @@ function choose(change) {
 // An earlier choice may finish after the user has picked another one.
 async function showPreview(next) {
   if (imagePath(next) !== imagePath(shown)) {
+    const small = smallPreview.matches;
     const picture = renderImage(next);
     const img = picture.querySelector('img');
     img.alt = `${next.scene.querySelector('span').firstChild.textContent} in teams.rs, ${next.theme.ariaLabel} ${next.dark ? 'dark' : 'light'}.`;
-    try {
-      await img.decode();
-    } catch {
-      if (next === selection && !canvas.isConnected) {
+    const decoded = await img.decode().then(() => true, () => false);
+    if (next !== selection) return;
+    // Crossing the breakpoint can cancel the decode or finish it at the old size.
+    if (small !== smallPreview.matches) return showPreview(next);
+    if (!decoded) {
+      if (!canvas.isConnected) {
         selection = shown;
         apply(shown);
         notice.textContent = 'Couldn’t load that view. Select it again to retry.';
       }
       return;
     }
-    if (next !== selection) return;
     still.replaceChildren(picture);
     shown = next;
   }
+  if (notice.textContent !== fallbackNotice) notice.textContent = fallbackNotice;
   apply(next);
 }
 
@@ -145,6 +150,7 @@ async function mountDemo() {
     filterExamples();
     sandbox.ariaBusy = 'false';
     expand.disabled = zoom.disabled = true;
+    fallbackNotice = message;
     notice.textContent = message;
     showPreview(selection);
   }
