@@ -1,7 +1,7 @@
 {
   "0.1.47": [
-    "Background chat list polls now retry transient 502, 503, 504, and network errors with short backoff before showing an error notice, and automatically clear the notice once a later poll succeeds.",
-    "HTTP error notices, toasts, and copied error text strip raw HTML error pages down to a short HTTP status and reference code."
+    "Background chat list polls retry transient 502, 503, 504, and network errors with backoff and clear the notice once a later poll succeeds.",
+    "HTTP error notices, toasts, and copied errors strip raw HTML pages down to a short status and reference code."
   ],
   "0.1.46": [
     "Updated Rune and Anomaly UI with blur-atlas, presentation, paint, text, accessibility, and web/macOS/Windows windowing improvements."
