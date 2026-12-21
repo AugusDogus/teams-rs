@@ -217,7 +217,8 @@ pub fn view(s: &Teams, _size: [f32; 2]) -> Option<El> {
         .child(rune_kit::Divider::horizontal().build(k))
         .child(col().padding(6.0).child(grid));
     let panel = popup::raised_at(&t, panel, &open.anchor, Side::Top, Align::Start, 4.0);
-    Some(popup::picker_backdrop("gif-picker-scrim", Layer::GifPicker, panel))
+    let modal = s.ui.forward.is_some() || s.ui.layers.modal_open();
+    Some(popup::picker_backdrop("gif-picker-scrim", Layer::GifPicker, panel, modal))
 }
 
 /// Row `i` of the grid: up to three tiles.

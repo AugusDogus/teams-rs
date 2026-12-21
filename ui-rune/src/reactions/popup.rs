@@ -60,18 +60,25 @@ pub fn raised_at(t: &Look, content: El, anchor: &str, side: Side, align: Align, 
 /// backdrop keyed `key` the size of the window: a press off the panel,
 /// either button, closes `layer` on the press itself (the GPUI app's
 /// popovers close "for snappiness" then), at once; a press on the panel
-/// is its own. The keyboard isn't held (a picker is no modal): Escape
-/// reaches the window's chain, which closes the topmost layer.
-pub fn picker_backdrop(key: &str, layer: Layer, panel: El) -> El {
+/// is its own. When `modal` is false the keyboard isn't held (Escape
+/// reaches the window's chain, which closes the topmost layer); when
+/// `modal` is true (opened over a modal dialog such as Forward) the
+/// backdrop takes modal scope so clicks and focus stay inside the picker
+/// instead of falling through to the dialog underneath.
+pub fn picker_backdrop(key: &str, layer: Layer, panel: El, modal: bool) -> El {
     let close = move |s: &mut Teams, tx: &mut Tx| {
         tx.instant();
         s.close_layer(layer);
     };
-    col()
+    let mut backdrop = col()
         .key(key)
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .transition(chrome::instant())
         .on_drag(move |s: &mut Teams, d: &mut Drag, tx: &mut Tx| crate::menus::on_press_down(d, tx, |tx| close(s, tx)))
         .on_secondary_press(move |s: &mut Teams, _: PointerPress, tx: &mut Tx| close(s, tx))
-        .child(panel.on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default))
+        .child(panel.on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default));
+    if modal {
+        backdrop = backdrop.modal_tx(false, close).modal_scope("interaction-scope");
+    }
+    backdrop
 }

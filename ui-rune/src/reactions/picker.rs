@@ -232,7 +232,8 @@ pub fn view(s: &Teams, _size: [f32; 2]) -> Option<El> {
     let panel = if local { rune_kit::popover::raised(k, panel, k.radius.lg) } else { popup::surface(&t, panel, k.radius.lg) };
     let panel = panel.child(header).child(rune_kit::Divider::horizontal().build(k)).child(grid);
     let panel = popup::raised_at(&t, panel, &open.anchor, Side::Bottom, Align::Start, 4.0);
-    let popover = popup::picker_backdrop("reaction-picker-scrim", Layer::ReactionPicker, panel);
+    let modal = s.ui.forward.is_some() || s.ui.layers.modal_open();
+    let popover = popup::picker_backdrop("reaction-picker-scrim", Layer::ReactionPicker, panel, modal);
     // Opened at a point: the point it hangs from, drawn before it.
     match s.ui.reacts.picker.at.filter(|_| open.anchor == AT_POINT) {
         Some((x, y)) => Some(col().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).child(el().key(AT_POINT).absolute(x, y).size(0.0, 0.0)).child(popover)),

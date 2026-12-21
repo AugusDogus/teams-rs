@@ -867,6 +867,61 @@ fn the_forward_dialogs_note_box_is_bare() {
 }
 
 #[test]
+fn the_forward_emoji_picker_anchors_to_the_dialog_focuses_search_and_blocks_click_through() {
+    let mut s = fixtures();
+    s.m.write().me = teams_rune::testing::fixture_me();
+    s.open(Pane::Main, DESIGN_REVIEW, None);
+    if let Some(teams_rune::History::Known(messages)) = s.m.write().conv_mut(Pane::Main).map(|conv| &mut conv.history) {
+        for message in messages.iter_mut().filter(|m| m.id == MINE_IN_REVIEW) {
+            message.html = r#"<p><a href="https://larkspur.example/review">https://larkspur.example/review</a></p>"#.into();
+        }
+    }
+    s.start_forward(Pane::Main, MINE_IN_REVIEW);
+    let mut rt = runtime(s);
+    settle(&mut rt);
+
+    let forward_btn = element(&rt, "forward-emoji");
+    let main_btn = element(&rt, "composer-emoji");
+    tap(&mut rt, "forward-emoji");
+    settle(&mut rt);
+
+    let panel = element(&rt, "reaction-picker");
+    assert!(
+        panel.rect[0] > main_btn.rect[0] + 40.0 && panel.rect[0] + panel.rect[2] >= forward_btn.rect[0],
+        "picker should anchor near forward-emoji ({:?}), not main composer-emoji ({:?}): panel {:?}",
+        forward_btn.rect,
+        main_btn.rect,
+        panel.rect
+    );
+    assert!(rt.state.ui.reacts.picker.search.focused, "opening the picker focuses search");
+
+    // Clicking the search field must keep focus there and must never activate
+    // links inside the forwarded preview underneath.
+    tap(&mut rt, "emoji-search");
+    settle(&mut rt);
+    assert!(rt.take_url_requests().is_empty(), "clicking emoji search must not open links underneath");
+    assert!(rt.state.ui.reacts.picker.search.focused, "clicking emoji search keeps focus in search");
+
+    type_words(&mut rt, "smi");
+    assert_eq!(rt.state.ui.reacts.picker.search.text, "smi");
+
+    // Escape closes only the picker, leaving the Forward dialog open.
+    key(&mut rt, rune::Key::Escape);
+    assert!(rt.find("reaction-picker").is_none());
+    assert!(rt.find("forward-message-dialog").is_some());
+
+    // Picking an emoji inserts it into the Forward composer and returns focus there.
+    tap(&mut rt, "forward-emoji");
+    settle(&mut rt);
+    type_words(&mut rt, "smi");
+    key(&mut rt, rune::Key::Enter);
+    assert!(rt.find("reaction-picker").is_none());
+    assert!(rt.find("forward-message-dialog").is_some());
+    assert!(!rt.state.composer(Pane::Forward).text().is_empty());
+    assert!(rt.state.composer(Pane::Forward).edit.focused);
+}
+
+#[test]
 fn narrow_draft_previews_leave_room_for_their_actions() {
     for (scene, id, action) in [
         ("suggested-several", "suggestion-answers-to-lena", "suggestion-insert-to-lena"),

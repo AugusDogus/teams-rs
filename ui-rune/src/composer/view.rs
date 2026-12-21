@@ -299,7 +299,7 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
     })
     .variant(IconButtonVariant::GhostMuted).control_size(ControlSize::Large).side(32.0)
     .label("GIF").help("GIFs").expanded(gif_open)
-    .on_press(move |s: &mut Teams| s.open_gif_picker(pane, "composer-gif".to_owned()))
+    .on_press(move |s: &mut Teams| s.open_gif_picker(pane, gif_key(pane).to_owned()))
     .build(k);
     let emoji_open = s.ui.layers.reaction_picker.as_ref().is_some_and(|p| p.pane == pane && p.target == PickerFor::Composer);
     let emoji = tool(&icons::SMILE_PLUS, "Emoji", emoji_open).on_press(move |s: &mut Teams| s.open_composer_emoji(pane)).build(k);
@@ -310,8 +310,8 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         .min_w(0.0)
         .items_center()
         .children((!forward).then(|| chrome::keeps_focus(attach.key("composer-attach").size(32.0, 32.0))))
-        .child(chrome::keeps_focus(emoji.key("composer-emoji").size(32.0, 32.0)))
-        .children((!forward).then(|| chrome::keeps_focus(gif.key("composer-gif"))))
+        .child(chrome::keeps_focus(emoji.key(emoji_key(pane)).size(32.0, 32.0)))
+        .children((!forward).then(|| chrome::keeps_focus(gif.key(gif_key(pane)))))
         .children((!forward).then(|| hint(s, pane, c, t)));
     // (A glyph is 6 in from its button's edge. A dialog's box has its
     // emoji at the right, as the official client's has, beside where its
@@ -695,10 +695,28 @@ pub fn toast(s: &Teams, pane: Pane, bottom: f32, t: &Look) -> Option<El> {
     Some(row().key("toast-row").pin(Some(0.0), None, Some(0.0), Some(bottom)).justify_center().transition(chrome::rise()).child(pill))
 }
 
+fn emoji_key(pane: Pane) -> &'static str {
+    match pane {
+        Pane::Main => "composer-emoji",
+        Pane::Thread => "thread-composer-emoji",
+        Pane::Meeting => "meeting-composer-emoji",
+        Pane::Forward => "forward-emoji",
+    }
+}
+
+fn gif_key(pane: Pane) -> &'static str {
+    match pane {
+        Pane::Main => "composer-gif",
+        Pane::Thread => "thread-composer-gif",
+        Pane::Meeting => "meeting-composer-gif",
+        Pane::Forward => "forward-gif",
+    }
+}
+
 impl Teams {
     /// The box's emoji button: the emoji grid for the composer (the
     /// reaction picker's layer), anchored to the button.
     pub fn open_composer_emoji(&mut self, pane: Pane) {
-        self.open_reaction_picker(pane, crate::layers::PickerFor::Composer, "composer-emoji".to_owned());
+        self.open_reaction_picker(pane, crate::layers::PickerFor::Composer, emoji_key(pane).to_owned());
     }
 }
