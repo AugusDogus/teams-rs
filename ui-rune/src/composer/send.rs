@@ -299,11 +299,12 @@ impl Teams {
     /// again (its copy replaces the pending row); refused, the box gets its
     /// text back and says why; failed, the toast offers Retry.
     fn on_delivery(&mut self, pane: Pane, pending: &str, result: anyhow::Result<Delivered>) -> bool {
-        let c = self.composer_mut(pane);
-        let Some(Sending::Message { outgoing, unsent, suggestion }) = c.sending.take_if(|s| matches!(s, Sending::Message { outgoing, .. } if outgoing.pending_id == pending)) else {
-            return false;
-        };
         let prefix = upload_key(pending, "");
+        let c = self.composer_mut(pane);
+        let active = c.sending.take_if(|s| matches!(s, Sending::Message { outgoing, .. } if outgoing.pending_id == pending));
+        let Some(Sending::Message { outgoing, unsent, suggestion }) = active else {
+            return self.on_background_delivery(pane, pending, &prefix, result);
+        };
         c.uploads.retain(|key, _| !key.starts_with(&prefix));
         self.sending_landed(pane);
         if let Some(draft) = &suggestion {
@@ -349,6 +350,93 @@ impl Teams {
             }
         }
         true
+    }
+
+    /// Delivery answer for a send whose conversation was switched away from
+    /// before the upload or request finished.
+    fn on_background_delivery(&mut self, pane: Pane, pending: &str, prefix: &str, result: anyhow::Result<Delivered>) -> bool {
+        let key = self.composer(pane).in_flight.iter().find_map(|(conv, flight)| {
+            matches!(&flight.sending, Some(Sending::Message { outgoing, .. }) if outgoing.pending_id == pending).then(|| conv.clone())
+        });
+        let Some(conv_key) = key else { return false };
+        let Some(mut flight) = self.composer_mut(pane).in_flight.remove(&conv_key) else { return false };
+        let Some(Sending::Message { outgoing, unsent, suggestion }) = flight.sending.take() else {
+            self.composer_mut(pane).in_flight.insert(conv_key, flight);
+            return false;
+        };
+        flight.uploads.retain(|k, _| !k.starts_with(prefix));
+        if let Some(draft) = &suggestion {
+            draft.finish(&mut self.m.write().compose.suggested);
+            if result.is_err() {
+                self.refresh_sidebar();
+            }
+        }
+        match result {
+            Ok(Delivered { conversation: sent_to, message }) => {
+                if let Some(draft) = suggestion {
+                    self.suggested_sent(pane, &outgoing.conv_id, draft, &sent_to, message.clone());
+                }
+                log::info!("composer: background message sent to {sent_to} (shown as {pending} until opened)");
+                if sent_to != outgoing.conv_id {
+                    self.draft_became(&outgoing.conv_id, &sent_to);
+                }
+                let showing = self.panes_showing(&sent_to);
+                if showing.is_empty() {
+                    if !flight.is_empty() {
+                        self.composer_mut(pane).in_flight.insert(sent_to, flight);
+                    }
+                } else {
+                    for open_pane in showing {
+                        if let Some(id) = &message {
+                            self.settle_sent(open_pane, pending, id);
+                        }
+                        self.load_messages(open_pane, false);
+                    }
+                }
+            }
+            Err(e) if e.downcast_ref::<Refused>().is_some() && self.m.read().compose.drafts.get(&outgoing.conv_id).is_none() => {
+                flight.pending_rows.retain(|m| m.id != pending);
+                if !flight.is_empty() {
+                    self.composer_mut(pane).in_flight.insert(conv_key, flight);
+                }
+                self.restore_draft(&outgoing.conv_id, &unsent);
+                self.stash_unsent_attachments(&outgoing.conv_id, unsent);
+                if let Some(refused) = e.downcast_ref::<Refused>() {
+                    let note = if refused.canary { refused.to_string() } else { read_only_note() };
+                    self.notify(note);
+                }
+            }
+            Err(e) => {
+                log::warn!("background send to {} failed: {e:#}", outgoing.conv_id);
+                let text = format!("Send failed: {}", crate::status::whole(&e));
+                let now = self.ui.clock.now();
+                flight.failed = Some(FailedSend { outgoing, unsent, suggestion });
+                flight.toast = Some(Toast {
+                    text: text.clone(),
+                    masked: Some("Send failed. Details hidden in streamer mode.".to_owned()),
+                    at: now,
+                    copy: rune_kit::CopyButtonState::new(),
+                });
+                self.composer_mut(pane).in_flight.insert(conv_key, flight);
+                self.notify_private(text, "Send failed. Details hidden in streamer mode.");
+            }
+        }
+        true
+    }
+
+    fn stash_unsent_attachments(&mut self, conv: &str, unsent: Unsent) {
+        if unsent.staged.is_empty() && unsent.mentions.is_empty() {
+            return;
+        }
+        let mut model = self.m.write();
+        let entry = model.compose.stashed.entry(conv.to_owned()).or_default();
+        let Staged { mut images, mut files } = unsent.staged;
+        images.append(&mut entry.staged.images);
+        files.append(&mut entry.staged.files);
+        entry.staged = Staged { images, files };
+        let mut mentions = unsent.mentions;
+        mentions.append(&mut entry.mentions);
+        entry.mentions = mentions;
     }
 
     /// The service answered the send shown as `pending` with the message's
@@ -436,6 +524,25 @@ impl Teams {
         self.composer(pane).failed.as_ref().map(|f| f.outgoing.pending_id.as_str())
     }
 
+    /// A pending message whose attachments are still uploading (not yet
+    /// posted to the service, so no server message can settle it yet).
+    pub(crate) fn uploading_row(&self, pane: Pane) -> Option<&str> {
+        let c = self.composer(pane);
+        if c.uploads.is_empty() {
+            return None;
+        }
+        match &c.sending {
+            Some(Sending::Message { outgoing, .. }) => Some(outgoing.pending_id.as_str()),
+            _ => None,
+        }
+    }
+
+    /// Any pending row in `pane` that must stay unsettled while pages or
+    /// pushes arrive: a failed send or an actively uploading message.
+    pub(crate) fn unsettled_row(&self, pane: Pane) -> Option<&str> {
+        self.failed_row(pane).or_else(|| self.uploading_row(pane))
+    }
+
     /// Show `text` in `pane`'s toast for a while: [`TOAST_FOR`], or
     /// longer where it takes reading (`notice::shown_for`).
     pub(super) fn show_toast(&mut self, pane: Pane, text: String, masked: Option<&str>) {
@@ -471,15 +578,23 @@ impl Teams {
         if !self.svc.live() || !teams_core::store::persists() {
             return;
         }
+        let mut pending = Vec::new();
         for pane in Pane::ALL {
             let c = self.composer_mut(pane);
-            let (outgoing, unsent) = match c.sending.take_if(|s| matches!(s, Sending::Message { .. })) {
-                Some(Sending::Message { outgoing, unsent, .. }) => (outgoing, unsent),
-                _ => {
-                    let Some(FailedSend { outgoing, unsent, .. }) = c.failed.take() else { continue };
-                    (outgoing, unsent)
+            if let Some(Sending::Message { outgoing, unsent, .. }) = c.sending.take_if(|s| matches!(s, Sending::Message { .. })) {
+                pending.push((outgoing, unsent));
+            } else if let Some(FailedSend { outgoing, unsent, .. }) = c.failed.take() {
+                pending.push((outgoing, unsent));
+            }
+            for (_, mut flight) in std::mem::take(&mut c.in_flight) {
+                if let Some(Sending::Message { outgoing, unsent, .. }) = flight.sending.take_if(|s| matches!(s, Sending::Message { .. })) {
+                    pending.push((outgoing, unsent));
+                } else if let Some(FailedSend { outgoing, unsent, .. }) = flight.failed.take() {
+                    pending.push((outgoing, unsent));
                 }
-            };
+            }
+        }
+        for (outgoing, unsent) in pending {
             let conv = outgoing.conv_id;
             let newer = self.m.read().compose.drafts.get(&conv).map(str::to_owned);
             if newer.is_some() || !unsent.staged.is_empty() {
@@ -535,8 +650,28 @@ impl Teams {
     /// failed, the box gets the edit back to send again.
     pub fn on_edited(&mut self, pane: Pane, id: &str, result: anyhow::Result<()>) -> bool {
         let c = self.composer_mut(pane);
-        let Some(Sending::Edit { conv, unsent, .. }) = c.sending.take_if(|s| matches!(s, Sending::Edit { id: sent, .. } if sent == id)) else { return false };
-        self.sending_landed(pane);
+        let active = c.sending.take_if(|s| matches!(s, Sending::Edit { id: sent, .. } if sent == id));
+        let (conv, unsent, is_active) = match active {
+            Some(Sending::Edit { conv, unsent, .. }) => (conv, unsent, true),
+            _ => {
+                let key = c.in_flight.iter().find_map(|(k, f)| {
+                    matches!(&f.sending, Some(Sending::Edit { id: sent, .. }) if sent == id).then(|| k.clone())
+                });
+                let Some(conv_key) = key else { return false };
+                let Some(mut flight) = c.in_flight.remove(&conv_key) else { return false };
+                let Some(Sending::Edit { conv, unsent, .. }) = flight.sending.take() else {
+                    c.in_flight.insert(conv_key, flight);
+                    return false;
+                };
+                if !flight.is_empty() {
+                    c.in_flight.insert(conv_key, flight);
+                }
+                (conv, unsent, false)
+            }
+        };
+        if is_active {
+            self.sending_landed(pane);
+        }
         match result {
             Ok(()) => {
                 if let Context::Edit(edit) = &unsent.context
@@ -544,16 +679,26 @@ impl Teams {
                 {
                     self.sent_draft_edited(pane, &conv, id);
                 }
-                self.load_messages(pane, true);
+                if is_active {
+                    self.load_messages(pane, true);
+                }
             }
             Err(e) => {
                 self.put_back(pane, &conv, unsent);
                 match e.downcast_ref::<Refused>().cloned() {
-                    Some(refused) => self.say_refused(pane, &refused),
+                    Some(refused) if is_active => self.say_refused(pane, &refused),
+                    Some(refused) => {
+                        let note = if refused.canary { refused.to_string() } else { read_only_note() };
+                        self.notify(note);
+                    }
                     None => {
                         log::warn!("edit of {id} failed: {e:#}");
-                        self.show_toast(pane, format!("Edit failed: {}\nYour edit is back in the box.", crate::status::whole(&e)),
-                            Some("Edit failed. Your edit is back in the box."));
+                        let text = format!("Edit failed: {}\nYour edit is back in the box.", crate::status::whole(&e));
+                        if is_active {
+                            self.show_toast(pane, text, Some("Edit failed. Your edit is back in the box."));
+                        } else {
+                            self.notify_private(text, "Edit failed.");
+                        }
                     }
                 }
             }

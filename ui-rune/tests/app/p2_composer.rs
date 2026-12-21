@@ -311,6 +311,100 @@ fn a_file_going_up_shows_how_far_then_that_it_is_being_shared() {
 }
 
 #[test]
+fn switching_chats_mid_upload_preserves_the_pending_message_and_live_progress() {
+    let mut rt = scene("upload");
+    let id = rt.state.m.read().panes[Pane::Main.ix()]
+        .conv
+        .as_ref()
+        .and_then(|c| c.messages().iter().find(|m| m.pending).map(|m| m.id.clone()))
+        .unwrap_or_default();
+    let (done, total) = rt.state.composer(Pane::Main)
+        .uploads
+        .values()
+        .next()
+        .map(|(d, t)| (d.clone(), *t))
+        .unwrap_or_else(|| panic!("no upload"));
+    assert!(rt.state.composer(Pane::Main).has_sending());
+
+    // Switch to another chat while the file is still uploading.
+    rt.update(|s, _| s.open(Pane::Main, BUILDS, None));
+    settle(&mut rt);
+    assert!(rt.state.composer(Pane::Main).sending.is_none(), "other chat composer stays unlocked");
+    assert!(rt.state.composer(Pane::Main).uploads.is_empty(), "other chat has no upload bar");
+    assert!(rt.state.composer(Pane::Main).has_sending(), "background upload still tracked");
+
+    // Upload keeps advancing in the background while viewing the other chat.
+    done.store(total * 3 / 4, Ordering::Relaxed);
+
+    // Swap back to Design review before the upload completes.
+    rt.update(|s, _| s.open(Pane::Main, DESIGN_REVIEW, None));
+    settle(&mut rt);
+    let label = format!("upload-{id}-0");
+    assert!(rt.state.composer(Pane::Main).sending.is_some(), "in-flight send restored");
+    assert!(!rt.state.composer(Pane::Main).uploads.is_empty(), "upload counter restored");
+    assert_eq!(element(&rt, &label).description.as_deref(), Some("Uploading… 75%"));
+    assert!(texts_in(&rt, &label).iter().any(|line| line == "Uploading… 75%"));
+
+    let sent = id.clone();
+    rt.update_if(move |s, _| s.on_sent(Pane::Main, &sent, Ok(DESIGN_REVIEW.to_owned())));
+    assert!(rt.state.composer(Pane::Main).uploads.is_empty(), "counters clear after send");
+    assert!(!rt.state.composer(Pane::Main).has_sending());
+}
+
+#[test]
+fn background_upload_completion_and_failure_follow_their_original_chat() {
+    // 1. Upload finishes while viewing another chat: returning keeps the sent
+    //    row visible until the next server page settles it.
+    let mut rt = scene("upload");
+    let id = rt.state.m.read().panes[Pane::Main.ix()]
+        .conv
+        .as_ref()
+        .and_then(|c| c.messages().iter().find(|m| m.pending).map(|m| m.id.clone()))
+        .unwrap_or_default();
+    rt.update(|s, _| s.open(Pane::Main, BUILDS, None));
+    settle(&mut rt);
+    let sent = id.clone();
+    rt.update_if(move |s, _| s.on_sent(Pane::Main, &sent, Ok(DESIGN_REVIEW.to_owned())));
+    assert!(!rt.state.composer(Pane::Main).has_sending(), "background send finished");
+    rt.update(|s, _| s.open(Pane::Main, DESIGN_REVIEW, None));
+    settle(&mut rt);
+    assert!(rt.state.composer(Pane::Main).uploads.is_empty(), "upload finished while away");
+    assert!(
+        rt.state.m.read().panes[Pane::Main.ix()]
+            .conv
+            .as_ref()
+            .is_some_and(|c| c.messages().iter().any(|m| m.id == id)),
+        "pending row stays visible until server page settles it",
+    );
+
+    // 2. Upload fails while viewing another chat: other chat stays clean,
+    //    and returning restores the failed row and Retry toast.
+    let mut rt = scene("upload");
+    let id = rt.state.m.read().panes[Pane::Main.ix()]
+        .conv
+        .as_ref()
+        .and_then(|c| c.messages().iter().find(|m| m.pending).map(|m| m.id.clone()))
+        .unwrap_or_default();
+    rt.update(|s, _| s.open(Pane::Main, BUILDS, None));
+    settle(&mut rt);
+    let failed_id = id.clone();
+    rt.update_if(move |s, _| s.on_sent(Pane::Main, &failed_id, Err(anyhow::anyhow!("network reset"))));
+    assert!(rt.state.composer(Pane::Main).failed.is_none(), "failure does not attach to other chat");
+    assert!(rt.state.composer(Pane::Main).has_failed(), "background failure still tracked");
+    rt.update(|s, _| s.open(Pane::Main, DESIGN_REVIEW, None));
+    settle(&mut rt);
+    assert!(rt.state.composer(Pane::Main).failed.is_some(), "failed send restored for original chat");
+    assert!(rt.state.composer(Pane::Main).toast.is_some(), "retry toast restored for original chat");
+    assert!(
+        rt.state.m.read().panes[Pane::Main.ix()]
+            .conv
+            .as_ref()
+            .is_some_and(|c| c.messages().iter().any(|m| m.id == id && m.pending)),
+        "failed pending row restored",
+    );
+}
+
+#[test]
 fn tab_indents_at_the_caret_and_keeps_the_keyboard_unless_the_picker_is_up() {
     let mut rt = composing();
     typed(&mut rt, "a");

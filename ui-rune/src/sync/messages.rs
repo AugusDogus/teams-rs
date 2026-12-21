@@ -85,7 +85,7 @@ impl Teams {
     /// the GPUI app's status line does, the cache still shown.
     pub fn on_page(&mut self, pane: Pane, conv_id: &str, delta: bool, result: anyhow::Result<MessagesPage>) -> bool {
         let my_id = self.m.read().me.id.clone();
-        let unsettled = self.failed_row(pane).map(str::to_owned);
+        let unsettled = self.unsettled_row(pane).map(str::to_owned);
         let writes_caches = self.writes_caches();
         let mut g = self.m.write();
         let m = &mut *g;
@@ -296,6 +296,7 @@ impl Teams {
     /// app builds).
     pub fn on_channel_posts(&mut self, pane: Pane, conv_id: &str, result: anyhow::Result<PostsResponse>) -> bool {
         let my_id = self.m.read().me.id.clone();
+        let unsettled = self.unsettled_row(pane).map(str::to_owned);
         let writes_caches = self.writes_caches();
         let mut g = self.m.write();
         let m = &mut *g;
@@ -306,7 +307,12 @@ impl Teams {
         let changed = match result {
             Ok(page) => {
                 conv.net.failed = None;
-                let (roots, threads, follows) = build_thread_view(&my_id, page.posts);
+                let (mut roots, threads, follows) = build_thread_view(&my_id, page.posts);
+                let pending: Vec<MessageVm> = conv.messages().iter().filter(|m| m.pending).cloned().collect();
+                if !pending.is_empty() {
+                    roots.extend(pending);
+                    settle_pending_rows(&mut roots, unsettled.as_deref(), false);
+                }
                 let mut changed = !matches!(&conv.history, History::Known(m) if *m == roots) || threads != conv.threads;
                 if changed {
                     conv.history = History::Known(roots);
@@ -688,7 +694,7 @@ pub(super) fn has_settleable_pending(messages: &[MessageVm], unsettled: Option<&
 /// Settle pending rows via the shared `teams_model::send::settle_pending`,
 /// skipping the scan in O(1) when no settleable pending row is present and
 /// leaving `unsettled` (a failed send) untouched.
-fn settle_pending_rows(messages: &mut Vec<MessageVm>, unsettled: Option<&str>, tail_only: bool) -> usize {
+pub(crate) fn settle_pending_rows(messages: &mut Vec<MessageVm>, unsettled: Option<&str>, tail_only: bool) -> usize {
     if !has_settleable_pending(messages, unsettled, tail_only) {
         return 0;
     }

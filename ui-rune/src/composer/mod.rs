@@ -97,6 +97,9 @@ pub struct Composer {
     /// its upload has sent (which the upload counts as it goes) and its
     /// size, for its card's progress (the GPUI app's `upload_progress`).
     pub uploads: HashMap<String, (Arc<AtomicU64>, u64)>,
+    /// In-flight sends, failed sends, active uploads and pending transcript
+    /// rows kept per conversation while another conversation is open.
+    pub(crate) in_flight: HashMap<String, InFlight>,
     /// How many of the window's drop targets that stage on this pane a
     /// file drag is over (the pane's, the window's): its drop zone shows
     /// while any is.
@@ -145,6 +148,26 @@ pub struct FailedSend {
     outgoing: Outgoing,
     unsent: Unsent,
     suggestion: Option<suggested::Submission>,
+}
+
+/// In-flight or unsettled send state preserved across conversation switches.
+#[derive(Default)]
+pub(crate) struct InFlight {
+    pub(crate) sending: Option<Sending>,
+    pub(crate) refocus: bool,
+    pub(crate) failed: Option<FailedSend>,
+    pub(crate) toast: Option<Toast>,
+    pub(crate) uploads: HashMap<String, (Arc<AtomicU64>, u64)>,
+    pub(crate) pending_rows: Vec<teams_model::MessageVm>,
+}
+
+impl InFlight {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.sending.is_none()
+            && self.failed.is_none()
+            && self.uploads.is_empty()
+            && self.pending_rows.is_empty()
+    }
 }
 
 /// The line under the box, when it says more than its hint.
@@ -220,10 +243,8 @@ impl ComposeModel {
     pub fn from_cache(cache: &crate::services::Cache) -> ComposeModel {
         use teams_core::api::models::EmojiCatalog;
         let catalog: Option<EmojiCatalog> = cache.load("emoji-catalog.json");
-        if let (crate::services::Cache::Disk(_), Some(c)) = (cache, &catalog) {
-            teams_model::html::set_emoji_table(
-                c.categories.iter().flat_map(|c| c.emoticons.iter()).filter_map(|e| e.unicode.clone().map(|u| (u, e.id.clone(), e.description.clone()))).collect(),
-            );
+        if let Some(c) = &catalog {
+            crate::reactions::sync_emoji_table(cache, c);
         }
         let drafts = Drafts::new(cache.load(teams_model::drafts::FILE).unwrap_or_default());
         let mut draft_replies: HashMap<String, ReplyTo> = cache.load("draft_replies.json").unwrap_or_default();
@@ -296,6 +317,18 @@ impl Composer {
     /// pictures or files, or an edited message's own pictures.
     pub fn has_strip(&self) -> bool {
         !self.staged.is_empty() || !self.kept_shown().is_empty()
+    }
+
+    /// Whether a send or edit is in flight for the open chat or any
+    /// background chat previously opened in this pane.
+    pub fn has_sending(&self) -> bool {
+        self.sending.is_some() || self.in_flight.values().any(|f| f.sending.is_some())
+    }
+
+    /// Whether a failed send awaits Retry in the open chat or any
+    /// background chat previously opened in this pane.
+    pub fn has_failed(&self) -> bool {
+        self.failed.is_some() || self.in_flight.values().any(|f| f.failed.is_some())
     }
 }
 
@@ -373,6 +406,12 @@ impl Teams {
     /// `note_draft`, `stash_staged`).
     pub(crate) fn stash_composer(&mut self, pane: Pane) {
         let Some(conv) = self.open_id(pane) else { return };
+        let pending_rows: Vec<teams_model::MessageVm> = self.m.read().panes[pane.ix()]
+            .conv
+            .as_ref()
+            .filter(|c| c.id == conv)
+            .map(|c| c.messages().iter().filter(|m| m.pending).cloned().collect())
+            .unwrap_or_default();
         let c = &mut self.ui.composer[pane.ix()];
         let editing = matches!(c.context, Context::Edit(_));
         if !editing {
@@ -389,6 +428,17 @@ impl Teams {
             c.staged = Staged::default();
             c.mentions.clear();
         }
+        let sending = c.sending.take();
+        let refocus = std::mem::take(&mut c.refocus);
+        let failed = c.failed.take();
+        let toast = if failed.is_some() { c.toast.take() } else { c.toast = None; None };
+        let uploads = std::mem::take(&mut c.uploads);
+        let flight = InFlight { sending, refocus, failed, toast, uploads, pending_rows };
+        if flight.is_empty() {
+            c.in_flight.remove(&conv);
+        } else {
+            c.in_flight.insert(conv.clone(), flight);
+        }
         let stash = Stash { staged: std::mem::take(&mut c.staged), mentions: std::mem::take(&mut c.mentions) };
         if stash.is_empty() {
             self.m.write().compose.stashed.remove(&conv);
@@ -400,7 +450,8 @@ impl Teams {
 
     /// `pane`'s conversation was opened: its draft, staged attachments
     /// and picked people come back to the box, and nothing of the chat
-    /// left stays (its picker, note).
+    /// left stays (its picker, note). Any in-flight send, upload progress
+    /// or unsettled pending rows for this conversation are restored too.
     pub(crate) fn restore_composer(&mut self, pane: Pane) {
         let Some(conv) = self.open_id(pane) else { return };
         let (draft, reply) = {
@@ -409,11 +460,17 @@ impl Teams {
             (compose.drafts.get(&conv).unwrap_or_default().to_owned(), compose.draft_replies.get(&conv).cloned())
         };
         let stash = self.m.write().compose.stashed.remove(&conv).unwrap_or_default();
+        let flight = self.ui.composer[pane.ix()].in_flight.remove(&conv).unwrap_or_default();
         let c = &mut self.ui.composer[pane.ix()];
         c.set_text(&draft);
         c.context = reply.map_or(Context::New, Context::Reply);
         c.staged = stash.staged;
         c.mentions = stash.mentions;
+        c.sending = flight.sending;
+        c.refocus = flight.refocus;
+        c.failed = flight.failed;
+        c.toast = flight.toast;
+        c.uploads = flight.uploads;
         c.picker = None;
         c.stash_selection = None;
         c.completed_shortcode = None;
@@ -426,6 +483,32 @@ impl Teams {
         c.draft_feedback_text.clear();
         c.note = None;
         c.typing_sent = None;
+        if !flight.pending_rows.is_empty() {
+            let unsettled = self.unsettled_row(pane).map(str::to_owned);
+            let mut g = self.m.write();
+            let pane_model = &mut g.panes[pane.ix()];
+            if let Some(open) = pane_model.conv.as_mut().filter(|c| c.id == conv) {
+                let mut added = false;
+                match &mut open.history {
+                    crate::state::History::Known(messages) => {
+                        for row in flight.pending_rows {
+                            if !messages.iter().any(|m| m.id == row.id) {
+                                messages.push(row);
+                                added = true;
+                            }
+                        }
+                        crate::sync::settle_pending_rows(messages, unsettled.as_deref(), false);
+                    }
+                    crate::state::History::NotCached => {
+                        open.history = crate::state::History::Known(flight.pending_rows);
+                        added = true;
+                    }
+                }
+                if added {
+                    pane_model.rev += 1;
+                }
+            }
+        }
         self.restyle_composer(pane);
         self.show_staged(pane);
         self.channel_opened(pane);

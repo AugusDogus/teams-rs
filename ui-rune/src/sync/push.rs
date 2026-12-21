@@ -199,7 +199,7 @@ impl Teams {
         };
         let Some(vm) = build_message_list(&self.m.read().me.id, vec![message]).pop() else { return };
         let thread = self.thread_root().filter(|_| pane == Pane::Thread);
-        let failed = self.failed_row(pane).map(str::to_owned);
+        let failed = self.unsettled_row(pane).map(str::to_owned);
         let mut g = self.m.write();
         let Some(conv) = g.conv_mut(pane) else { return };
         // Only a channel reply names the post it is under: among the post's

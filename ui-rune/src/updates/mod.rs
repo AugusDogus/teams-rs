@@ -158,10 +158,10 @@ fn restart_hold(s: &crate::Teams) -> Option<&'static str> {
         return Some("Wait for the app submission to finish.");
     }
     for composer in &s.ui.composer {
-        if composer.sending.is_some() {
+        if composer.has_sending() {
             return Some("Wait for your message to finish sending.");
         }
-        if composer.failed.is_some() {
+        if composer.has_failed() {
             return Some("Retry or dismiss the failed send before restarting.");
         }
         if matches!(composer.context, crate::composer::Context::Edit(_)) {

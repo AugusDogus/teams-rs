@@ -350,7 +350,7 @@ async fn sending_a_revised_draft_reports_the_original_id_after_switching_chats()
     });
     let sent = service.answer("POST", MESSAGES, "201 Created", r#"{"OriginalArrivalTime":1764771234567}"#).await;
     assert_eq!(sent["content"], format!("<p>{FINAL}</p>"));
-    wait_for(&mut rt, "delivery", |rt| rt.state.composer(Pane::Main).sending.is_none()).await;
+    wait_for(&mut rt, "delivery", |rt| !rt.state.composer(Pane::Main).has_sending()).await;
     let (mut stream, _) = timeout(WAIT, feed.accept()).await.expect("missing draft report").unwrap();
     let request = super::notes_stub::read_request(&mut stream).await.expect("report");
     assert_eq!(request.method, "POST");
