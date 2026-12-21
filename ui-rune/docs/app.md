@@ -667,6 +667,22 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### ee0e9ea, 2026-12-21
+
+[Rune dev](https://github.com/anomalyco/rune/compare/7d60e88...ee0e9ea)
+advanced 93 commits to `ee0e9ea45583597d8e8504ce4a0e848604ac501b`.
+Anomaly UI advanced to `c9924b531c52e0276c602822f04209f1bef3c43f`
+(a Rune pin update to `f6bb20964`), and the preparation script aligns
+the library and showcase with desktop and web. All six Linux patches
+still apply cleanly.
+
+Rune adds blur-atlas reuse and shrinking with hysteresis, precomputed
+backdrop tiles, merged per-VSync presentation passes and incremental
+committed-scene indexing, paint/text/font/SVG/audio/hunspell allocation
+reductions, outlined `NodePath::drop` drop glue, macOS Ctrl+Tab delivery
+without private APIs, Windows overlay zoom mapping, Wayland layer-shell
+modifier seeding, and web occlusion sync on freeze/resume/BFCache.
+
 ### 7d60e88, 2026-12-21
 
 [Rune dev](https://github.com/anomalyco/rune/compare/5829e58...7d60e88)

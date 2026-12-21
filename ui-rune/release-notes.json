@@ -1,4 +1,7 @@
 {
+  "0.1.46": [
+    "Updated Rune and Anomaly UI with blur-atlas, presentation, paint, text, accessibility, and web/macOS/Windows windowing improvements."
+  ],
   "0.1.45": [
     "Switching chats while uploading a file or video keeps the pending message and upload progress when you return.",
     "The Forward dialog's emoji picker anchors to its own button, keeps search focused, and blocks clicks from reaching links underneath.",
