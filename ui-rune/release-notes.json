@@ -1,4 +1,10 @@
 {
+  "0.1.45": [
+    "Switching chats while uploading a file or video keeps the pending message and upload progress when you return.",
+    "The Forward dialog's emoji picker anchors to its own button, keeps search focused, and blocks clicks from reaching links underneath.",
+    "Shared emoji shortcuts like :facepalm: now send the exact emoticon shown in the composer.",
+    "The teams.rs web demo streams a smaller standalone WebAssembly module and decodes sample avatars and emoji on demand."
+  ],
   "0.1.44": [
     "Call panels (People, Notes and Chat) now use the full window width on narrow screens.",
     "Updated Rune with layout, text, scrolling, video color conversion, and macOS and Linux windowing improvements."
