@@ -69,23 +69,35 @@ fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look, cx: &Cx<Teams
     let clock = text(call.clock.get().to_string()).key("call-clock").font(look::META).color(t.tertiary).min_w(72.0).live_text(&call.clock);
     let pane = s.ui.call_here.pane;
     let side = s.m.read().call.ui.side.map(|which| side::view(s, call, which, t, floating));
-    // `share_stage` already subtracts the GPUI header and bar. Account
-    // for the kit toolbar's height and its hairline.
-    let room = [size[0], size[1] - (TOOLBAR_HEIGHT + 1.0 - teams_model::call::CALL_HEADER_H)];
-    let middle = row()
-        .key("call-middle")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .child(stage::view(s, call, room, pane.shown_width(), t))
-        .children(popovers::float(s, call));
+    let stage = || {
+        // `share_stage` already subtracts the header and bar. Account for
+        // the kit toolbar's height and its hairline.
+        let room = [size[0], size[1] - (TOOLBAR_HEIGHT + 1.0 - teams_model::call::CALL_HEADER_H)];
+        let middle = row()
+            .key("call-middle")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .child(stage::view(s, call, room, pane.shown_width(), t))
+            .children(popovers::float(s, call));
+        col().key("call-main").w_full().h_full().child(middle)
+    };
+    // On narrow calls the panel takes the stage's place. Keep the inspector's
+    // width intact so widening the window restores the split.
+    let compact = size[0] < 640.0;
+    let (shell, edge) = if compact {
+        (SplitView::new(side.unwrap_or_else(stage)), None)
+    } else {
+        let shell = SplitView::new(stage())
+            .inspector(&pane, |s: &mut Teams| &mut s.ui.call_here.pane, side.unwrap_or_else(|| col().key("call-side-none")));
+        (shell, side::edge(s))
+    };
     // The bar's menu floats over the window, over a layer opened from it
     // too (the background's setup dialog over the camera's menu), and
     // still takes presses there: the GPUI app's is `deferred` at priority
     // 10, painted and hit over its modal overlays, which are ordinary
     // children; rune lets what follows the topmost modal take input.
     floating.extend(popovers::view(s, call, t));
-    let main = col().key("call-main").w_full().h_full().child(middle);
     let mut toolbar = Toolbar::new().leading(title).leading(clock);
     let (label, tone) = match call.recording {
         Recording::Off => ("Recording off", StatusTone::Muted),
@@ -98,8 +110,6 @@ fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look, cx: &Cx<Teams
         Recording::NoAudio => ("No audio to record", StatusTone::Danger),
         Recording::Failed => ("Recording error", StatusTone::Danger),
     };
-    // A phone has room for the panel buttons beside the title, above the stage.
-    let compact = cfg!(target_arch = "wasm32") && size[0] < 560.0;
     let status = if call.recording == Recording::Starting {
         crate::sidebar::loader(s, "call-recording", 16.0, t).help(label)
     } else {
@@ -125,8 +135,7 @@ fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look, cx: &Cx<Teams
     } else {
         k
     };
-    let shell = SplitView::new(main)
-        .inspector(&pane, |s: &mut Teams| &mut s.ui.call_here.pane, side.unwrap_or_else(|| col().key("call-side-none")))
+    let shell = shell
         .toolbar(toolbar)
         .titlebar_inset(cx.chrome_insets().leading)
         .flat_main(true)
@@ -146,7 +155,7 @@ fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look, cx: &Cx<Teams
         // wide left it less room than its buttons take, and they ran out
         // over the panel and the window's edge (Augie, 2026-12-09).
         .child(col().key("call-rows").w_full().h_full().child(shell_box).child(bar(s, call, t, compact)))
-        .children(side::edge(s))
+        .children(edge)
 }
 
 /// A group of bar buttons on one rounded surface.

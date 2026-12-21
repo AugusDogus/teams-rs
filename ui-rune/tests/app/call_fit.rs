@@ -35,6 +35,42 @@ fn smallest(n: usize, cols: usize) -> f32 {
 }
 
 #[test]
+fn narrow_call_panels_replace_the_grid_until_closed_or_widened() {
+    let (s, _) = calls::call_of(6);
+    let mut rt = shown(s, (432.0, 720.0));
+    let initial = tiles(&rt);
+    assert_eq!(initial.len(), 6);
+    for (button, panel) in [
+        ("call-people-count", "call-side-participants"),
+        ("call-notes", "call-side-notes"),
+        ("call-chat", "call-side-chat"),
+    ] {
+        testing::tap(&mut rt, button);
+        settle(&mut rt);
+        let surface = element(&rt, "call-surface").rect;
+        let side = element(&rt, panel).rect;
+        assert_eq!((side[0], side[2]), (surface[0], surface[2]), "{panel} fills the call");
+        assert!(side[1] + side[3] <= element(&rt, "call-bar").rect[1] + 0.5);
+        assert!(rt.find("call-stage").is_none());
+        assert!(rt.find("inspector-grip").is_none());
+        assert!(rt.find("call-side-resize").is_none());
+    }
+    let width = rt.state.m.read().prefs.call_panel_w;
+    rt.set_viewport((1000.0, 720.0), 1.0);
+    settle(&mut rt);
+    assert_eq!(element(&rt, "call-side-chat").rect[2], width);
+    assert_eq!(tiles(&rt).len(), 6);
+    assert!(rt.find("inspector-grip").is_some());
+    rt.set_viewport((432.0, 720.0), 1.0);
+    settle(&mut rt);
+    assert!(rt.find("call-stage").is_none());
+    testing::tap(&mut rt, "call-chat-close");
+    settle(&mut rt);
+    assert_eq!(tiles(&rt), initial);
+    assert_eq!(rt.state.m.read().prefs.call_panel_w, width);
+}
+
+#[test]
 fn the_grid_narrows_to_fit_the_stage_beside_the_side_panel() {
     for (w, n, side) in [(700.0, 6, None), (900.0, 9, Some(CallSide::People)), (1100.0, 4, Some(CallSide::People)), (640.0, 4, Some(CallSide::People)), (1400.0, 9, Some(CallSide::People))] {
         let (mut s, _) = calls::call_of(n);
