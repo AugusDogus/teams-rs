@@ -1,4 +1,8 @@
 {
+  "0.1.43": [
+    "On Linux, frosted glass uses a two-pass separable blur and folds the scrollbar layer, cutting scrolling GPU use and video memory.",
+    "Updated Rune and Anomaly UI with upstream text, layout, scrolling, and Linux window-state improvements."
+  ],
   "0.1.42": [
     "Reversing the mouse wheel keeps your place when older messages load.",
     "On Linux, scrolling and video calls use less GPU, CPU and video memory, and quiet background polls no longer redraw an idle window.",

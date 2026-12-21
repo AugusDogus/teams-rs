@@ -27,7 +27,7 @@
          let align = reqs.alignment.max(1);
 -        let slab_cap = if wants_map { HOST_SLAB_SIZE } else { GPU_ONLY_SLAB_SIZE };
 +        let mut slab_cap = if wants_map { HOST_SLAB_SIZE } else { GPU_ONLY_SLAB_SIZE };
-
+ 
          let large_host_buf = wants_map && matches!(kind, AllocationKind::Buffer(_)) && size >= DEDICATED_THRESHOLD;
          let large_dev_img = !wants_map && matches!(kind, AllocationKind::Image(_)) && size >= DEDICATED_THRESHOLD;
 @@ -569,5 +569,7 @@
@@ -89,7 +89,7 @@
              return None;
          }
 @@ -511,5 +511,5 @@
-
+ 
      fn target_lanes(&self, node: NodeId, prop: PropId, n: usize, out: &mut [f32; MAX_LANES]) -> bool {
 -        if !self.has_prop_bucket(prop) {
 +        if self.index.is_empty() {
@@ -149,14 +149,14 @@
 --- a/crates/rune-render-core/src/draw/compact_glyph.rs
 +++ b/crates/rune-render-core/src/draw/compact_glyph.rs
 @@ -41,8 +41,8 @@
-
+ 
  /// Minimum contiguous eligible gray-glyph run length routed through the `24 B` compact GPU stream.
  /// Shorter runs stay on the wide `128 B` stream to avoid paying an extra pipeline + vertex-buffer
 -/// switch for 1–7 glyph labels.
 -pub const MIN_COMPACT_GLYPH_RUN: usize = 8;
 +/// switch for short labels.
 +pub const MIN_COMPACT_GLYPH_RUN: usize = 64;
-
+ 
  /// Effective minimum compact glyph run length. When `uber-shaders` is disabled, the primary
  /// `Uber::FlatCore` pipeline (`rect_fast`) cannot render wide glyphs, so runs of length `>= 1`
 --- a/crates/rune-kit-core/src/shell/split.rs
@@ -203,7 +203,7 @@
          let mut below = row().key("main-row").w_full().grow(1.0).min_h(0.0).motion(spring).child(card);
 --- a/crates/rune-runtime-paint/src/runtime/paint/content/clip.rs
 +++ b/crates/rune-runtime-paint/src/runtime/paint/content/clip.rs
-@@ -595,8 +595,67 @@
+@@ -595,11 +595,80 @@
  /// Applies `clip_radii` to `inst.fade[3]`, omitting corners that `inst`'s own rounded-rect SDF
  /// already enforces identically or more tightly so edge coverage is anti-aliased once.
 +fn clear_untouched_clip_radii(
@@ -271,6 +271,19 @@
          if let Some(radii) = residual_clip_radii(shape_edges, shape_radii, inst.clip, clip_radii) {
              inst.round_clip_corners(radii);
          }
++    } else if inst.spatial_id() == 0
++        && inst.kind() == Some(crate::render::Kind::Layer)
++        && inst.params[0] == 0.0
++        && inst.params[2] == 0.0
++        && inst.params[3] == 0.0
++        && let Some(bounds) = inst.quad_bounds()
++    {
++        if let Some(trimmed) = clear_untouched_clip_radii(bounds, inst.clip, clip_radii) {
++            inst.round_clip_corners(trimmed);
++        }
+     } else {
+         inst.round_clip_corners(clip_radii);
+     }
 @@ -680,8 +725,9 @@
          #[cfg(feature = "media")]
          for surface in surfaces {
@@ -369,5 +382,102 @@
 -                    let outlines = rune_staging::OwnedTexture::from(Self::outline_texture(device, outlines::MIN_ROWS));
 +                    // Start with a 1x1 placeholder until Windfoil outlines are actually uploaded.
 +                    let outlines = rune_staging::OwnedTexture::from(Self::outline_texture(device, 0));
-
+ 
                      #[cfg(any(test, feature = "test-hooks"))]
+--- a/crates/rune-render-core/src/instance.rs
++++ b/crates/rune-render-core/src/instance.rs
+@@ -330,11 +330,47 @@
+     let primitives = instances.len() - start - 1;
+     let videos = surfaces.len() - surface_start;
+     let scope = instances[start];
++    let scope_corners_clear = |bounds: Option<[f32; 4]>| -> bool {
++        if scope.fade[3] == 0 {
++            return true;
++        }
++        let Some([x0, y0, x1, y1]) = bounds else { return false };
++        let c = scope.clip;
++        if !(x1 > x0 && y1 > y0 && c[2] > c[0] && c[3] > c[1]
++            && x0.is_finite() && y0.is_finite() && x1.is_finite() && y1.is_finite()
++            && c.iter().all(|v| v.is_finite()))
++        {
++            return false;
++        }
++        let radii = crate::unpack_clip_radii(scope.fade[3]);
++        let cut = [x0.max(c[0]), y0.max(c[1]), x1.min(c[2]), y1.min(c[3])];
++        if !(cut[2] > cut[0] && cut[3] > cut[1]) {
++            return true;
++        }
++        (0..4).all(|k| {
++            let rk = radii[k];
++            if rk == 0.0 { return true; }
++            let dx = if k == 0 || k == 3 { cut[0] - c[0] } else { c[2] - cut[2] };
++            let dy = if k == 0 || k == 1 { cut[1] - c[1] } else { c[3] - cut[3] };
++            let e = crate::corner_extent(rk);
++            dx >= e + 1.0 || dy >= e + 1.0
++        })
++    };
++    let rect_intersect = if primitives == 1 {
++        scope.fade[0..3] == [0; 3]
++            && instances[start + 1].fade == [0; 4]
++            && instances[start + 1].spatial_id() == 0
++            && scope_corners_clear(instances[start + 1].quad_bounds())
++    } else if videos == 1 {
++        scope.fade == [0; 4] && surfaces[surface_start].fade == [0; 4]
++    } else {
++        false
++    };
+     let unmasked = if primitives == 1 {
+         instances[start + 1].clip == NO_CLIP && instances[start + 1].fade == [0; 4]
+     } else if videos == 1 {
+         surfaces[surface_start].clip == NO_CLIP && surfaces[surface_start].fade == [0; 4]
+     } else {
+         true
+     };
+     let transfer_clip = scope.fade[3] == 0 && unmasked;
+@@ -355,7 +361,7 @@
+                 && (scope.is_affine_layer()
+                     || scope.is_perspective_layer()
+                     || scope.layer_fade_stops().is_some())))
+-        && (transfer_clip || (scope.clip == NO_CLIP && scope.fade == [0; 4]))
++        && (transfer_clip || rect_intersect || (scope.clip == NO_CLIP && scope.fade == [0; 4]))
+     {
+         let opacity = if scope.fill[3].is_finite() && scope.fill[3] > 0.0 {
+             scope.fill[3].min(1.0)
+@@ -365,15 +371,37 @@
+         if primitives == 1 {
+             let i = &mut instances[start + 1];
+             if transfer_clip {
+                 i.clip = scope.clip;
+                 i.fade = scope.fade;
++            } else if rect_intersect && scope.clip != NO_CLIP {
++                i.clip = if i.clip == NO_CLIP {
++                    scope.clip
++                } else {
++                    [
++                        i.clip[0].max(scope.clip[0]),
++                        i.clip[1].max(scope.clip[1]),
++                        i.clip[2].min(scope.clip[2]),
++                        i.clip[3].min(scope.clip[3]),
++                    ]
++                };
+             }
+             i.scale_opacity(opacity);
+         }
+         if videos == 1 {
+             let surface = &mut surfaces[surface_start];
+             if transfer_clip {
+                 surface.clip = scope.clip;
+                 surface.fade = scope.fade;
++            } else if rect_intersect && scope.clip != NO_CLIP {
++                surface.clip = if surface.clip == NO_CLIP {
++                    scope.clip
++                } else {
++                    [
++                        surface.clip[0].max(scope.clip[0]),
++                        surface.clip[1].max(scope.clip[1]),
++                        surface.clip[2].min(scope.clip[2]),
++                        surface.clip[3].min(scope.clip[3]),
++                    ]
++                };
+             }
+             // Preserve the sign-bit Smart Invert flag stored on `SurfaceDraw::opacity`, clamp its

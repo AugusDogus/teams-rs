@@ -663,6 +663,28 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### 5829e58, 2026-12-21
+
+[Rune dev](https://github.com/anomalyco/rune/compare/3ae20b2...5829e58)
+advanced 227 commits to `5829e585e00e5fc57e385350ac45af458e11abe5`.
+Anomaly UI advanced to `d55f968532286f57821e230575e166c3fcd4f44a`,
+a Rune pin update to `99f0edf5c`. The preparation script aligns the
+library and showcase with desktop and web.
+
+Rune adds text shaping, layout, virtual-list, and X11 minimize-idle
+improvements and now caches `is_minimized` in `X11WindowInner`
+(`x11-state.patch` now caches `_NET_WM_STATE` only for `is_maximized`).
+On Linux hardware GPUs, `blur.patch` runs a two-pass separable fragment
+blur on single-mip textures (`4x2` for wide glass blurs, falling back
+to the Dual-Kawase pyramid on software adapters or `sigma > 24`),
+tightens translucent shadow write bounds (`2.30 * sigma`) so floating
+composer and transcript chips coalesce into one split, and uses
+single-draw `source_over` compositing when a root blur's sample region
+sits inside an opaque background. `linux-render.patch` clears untouched
+rounded-clip corners on plain layers and folds single-primitive layers
+whose bounds clear rounded clip corners (eliminating the scrollbar's
+offscreen pass).
+
 ### 3ae20b2, 2026-12-20
 
 [Rune dev](https://github.com/anomalyco/rune/compare/0e5f8f9...3ae20b2)

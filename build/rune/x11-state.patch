@@ -1,28 +1,27 @@
 diff --git a/crates/rune-window/src/unix/x11/window/inner.rs b/crates/rune-window/src/unix/x11/window/inner.rs
-index 96591e9d..8e15ef75 100644
 --- a/crates/rune-window/src/unix/x11/window/inner.rs
 +++ b/crates/rune-window/src/unix/x11/window/inner.rs
-@@ -71,6 +71,7 @@ pub(crate) struct X11WindowInner {
+@@ -83,6 +83,7 @@ pub(crate) struct X11WindowInner {
      pub(crate) cursor_cache: Arc<X11CursorCache>,
      pub(crate) state: Mutex<X11WindowState>,
      pub(crate) wm_state_changed: AtomicBool,
 +    net_wm_state: Mutex<Option<Vec<xproto::Atom>>>,
+     pub(crate) hidden_state: AtomicU8,
      pub(crate) redraw_requested: AtomicBool,
      pub(crate) dnd_feedback_managed: AtomicBool,
-     pub(crate) dnd_feedback: crate::platform::x11::X11DndFeedbackState,
-@@ -279,6 +280,7 @@ impl X11WindowInner {
+@@ -292,6 +293,7 @@ impl X11WindowInner {
                  cursor_grab: CursorGrabMode::None,
              }),
              wm_state_changed: AtomicBool::new(false),
 +            net_wm_state: Mutex::new(None),
+             hidden_state: AtomicU8::new(0),
              redraw_requested: AtomicBool::new(true),
              dnd_feedback_managed: AtomicBool::new(false),
-             dnd_feedback: crate::platform::x11::X11DndFeedbackState::default(),
-@@ -599,7 +601,22 @@ impl X11WindowInner {
+@@ -613,7 +615,22 @@ impl X11WindowInner {
          self.xconn.xcb().flush().ok();
      }
-
-+    // Minimized and maximized share one property. Retry failed queries.
+ 
++    // Maximized and fullscreen share one property. Retry failed queries.
 +    pub(super) fn has_wm_state(&self, expected: &[xproto::Atom]) -> Option<bool> {
 +        let mut state = self.net_wm_state.lock().unwrap_or_else(|e| e.into_inner());
 +        if state.is_none() {
@@ -40,26 +39,11 @@ index 96591e9d..8e15ef75 100644
 +        *self.net_wm_state.lock().unwrap_or_else(|e| e.into_inner()) = None;
          self.wm_state_changed.store(true, Ordering::Release);
      }
-
+ 
 diff --git a/crates/rune-window/src/unix/x11/window/mod.rs b/crates/rune-window/src/unix/x11/window/mod.rs
-index 19b42760..6f139c56 100644
 --- a/crates/rune-window/src/unix/x11/window/mod.rs
 +++ b/crates/rune-window/src/unix/x11/window/mod.rs
-@@ -261,12 +261,7 @@ impl WindowBackend for X11Window {
-
-     fn is_minimized(&self) -> Option<bool> {
-         let atoms = self.inner.xconn.atoms();
--        let state = self.inner.xconn.get_property_u32(
--            self.inner.xwindow,
--            atoms._NET_WM_STATE,
--            xproto::AtomEnum::ATOM.into(),
--        )?;
--        Some(state.contains(&atoms._NET_WM_STATE_HIDDEN))
-+        self.inner.has_wm_state(&[atoms._NET_WM_STATE_HIDDEN])
-     }
-
-     fn set_maximized(&self, maximized: bool) {
-@@ -276,16 +271,8 @@ impl WindowBackend for X11Window {
+@@ -273,16 +273,8 @@ impl WindowBackend for X11Window {
      fn is_maximized(&self) -> bool {
          let atoms = self.inner.xconn.atoms();
          self.inner
@@ -76,5 +60,5 @@ index 19b42760..6f139c56 100644
 +            .has_wm_state(&[atoms._NET_WM_STATE_MAXIMIZED_HORZ, atoms._NET_WM_STATE_MAXIMIZED_VERT])
 +            .unwrap_or(false)
      }
-
+ 
      fn set_fullscreen(&self, fullscreen: Option<Fullscreen>) {
