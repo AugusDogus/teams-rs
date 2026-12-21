@@ -667,6 +667,21 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### 7d60e88, 2026-12-21
+
+[Rune dev](https://github.com/anomalyco/rune/compare/5829e58...7d60e88)
+advanced 80 commits to `7d60e8884d949d1505c244747f0b298602a3991d`.
+Desktop, web and the Anomaly UI showcase share this pin. Anomaly UI
+remains at `d55f968532286f57821e230575e166c3fcd4f44a`. All six Linux
+patches still apply cleanly.
+
+Rune adds single-pass auto-height layout, text/fontconfig/glyph/markup
+caching, identity-spatial partial damage, Wayland client-side frame
+fallback, pipelined X11 startup and monitor queries, faster NV12 and
+Linux dmabuf view reuse, web emoji/Ctrl fixes, tooltip suppression after
+a direct press until the pointer leaves, and macOS reveal, ordering, and
+VoiceOver fixes.
+
 ### 5829e58, 2026-12-21
 
 [Rune dev](https://github.com/anomalyco/rune/compare/3ae20b2...5829e58)

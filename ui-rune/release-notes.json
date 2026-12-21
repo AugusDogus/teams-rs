@@ -1,4 +1,8 @@
 {
+  "0.1.44": [
+    "Call panels (People, Notes and Chat) now use the full window width on narrow screens.",
+    "Updated Rune with layout, text, scrolling, video color conversion, and macOS and Linux windowing improvements."
+  ],
   "0.1.43": [
     "On Linux, frosted glass uses a two-pass separable blur and folds the scrollbar layer, cutting scrolling GPU use and video memory.",
     "Updated Rune and Anomaly UI with upstream text, layout, scrolling, and Linux window-state improvements."

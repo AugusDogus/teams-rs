@@ -64,6 +64,8 @@ fn every_bar_control_has_its_label_and_tooltip_and_none_takes_the_keyboard() {
     assert_eq!(element(&rt, "call-leave").fill, k.c.danger.fg, "Leave filled red");
     // Unmuted, it is a plain ghost button that says Mute.
     tap_label(&mut rt, "button", "Unmute");
+    // A pointer press suppresses that element's tooltip until the pointer leaves and returns.
+    rt.pointer_move(2.0, 2.0);
     settle(&mut rt);
     assert_eq!(tooltip(&mut rt, "Mute"), super::shortcut("Mute  Ctrl+Shift+M", "Mute  ⇧⌘M"));
     assert_ne!(element(&rt, "call-mic").fill, k.c.danger.bg, "no red once unmuted");
