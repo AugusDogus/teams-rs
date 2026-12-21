@@ -112,13 +112,29 @@ fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look, cx: &Cx<Teams
     if let Some(controls) = crate::window_frame::buttons(cx, t) {
         toolbar = toolbar.trailing(controls);
     }
+    let meeting_backed = s.m.win() == crate::host::Win::Meeting
+        && crate::window_frame::backs_canvas(s, cx, t)
+        && k.c.bg_base == t.canvas
+        && t.sidebar.a == 1.0;
+    let shell_kit;
+    let shell_k = if meeting_backed {
+        let mut kit = k.clone();
+        kit.c.bg_base = rune::Color::TRANSPARENT;
+        shell_kit = kit;
+        &shell_kit
+    } else {
+        k
+    };
     let shell = SplitView::new(main)
         .inspector(&pane, |s: &mut Teams| &mut s.ui.call_here.pane, side.unwrap_or_else(|| col().key("call-side-none")))
         .toolbar(toolbar)
         .titlebar_inset(cx.chrome_insets().leading)
         .flat_main(true)
-        .reduced_motion(cx.is_reduced_motion())
-        .build(k);
+        .reduced_motion(cx.is_reduced_motion());
+    let shell = if meeting_backed { shell.no_background() } else { shell }.build(shell_k);
+    let shell_box = el().key("call-shell").w_full().grow(1.0).min_h(0.0)
+        .children(meeting_backed.then(|| el().pin(Some(0.0), Some(0.0), Some(0.0), None).h(TOOLBAR_HEIGHT).fill(t.sidebar).inert()))
+        .child(shell);
     el().key("call-surface")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         // A press off the menus closes the one open; nothing under the
@@ -129,7 +145,7 @@ fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look, cx: &Cx<Teams
         // panel, as the GPUI app's: under the stage alone, a panel dragged
         // wide left it less room than its buttons take, and they ran out
         // over the panel and the window's edge (Augie, 2026-12-09).
-        .child(col().key("call-rows").w_full().h_full().child(el().key("call-shell").w_full().grow(1.0).min_h(0.0).child(shell)).child(bar(s, call, t, compact)))
+        .child(col().key("call-rows").w_full().h_full().child(shell_box).child(bar(s, call, t, compact)))
         .children(side::edge(s))
 }
 

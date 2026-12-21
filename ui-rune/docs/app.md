@@ -538,27 +538,40 @@ On Xwayland the meeting window opts into retaining the previous frame. The
 Linux build extends Rune's `retain_large_damage` option to discrete GPUs
 in `build/rune/linux-render.patch`. Rune can redraw the camera tile
 without repainting the entire meeting window. Its normal fallback to
-whole frames still applies. The same patch starts small Vulkan image
-and buffer pools at 1 MiB each on Linux. Larger allocations, subsequent
-slabs and host-visible staging buffers keep their original sizes.
+whole frames still applies. The same patch grows small Vulkan device
+pools gradually (256 to 512 KiB before 1 MiB and 4 MiB slabs), starts
+host-visible staging at 1 MiB, and keeps empty Windfoil outline textures
+at 1 × 1 until outlines are uploaded.
 
 For an opaque Linux window the frame casts its own shadow so Rune can
 skip shading the hidden centre. Translucent frames keep a separate
 shadow. A raised reaction bar inherits the transcript clip. The Linux
 patch skips reopening a window-sized rounded mask if the inherited
-clip already fits inside it and there is no rotation. Check both cases
-in `p3_hover_press` and inspect the bar in a native window on upgrades.
-The Linux frame can paint the main window's opaque background in the
-same pass. The root keeps a narrow band over the canvas at the rounded
-edges. Clip the content itself so the frame border never insets it.
-The observer bar paints its own background, so its outer container
-also needs only that band. Translucent themes keep every coat.
+clip already fits inside it and there is no rotation, and trims
+window-corner rounded clip radii from non-spatial primitives and
+surfaces whose clipped bounds stay clear of those corners so interior
+fills use the fast rect pipelines. Check both cases in `p3_hover_press`
+and inspect the bar in a native window on upgrades.
+The Linux frame paints the opaque canvas for both the main and meeting
+windows so `root`, `window`, `meeting-root` and `SplitView` skip
+redundant full-window fills. On Linux, `SplitView`'s flat pane draws
+1 px hairline strips before its children instead of a full-pane
+`border_sides` rect. Translucent themes keep every coat.
+In the transcript, `jump-to-latest` mounts with `chrome::instant()` after
+the composer beside `top-day` so their blur chips batch together, and
+starting a wheel scroll clears an unpinned message hover bar and ignores
+new bubble hover while gliding. Quiet empty `/updates` deltas leave the
+observer status line unchanged so an idle window does not redraw every
+thirty seconds.
 
 On Linux, `build/rune/blur.patch` skips unused rows in the shared backdrop
 texture. A date pill, a reaction bar and the composer can span most of the
 window while reading only narrow bands. Mark the padded blur regions
 before packing. Use the same offset for each copy and its first downsample.
 Other effects that read the whole target still get an unpacked copy.
+Keep the continuous copy on software renderers. Switching back to a
+long chat with packed rows took nearly four times as long on Mesa
+25.2.8's software Vulkan driver.
 On Rune upgrades, compare the settled pixels before scrolling, over a
 message, and back at the bottom, including fractional display scales.
 On Vulkan, batch short text and small fills on the general pipeline

@@ -298,7 +298,8 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     s.tell_sibling();
     let t = crate::view::window_appearance(s, cx);
     let size = cx.layout_size("meeting-root").unwrap_or([1000.0, 680.0]);
-    let root = col().key("meeting-root").w_full().h_full().fill(t.canvas);
+    let root = col().key("meeting-root").w_full().h_full();
+    let root = if crate::window_frame::backs_canvas(s, cx, &t) { root } else { root.fill(t.canvas) };
     if !s.call_drawn_here() {
         return root;
     }

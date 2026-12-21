@@ -85,6 +85,17 @@ impl Status {
         }
     }
 
+    /// Already online with a recorded refresh and no failure or partial
+    /// warning to clear (so an empty silent delta changes nothing shown).
+    pub fn is_steady_online(&self) -> bool {
+        match self {
+            Status::Offline => true,
+            Status::Observer(link) | Status::Live(link) => {
+                link.refreshed.is_some() && link.failed.is_none() && link.partial.is_none()
+            }
+        }
+    }
+
     /// The line's text, when one shows: an observer's (offline and the
     /// live copy show none).
     pub fn line(&self) -> Option<String> {

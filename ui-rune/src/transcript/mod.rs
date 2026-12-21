@@ -236,8 +236,8 @@ pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
                 (None, false) => anomaly_rune_ui::EmptyState::new("uncached-chat", &crate::icons::MESSAGE_SQUARE, "No messages cached for this chat.")
                     .description("Open it in the live app to load messages.").build(t.paint()),
             };
-            col().key("transcript-note").w_full().grow(1.0).min_h(0.0).px(crate::composer::SIDE_PAD).pb(composer_h)
-                .center().child(col().key("transcript-note-scroll").min_h(0.0).shrink().scroll(ScrollSpec { stick_bottom: false }).child(words))
+            (col().key("transcript-note").w_full().grow(1.0).min_h(0.0).px(crate::composer::SIDE_PAD).pb(composer_h)
+                .center().child(col().key("transcript-note-scroll").min_h(0.0).shrink().scroll(ScrollSpec { stick_bottom: false }).child(words)), None)
         }
         History::Known(messages) => {
             // Room below the newest message, none above the oldest: with
@@ -297,14 +297,13 @@ pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
             let surface = crate::scrollbar::Surface::Transcript(pane);
             let frame = col().w_full().grow(1.0).min_h(0.0);
             let mut area = crate::scrollbar::framed(s, surface, frame, crate::autoscroll::on_middle(s, surface, list));
-            if !s.ui.at_bottom[pane.ix()] && !messages.is_empty() {
-                area = area.child(jump_button(pane, composer_h, &t));
-            }
             // Where a link goes, in full, while the pointer is on it.
             area = area.children(crate::html_view::link_tip(s, pane, composer_h, &t));
             // What scrolls up under the header fades out there rather
             // than being sliced by its edge.
             area = area.child(rune::el().key("top-fade").pin(Some(0.0), Some(0.0), Some(0.0), None).h(TOP_FADE).gradient(t.canvas, t.canvas.alpha(0.0)).inert());
+            // Out of the list's clip: who reacted, over their chip.
+            let body = area.children(crate::reactions::chips::people_list(s, pane, &t));
             // The day of what is at the top, once its divider has
             // scrolled away: a heading gives the time alone, and this
             // says of which day. A pill by itself, on what floats, with
@@ -322,9 +321,8 @@ pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
                 let pill = parts::day_pill(day, &t).key("top-day").transition(crate::chrome::instant());
                 date = date.child(crate::chrome::transcript_chip(&t, pill));
             }
-            area = area.child(date);
-            // Out of the list's clip: who reacted, over their chip.
-            area.children(crate::reactions::chips::people_list(s, pane, &t))
+            let jump = (!s.ui.at_bottom[pane.ix()] && !messages.is_empty()).then(|| jump_button(pane, composer_h, &t));
+            (body, Some((jump, date)))
         }
     };
     // Pinned to the pane's foot and no taller than the pane (its height a
@@ -333,11 +331,17 @@ pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
     let pane_h = rune::memo::layout_size(pane.key()).map_or(0.0, |[_, h]| h);
     let composer = crate::composer::view(s, pane, typing, &t, floating).pin(Some(0.0), None, Some(0.0), Some(0.0));
     let composer = if pane_h > 0.0 { composer.max_h((pane_h - COMPOSER_HEADROOM).max(0.0)) } else { composer };
+    // Mount the floating transcript chips after the composer so their
+    // smaller blur regions do not touch the composer and all three blurs
+    // coalesce into a single split.
+    let (body, chips) = body;
     // Files dropped on the pane stage on its composer; while they are
     // dragged over it, its drop zone over everything.
+    let mut column = column.child(body).child(composer);
+    if let Some((jump, date)) = chips {
+        column = column.children(jump).child(date);
+    }
     column
-        .child(body)
-        .child(composer)
         .children(crate::composer::toast(s, pane, composer_h + 12.0, &t))
         .children(crate::composer::drop_zone(s, pane, &t))
         .on_drop_files(move |s: &mut Teams, files, _| s.drop_files(pane, files))
@@ -351,11 +355,10 @@ fn jump_button(pane: Pane, composer_h: f32, t: &Look) -> El {
         .radius(18.0)
         .border(1.0, k.c.border_muted)
         .on_press(move |s: &mut Teams, tx: &mut Tx| s.list_to_end(crate::scrollbar::Surface::Transcript(pane), tx));
-    let button = crate::chrome::transcript_chip(t, button).key("jump-to-latest");
-    // Fade in during the glide. At the bottom, retire the button with the
-    // last scroll frame instead of painting an exit over a stationary chat.
-    let fade = rune::Transition::opacity().springs(rune::SpringPair::new(k.motion.overlay, rune::Spring::NONE));
-    hrow().pin(Some(0.0), None, Some(0.0), Some(composer_h + 10.0)).justify_center().transition(fade).child(button)
+    // Mount directly in the main pass like the floating date pill so the chip
+    // blurs the live transcript instead of an empty offscreen opacity layer.
+    let button = crate::chrome::transcript_chip(t, button).key("jump-to-latest").transition(crate::chrome::instant());
+    hrow().pin(Some(0.0), None, Some(0.0), Some(composer_h + 10.0)).justify_center().transition(crate::chrome::instant()).child(button)
 }
 
 impl Teams {

@@ -55,13 +55,26 @@ impl Teams {
 
     /// An `/updates` response (`cold`: asked for without a sync token).
     pub fn on_updates(&mut self, cold: bool, result: anyhow::Result<UpdatesResponse>) -> bool {
-        let again = self.m.write().sync.updates.fetch.landed();
-        self.m.write().sync.updates.loading_since = None;
+        let again = self.m.write_here().sync.updates.fetch.landed();
+        let waited = self.m.write_here().sync.updates.loading_since.take().is_some();
         let changed = match result {
             Ok(updates) => {
-                let kept = self.apply_updates(cold, updates);
-                self.m.write().status.refreshed(kept);
-                true
+                let empty_delta = !cold
+                    && !updates.metadata.is_partial_data
+                    && updates.chats.is_empty()
+                    && updates.teams.is_empty()
+                    && updates.channels.is_empty()
+                    && updates.conversation_folders.conversation_folders.is_empty();
+                if empty_delta && self.m.read().status.is_steady_online() {
+                    if let Some(token) = updates.metadata.sync_token {
+                        self.m.write_here().sync.updates.token = Some(token);
+                    }
+                    waited
+                } else {
+                    let kept = self.apply_updates(cold, updates);
+                    self.m.write().status.refreshed(kept);
+                    true
+                }
             }
             Err(e) => {
                 log::warn!("sidebar not refreshed ({}): {e:#}", if cold { "cold" } else { "delta" });

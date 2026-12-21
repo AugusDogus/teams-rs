@@ -398,8 +398,17 @@ impl Teams {
         if running {
             tx.wake_after(Duration::ZERO);
         }
-        // Nothing the view reads changed: the list moves on rune's side.
-        tx.live_only();
+        let cleared_hover = if let Surface::Transcript(pane) = surface {
+            self.clear_unpinned_hover(pane)
+        } else {
+            false
+        };
+        if cleared_hover {
+            self.ui.scrollbars.pulse_day(surface);
+        } else {
+            // Nothing the view reads changed: the list moves on rune's side.
+            tx.live_only();
+        }
         true
     }
 

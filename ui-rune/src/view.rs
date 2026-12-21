@@ -148,6 +148,16 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         split.sidebar(&shell.pane, |s: &mut Teams| &mut s.ui.shell.pane, side)
             .main_min_width(crate::shell::MIN_MAIN)
     };
+    let split_kit;
+    let split_k = if window_frame::backs_main(s, cx, &t) && t.kit.c.bg_base == t.canvas {
+        // The window frame already paints the opaque canvas beneath the main pane.
+        let mut kit = t.kit.clone();
+        kit.c.bg_base = rune::Color::TRANSPARENT;
+        split_kit = kit;
+        &split_kit
+    } else {
+        &t.kit
+    };
     let split = split
         .toolbar(topbar::view(s, &t, main_w, cx, &mut bar_floating))
         .toolbar_in_panel()
@@ -155,7 +165,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .hide_sidebar_toggle()
         .titlebar_inset(inset)
         .reduced_motion(cx.is_reduced_motion())
-        .build(&t.kit);
+        .build(split_k);
     let overlay = shell.drawer_open().then(|| {
         let close = el().key("sidebar-dismiss").grow(1.0).h_full().fill(rune::Color::BLACK.alpha(0.5))
             .role("button").label("Hide sidebar")
@@ -191,7 +201,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .child(split)
         .children(settings.map(|page| page.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))));
     let window = if window_frame::backs_main(s, cx, &t) {
-        window.border(window_frame::EDGE, t.sidebar)
+        window
     } else {
         window.fill(t.sidebar)
     };
@@ -206,9 +216,14 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         None => window.h_full(),
         Some(bar) => {
             let outer = col().key("window").w_full().h_full();
-            // The root and status bar already cover the middle. Preserve
-            // both coats at the rounded window edges and for translucent themes.
-            let outer = if t.sidebar.a == 1.0 { outer.border(window_frame::EDGE, t.sidebar) } else { outer.fill(t.sidebar) };
+            // The frame, sidebar and status bar already cover the opaque window.
+            let outer = if window_frame::backs_main(s, cx, &t) {
+                outer
+            } else if t.sidebar.a == 1.0 {
+                outer.border(window_frame::EDGE, t.sidebar)
+            } else {
+                outer.fill(t.sidebar)
+            };
             outer.child(window.grow(1.0).min_h(0.0)).child(bar)
         }
     };

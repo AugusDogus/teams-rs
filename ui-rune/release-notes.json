@@ -1,7 +1,7 @@
 {
   "0.1.42": [
     "Reversing the mouse wheel keeps your place when older messages load.",
-    "On Linux, scrolling batches short labels and uses less temporary space for blurred backgrounds.",
+    "On Linux, scrolling and video calls use less GPU, CPU and video memory, and quiet background polls no longer redraw an idle window.",
     "On Windows, tooltips show text again and input methods keep the selection in place during composition.",
     "The web demo copies images without waiting for another click or keypress."
   ],

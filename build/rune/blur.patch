@@ -176,9 +176,9 @@
          }
          let b = reads.unwrap_or([0, 0, 1, 1]);
 -        let need = [b[2].saturating_sub(b[0]), b[3].saturating_sub(b[1])]
-+        // Keep the normal union copy for nearby regions and Metal blits.
++        // Software rasterizers switch chats faster with one continuous copy.
 +        let skip = reads.map_or(0, |bounds| rows.skipped(bounds[3] - 1));
-+        let packed = !self.prefer_backdrop_blit && skip >= 2 * pass::BACKDROP_STEP;
++        let packed = !self.is_software_adapter() && !self.prefer_backdrop_blit && skip >= 2 * pass::BACKDROP_STEP;
 +        let height = b[3].saturating_sub(b[1]) - if packed { skip } else { 0 };
 +        let need = [b[2].saturating_sub(b[0]), height]
              .map(|v| v.max(1).next_multiple_of(pass::BACKDROP_STEP));

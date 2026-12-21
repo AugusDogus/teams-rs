@@ -61,6 +61,7 @@ pub fn view(s: &Teams, call: &ActiveCall, which: CallSide, t: &Look, floating: &
         .key(format!("call-side-{}", title.to_lowercase()))
         .w_full()
         .h_full()
+        .fill(t.sidebar)
         .child(header)
         .child(rune_kit::Divider::horizontal().build(&t.kit))
         .child(col().key("call-side-body").w_full().grow(1.0).min_h(0.0).child(body))

@@ -84,6 +84,9 @@ impl Teams {
     /// The pointer came onto (or, after the grace, left) message `msg`'s
     /// bubble.
     pub fn note_bubble_hover(&mut self, pane: Pane, msg: &str, inside: bool) {
+        if inside && self.ui.scrollbars.is_gliding(crate::scrollbar::Surface::Transcript(pane)) {
+            return;
+        }
         let slot = &mut self.ui.reacts.hover[pane.ix()];
         match slot {
             Some(h) if h.msg == msg => h.bubble = inside,
@@ -108,6 +111,16 @@ impl Teams {
         if gone {
             self.ui.reacts.hover[pane.ix()] = None;
         }
+    }
+
+    /// Clear an unpinned hover bar when wheel scrolling starts so a hovered
+    /// bubble does not keep a raised blur chip active across scroll frames.
+    pub(crate) fn clear_unpinned_hover(&mut self, pane: Pane) -> bool {
+        let drop = self.ui.reacts.hover[pane.ix()].as_ref().is_some_and(|h| !self.bar_pinned(pane, &h.msg));
+        if drop {
+            self.ui.reacts.hover[pane.ix()] = None;
+        }
+        drop
     }
 
     /// The bar's React: the emoji picker for message `msg`, under the

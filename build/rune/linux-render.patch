@@ -30,15 +30,28 @@
 
          let large_host_buf = wants_map && matches!(kind, AllocationKind::Buffer(_)) && size >= DEDICATED_THRESHOLD;
          let large_dev_img = !wants_map && matches!(kind, AllocationKind::Image(_)) && size >= DEDICATED_THRESHOLD;
-@@ -586,5 +586,9 @@
+@@ -569,5 +569,7 @@
+         {
+             let mut state = lock_unpoison(&self.state);
++            let mut existing = 0u64;
+             if let Some(slabs) = state.pools.get_mut(&key) {
+                 for slab in slabs.iter_mut() {
++                    existing = existing.saturating_add(slab.pool.capacity());
+                     if let Some(tlsf) = slab.pool.allocate(size, align) {
+@@ -586,5 +588,14 @@
                          });
                      }
                  }
-+            } else if class == MemoryClass::GpuOnly && size <= 512 * 1024 {
-+                // Small UI buffers and images use separate pools. Start
-+                // each at 1 MiB, keeping the usual size for later slabs.
-+                slab_cap = 1024 * 1024;
              }
++            let need = size.max(align);
++            if class == MemoryClass::GpuOnly && need <= 256 * 1024 && existing < 1024 * 1024 {
++                // Grow small device pools gradually before allocating 4 MiB slabs.
++                slab_cap = need.saturating_mul(2).next_power_of_two().clamp(256 * 1024, 512 * 1024);
++            } else if (class == MemoryClass::GpuOnly && need <= 512 * 1024 && existing < 2 * 1024 * 1024)
++                || (class == MemoryClass::HostUpload && size <= 256 * 1024 && existing == 0)
++            {
++                slab_cap = 1024 * 1024;
++            }
          }
 --- a/crates/rune-runtime-paint/src/runtime/paint/build/cold.rs
 +++ b/crates/rune-runtime-paint/src/runtime/paint/build/cold.rs
@@ -146,3 +159,215 @@
 
  /// Effective minimum compact glyph run length. When `uber-shaders` is disabled, the primary
  /// `Uber::FlatCore` pipeline (`rect_fast`) cannot render wide glyphs, so runs of length `>= 1`
+--- a/crates/rune-kit-core/src/shell/split.rs
++++ b/crates/rune-kit-core/src/shell/split.rs
+@@ -686,21 +686,26 @@
+             .ml(if sidebar_open { 0.0 } else { frame })
+             .mr(if inspector_open { 0.0 } else { frame })
+             .mb(frame)
+-            .fill(c.bg_base)
+-            .motion(spring)
+-            .children(toolbar)
+-            .child(self.main.grow(1.0).min_h(0.0));
++            .motion(spring);
++        if c.bg_base.a > 0.0 {
++            card = card.fill(c.bg_base);
++        }
+         if self.flat {
+-            let sides = [
+-                if !self.in_panel && has_toolbar { 1.0 } else { 0.0 },
+-                if inspector_open { 1.0 } else { 0.0 },
+-                0.0,
+-                if sidebar_open { 1.0 } else { 0.0 },
+-            ];
+-            if sides.iter().any(|&w| w > 0.0) {
+-                card = card.border_sides(sides, c.border_muted);
+-            }
++            // Draw flat-pane hairlines as 1 px strips before children so the
++            // main pane does not rasterize a full-pane border_sides rect.
++            if !self.in_panel && has_toolbar {
++                card = card.child(el().pin(Some(0.0), Some(0.0), Some(0.0), None).h(1.0).fill(c.border_muted).inert());
++            }
++            if inspector_open {
++                card = card.child(el().pin(None, Some(0.0), Some(0.0), Some(0.0)).w(1.0).fill(c.border_muted).inert());
++            }
++            if sidebar_open {
++                card = card.child(el().pin(Some(0.0), Some(0.0), None, Some(0.0)).w(1.0).fill(c.border_muted).inert());
++            }
+         } else {
+             card = card.radius(k.radius.lg).border(1.0, c.border_muted).clip_rounded(k.radius.lg);
+         }
++        card = card
++            .children(toolbar)
++            .child(self.main.grow(1.0).min_h(0.0));
+         let mut below = row().key("main-row").w_full().grow(1.0).min_h(0.0).motion(spring).child(card);
+--- a/crates/rune-runtime-paint/src/runtime/paint/content/clip.rs
++++ b/crates/rune-runtime-paint/src/runtime/paint/content/clip.rs
+@@ -595,8 +595,67 @@
+ /// Applies `clip_radii` to `inst.fade[3]`, omitting corners that `inst`'s own rounded-rect SDF
+ /// already enforces identically or more tightly so edge coverage is anti-aliased once.
++fn clear_untouched_clip_radii(
++    shape_edges: [f32; 4],
++    clip_edges: [f32; 4],
++    clip_radii: [f32; 4],
++) -> Option<[f32; 4]> {
++    if !(shape_edges[2] > shape_edges[0]
++        && shape_edges[3] > shape_edges[1]
++        && clip_edges[2] > clip_edges[0]
++        && clip_edges[3] > clip_edges[1]
++        && shape_edges.iter().all(|v| v.is_finite())
++        && clip_edges.iter().all(|v| v.is_finite()))
++    {
++        return Some(clip_radii);
++    }
++    let cr = clamp_signed_radii(clip_edges, clip_radii);
++    if cr == [0.0; 4] {
++        return None;
++    }
++    let cut = intersect(shape_edges, clip_edges);
++    if !(cut[2] > cut[0] && cut[3] > cut[1]) {
++        return Some(clip_radii);
++    }
++    let mut next = cr;
++    let mut changed = false;
++    for (k, slot) in next.iter_mut().enumerate() {
++        let rk = cr[k];
++        if rk == 0.0 {
++            continue;
++        }
++        let (dx, dy) = corner_deltas(cut, clip_edges, k);
++        let e = crate::render::corner_extent(rk);
++        if dx >= e + 1.0 || dy >= e + 1.0 {
++            *slot = 0.0;
++            changed = true;
++        }
++    }
++    if !changed {
++        return Some(clip_radii);
++    }
++    if next == [0.0; 4] {
++        return None;
++    }
++    let orig_q = crate::render::unpack_clip_radii(crate::render::pack_clip_radii(clip_edges, clip_radii));
++    let next_q = crate::render::unpack_clip_radii(crate::render::pack_clip_radii(clip_edges, next));
++    if (0..4).all(|k| next[k] == 0.0 || next_q[k] == orig_q[k]) {
++        Some(next)
++    } else {
++        Some(clip_radii)
++    }
++}
++
+ #[inline]
+ #[doc(hidden)] pub fn apply_rounded_clip_to_instance(inst: &mut Instance, clip_radii: [f32; 4]) {
+     if let Some((shape_edges, shape_radii)) = rounded_box_shape(inst) {
++        let clip_radii = if inst.spatial_id() == 0 {
++            let Some(trimmed) = clear_untouched_clip_radii(shape_edges, inst.clip, clip_radii) else {
++                return;
++            };
++            trimmed
++        } else {
++            clip_radii
++        };
+         if let Some(radii) = residual_clip_radii(shape_edges, shape_radii, inst.clip, clip_radii) {
+             inst.round_clip_corners(radii);
+         }
+@@ -680,8 +725,9 @@
+         #[cfg(feature = "media")]
+         for surface in surfaces {
+             let [x, y, w, h] = surface.rect;
+             let residual = if w > 0.0 && h > 0.0 {
+-                residual_clip_radii([x, y, x + w, y + h], surface.radii, clip, radii)
++                clear_untouched_clip_radii([x, y, x + w, y + h], clip, radii)
++                    .and_then(|r| residual_clip_radii([x, y, x + w, y + h], surface.radii, clip, r))
+             } else {
+                 Some(radii)
+             };
+--- a/crates/rune-render-core/src/outlines.rs
++++ b/crates/rune-render-core/src/outlines.rs
+@@ -160,7 +160,7 @@
+     let min_rows = MIN_ROWS.min(max_rows);
+     let target_rows = rows.max(min_rows).next_power_of_two().min(max_rows);
+     rows > cur_rows
+-        || (rows == 0 && cur_rows > min_rows)
++        || (rows == 0 && cur_rows > 0)
+         || (!gpu_outline_backing
+             && cur_rows >= target_rows.saturating_mul(4)
+             && has_full_cpu_texels)
+@@ -205,8 +205,9 @@
+         store: &dyn OutlineSurface,
+         staging_lost: bool,
+     ) -> bool {
+-        let Some(cur_rows) = self.uber.outlines().map(rune_gpu::Texture::height) else {
++        let Some(tex) = self.uber.outlines() else {
+             return store.has_records()
+                 && self.uber.support() != OutlineSupport::Unavailable;
+         };
++        let cur_rows = if tex.width() == 1 { 0 } else { tex.height() };
+         outline_store_needs_upload(
+@@ -221,10 +222,11 @@
+     pub fn outline_texture(device: &rune_gpu::Device, rows: u32) -> rune_gpu::Texture {
++        let (width, height) = if rows == 0 { (1, 1) } else { (OUTLINE_WIDTH, rows) };
+         let usage = if GPU_OUTLINE_BACKING {
+             rune_gpu::TextureUsages::TEXTURE_BINDING | rune_gpu::TextureUsages::COPY_DST | rune_gpu::TextureUsages::COPY_SRC
+         } else {
+             rune_gpu::TextureUsages::TEXTURE_BINDING | rune_gpu::TextureUsages::COPY_DST
+         };
+         device.create_texture(&rune_gpu::TextureDescriptor {
+             label: Some("glyph outlines"),
+-            size: rune_gpu::Extent3d { width: OUTLINE_WIDTH, height: rows, depth_or_array_layers: 1 },
++            size: rune_gpu::Extent3d { width, height, depth_or_array_layers: 1 },
+             mip_level_count: 1,
+@@ -252,5 +254,6 @@
+     fn upload_outlines_impl(&mut self, device: &rune_gpu::Device, staging: &Staging, atlas: &mut dyn GlyphAtlas) -> bool {
+         let store = atlas.outlines_mut();
+         let max_rows = self.max_texture_dim;
+-        let Some(cur_rows) = self.uber.outlines().map(rune_gpu::Texture::height) else { return false };
++        let Some(tex) = self.uber.outlines() else { return false };
++        let cur_rows = if tex.width() == 1 { 0 } else { tex.height() };
+         store.limit_rows(max_rows);
+@@ -292,10 +295,10 @@
+             self.rebind_all(device);
+             mutated = true;
+-        } else if rows == 0 && cur_rows > min_rows {
+-            // Emptied outline store: shrink straight back to `MIN_ROWS` on all backends with zero `COPY_SRC`.
++        } else if rows == 0 && cur_rows > 0 {
++            // Emptied outline store: shrink to a 1x1 dummy texture to avoid a 512 KiB tiled allocation.
+             self.submit_fills();
+             if let variant::Uber::Windfoil { outlines, .. } = &mut self.uber {
+-                *outlines = Self::outline_texture(device, min_rows).into();
++                *outlines = Self::outline_texture(device, 0).into();
+             }
+             self.rebind_all(device);
+             mutated = true;
+@@ -338,16 +341,17 @@
+     fn shrink_idle_outlines_impl(&mut self) -> bool {
+-        let Some(cur_rows) = self.uber.outlines().map(rune_gpu::Texture::height) else {
++        let Some(tex) = self.uber.outlines() else {
+             return false;
+         };
++        let cur_rows = if tex.width() == 1 { 0 } else { tex.height() };
+         let max_rows = self.max_texture_dim;
+         let min_rows = MIN_ROWS.min(max_rows);
+         let used_rows = self.uploads.outline_used_rows;
+         let target_rows = used_rows.max(min_rows).next_power_of_two().min(max_rows);
+-        let shrink_empty = used_rows == 0 && cur_rows > min_rows;
++        let shrink_empty = used_rows == 0 && cur_rows > 0;
+         let shrink_hysteresis = GPU_OUTLINE_BACKING && cur_rows >= target_rows.saturating_mul(4);
+         if !shrink_empty && !shrink_hysteresis {
+             return false;
+         }
+         let Some(device) = self.live_device_for_trim() else { return false };
+-        let new_rows = if shrink_empty { min_rows } else { target_rows };
++        let new_rows = if shrink_empty { 0 } else { target_rows };
+         let staging = if !shrink_empty && used_rows > 0 {
+--- a/crates/rune-render-core/src/variant.rs
++++ b/crates/rune-render-core/src/variant.rs
+@@ -459,6 +459,7 @@
+             match effect {
+                 Effect::Build => {
+                     use super::pipelines::cache;
+-                    let outlines = rune_staging::OwnedTexture::from(Self::outline_texture(device, outlines::MIN_ROWS));
++                    // Start with a 1x1 placeholder until Windfoil outlines are actually uploaded.
++                    let outlines = rune_staging::OwnedTexture::from(Self::outline_texture(device, 0));
+
+                     #[cfg(any(test, feature = "test-hooks"))]

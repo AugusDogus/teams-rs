@@ -48,7 +48,7 @@ def prepare(rev, source, target, names, patches):
 
 
 def patched_config(packages):
-    names = ("rune-motion", "rune-host", "rune-window", "rune-gpu", "rune-runtime-paint", "rune-render-core", "rune-render-fx", "rune-runtime")
+    names = ("rune-motion", "rune-host", "rune-window", "rune-gpu", "rune-runtime-paint", "rune-render-core", "rune-render-fx", "rune-runtime", "rune-kit-core")
     patches = [PATCHES / name for name in ("alpha.patch", "x11-state.patch", "x11-pace.patch", "linux-render.patch", "blur.patch", "relative.patch")]
     rev = tomllib.loads((APP / "Cargo.toml").read_text())["dependencies"]["rune"]["rev"]
     source = f"git+{URL}?rev={rev}#{rev}"

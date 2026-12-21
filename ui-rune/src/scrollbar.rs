@@ -258,6 +258,18 @@ impl Scrollbars {
         self.bars.iter().filter(|(_, b)| b.smooth.running()).map(|(s, _)| *s).collect()
     }
 
+    /// Whether `surface` is currently in a wheel glide or fling.
+    pub(crate) fn is_gliding(&self, surface: Surface) -> bool {
+        self.bars.get(&surface).is_some_and(|b| b.smooth.running())
+    }
+
+    /// Pulse the floating day pill on a hand scroll that also triggers a view rebuild.
+    pub(crate) fn pulse_day(&self, surface: Surface) {
+        if let Some(bar) = self.bars.get(&surface) {
+            bar.day.pulse(1.0, 0.0, HOLD);
+        }
+    }
+
     /// Stop `surface`'s glide or fling: another hand moves the list.
     /// Whether one was under way.
     pub(crate) fn stop(&mut self, surface: Surface) -> bool {

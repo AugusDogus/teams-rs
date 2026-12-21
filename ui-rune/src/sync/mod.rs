@@ -233,7 +233,7 @@ impl Teams {
     /// minutes. Typists time out on the window's own timers.
     pub fn on_tick(&mut self) -> bool {
         let n = self.m.read().sync.ticks;
-        self.m.write().sync.ticks += 1;
+        self.m.write_here().sync.ticks += 1;
         if n.is_multiple_of(5) {
             for pane in Pane::ALL {
                 self.load_messages(pane, true);
