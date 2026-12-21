@@ -72,6 +72,21 @@ pub(crate) fn emoji_name(key: &str) -> &str {
     key.split_once(';').map_or(key, |(name, _)| name)
 }
 
+/// Push a disk-cached or freshly fetched catalog into the process-global
+/// HTML emoji table so outgoing markup agrees with the composer's marks.
+pub(crate) fn sync_emoji_table(cache: &Cache, catalog: &EmojiCatalog) {
+    if matches!(cache, Cache::Disk(_)) {
+        teams_model::html::set_emoji_table(
+            catalog
+                .categories
+                .iter()
+                .flat_map(|c| c.emoticons.iter())
+                .filter_map(|e| e.unicode.clone().map(|u| (u, e.id.clone(), e.description.clone())))
+                .collect(),
+        );
+    }
+}
+
 /// The picture reaction `key` is drawn with: a custom emoji's own, else
 /// the Fluent art.
 pub fn reaction_pic(key: &str) -> Pic {
@@ -388,6 +403,7 @@ impl Teams {
         match result {
             Ok(c) if !c.categories.is_empty() => {
                 self.keep_json("emoji-catalog.json", &c);
+                sync_emoji_table(&self.svc.cache, &c);
                 self.m.write().emoji.set_catalog(c, CatalogFrom::Service);
                 self.want_quick_reactions();
                 // The boxes' emoji as the new catalog finds them, their art

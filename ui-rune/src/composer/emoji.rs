@@ -161,6 +161,15 @@ mod tests {
     }
 
     #[test]
+    fn a_classic_shared_emoticon_marks_past_the_official_default() {
+        let glyphs = EmojiGlyphs::new(&catalog(&[("facepalm", "🤦"), ("1f926_personfacepalming", "🤦")]));
+        assert_eq!(glyphs.marked("🤦", "1f926_personfacepalming"), "🤦");
+        let classic = glyphs.marked("🤦", "facepalm");
+        assert_eq!(classic, "🤦\u{E0100}");
+        assert_eq!(keys(&glyphs, &format!("{classic} 🤦")), ["facepalm", "1f926_personfacepalming"]);
+    }
+
+    #[test]
     fn the_longest_glyph_is_found_and_its_range_is_its_bytes() {
         // A toned thumb is one emoji, not a thumb and a tone; the selector
         // is part of the heart it follows.

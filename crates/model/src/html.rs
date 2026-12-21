@@ -127,6 +127,7 @@ pub fn glyph_meaning_first<T>(emoticons: &mut [T], key: impl Fn(&T) -> &str) {
 
 /// The catalog's emoji as `(unicode, key, title)`, in the catalog's order.
 pub fn set_emoji_table(mut table: Vec<(String, String, String)>) {
+    glyph_meaning_first(&mut table, |(_, key, _)| key);
     let shared = glyph_sharers(table.iter().map(|(unicode, key, _)| (key.as_str(), unicode.as_str())));
     table.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(&b.0)));
     let mut buckets: BTreeMap<char, Vec<usize>> = BTreeMap::new();
@@ -1276,6 +1277,10 @@ mod message_html_tests {
             ("🇺🇸".into(), "1f1fa_1f1f8_flagunitedstates".into(), "Flag".into()),
             ("🤞".into(), "fingerscrossed".into(), "Fingers crossed".into()),
             ("🤞".into(), "crossedfingers".into(), "Crossed fingers".into()),
+            ("🤦".into(), "facepalm".into(), "Facepalm".into()),
+            ("🤦".into(), "1f926_personfacepalming".into(), "Person facepalming".into()),
+            ("👍".into(), "like".into(), "Yes".into()),
+            ("👍".into(), "yes".into(), "Thumbs up".into()),
         ]);
         let pic = |key: &str, u: &str| fluent_emoji_img(key, u);
         // Another client's markup: the key names the picture.
@@ -1320,6 +1325,17 @@ mod message_html_tests {
         let both = emoji_to_teams_markup(&format!("<p>{marked}🤞 ok</p>"));
         assert!(both.starts_with(&format!("<p>{hand}<span")) && both.contains(r#"itemid="fingerscrossed""#) && both.ends_with(" ok</p>"), "{both}");
         assert!(!both.chars().any(is_emoticon_mark));
+        // Where the official table overrides catalog order (facepalm before
+        // 1f926_personfacepalming, like before yes), bare glyphs send the
+        // official default and the first alternate mark sends the classic one.
+        assert_eq!(emoticon_text("1f926_personfacepalming").as_deref(), Some("🤦"));
+        assert_eq!(emoticon_text("facepalm").as_deref(), Some("🤦\u{E0100}"));
+        assert!(emoji_to_teams_markup("<p>🤦</p>").contains(r#"itemid="1f926_personfacepalming""#));
+        assert!(emoji_to_teams_markup("<p>🤦\u{E0100}</p>").contains(r#"itemid="facepalm""#));
+        assert_eq!(emoticon_text("yes").as_deref(), Some("👍"));
+        assert_eq!(emoticon_text("like").as_deref(), Some("👍\u{E0100}"));
+        assert!(emoji_to_teams_markup("<p>👍\u{E0100}</p>").contains(r#"itemid="like""#));
+        assert!(emoji_to_teams_markup("<p>👍</p>").contains(r#"itemid="yes""#));
         let (html, _) = process_message_html(&format!("<p>luck {hand} {}</p>", emoji_to_teams_markup("🤞")));
         let lifted = mark_emoticons(&html);
         assert!(lifted.contains(&format!("alt=\"{marked}\"")) && lifted.contains("alt=\"🤞\""), "{lifted}");
