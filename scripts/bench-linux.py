@@ -27,12 +27,14 @@ for two hours and sample both counters directly every minute.
 from __future__ import annotations
 
 import argparse
+import ctypes
 import json
 from math import isfinite
 from pathlib import Path
 from statistics import median
 import subprocess
 import sys
+import threading
 import time
 
 
@@ -63,12 +65,184 @@ def check_tree(pid: int, name: str, children: dict[int, list[int]]) -> None:
         pending.extend(children.get(current, []))
 
 
+NVML_SUCCESS = 0
+NVML_ERROR_INSUFFICIENT_SIZE = 7
+NVML_ERROR_NOT_FOUND = 6
+NVML_VALUE_NOT_AVAILABLE = 0xFFFFFFFFFFFFFFFF
+
+
+class _NvmlProcessInfoV2(ctypes.Structure):
+    _fields_ = [
+        ("pid", ctypes.c_uint),
+        ("usedGpuMemory", ctypes.c_ulonglong),
+        ("gpuInstanceId", ctypes.c_uint),
+        ("computeInstanceId", ctypes.c_uint),
+    ]
+
+
+class _NvmlProcessUtilSample(ctypes.Structure):
+    _fields_ = [
+        ("pid", ctypes.c_uint),
+        ("timeStamp", ctypes.c_ulonglong),
+        ("smUtil", ctypes.c_uint),
+        ("memUtil", ctypes.c_uint),
+        ("encUtil", ctypes.c_uint),
+        ("decUtil", ctypes.c_uint),
+    ]
+
+
+class _NvmlSampler:
+    """Fallback per-process GPU 3D % and VRAM sampler via libnvidia-ml.so.1.
+
+    Used only when Strobe omits DRM fdinfo GPU counters (proprietary NVIDIA
+    driver). Samples smUtil (3D/shader, excluding video dec/enc engines) over
+    the recording window and reads graphics process VRAM at the endpoint.
+    """
+
+    def __init__(self, root_pid: int) -> None:
+        self.root_pid = root_pid
+        self._lib = None
+        self._handles: list[ctypes.c_void_p] = []
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._buckets: list[float] = []
+        self._vram_mib: float | None = None
+        self._last_ts: dict[int, int] = {}
+
+    def start(self) -> bool:
+        try:
+            lib = ctypes.CDLL("libnvidia-ml.so.1")
+        except OSError:
+            return False
+        if lib.nvmlInit_v2() != NVML_SUCCESS:
+            return False
+        count = ctypes.c_uint(0)
+        if lib.nvmlDeviceGetCount_v2(ctypes.byref(count)) != NVML_SUCCESS or count.value == 0:
+            lib.nvmlShutdown()
+            return False
+        handles: list[ctypes.c_void_p] = []
+        for idx in range(count.value):
+            handle = ctypes.c_void_p()
+            if lib.nvmlDeviceGetHandleByIndex_v2(idx, ctypes.byref(handle)) == NVML_SUCCESS:
+                handles.append(handle)
+        if not handles:
+            lib.nvmlShutdown()
+            return False
+        self._lib = lib
+        self._handles = handles
+        now_us = int(time.time() * 1_000_000)
+        self._last_ts = {idx: now_us for idx in range(len(handles))}
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+        return True
+
+    def stop(self) -> dict[str, float]:
+        if self._lib is None:
+            return {}
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=5.0)
+        self._sample_util()
+        vram = self._sample_vram()
+        if vram is not None:
+            self._vram_mib = vram
+        try:
+            self._lib.nvmlShutdown()
+        except Exception:
+            pass
+        self._lib = None
+        out: dict[str, float] = {}
+        if self._buckets:
+            out["gpu_percent"] = round(sum(self._buckets) / len(self._buckets), 3)
+        if self._vram_mib is not None:
+            out["vram_mib"] = round(self._vram_mib, 1)
+        return out
+
+    def _run(self) -> None:
+        while not self._stop.wait(1.0):
+            self._sample_util()
+
+    def _tree_pids(self) -> set[int]:
+        children = process_tree()
+        seen: set[int] = set()
+        pending = [self.root_pid]
+        while pending:
+            cur = pending.pop()
+            if cur in seen:
+                continue
+            seen.add(cur)
+            pending.extend(children.get(cur, []))
+        return seen
+
+    def _sample_util(self) -> None:
+        if self._lib is None:
+            return
+        pids = self._tree_pids()
+        fn = getattr(self._lib, "nvmlDeviceGetProcessUtilization", None)
+        if fn is None:
+            return
+        total_sm = 0.0
+        for idx, handle in enumerate(self._handles):
+            last_ts = self._last_ts.get(idx, 0)
+            count = ctypes.c_uint(64)
+            buf = (_NvmlProcessUtilSample * count.value)()
+            rc = fn(handle, buf, ctypes.byref(count), ctypes.c_ulonglong(last_ts))
+            if rc == NVML_ERROR_INSUFFICIENT_SIZE and count.value > 0:
+                buf = (_NvmlProcessUtilSample * count.value)()
+                rc = fn(handle, buf, ctypes.byref(count), ctypes.c_ulonglong(last_ts))
+            if rc == NVML_ERROR_NOT_FOUND or rc != NVML_SUCCESS:
+                continue
+            per_ts: dict[int, int] = {}
+            max_ts = last_ts
+            for i in range(count.value):
+                s = buf[i]
+                if s.timeStamp > max_ts:
+                    max_ts = s.timeStamp
+                if s.pid in pids and s.smUtil <= 100:
+                    per_ts[s.timeStamp] = per_ts.get(s.timeStamp, 0) + int(s.smUtil)
+            self._last_ts[idx] = max_ts
+            if per_ts:
+                total_sm += sum(min(100, v) for v in per_ts.values()) / len(per_ts)
+        self._buckets.append(min(100.0, total_sm))
+
+    def _sample_vram(self) -> float | None:
+        if self._lib is None:
+            return None
+        pids = self._tree_pids()
+        fn = (
+            getattr(self._lib, "nvmlDeviceGetGraphicsRunningProcesses_v3", None)
+            or getattr(self._lib, "nvmlDeviceGetGraphicsRunningProcesses_v2", None)
+        )
+        if fn is None:
+            return None
+        total_bytes = 0
+        for handle in self._handles:
+            count = ctypes.c_uint(64)
+            buf = (_NvmlProcessInfoV2 * count.value)()
+            rc = fn(handle, ctypes.byref(count), buf)
+            if rc == NVML_ERROR_INSUFFICIENT_SIZE and count.value > 0:
+                buf = (_NvmlProcessInfoV2 * count.value)()
+                rc = fn(handle, ctypes.byref(count), buf)
+            if rc != NVML_SUCCESS:
+                return None
+            for i in range(count.value):
+                info = buf[i]
+                if info.pid in pids and info.usedGpuMemory != NVML_VALUE_NOT_AVAILABLE:
+                    total_bytes += int(info.usedGpuMemory)
+        return total_bytes / (1024 * 1024)
+
+
 def record(strobe: str, pid: int, name: str) -> dict[str, int | float]:
     check_tree(pid, name, process_tree())
-    result = json.loads(subprocess.check_output([
-        strobe, "record", f"pid:{pid}", "--for", f"{SECONDS}s", "--probes", "timing",
-        "--pin", "none", "--power", "keep", "--json",
-    ]))
+    nvml = _NvmlSampler(pid)
+    nvml.start()
+    try:
+        result = json.loads(subprocess.check_output([
+            strobe, "record", f"pid:{pid}", "--for", f"{SECONDS}s", "--probes", "timing",
+            "--pin", "none", "--power", "keep", "--json",
+        ]))
+    finally:
+        nvml_metrics = nvml.stop()
     if (not result["valid"] or result["timing"] != "clean" or result["process"] != name
             or result["duration_ms"] != SECONDS * 1000):
         sys.exit(f"Invalid recording for {name}. Check 'strobe query {result['id']} summary' before retrying.")
@@ -93,10 +267,13 @@ def record(strobe: str, pid: int, name: str) -> dict[str, int | float]:
         "private_bytes": sum(p["private_working_set"] for p in processes),
         "cpu_percent": metrics["cpu.app.total"],
     }
-    # Some drivers expose no per-process counters. Missing is distinct from idle.
+    # Some drivers expose no per-process DRM fdinfo counters. Fall back to NVML
+    # on proprietary NVIDIA drivers; otherwise missing is distinct from idle.
     for key, field, _ in OPTIONAL_COUNTERS:
         if key not in refused and metrics.get(key) is not None and isfinite(metrics[key]) and metrics[key] >= 0:
             sample[field] = metrics[key]
+        elif field in nvml_metrics and isfinite(nvml_metrics[field]) and nvml_metrics[field] >= 0:
+            sample[field] = nvml_metrics[field]
         else:
             print(f"Strobe could not read {key} for {name}. Omitting this metric.", file=sys.stderr)
     return sample

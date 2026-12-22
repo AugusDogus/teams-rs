@@ -37,3 +37,44 @@ class BenchLinux(unittest.TestCase):
                 patch.object(bench.subprocess, "check_output", side_effect=[json.dumps(result), json.dumps(memory)]):
             with self.assertRaisesRegex(SystemExit, "helper exited"):
                 bench.record("strobe", 1, "teams")
+
+    def test_nvml_fallback_fills_gpu_metrics_only_when_strobe_omits_them(self):
+        result = {
+            "id": "test", "valid": True, "timing": "clean", "process": "teams", "duration_ms": 30000,
+            "values": {"cpu.app.total": 1.5, "cpu.wakes": 42.0},
+            "refused": {"gpu.process.3d": "unreadable", "gpu.vram": "unreadable"},
+        }
+        memory = {"reading": {"unreadable": 0, "processes": [{"pid": 1, "private_working_set": 2048}]}}
+
+        class FakeNvml:
+            def __init__(self, pid):
+                self.pid = pid
+            def start(self):
+                return True
+            def stop(self):
+                return {"gpu_percent": 1.25, "vram_mib": 48.5}
+
+        with patch.object(bench, "process_tree", return_value={}), \
+                patch.object(Path, "read_text", return_value="teams"), \
+                patch.object(bench, "memory_snapshot", return_value={"pss_bytes": 4096, "private_bytes": 2048}), \
+                patch.object(bench, "_NvmlSampler", FakeNvml), \
+                patch.object(bench.subprocess, "check_output", side_effect=[json.dumps(result), json.dumps(memory)]):
+            row = bench.record("strobe", 1, "teams")
+        self.assertEqual(row["gpu_percent"], 1.25)
+        self.assertEqual(row["vram_mib"], 48.5)
+        self.assertEqual(row["switches_per_second"], 42.0)
+
+        # When Strobe already reports GPU metrics, Strobe values win over NVML.
+        result_with_gpu = {
+            "id": "test2", "valid": True, "timing": "clean", "process": "teams", "duration_ms": 30000,
+            "values": {"cpu.app.total": 1.5, "cpu.wakes": 42.0, "gpu.process.3d": 0.4, "gpu.vram": 30.0},
+            "refused": {},
+        }
+        with patch.object(bench, "process_tree", return_value={}), \
+                patch.object(Path, "read_text", return_value="teams"), \
+                patch.object(bench, "memory_snapshot", return_value={"pss_bytes": 4096, "private_bytes": 2048}), \
+                patch.object(bench, "_NvmlSampler", FakeNvml), \
+                patch.object(bench.subprocess, "check_output", side_effect=[json.dumps(result_with_gpu), json.dumps(memory)]):
+            row2 = bench.record("strobe", 1, "teams")
+        self.assertEqual(row2["gpu_percent"], 0.4)
+        self.assertEqual(row2["vram_mib"], 30.0)

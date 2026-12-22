@@ -7,10 +7,12 @@ import json
 import os
 import re
 import runpy
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 from pathlib import Path
 
@@ -21,7 +23,12 @@ sys.path.insert(0, str(SCRIPTS))
 import beta
 
 release_check = runpy.run_path(str(SCRIPTS / "bench-release.py"))
-LAB = "/mnt/cache/dev/teams-release-bench"
+DEFAULT_GCP_ZONES = (
+    "us-central1-a,us-central1-b,us-central1-c,"
+    "us-east1-b,us-east1-c,us-east1-d,"
+    "us-east4-a,us-east4-b,us-east4-c,"
+    "us-west1-a,us-west1-b,us-west4-a"
+)
 BASE = "551c6e171b8464a0a6e6730db5007b489ea85838"
 ROOT = Path.home() / ".local/share/teams-bench"
 RESULTS = ROOT / "reports"
@@ -106,13 +113,110 @@ def metadata(feed):
     }
 
 
-def measure(before, after):
-    host = os.environ["TEAMS_BUILD_HOST"]
-    ssh = ["ssh", "-oBatchMode=yes", "-oServerAliveInterval=30", host]
+def lab_dir():
+    default = "/var/lib/teams-bench/release" if os.environ.get("TEAMS_BENCH_GCP_PROJECT") else "/mnt/cache/dev/teams-release-bench"
+    return os.environ.get("TEAMS_BENCH_LAB", default)
+
+
+@contextlib.contextmanager
+def lab_connection():
+    project = os.environ.get("TEAMS_BENCH_GCP_PROJECT", "").strip()
+    if not project:
+        host = os.environ["TEAMS_BUILD_HOST"]
+        ssh = ["ssh", "-oBatchMode=yes", "-oServerAliveInterval=30", host]
+        yield host, ssh, None, False
+        return
+
+    gcloud = os.environ.get("TEAMS_BENCH_GCLOUD", str(Path.home() / ".local/bin/gcloud"))
+    snapshot = os.environ.get("TEAMS_BENCH_GCP_SNAPSHOT", "teams-bench-lab-v1")
+    machine = os.environ.get("TEAMS_BENCH_GCP_MACHINE", "g2-standard-4")
+    zones = [z.strip() for z in os.environ.get("TEAMS_BENCH_GCP_ZONES", DEFAULT_GCP_ZONES).split(",") if z.strip()]
+    user = os.environ.get("TEAMS_BENCH_GCP_USER", os.environ.get("USER", "augie"))
+    ssh_key = os.environ.get("TEAMS_BENCH_GCP_SSH_KEY", str(Path.home() / ".ssh/google_compute_engine"))
+    name = f"teams-bench-run-{os.getpid()}-{int(time.time())}"
+    chosen_zone = None
+    last_err = ""
+    for zone in zones:
+        proc = subprocess.run(
+            [
+                gcloud,
+                "compute",
+                "instances",
+                "create",
+                name,
+                f"--project={project}",
+                f"--zone={zone}",
+                f"--machine-type={machine}",
+                "--provisioning-model=SPOT",
+                "--instance-termination-action=DELETE",
+                "--maintenance-policy=TERMINATE",
+                f"--source-snapshot={snapshot}",
+                "--boot-disk-size=50GB",
+                "--boot-disk-type=pd-balanced",
+                "--boot-disk-auto-delete",
+                "--quiet",
+            ],
+            text=True,
+            capture_output=True,
+        )
+        if proc.returncode == 0:
+            chosen_zone = zone
+            print(f"Started ephemeral Spot benchmark VM {name} in {zone}", file=sys.stderr)
+            break
+        last_err = (proc.stderr or proc.stdout).strip()
+        if any(s in last_err for s in ("ZONE_RESOURCE_POOL_EXHAUSTED", "stockout", "does not have enough resources")):
+            print(f"Zone {zone} has no {machine} Spot capacity, trying next", file=sys.stderr)
+            continue
+        raise RuntimeError(f"Failed creating {name} in {zone}: {last_err}")
+    if not chosen_zone:
+        raise RuntimeError(f"No Spot {machine} capacity across zones ({', '.join(zones)}): {last_err}")
+
+    try:
+        ip = run(
+            gcloud,
+            "compute",
+            "instances",
+            "describe",
+            name,
+            f"--project={project}",
+            f"--zone={chosen_zone}",
+            "--format=value(networkInterfaces[0].accessConfigs[0].natIP)",
+        )
+        host = f"{user}@{ip}"
+        ssh_opts = [
+            "-i",
+            ssh_key,
+            "-oBatchMode=yes",
+            "-oStrictHostKeyChecking=no",
+            "-oUserKnownHostsFile=/dev/null",
+            "-oConnectTimeout=5",
+            "-oServerAliveInterval=30",
+        ]
+        ssh = ["ssh", *ssh_opts, host]
+        for _ in range(30):
+            if subprocess.run([*ssh, "true"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+                break
+            time.sleep(3)
+        else:
+            raise RuntimeError(f"Timed out waiting for SSH on {name} ({ip})")
+        subprocess.run([*ssh, "sudo touch /tmp/teams-bench-active"], check=True)
+        rsync_e = "ssh " + " ".join(shlex.quote(o) for o in ssh_opts)
+        yield host, ssh, rsync_e, True
+    finally:
+        print(f"Deleting ephemeral benchmark VM {name} in {chosen_zone}", file=sys.stderr)
+        subprocess.run(
+            [gcloud, "compute", "instances", "delete", name, f"--project={project}", f"--zone={chosen_zone}", "--quiet"],
+            check=False,
+        )
+
+
+def measure(before, after, check_only=False):
+    lab = lab_dir()
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp)
-        for name, feed in (("previous", before), ("current", after)):
-            release_check["fetch"](feed, path / (name + ".tar.zst"))
+        if not check_only:
+            for name, feed in (("previous", before), ("current", after)):
+                release_check["fetch"](feed, path / (name + ".tar.zst"))
         stage = path / "scripts"
         stage.mkdir()
         for script in (SCRIPTS / "bench").glob("*"):
@@ -120,17 +224,30 @@ def measure(before, after):
                 shutil.copy(script, stage)
         for name in ("bench-linux.py", "bench-rune.py", "rune_inspector.py", "callharness/native-session.sh"):
             shutil.copy(SCRIPTS / name, stage)
-        scratch = run(*ssh, f"mktemp -d {LAB}/run.XXXXXXXX")
-        if not re.fullmatch(re.escape(LAB) + r"/run\.[a-zA-Z0-9]{8}", scratch):
-            raise ValueError("Invalid benchmark workspace")
-        try:
-            subprocess.run(["rsync", "-a", tmp + "/", host + ":" + scratch + "/"], check=True)
-            command = (
-                f"cd {scratch} && flock -w 120 ../run.lock timeout 4h bash scripts/remote.sh >&2 && cat result.json"
-            )
-            return json.loads(run(*ssh, command))
-        finally:
-            subprocess.run([*ssh, f"rm -rf -- {scratch}"], check=True)
+        with lab_connection() as (host, ssh, rsync_e, use_sudo):
+            sudo_prefix = "sudo " if use_sudo else ""
+            scratch = run(*ssh, f"{sudo_prefix}mktemp -d {lab}/run.XXXXXXXX")
+            if not re.fullmatch(re.escape(lab) + r"/run\.[a-zA-Z0-9]{8}", scratch):
+                raise ValueError("Invalid benchmark workspace")
+            try:
+                rsync_cmd = ["rsync", "-a"]
+                if rsync_e:
+                    rsync_cmd.extend(["-e", rsync_e])
+                if use_sudo:
+                    rsync_cmd.append("--rsync-path=sudo rsync")
+                rsync_cmd.extend([tmp + "/", host + ":" + scratch + "/"])
+                subprocess.run(rsync_cmd, check=True)
+                if check_only:
+                    subprocess.run(
+                        [*ssh, f"{sudo_prefix}bash -c {shlex.quote(f'cd {scratch} && bash scripts/remote.sh --check')}"],
+                        check=True,
+                    )
+                    return {"checked": True}
+                inner = f"cd {scratch} && flock -w 120 ../run.lock timeout 4h bash scripts/remote.sh >&2 && cat result.json"
+                remote_cmd = f"sudo bash -c {shlex.quote(inner)}" if use_sudo else inner
+                return json.loads(run(*ssh, remote_cmd))
+            finally:
+                subprocess.run([*ssh, f"{sudo_prefix}rm -rf -- {scratch}"], check=False)
 
 
 def review(data):
@@ -207,7 +324,7 @@ def publish(data, measured):
             raise ValueError(f"Production differs for {asset}")
 
 
-def process(before, after):
+def process(before, after, no_publish=False):
     version = after["release"]["version"]
     path = RESULTS / (version + ".json")
     if path.with_suffix(".done").exists() or path.with_suffix(".review").exists():
@@ -225,6 +342,9 @@ def process(before, after):
     if issues := review(data):
         path.with_suffix(".review").write_text(json.dumps(issues))
         raise ValueError(f"Check v{version} regression candidates: {', '.join(issues)}")
+    if no_publish:
+        print(f"Saved validated v{version} report to {path} (--no-publish)")
+        return
     publish(data, after)
     path.with_suffix(".done").touch()
 
@@ -232,6 +352,9 @@ def process(before, after):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="Read-only verification of the newest promotion")
+    parser.add_argument("--smoke", action="store_true", help="Boot the lab VM, run remote.sh --check, and tear down")
+    parser.add_argument("--no-publish", action="store_true", help="Measure and validate without pushing or deploying")
+    parser.add_argument("--latest-only", action="store_true", help="Process only the newest promotion")
     args = parser.parse_args()
     os.umask(0o077)
     RESULTS.mkdir(exist_ok=True)
@@ -249,8 +372,13 @@ def main():
             current_live(after)
             print(metadata(before), metadata(after))
             return
-        for before, after in history:
-            process(before, after)
+        if args.smoke:
+            before, after = history[-1]
+            print(measure(before, after, check_only=True))
+            return
+        targets = [history[-1]] if args.latest_only else history
+        for before, after in targets:
+            process(before, after, no_publish=args.no_publish)
 
 
 if __name__ == "__main__":

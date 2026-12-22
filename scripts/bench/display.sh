@@ -8,6 +8,6 @@ Xwayland :87 -geometry 1440x960 -nolisten tcp -noreset >x.log 2>&1 &
 for _ in {1..80}; do if xdotool getdisplaygeometry >display 2>/dev/null; then break; fi; sleep .1; done
 test "$(cat display)" = '1440 960'
 glxinfo -B >gl.txt
-grep -q 'OpenGL renderer.*Arc' gl.txt
+grep -q "${BENCH_GL_PATTERN:-OpenGL renderer.*NVIDIA L4}" gl.txt
 touch ready
 exec sleep 14400

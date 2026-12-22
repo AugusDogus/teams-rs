@@ -10,12 +10,12 @@ sha256sum -c <<'SUMS'
 e357836ae85a62af3f1c6fcbfaed34d3542b337119ed9d98f8ea060ae14c8636  chrome/chrome
 eb65e8c7a05cbbb5504e5c93e402a84a8f86d8ca3044a4a02c670da8cc6909ed  teams-for-linux/teams-for-linux
 SUMS
-test "$(uname -r)" = 6.18.44-Unraid
-grep -q 'AMD Ryzen 9 5950X' /proc/cpuinfo
-test "$(docker image inspect teams-bench:1 --format '{{.Id}}')" = sha256:a74cf458f6e59c0bf741c2403b78331fb367051c910272b5f43d972a39bef112
+test "$(uname -r)" = 7.0.0-1021-gcp
+test "$(nvidia-smi --query-gpu=name,driver_version --format=csv,noheader | head -n1)" = "NVIDIA L4, 580.196.07"
+test "$(docker image inspect teams-bench-nvidia:1 --format '{{.Id}}')" = sha256:a30ffb1cdbc90f5a72345bee1e38896066b22b66d759faff0af053113aadd493
 sha256sum --status -c "$PIN"
 test -d tools && test -f tools/voice.wav && test -x tools/agent-browser
-test -f /mnt/cache/dev/teams-harness/state/native/coderabbit/config/teams-client/session.json
+test -f /var/lib/teams-bench/state/native/coderabbit/config/teams-client/session.json
 if [[ ${1:-} = --check ]]; then exit 0; fi
 for name in previous current; do
     mkdir "$name"
