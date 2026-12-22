@@ -75,6 +75,17 @@ def promotions():
         previous = feed
 
 
+def tag_commit(tag):
+    obj = api("git/ref/tags/" + tag)["object"]
+    for _ in range(4):
+        if obj["type"] == "commit":
+            return obj["sha"]
+        if obj["type"] != "tag":
+            raise ValueError(f"Unexpected tag target type {obj['type']!r} for {tag}")
+        obj = api("git/tags/" + obj["sha"])["object"]
+    raise ValueError(f"Annotated tag chain too deep for {tag}")
+
+
 def metadata(feed):
     version = feed["release"]["version"]
     beta.version_tuple(version)
@@ -88,7 +99,7 @@ def metadata(feed):
         or not re.fullmatch("[a-f0-9]{40}", commit)
     ):
         raise ValueError(f"Expected the published release {tag}")
-    if api("git/ref/tags/" + tag)["object"]["sha"] != commit:
+    if tag_commit(tag) != commit:
         raise ValueError("Public release and tag disagree")
     if json.loads(beta.download(f"{beta.REPO}/releases/download/{tag}/beta.json")) != feed:
         raise ValueError("Release and promoted manifest disagree")

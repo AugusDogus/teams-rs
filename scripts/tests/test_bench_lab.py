@@ -153,6 +153,17 @@ class LabAutomation(unittest.TestCase):
                 process(old, feed)
                 self.assertTrue((folder / "1.0.0.done").exists())
 
+    def test_tag_commit_peels_annotated_and_lightweight_tags(self):
+        tag_commit = controller["tag_commit"]
+        responses = {
+            "git/ref/tags/v0.1.49": {"object": {"type": "commit", "sha": "a" * 40}},
+            "git/ref/tags/v0.1.50": {"object": {"type": "tag", "sha": "b" * 40}},
+            "git/tags/" + "b" * 40: {"object": {"type": "commit", "sha": "c" * 40}},
+        }
+        with patch.dict(tag_commit.__globals__, api=responses.__getitem__):
+            self.assertEqual(tag_commit("v0.1.49"), "a" * 40)
+            self.assertEqual(tag_commit("v0.1.50"), "c" * 40)
+
 
 class Stability(unittest.TestCase):
     def test_one_outlier_keeps_the_median_but_three_disjoint_samples_need_review(self):
