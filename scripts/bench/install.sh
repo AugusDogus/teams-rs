@@ -24,7 +24,7 @@ cp scripts/callharness/native-session.sh "$root/runner/scripts/callharness/"
 {
     if [[ -n ${TEAMS_BENCH_GCP_PROJECT:-} ]]; then
         printf 'TEAMS_BENCH_GCP_PROJECT=%s\n' "$TEAMS_BENCH_GCP_PROJECT"
-        printf 'TEAMS_BENCH_GCP_SNAPSHOT=%s\n' "${TEAMS_BENCH_GCP_SNAPSHOT:-teams-bench-lab-v1}"
+        printf 'TEAMS_BENCH_GCP_SNAPSHOT=%s\n' "${TEAMS_BENCH_GCP_SNAPSHOT:-teams-bench-lab-v2}"
         printf 'TEAMS_BENCH_GCP_MACHINE=%s\n' "${TEAMS_BENCH_GCP_MACHINE:-g2-standard-4}"
         printf 'TEAMS_BENCH_GCP_USER=%s\n' "${TEAMS_BENCH_GCP_USER:-$USER}"
         printf 'TEAMS_BENCH_GCP_SSH_KEY=%s\n' "${TEAMS_BENCH_GCP_SSH_KEY:-$HOME/.ssh/google_compute_engine}"

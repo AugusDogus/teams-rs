@@ -128,7 +128,7 @@ def lab_connection():
         return
 
     gcloud = os.environ.get("TEAMS_BENCH_GCLOUD", str(Path.home() / ".local/bin/gcloud"))
-    snapshot = os.environ.get("TEAMS_BENCH_GCP_SNAPSHOT", "teams-bench-lab-v1")
+    snapshot = os.environ.get("TEAMS_BENCH_GCP_SNAPSHOT", "teams-bench-lab-v2")
     machine = os.environ.get("TEAMS_BENCH_GCP_MACHINE", "g2-standard-4")
     zones = [z.strip() for z in os.environ.get("TEAMS_BENCH_GCP_ZONES", DEFAULT_GCP_ZONES).split(",") if z.strip()]
     user = os.environ.get("TEAMS_BENCH_GCP_USER", os.environ.get("USER", "augie"))

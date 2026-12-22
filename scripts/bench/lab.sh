@@ -2,7 +2,7 @@
 # Private Linux benchmark installation, invoked once for each signed feed promotion.
 set -euo pipefail
 umask 077
-export T=teams-release-bench IMG="${BENCH_IMG:-teams-bench-nvidia:1}" BENCH_GPU="${BENCH_GPU:-nvidia}"
+export T=teams-release-bench IMG="${BENCH_IMG:-teams-bench-nvidia:2}" BENCH_GPU="${BENCH_GPU:-nvidia}"
 export BENCH_GL_PATTERN="${BENCH_GL_PATTERN:-OpenGL renderer.*NVIDIA L4}"
 export STATE="${BENCH_STATE:-/var/lib/teams-bench/state}"
 export APP=$PWD/current/teams/bin PRIOR=$PWD/previous/teams/bin HOME="$PWD/profiler"
