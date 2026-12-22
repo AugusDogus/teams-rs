@@ -15,12 +15,21 @@ for _ in {1..50}; do
     if [ "$(ui eval '[...document.querySelectorAll("button")].some(x=>x.innerText==="Join now")')" = true ]; then break; fi
     sleep 1
 done
-test "$(ui eval '["teams.cloud.microsoft","teams.microsoft.com"].includes(location.hostname)')" = true
+if [ "$(ui eval '["teams.cloud.microsoft","teams.microsoft.com"].includes(location.hostname)')" != true ]; then
+    echo "Unexpected hostname during meeting join ($CLIENT): $(ui eval 'location.hostname' || true)" >&2
+    exit 1
+fi
 want=false
 if [ "$CLIENT" = sender ]; then want=true; fi
-test "$(ui eval "(()=>{const x=[...document.querySelectorAll('input[role=switch]')];if(x.length!==2)return false; for(const s of x)if(s.checked!==$want)s.click();return true})()")" = true
+if [ "$(ui eval "(()=>{const x=[...document.querySelectorAll('input[role=switch]')];if(x.length!==2)return false; for(const s of x)if(s.checked!==$want)s.click();return true})()")" != true ]; then
+    echo "Pre-join switches not ready ($CLIENT)" >&2
+    exit 1
+fi
 sleep 1
-test "$(ui eval "(()=>{const x=[...document.querySelectorAll('input[role=switch]')];return x.length===2&&x.every(s=>s.checked===$want)})()")" = true
+if [ "$(ui eval "(()=>{const x=[...document.querySelectorAll('input[role=switch]')];return x.length===2&&x.every(s=>s.checked===$want)})()")" != true ]; then
+    echo "Pre-join switches did not settle to $want ($CLIENT)" >&2
+    exit 1
+fi
 ui find role button click --name 'Join now' >/dev/null
 xdotool mousemove 1240 4
 for _ in {1..45}; do

@@ -36,19 +36,27 @@ series() {
     return 1
 }
 leave() {
-    docker exec "$T-v-$1" bash /scripts/prepare-video.sh leave
-    docker stop --timeout 3 "$T-v-$1" >/dev/null
+    if docker inspect "$T-v-$1" >/dev/null 2>&1; then
+        docker exec "$T-v-$1" bash /scripts/prepare-video.sh leave || true
+        docker stop --timeout 3 "$T-v-$1" >/dev/null || true
+    fi
 }
 for key in rs prior-rs tfl web; do
     echo "test video $key"
     name=v-$key
     for attempt in 1 2 3; do
         # Bandwidth adaptation can outlast a receiver. Start each pair fresh.
-        start sender
-        start "$key"
-        sleep 22
         valid=false
-        if series "$key"; then valid=true; fi
+        if start sender && start "$key"; then
+            sleep 22
+            if series "$key"; then valid=true; fi
+        else
+            echo "video call setup failed for $key (attempt $attempt/3)" >&2
+            for d in v-sender "$name"; do
+                if [ -s "$d/agent-err" ]; then echo "--- $d/agent-err ---" >&2; tail -n 10 "$d/agent-err" >&2; fi
+                if [ -s "$d/log" ]; then echo "--- $d/log ---" >&2; tail -n 15 "$d/log" >&2; fi
+            done
+        fi
         leave "$key"
         leave sender
         rm -rf -- v-sender
