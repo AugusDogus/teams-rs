@@ -76,6 +76,9 @@ fn try_boot() -> Result<Teams, String> {
     s.svc.offline_mode = teams_core::api::Mode::Live;
     workspace::seed(&mut s)?;
     calendar::seed(&mut s);
+    if let crate::Cache::Fixtures(files) = &mut s.svc.cache {
+        files.insert(crate::settings::agents::FILE.into(), crate::settings::scenes::MCP_AUTH.into());
+    }
     // Load examples once. Dock navigation never replaces a visitor's changes.
     s.receive_draft_feed(teams_model::suggested::Feed::parse(include_str!("feed.json")).map_err(|e| format!("Invalid demo draft feed: {e:?}"))?);
     s.m.write().compose.message_stash.entries = serde_json::from_str(include_str!("../../tests/fixtures/drafts/stash.json")).map_err(|e| format!("Invalid stash fixture: {e}"))?;

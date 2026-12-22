@@ -362,10 +362,14 @@ fn calls(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
         RecordTo::PreferTeams => "Meetings only. Teams notifies everyone. Tell participants in advance about local recording.",
     };
     let target = setting_row(s, t, "row-record-to", "Record to", detail, select);
-    let note = match destination {
-        RecordTo::Local => super::audio::recording_note(),
-        RecordTo::Teams => "Find the recap in Recordings or the meeting chat. Direct calls stay off.".into(),
-        RecordTo::PreferTeams => "Direct calls stay off. Local recording starts only on a technical failure, with permission to record locally and transcribe.".into(),
+    let note = if cfg!(target_arch = "wasm32") {
+        "Try the desktop recording defaults here. The demo plays six sample meetings and saves no recordings.".into()
+    } else {
+        match destination {
+            RecordTo::Local => super::audio::recording_note(),
+            RecordTo::Teams => "Find the recap in Recordings or the meeting chat. Direct calls stay off.".into(),
+            RecordTo::PreferTeams => "Direct calls stay off. Local recording starts only on a technical failure, with permission to record locally and transcribe.".into(),
+        }
     };
     let camera = super::camera::view(s, t);
     let recording_rows = [recording, target].into_iter().chain(super::audio::model_status(s, t)).collect();
@@ -386,7 +390,10 @@ fn agents_page(s: &Teams, t: &Look) -> El {
     // The copy that serves: the live one, or a test copy given a port and
     // a store of its own. Beside teams-client, an observer never does.
     let here = endpoint.is_some() || s.svc.live();
-    let status = if !here {
+    let demo = cfg!(target_arch = "wasm32");
+    let status = if demo {
+        "Try pausing access or removing a sample agent. Changes stay in this tab."
+    } else if !here {
         "This copy does not serve agents. Connect them to the live app."
     } else if serving {
         "Approved agents can read chats, calendar, mail, files and recordings. They can write drafts, move or delete mail and manage inbox rules. They cannot send messages."
@@ -410,7 +417,7 @@ fn agents_page(s: &Teams, t: &Look) -> El {
         server_rows.push(setting_row_marked(s, t, "mcp-not-running", "Not listening", None, (why, Tone::Danger), copy));
     } else if here && serving {
         server_rows.push(note_row(t, "mcp-not-running", "Not listening. This copy hasn’t started the server."));
-    } else if !here {
+    } else if !here && !demo {
         server_rows.push(note_row(t, "mcp-owner-note", "This copy can only read the live app's list of agents (mcp-auth.json)."));
     }
     let listed = match &s.ui.settings.agents {
@@ -426,7 +433,9 @@ fn agents_page(s: &Teams, t: &Look) -> El {
         Callout::danger("agents-note", "Couldn’t read the list of agents")
             .description(format!("Check mcp-auth.json. No agents are shown because {why}.")).role("alert").build(t.paint())
     } else if none_yet {
-        let steps = if matches!(endpoint, Some(Ok(_))) {
+        let steps = if demo {
+            "Reload the demo to restore the two sample agents."
+        } else if matches!(endpoint, Some(Ok(_))) {
             "1. Add the address above to an agent (Claude Code, Codex, opencode) as an MCP server.\n2. Connect from the agent, then approve the connection request in this app."
         } else {
             "Start the server in the live app to connect an agent."
@@ -455,24 +464,49 @@ fn agents_page(s: &Teams, t: &Look) -> El {
                     .build(t.paint())
                     .help(format!("Remove {name}"));
                     let linked = agents::linked(a);
-                    setting_row(s, t, &format!("agent-{i}"), name, format!("Linked {linked}. Reads your Teams, calendar and mail through this app."), remove)
+                    let detail = if demo {
+                        format!("Linked {linked}. Sample access to chats, calendar and mail.")
+                    } else {
+                        format!("Linked {linked}. Reads your Teams, calendar and mail through this app.")
+                    };
+                    setting_row(s, t, &format!("agent-{i}"), name, detail, remove)
                 })
                 .collect(),
         )
     };
-    settings::page(t.paint(), "agents", [section(t, "Server", server_rows)]).w_full()
-        .child(col().w_full().gap(8.0).child(highlight(s, t, "connected-agents", heading(t, "Connected agents").key("connected-agents"))).child(connected))
-        .child(section(t, "Draft feed", {
-            let feed = crate::composer::suggested::settings(s, t);
-            let copy = (feed.status.1 == Tone::Danger && !t.streamer).then(|| {
-                crate::notice::error_copy(s, &feed.status.0, "draft-feed-copy").label("Copy draft feed error").build(t.paint()).help("Copy draft feed error")
-            });
-            vec![
-                setting_row(s, t, "draft-feed-address", "Feed address", "A service that lists messages suggested for your chats. Each one shows over the chat it is for, to use or dismiss; nothing is sent for you. Leave empty for none.", feed.address),
-                setting_row(s, t, "draft-feed-token", "Token", "Sent to that address alone, and kept in your config folder, readable only by you.", feed.token),
-                setting_row_marked(s, t, "draft-feed-status", "Status", None, feed.status, row().items_center().gap(6.0).children(copy).child(feed.save)),
-            ]
-        }))
+    let page = settings::page(t.paint(), "agents", [section(t, "Server", server_rows)]).w_full()
+        .child(col().w_full().gap(8.0).child(highlight(s, t, "connected-agents", heading(t, "Connected agents").key("connected-agents"))).child(connected));
+    if demo {
+        let model = s.m.read();
+        let mut drafts = model.compose.suggested.waiting_drafts();
+        let row = if let Some(first) = drafts.next() {
+            let conversation = first.conversation.clone();
+            let count = 1 + drafts.count();
+            let status = if count == 1 { "1 draft ready for review".into() } else { format!("{count} drafts ready for review") };
+            let review = anomaly_rune_ui::Button::new("Review drafts")
+                .size(anomaly_rune_ui::ButtonSize::Small)
+                .on_press_tx(move |s: &mut Teams, tx| {
+                    s.leave_settings();
+                    s.open_draft_chat(&conversation, tx);
+                })
+                .build(t.paint()).key("review-sample-drafts");
+            setting_row(s, t, "draft-feed-status", "Sample drafts", status, review)
+        } else {
+            note_row(t, "draft-feed-status", "All sample drafts reviewed. Reload the demo to start again.")
+        };
+        return page.child(section(t, "Draft feed", vec![row]));
+    }
+    page.child(section(t, "Draft feed", {
+        let feed = crate::composer::suggested::settings(s, t);
+        let copy = (feed.status.1 == Tone::Danger && !t.streamer).then(|| {
+            crate::notice::error_copy(s, &feed.status.0, "draft-feed-copy").label("Copy draft feed error").build(t.paint()).help("Copy draft feed error")
+        });
+        vec![
+            setting_row(s, t, "draft-feed-address", "Feed address", "A service that lists messages suggested for your chats. Each one shows over the chat it is for, to use or dismiss; nothing is sent for you. Leave empty for none.", feed.address),
+            setting_row(s, t, "draft-feed-token", "Token", "Sent to that address alone, and kept in your config folder, readable only by you.", feed.token),
+            setting_row_marked(s, t, "draft-feed-status", "Status", None, feed.status, row().items_center().gap(6.0).children(copy).child(feed.save)),
+        ]
+    }))
 }
 
 impl Teams {

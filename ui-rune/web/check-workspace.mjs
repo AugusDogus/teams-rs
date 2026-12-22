@@ -138,6 +138,25 @@ try {
     await message('Tobias, I’ll check the queue after the next run');
     await button('Go to quoted message').waitFor();
 
+    await explore('agents');
+    const settings = sandbox.getByRole('dialog', { name: 'Settings' });
+    const server = settings.getByRole('switch', { name: 'MCP server' });
+    const remove = settings.getByRole('button', { name: 'Remove', exact: true });
+    await button('Review drafts').waitFor();
+    assert.equal(await remove.count(), 2);
+    assert.doesNotMatch(await sandbox.ariaSnapshot(), /mcp-auth.json|Feed address|Token/);
+    await hit(server);
+    await remove.first().waitFor({ state: 'hidden' });
+    await hit(server);
+    await hit(remove.first());
+    await hit(settings.getByRole('button', { name: 'Confirm remove?' }));
+    await sandbox.getByRole('group', { name: 'Larkspur Assistant' }).waitFor({ state: 'hidden' });
+    await hit(button('Review drafts'));
+    await button(/Insert the suggested draft.*spacing/).waitFor();
+    await explore('agents');
+    await sandbox.getByRole('group', { name: 'Design Notebook' }).waitFor();
+    assert.equal(await remove.count(), 1);
+
     await explore('activity');
     await hit(sandbox.getByRole('listitem', { name: /Camille Durand invited/ }));
     await sandbox.getByRole('dialog', { name: 'Launch planning' }).waitFor();

@@ -129,6 +129,12 @@ impl Suggested {
         !self.settled.contains(id) && !self.applying.contains(id)
     }
 
+    pub(crate) fn waiting_drafts(&self) -> impl Iterator<Item = &SuggestedDraft> {
+        self.feed.iter().flat_map(|feed| &feed.drafts).filter(|draft| {
+            self.available(&draft.id) && !self.in_box.values().any(|placed| placed == &draft.id)
+        })
+    }
+
     fn find(&self, id: &str) -> Option<&SuggestedDraft> {
         self.feed
             .as_ref()?
@@ -138,9 +144,7 @@ impl Suggested {
     }
 
     fn waiting<'a>(&'a self, conversation: &'a str) -> impl Iterator<Item = &'a SuggestedDraft> {
-        self.feed.iter().flat_map(|feed| &feed.drafts).filter(move |draft| {
-            draft.is_for(conversation) && self.available(&draft.id) && !self.in_box.values().any(|placed| placed == &draft.id)
-        })
+        self.waiting_drafts().filter(move |draft| draft.is_for(conversation))
     }
 
     /// In a team's list an inserted suggestion has its own composer row.

@@ -14,7 +14,7 @@ use crate::state::Teams;
 use super::{SettingsPage, ThemeSearch};
 
 /// teams-client's MCP store as the fixtures have it: two agents let in.
-const MCP_AUTH: &str = r#"{"clients":[],"agents":[
+pub(crate) const MCP_AUTH: &str = r#"{"clients":[],"agents":[
     {"client_id":"fx-agent-1","client_name":"Larkspur Assistant","token_hash":"fx-hash-1","linked_at":"2026-10-02T09:15:00Z"},
     {"client_id":"fx-agent-2","client_name":"Design Notebook","token_hash":"fx-hash-2","linked_at":"2026-10-20T16:40:00Z"}]}"#;
 

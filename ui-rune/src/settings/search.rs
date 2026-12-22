@@ -72,8 +72,13 @@ pub(super) fn hits(s: &Teams, query: &str) -> Vec<Hit> {
         (Calls, "row-background", "Camera background", "blur video"),
         (Calls, "row-camera-preview", "Preview camera", "video"),
         (Agents, "connected-agents", "Connected agents", "revoke remove"),
+        #[cfg(target_arch = "wasm32")]
+        (Agents, "draft-feed-status", "Sample drafts", "suggested drafts draft feed review"),
+        #[cfg(not(target_arch = "wasm32"))]
         (Agents, "draft-feed-address", "Feed address", "suggested drafts draft feed url"),
+        #[cfg(not(target_arch = "wasm32"))]
         (Agents, "draft-feed-token", "Feed token", "draft feed"),
+        #[cfg(not(target_arch = "wasm32"))]
         (Agents, "draft-feed-status", "Feed status", "draft feed save"),
     ] {
         add(page, key.to_owned(), label, aliases);

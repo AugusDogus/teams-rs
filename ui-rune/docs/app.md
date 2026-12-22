@@ -104,7 +104,10 @@ Follow the planning invite from Activity to the chat and play its recap.
 Search for “queue” to find a reply in Builds. Try the org chart, forwarding
 to personal notes, creating a group, moving chats to sections, reviewing
 a suggested reaction and sending a GIF. The GIF collection is bundled
-and searched locally. Text and workbook attachments use the regular file
+and searched locally. Agent settings shows two sample approvals. Pause
+access, remove one and review a waiting draft. The demo uses the bundled
+feed without credential fields or a running MCP server.
+Text and workbook attachments use the regular file
 viewers. Downloads use only bundled files or files chosen in the tab.
 The tab keeps up to 128 sent file attachments totaling 64 MB, oldest out
 first. Reloading resets the sample workspace.
