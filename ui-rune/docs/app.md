@@ -62,8 +62,9 @@ On the build host, install the pinned toolchain's `wasm32-unknown-unknown`
 target and `wasm-bindgen-cli` 0.2.129. Run `ui-rune/web/build.sh target/web`
 from the repository root. Copy the entire `ui-rune/web/target/web` directory
 back, including the generated snippets. Run `bun ui-rune/web/package.js
-ui-rune/web/target/web` to rebuild `site/teams-demo.js`. The separate
-`site/camera-effects.js` bundle changes only with the effect or its runtime.
+ui-rune/web/target/web` to rebuild `site/teams-demo.js` and
+`site/teams-demo.wasm`. The separate `site/camera-effects.js` bundle changes
+only with the effect or its runtime.
 
 Open `site/index.html` offline in a headless browser. Check that the demo
 canvas stays mounted once `#sandbox` clears `aria-busy`, then exercise the
@@ -86,10 +87,16 @@ exist only until reload. Responses and moves stay local. In Channel files,
 check both workbook tabs and download a runbook. In Sample screen share,
 zoom and pan the bundled slide, stop sharing, then share again. None of
 these actions should contact Microsoft or request capture permissions.
-In Emoji picker, scroll past the bundled reactions, search for rocket,
-insert it and send it in the sample chat. The demo keeps the Teams
-shortcut catalog and renders unbundled emoji with the browser’s local
-emoji font on demand. Artwork and glyph coverage vary by device.
+
+Run `bun ui-rune/web/check-emoji.mjs` with Playwright Chromium installed
+(`bunx playwright@1.63.0 install chromium`). It checks desktop and phone
+layouts. After Channel thread, Team call or Weekly calendar, choosing Emoji
+picker from Explore demo should focus Search emoji immediately. Escape
+should leave the draft intact and Enter should insert the first result.
+Also scroll past the bundled reactions and send an emoji in the sample chat.
+The demo keeps the Teams shortcut catalog and renders unbundled emoji
+with the browser’s local emoji font on demand. Artwork and glyph coverage
+vary by device.
 With the demo script blocked, only the eight static examples should be
 listed and the recording shortcut should take you to the audio sample.
 

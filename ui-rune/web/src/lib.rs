@@ -202,7 +202,12 @@ impl Teams {
                     "commands" => self.open_search(),
                     "status" => self.open_palette(SearchMode::Status),
                     "members" => self.open_members_menu(Pane::Main),
-                    "emoji" => self.open_composer_emoji(Pane::Main),
+                    "emoji" => {
+                        // Returning to chat requests composer focus in this same frame.
+                        // Only the picker's search field should request it.
+                        self.composer_mut(Pane::Main).edit.focused = false;
+                        self.open_composer_emoji(Pane::Main);
+                    }
                     "appearance" => self.open_settings_at(SettingsPage::Appearance),
                     "shortcuts" => self.open_settings_at(SettingsPage::Keybindings),
                     "notifications" => self.open_settings_at(SettingsPage::General),
