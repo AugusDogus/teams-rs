@@ -674,6 +674,23 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### cfff261, 2026-12-21
+
+[Rune dev](https://github.com/anomalyco/rune/compare/ee0e9ea...cfff261)
+advanced 73 commits to `cfff2610e12244d7c967d236d4a2f89d789cd952`.
+Anomaly UI remains at `c9924b531c52e0276c602822f04209f1bef3c43f`, and
+the preparation script aligns its library and showcase with desktop and
+web; `build/anomaly-rune-ui.patch` switches `palette::state::Landing::ran`
+to `tx.by_keys()` for Rune's updated `return_focus` contract (`#11280`).
+
+Rune adds direct staging-buffer writes across DX12, Vulkan, and Metal,
+Vulkan render-pass deduplication, Metal and DX12 idle heap trimming,
+packed blur/drop-shadow/scroll-fade uniform slabs with hysteresis
+shrinking, streaming PNG/JPEG/WebP/KTX2 image decoding, text/font/SVG
+allocation and relocation reductions, scroll-state pruning when keyed
+elements stop scrolling, Wayland clipboard press-serial and modifier
+fixes, and validated `$APPIMAGE` relaunching on Linux.
+
 ### ee0e9ea, 2026-12-21
 
 [Rune dev](https://github.com/anomalyco/rune/compare/7d60e88...ee0e9ea)

@@ -1,4 +1,8 @@
 {
+  "0.1.49": [
+    "Updated Rune with Vulkan, DX12, Metal, blur, drop-shadow, text, image, and Wayland clipboard and AppImage relaunch improvements.",
+    "The web demo now focuses Emoji search immediately after switching from Team call, Channel thread, or Weekly calendar."
+  ],
   "0.1.48": [
     "Clearing all text from a suggested draft in the composer keeps its staged attachments so you can send attachment-only messages."
   ],

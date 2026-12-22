@@ -292,7 +292,7 @@
 +++ b/crates/rune-render-fx/src/backdrop_blur.rs
 @@ -39,5 +39,192 @@
  /// The composite's shader: the clip helpers, then `backdrop_composite.wgsl`.
- pub fn composite_wgsl() -> String { [CLIP_WGSL, "\n", super::fx_wgsl::BACKDROP_COMPOSITE].concat() }
+ pub fn composite_wgsl() -> String { super::fx_wgsl::clip_with(super::fx_wgsl::BACKDROP_COMPOSITE) }
  
 +pub(crate) const SEP_MAX_SIGMA: f32 = 24.0;
 +
@@ -510,7 +510,7 @@
 -            warmed, _dummy_texture, dummy, white, white_view, white_uploaded: false, uniforms, capacity,
 +            warmed, #[cfg(target_os = "linux")] sep: None,
 +            _dummy_texture, dummy, white, white_view, white_uploaded: false, uniforms, capacity,
-             pyramid: None, pyramid_retention: pass::BackdropRetention::Active,
+             shrink_pending: false, pyramid: None, pyramid_retention: pass::BackdropRetention::Active,
 @@ -255,5 +434,55 @@
      pub fn new(device: &rune_gpu::Device, uber: &rune_gpu::BindGroupLayout, uber_key: super::pipelines::cache::UberKey, format: rune_gpu::TextureFormat) -> Self {
          Self::from_warmed(device, WarmedBackdropBlur::new(device, uber, uber_key, format))

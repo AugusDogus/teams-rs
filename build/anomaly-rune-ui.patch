@@ -90,6 +90,18 @@ index 6820449..1a638a9 100644
 -fn paint(reduced: bool) -> Paint {
 +fn paint(reduced: bool) -> Paint<'static> {
      Paint::new(true, DensityProfile::Utility, 2.0).with_reduced_motion(reduced)
+diff --git a/crates/anomaly-rune-ui/src/palette/state.rs b/crates/anomaly-rune-ui/src/palette/state.rs
+index 0000000..1111111 100644
+--- a/crates/anomaly-rune-ui/src/palette/state.rs
++++ b/crates/anomaly-rune-ui/src/palette/state.rs
+@@ -460,5 +460,5 @@ impl Landing {
+         } else if self.on_run
+             && let Some(key) = &self.trigger
+         {
+-            tx.return_focus(key.clone(), tx.focus_visible());
++            tx.return_focus(key.clone(), tx.by_keys());
+         }
+     }
 diff --git a/crates/anomaly-rune-ui/src/segmented_tests.rs b/crates/anomaly-rune-ui/src/segmented_tests.rs
 index 03bd42e..b1a6ec8 100644
 --- a/crates/anomaly-rune-ui/src/segmented_tests.rs
