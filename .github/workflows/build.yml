@@ -55,6 +55,7 @@ jobs:
         include:
           - {target: linux-x64, runner: ubuntu-24.04}
           - {target: rune-tests, runner: ubuntu-24.04}
+          - {target: rune-tests-no-calls, runner: ubuntu-24.04}
           - {target: anomaly-tests, runner: ubuntu-24.04}
           - {target: macos-arm64, runner: macos-15}
           - {target: macos-x64, runner: macos-15}
@@ -83,7 +84,8 @@ jobs:
             awk -F '\t' '$1 >= 600 { print $3 " has " $1 " lines. Split the module before merging."; failed = 1 } END { exit failed }'
 
       # Follow anomalyco/opencode-rune's per-target caches. Never reuse
-      # compiled dependencies for a build that will be sent for signing.
+      # compiled dependencies for a build that will be sent for signing;
+      # test-only jobs produce no artifacts and always keep their cache.
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
       - name: Prepare the pinned Anomaly UI sources
@@ -91,7 +93,7 @@ jobs:
         run: scripts/prepare-anomaly.sh
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: needs.plan.outputs.candidate != 'true' && !inputs.sign_windows
+        if: (needs.plan.outputs.candidate != 'true' && !inputs.sign_windows) || matrix.target == 'rune-tests' || matrix.target == 'rune-tests-no-calls' || matrix.target == 'anomaly-tests'
         with:
           key: ${{ matrix.target }}
           workspaces: ${{ matrix.target == 'web' && 'ui-rune/web' || matrix.target == 'anomaly-tests' && 'ui-rune/target/anomaly-rune-ui' || 'ui-rune' }}
@@ -100,7 +102,7 @@ jobs:
           cache-on-failure: true
 
       - name: Prepare Linux dependencies
-        if: matrix.target == 'linux-x64' || matrix.target == 'rune-tests' || matrix.target == 'anomaly-tests'
+        if: matrix.target == 'linux-x64' || matrix.target == 'rune-tests' || matrix.target == 'rune-tests-no-calls' || matrix.target == 'anomaly-tests'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -121,7 +123,7 @@ jobs:
           cargo test --workspace --locked
           cargo clippy --workspace --all-targets --locked -- -D warnings
 
-      - name: Test Rune fixtures and lint all targets
+      - name: Test Rune fixtures and lint default and desktop-launch targets
         if: matrix.target == 'rune-tests'
         run: |
           sudo apt-get install -y --no-install-recommends fonts-noto-core fonts-noto-cjk ffmpeg
@@ -132,6 +134,12 @@ jobs:
           python3 scripts/rune-linux.py clippy --manifest-path ui-rune/Cargo.toml --workspace --all-targets --locked -- -D warnings
           python3 scripts/rune-linux.py clippy --manifest-path ui-rune/Cargo.toml --workspace --all-targets --locked --features desktop-launch -- -D warnings
           python3 scripts/rune-linux.py test --manifest-path ui-rune/Cargo.toml --locked --features desktop-launch --lib updates::
+
+      - name: Test and lint Rune without calls
+        if: matrix.target == 'rune-tests-no-calls'
+        run: |
+          sudo apt-get install -y --no-install-recommends fonts-noto-core fonts-noto-cjk
+          rustup component add clippy
           python3 scripts/rune-linux.py test --manifest-path ui-rune/Cargo.toml --workspace --locked --no-default-features
           python3 scripts/rune-linux.py clippy --manifest-path ui-rune/Cargo.toml --workspace --all-targets --locked --no-default-features -- -D warnings
 
@@ -258,14 +266,14 @@ jobs:
           cp site/teams-demo.js site/teams-demo.wasm dist/
 
       - name: Record package checksums
-        if: matrix.target != 'rune-tests' && matrix.target != 'anomaly-tests'
+        if: matrix.target != 'rune-tests' && matrix.target != 'rune-tests-no-calls' && matrix.target != 'anomaly-tests'
         shell: bash
         working-directory: dist
         run: |
           if command -v sha256sum; then sha256sum * > SHA256SUMS; else shasum -a 256 * > SHA256SUMS; fi
           cat SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: matrix.target != 'rune-tests' && matrix.target != 'anomaly-tests'
+        if: matrix.target != 'rune-tests' && matrix.target != 'rune-tests-no-calls' && matrix.target != 'anomaly-tests'
         with:
           name: teams-${{ matrix.target }}
           path: dist/

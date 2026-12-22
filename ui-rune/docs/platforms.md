@@ -242,7 +242,9 @@ maximum). These appear on hover. Packaging copies the matching
 notes into Rune’s optional `release.notes` field and the GitHub release.
 These are display text only. The signed target format stays the same.
 Push the reviewed commit to `main`. [Build Teams](../../.github/workflows/build.yml)
-skips the compiled dependency cache when the app version advances. Wait for
+skips the compiled dependency cache for the five signed package targets when
+the app version advances (test-only jobs keep their cache and split
+`--no-default-features` in parallel). Wait for
 the push run at that exact commit, including the tests and both Mac checks.
 Keep its numeric run ID. The five package artifacts expire after seven days.
 
