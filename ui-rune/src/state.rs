@@ -644,10 +644,16 @@ impl Sidebar {
         // A row saved twice (a payload listing a chat twice) comes back once.
         teams_model::vm::dedup_chats(&mut recent);
         // Earlier builds saved a bare "You:" for a chat whose last message
-        // was deleted.
+        // was deleted, or raw escaped JSON for meeting transcript events.
         for c in folders.iter_mut().flat_map(|f| f.chats.iter_mut()).chain(recent.iter_mut()) {
             if c.preview.trim() == "You:" {
                 c.preview.clear();
+                c.preview_icon = None;
+            } else if let Some(clean) = teams_core::util::Preview::system_preview(
+                c.preview.strip_prefix("You: ").unwrap_or(&c.preview),
+            ) {
+                c.preview = clean.text;
+                c.preview_icon = clean.icon;
             }
         }
         let selected = snap.selected.map(|id| (id, snap.selected_title));

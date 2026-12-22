@@ -159,7 +159,7 @@ impl Teams {
             return;
         }
         let from_me = msg.sender_mri == self.m.read().me.mri();
-        let preview = Preview::line(&msg.content, from_me);
+        let preview = Preview::for_message(Some(&msg.message_type), &msg.content, from_me);
         let time = sent_at(&msg.id);
         let seen_here = open && self.any_window_focused();
         let mut found = false;

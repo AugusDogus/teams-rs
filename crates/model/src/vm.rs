@@ -300,7 +300,7 @@ pub fn build_chat_vm(my_mri: &str, my_name: &str, c: &Chat, names: &HashMap<Stri
         if let Some(m) = c.last_message.as_ref() {
             vm.last_id = m.id.clone();
             if let Some(content) = m.content.as_deref() {
-                let p = Preview::line(content, true);
+                let p = Preview::for_message(m.message_type.as_deref(), content, true);
                 vm.preview = p.text;
                 vm.preview_icon = p.icon;
                 vm.last_time = m.compose_time.clone();
@@ -369,8 +369,7 @@ pub fn build_chat_vm(my_mri: &str, my_name: &str, c: &Chat, names: &HashMap<Stri
             }
         });
     let mut preview = last
-        .and_then(|m| m.content.as_deref())
-        .map(|html| Preview::line(html, c.is_last_message_from_me))
+        .and_then(|m| m.content.as_deref().map(|html| Preview::for_message(m.message_type.as_deref(), html, c.is_last_message_from_me)))
         .unwrap_or_default();
     if c.is_empty_group() {
         preview.text = "No messages yet".into();
@@ -942,6 +941,37 @@ mod delta_tests {
         let merged = merge_message_delta(existing, delta);
         assert_eq!(merged.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["100", "200", "300"]);
         assert_eq!(merged[0].html, "a-edited");
+    }
+
+    #[test]
+    fn meeting_chat_sidebar_previews_transcript_and_call_events_cleanly() {
+        let escaped_transcript = r#"{\"scopeId\":\"11111111-2222-3333-4444-555555555555\",\"storageId\":\"66666666-7777-8888-9999-aaaaaaaaaaaa@bbbbbbbb-cccc-dddd-eeee-ffffffffffff\",\"callId\":\"12345678-1234-1234-1234-1234567890ab\",\"isDeleted\":false,\"isExportedToOdsp\":true}"#;
+        let chat: Chat = serde_json::from_value(serde_json::json!({
+            "id": "19:meeting_larkspur@thread.v2",
+            "title": "Larkspur Daily Scrum",
+            "lastMessage": {
+                "id": "1797951618878",
+                "content": escaped_transcript,
+                "messageType": "RichText/Media_CallTranscript",
+                "composeTime": "2026-12-22T15:00:18.878Z"
+            }
+        }))
+        .expect("a meeting chat");
+        let vm = build_chat_vm("8:orgid:me", "Theo Hartley", &chat, &HashMap::new());
+        assert_eq!(vm.preview, "Meeting transcript");
+        assert_eq!(vm.preview_icon, None);
+
+        // The same system message is omitted from the message transcript list.
+        let transcript_msg: Message = serde_json::from_value(serde_json::json!({
+            "id": "1797951618878",
+            "type": "Message",
+            "messagetype": "RichText/Media_CallTranscript",
+            "content": escaped_transcript,
+            "composetime": "2026-12-22T15:00:18.878Z",
+            "properties": { "s2spartnername": "recorder" }
+        }))
+        .expect("a transcript message");
+        assert!(build_message_list("me", vec![transcript_msg]).is_empty());
     }
 }
 

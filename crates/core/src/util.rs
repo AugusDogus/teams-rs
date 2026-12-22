@@ -121,11 +121,26 @@ pub struct Preview {
 }
 
 impl Preview {
+    /// One-line sidebar preview when the service's `messageType` is known.
+    /// System, call, recording, and transcript events get readable labels
+    /// (never prefixed with "You: ") and never dump raw or escaped JSON/XML.
+    pub fn for_message(message_type: Option<&str>, content: &str, from_me: bool) -> Preview {
+        if let Some(kind) = message_type {
+            if let Some(preview) = Preview::of_system_type(kind, content) {
+                return preview;
+            }
+        }
+        Preview::line(content, from_me)
+    }
+
     /// The message's text, or, when it has none, what it carries instead
     /// ("Image", the emoji of an emoji-only message, "GIF", "File"), the way
     /// the Teams client describes it. `from_me` adds the "You: " prefix; the
     /// line is capped at 80 characters.
     pub fn line(html: &str, from_me: bool) -> Preview {
+        if let Some(p) = Preview::system_preview(html) {
+            return p;
+        }
         let prefix = if from_me { "You: " } else { "" };
         let mut p = Preview::of(html);
         // Nothing to show (a deleted message comes back with empty content):
@@ -142,6 +157,101 @@ impl Preview {
         p
     }
 
+    /// Recognize Teams system, call, recording, and transcript payloads from
+    /// their body alone (including double-escaped JSON strings like
+    /// `{\"scopeId\":\"...\",\"storageId\":\"...\"}` or truncated cached
+    /// copies). Returns `None` for ordinary user messages.
+    pub fn system_preview(raw: &str) -> Option<Preview> {
+        let text = |t: &str| Preview { icon: None, text: t.to_string() };
+        // Recording cards' inner text is "<title>Play"; name them instead.
+        if raw.contains("Video.2/CallRecording") {
+            let label = if raw.contains("status=\"Initial\"") { "Recording started" } else { "Meeting recording" };
+            return Some(Preview { icon: Some(PreviewIcon::Video), text: label.to_string() });
+        }
+        // Membership and topic change markup carries ids, not words.
+        if raw.contains("<addmember>") {
+            return Some(text("Someone was added to the chat"));
+        }
+        if raw.contains("<deletemember>") {
+            return Some(text("Someone left the chat"));
+        }
+        if raw.contains("<topicupdate>") {
+            return Some(text("Chat renamed"));
+        }
+        if raw.contains("<historydisclosedupdate>")
+            || raw.contains("<joiningenabledupdate>")
+            || raw.contains("<memberjoined>")
+        {
+            return Some(Preview::default());
+        }
+        if raw.contains("<partlist")
+            || (raw.contains("<callId>")
+                && (raw.contains("<conversationUrl>")
+                    || raw.contains("<ended/>")
+                    || raw.contains("<meetingDetails>")))
+        {
+            let label = if raw.contains("<ended/>") || raw.contains("callEnded") {
+                "Meeting ended"
+            } else {
+                "Meeting started"
+            };
+            return Some(text(label));
+        }
+        system_json_preview(raw)
+    }
+
+    fn of_system_type(kind: &str, content: &str) -> Option<Preview> {
+        let text = |t: &str| Preview { icon: None, text: t.to_string() };
+        match kind {
+            "RichText/Html" | "Text" | "RichText/Media_Card" => None,
+            "RichText/Media_CallRecording" => {
+                let label = if content.contains("status=\"Initial\"") {
+                    "Recording started"
+                } else {
+                    "Meeting recording"
+                };
+                Some(Preview { icon: Some(PreviewIcon::Video), text: label.to_string() })
+            }
+            "RichText/Media_CallTranscript" => {
+                if let Some((map, _)) = parse_maybe_escaped_json_object(content.trim()) {
+                    if map.get("isDeleted").and_then(serde_json::Value::as_bool) == Some(true) {
+                        return Some(Preview::default());
+                    }
+                }
+                Some(text("Meeting transcript"))
+            }
+            "Event/Call" => {
+                let label = if content.contains("<ended/>") || content.contains("callEnded") {
+                    "Meeting ended"
+                } else {
+                    "Meeting started"
+                };
+                Some(text(label))
+            }
+            "ThreadActivity/AddMember" => Some(text("Someone was added to the chat")),
+            "ThreadActivity/DeleteMember" => Some(text("Someone left the chat")),
+            "ThreadActivity/TopicUpdate" => Some(text("Chat renamed")),
+            other
+                if other.starts_with("ThreadActivity/")
+                    || other.starts_with("Event/")
+                    || other.starts_with("Control/")
+                    || other.starts_with("Meeting/")
+                    || other.starts_with("RichText/Media_") =>
+            {
+                if let Some(p) = Preview::system_preview(content) {
+                    return Some(p);
+                }
+                let trimmed = content.trim();
+                if trimmed.is_empty() || looks_like_json_blob(trimmed) || trimmed.starts_with('<') {
+                    Some(Preview::default())
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
     fn of(html: &str) -> Preview {
         let text = |t: &str| Preview { icon: None, text: t.to_string() };
         // A reply previews as what was said, not what it quotes.
@@ -150,16 +260,8 @@ impl Preview {
         if html.contains("SWIFT.1") && html.contains("<Swift ") {
             return text(&html_to_text(&cards::message(html)).replace('\n', " "));
         }
-        // Recording cards' inner text is "<title>Play"; name them instead.
-        if html.contains("Video.2/CallRecording") {
-            return Preview { icon: Some(PreviewIcon::Video), text: "Meeting recording".to_string() };
-        }
-        // A membership change's markup (`<addmember>…`) is ids, not words.
-        if html.contains("<addmember>") {
-            return text("Someone was added to the chat");
-        }
-        if html.contains("<deletemember>") {
-            return text("Someone left the chat");
+        if let Some(p) = Preview::system_preview(html) {
+            return p;
         }
         let plain = html_to_text(html).replace('\n', " ");
         let plain = plain.trim();
@@ -187,6 +289,96 @@ impl Preview {
         }
         Preview::default()
     }
+}
+
+fn looks_like_json_blob(s: &str) -> bool {
+    let t = s.trim();
+    t.starts_with("{\\\"")
+        || (t.starts_with('{') && t.ends_with('}'))
+        || (t.starts_with('[') && t.ends_with(']'))
+        || t.starts_with("\"{")
+}
+
+/// Parse a raw JSON object (`{"k":"v"}`) or Teams' double-escaped JSON object
+/// (`{\"k\":\"v\"}`). Returns `(object_map, was_escaped)`.
+fn parse_maybe_escaped_json_object(raw: &str) -> Option<(serde_json::Map<String, serde_json::Value>, bool)> {
+    let t = raw.trim();
+    if t.starts_with('{') && t.ends_with('}') {
+        if let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(t) {
+            return Some((map, false));
+        }
+    }
+    if t.starts_with("{\\\"") {
+        let quoted = format!("\"{t}\"");
+        if let Ok(unescaped) = serde_json::from_str::<String>(&quoted) {
+            if let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(&unescaped) {
+                return Some((map, true));
+            }
+        }
+    }
+    None
+}
+
+/// Recognize Teams meeting/recording/transcript system JSON payloads (raw,
+/// double-escaped, or truncated double-escaped from an older sidebar cache).
+/// Leaves ordinary user-pasted JSON snippets untouched.
+fn system_json_preview(raw: &str) -> Option<Preview> {
+    let t = raw.trim();
+    if !t.starts_with('{') {
+        return None;
+    }
+    if let Some((map, escaped)) = parse_maybe_escaped_json_object(t) {
+        if map.contains_key("recordingId")
+            || map.contains_key("recordingStatus")
+            || map.contains_key("callRecordingId")
+            || map.contains_key("amsDocumentId")
+        {
+            return Some(Preview { icon: Some(PreviewIcon::Video), text: "Meeting recording".to_string() });
+        }
+        let is_transcript = map.contains_key("transcriptId")
+            || map.contains_key("transcriptUrl")
+            || map.contains_key("callTranscriptId")
+            || (map.contains_key("scopeId")
+                && (map.contains_key("storageId")
+                    || map.contains_key("callId")
+                    || map.contains_key("meetingOrganizerId")
+                    || map.contains_key("meetingTenantId")
+                    || map.contains_key("isExportedToOdsp")));
+        if is_transcript {
+            if map.get("isDeleted").and_then(serde_json::Value::as_bool) == Some(true) {
+                return Some(Preview::default());
+            }
+            return Some(Preview { icon: None, text: "Meeting transcript".to_string() });
+        }
+        if escaped {
+            if map.contains_key("callId")
+                || map.contains_key("meetingId")
+                || map.contains_key("meetingOrganizerId")
+                || map.contains_key("iCalUid")
+            {
+                return Some(Preview { icon: None, text: "Meeting update".to_string() });
+            }
+            return Some(Preview::default());
+        }
+        return None;
+    }
+    // Truncated backslash-escaped JSON (e.g. 80-char cached sidebar preview).
+    if t.starts_with("{\\\"") {
+        if t.contains("\\\"recordingId\\\"")
+            || t.contains("\\\"recordingStatus\\\"")
+            || t.contains("\\\"callRecordingId\\\"")
+        {
+            return Some(Preview { icon: Some(PreviewIcon::Video), text: "Meeting recording".to_string() });
+        }
+        if t.contains("\\\"scopeId\\\"") || t.contains("\\\"transcriptId\\\"") {
+            return Some(Preview { icon: None, text: "Meeting transcript".to_string() });
+        }
+        if t.contains("\\\"callId\\\"") || t.contains("\\\"meetingId\\\"") {
+            return Some(Preview { icon: None, text: "Meeting update".to_string() });
+        }
+        return Some(Preview::default());
+    }
+    None
 }
 
 /// Values of every `name="…"` attribute in `html`, in order.
@@ -1774,6 +1966,79 @@ mod preview_tests {
         assert_eq!(Preview::line("<img src='a'>", true).text, "You: Image");
         assert_eq!(Preview::line("", true).text, "");
         assert_eq!(Preview::line("<div></div>", true).text, "");
+    }
+
+    #[test]
+    fn meeting_transcript_and_system_json_never_dump_raw_json() {
+        let escaped_transcript = r#"{\"scopeId\":\"11111111-2222-3333-4444-555555555555\",\"storageId\":\"66666666-7777-8888-9999-aaaaaaaaaaaa@bbbbbbbb-cccc-dddd-eeee-ffffffffffff\",\"callId\":\"12345678-1234-1234-1234-1234567890ab\",\"iCalUid\":\"040000008200E000\",\"exchangeId\":\"\",\"meetingTenantId\":\"bbbbbbbb-cccc-dddd-eeee-ffffffffffff\",\"modernGroupId\":null,\"meetingOrganizerId\":\"8:orgid:11111111-2222-3333-4444-555555555555\",\"isDeleted\":false,\"originatorParticipantId\":\"11111111-2222-3333-4444-555555555555\",\"isExportedToOdsp\":true}"#;
+        let raw_transcript = escaped_transcript.replace("\\\"", "\"");
+        let truncated_cached = r#"{\"scopeId\":\"11111111-2222-3333-4444-555555555555\",\"storageId\":\"66666666-7…"#;
+
+        assert_eq!(
+            Preview::for_message(Some("RichText/Media_CallTranscript"), escaped_transcript, false),
+            Preview { icon: None, text: "Meeting transcript".into() }
+        );
+        assert_eq!(
+            Preview::for_message(Some("RichText/Media_CallTranscript"), escaped_transcript, true),
+            Preview { icon: None, text: "Meeting transcript".into() }
+        );
+        assert_eq!(Preview::line(escaped_transcript, false), Preview { icon: None, text: "Meeting transcript".into() });
+        assert_eq!(Preview::line(&raw_transcript, false), Preview { icon: None, text: "Meeting transcript".into() });
+        assert_eq!(
+            Preview::system_preview(truncated_cached),
+            Some(Preview { icon: None, text: "Meeting transcript".into() })
+        );
+
+        let deleted_transcript = raw_transcript.replace("\"isDeleted\":false", "\"isDeleted\":true");
+        assert_eq!(
+            Preview::for_message(Some("RichText/Media_CallTranscript"), &deleted_transcript, false),
+            Preview::default()
+        );
+
+        // Interim vs finished call recording.
+        let initial_rec = r#"<URIObject type="Video.2/CallRecording.1"><RecordingStatus status="Initial" code="0" /></URIObject>"#;
+        assert_eq!(
+            Preview::for_message(Some("RichText/Media_CallRecording"), initial_rec, false),
+            Preview { icon: Some(PreviewIcon::Video), text: "Recording started".into() }
+        );
+        assert_eq!(
+            Preview::for_message(Some("RichText/Media_CallRecording"), r#"{\"recordingId\":\"r-1\"}"#, false),
+            Preview { icon: Some(PreviewIcon::Video), text: "Meeting recording".into() }
+        );
+
+        // Call start/end XML and topic update XML never leak UUIDs or orgids.
+        let call_start = r#"<partlist alt=""></partlist><callId>12345678-1234-1234-1234-1234567890ab</callId><conversationUrl>https://calls.larkspur.example/1</conversationUrl>"#;
+        let call_end = r#"<ended/><partlist alt="" count="2"><part identity="8:orgid:abc"><duration>900</duration></part></partlist><callId>12345678-1234-1234-1234-1234567890ab</callId>"#;
+        assert_eq!(
+            Preview::for_message(Some("Event/Call"), call_start, false),
+            Preview { icon: None, text: "Meeting started".into() }
+        );
+        assert_eq!(
+            Preview::for_message(Some("Event/Call"), call_end, false),
+            Preview { icon: None, text: "Meeting ended".into() }
+        );
+        assert_eq!(Preview::line(call_end, false), Preview { icon: None, text: "Meeting ended".into() });
+        assert_eq!(
+            Preview::for_message(Some("ThreadActivity/TopicUpdate"), "<topicupdate><eventtime>1</eventtime><value>Standup</value></topicupdate>", false),
+            Preview { icon: None, text: "Chat renamed".into() }
+        );
+
+        // Generic JSON fallback for unknown system message types and escaped JSON blobs.
+        assert_eq!(
+            Preview::for_message(Some("Event/CustomMeetingState"), r#"{"state":"active","id":"1"}"#, false),
+            Preview::default()
+        );
+        assert_eq!(
+            Preview::line(r#"{\"callId\":\"1234\",\"state\":\"active\"}"#, false),
+            Preview { icon: None, text: "Meeting update".into() }
+        );
+        assert_eq!(Preview::line(r#"{\"opaque\":true}"#, false), Preview::default());
+
+        // Ordinary user chat messages containing JSON snippets still preview as text.
+        assert_eq!(
+            Preview::for_message(Some("Text"), r#"{ "enabled": true, "count": 2 }"#, false),
+            Preview { icon: None, text: r#"{ "enabled": true, "count": 2 }"#.into() }
+        );
     }
 }
 

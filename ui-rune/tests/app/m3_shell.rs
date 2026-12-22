@@ -713,3 +713,39 @@ fn the_main_pane_stays_flush_with_the_sidebar_and_window() {
         }
     }
 }
+
+#[test]
+fn cached_meeting_transcript_json_preview_heals_on_sidebar_load() {
+    let mut snap = teams_model::SidebarSnapshot::default();
+    snap.recent.push(teams_model::ChatVm {
+        id: "19:meeting_scrum@thread.v2".into(),
+        title: "Larkspur Daily Scrum".into(),
+        preview: r#"{\"scopeId\":\"11111111-2222-3333-4444-555555555555\",\"storageId\":\"66666666-7…"#.into(),
+        preview_icon: None,
+        unread: false,
+        read_until: None,
+        user_id: None,
+        bot_mri: None,
+        member_ids: Vec::new(),
+        titled: true,
+        members_label: String::new(),
+        last_time: Some("2026-12-22T15:00:18Z".into()),
+        last_id: Some("1797951618878".into()),
+        muted: false,
+        private_channel: false,
+        group_id: None,
+        meeting_join_url: Some("https://teams.microsoft.com/l/meetup-join/fx-scrum".into()),
+        meeting_organizer_id: None,
+        meeting_ical_uid: None,
+    });
+    let json = serde_json::to_string(&snap).unwrap_or_default();
+    let app = Teams::from_cache(Cache::Fixtures([("sidebar.json".to_owned(), json)].into()), None);
+    let mut rt = testing::runtime(app);
+    settle(&mut rt);
+    let elements = rt.elements();
+    let preview = elements
+        .iter()
+        .find(|e| e.path.contains("c-19:meeting_scrum@thread.v2") && e.key.as_deref() == Some("row-preview"))
+        .and_then(|e| e.text.as_deref());
+    assert_eq!(preview, Some("Meeting transcript"));
+}
