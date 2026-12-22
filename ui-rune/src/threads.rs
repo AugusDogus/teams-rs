@@ -95,11 +95,19 @@ impl Teams {
         let conv = thread_conv(&channel, root);
         self.composer_mut(Pane::Main).edit.focused = false;
         self.focus_composer(Pane::Thread);
-        if self.open_id(Pane::Thread).as_deref() == Some(conv.as_str()) {
-            return;
+        if self.open_id(Pane::Thread).as_deref() != Some(conv.as_str()) {
+            self.open(Pane::Thread, &conv, Some("Thread".to_owned()));
+            self.load_messages(Pane::Thread, false);
         }
-        self.open(Pane::Thread, &conv, Some("Thread".to_owned()));
-        self.load_messages(Pane::Thread, false);
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            // The demo has the entire thread immediately, with no page arrival
+            // or service push to clear Activity and rebuild the sidebar later.
+            self.ui.files = None;
+            self.mark_open_read(Pane::Thread);
+            self.mark_thread_read_if_followed(root);
+            self.refresh_sidebar();
+        }
     }
 
     // The channel can have the post and replies even if this thread was
@@ -125,6 +133,7 @@ impl Teams {
         self.open_thread(root);
         self.thread_slides_open(was_open, tx);
         self.list_to_end_now(crate::scrollbar::Surface::Transcript(Pane::Thread), tx);
+        #[cfg(not(target_arch = "wasm32"))]
         self.mark_thread_read_if_followed(root);
     }
 

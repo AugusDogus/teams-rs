@@ -172,6 +172,19 @@ pub fn seed(s: &mut Teams) -> Result<(), String> {
         } else {
             sample_history(chat, &sidebar.names, &s.ui.recordings, latest, &mut replies)
         };
+        if chat.id == panel_scenes::INCIDENTS {
+            // Start at the incoming reply in Activity, before Theo's scripted answer.
+            // The visitor gets to write that answer or send the waiting draft.
+            let root = panel_scenes::INCIDENT_POST;
+            let Some(post) = rows.iter().find(|row| row.id == root) else { return Err("Missing Incidents post".into()) };
+            let Some(thread) = replies.get_mut(root) else { return Err("Missing Incidents thread".into()) };
+            thread.pop_if(|row| row.from_me);
+            let Some(reply) = thread.last() else { return Err("Missing Incidents reply".into()) };
+            let mut followed = super::messages::sample_thread(&chat.id, &chat.title, post, reply);
+            followed.unread = !reply.from_me;
+            m.follows.insert(root.into(), teams_model::vm::ThreadFollow { state: "explicitFollow".into(), read_until: 0 });
+            m.activity.followed.push(followed);
+        }
         let Some(last) = rows.last() else { return Err(format!("Missing demo history for {}", chat.id)) };
         let preview = crate::sync::preview_of_message(last);
         chat.preview = preview.text;
@@ -189,9 +202,8 @@ pub fn seed(s: &mut Teams) -> Result<(), String> {
     }
     drop(model);
     let mut feed = panel_scenes::fixture_feed();
-    let mut followed = panel_scenes::fixture_followed();
-    let ages = [3, 175, 190, 470, 1500, 169];
-    for (message, age) in feed.iter_mut().chain(&mut followed).zip(ages) {
+    let ages = [3, 175, 190, 470, 1500];
+    for (message, age) in feed.iter_mut().zip(ages) {
         if let Some(activity) = message.properties.as_mut().and_then(|p| p.get_mut("activity")) {
             activity["activityTimestamp"] = (now - Duration::minutes(age)).to_rfc3339().into();
             if activity["sourceUserId"] == "8:orgid:fx-tomas" {
@@ -200,7 +212,7 @@ pub fn seed(s: &mut Teams) -> Result<(), String> {
         }
     }
     s.on_activity(Ok((feed, Vec::new())));
-    s.on_followed(Ok(followed));
+    s.refresh_sidebar();
     Ok(())
 }
 
@@ -237,7 +249,7 @@ impl Teams {
             dest.threads.entry(root.clone()).or_default()
         };
         if let Some(mut row) = changed {
-            row.thread_root = (other == Pane::Main).then_some(root);
+            row.thread_root = (other == Pane::Main).then(|| root.clone());
             if let Some(old) = rows.iter_mut().find(|m| m.id == id) {
                 *old = row;
             } else {
@@ -250,6 +262,9 @@ impl Teams {
         drop(model);
         self.thread_after_posts();
         self.persist_messages(Pane::Main);
+        if self.thread_followed() && let Some(channel) = self.open_id(Pane::Main) {
+            self.follow_sample_thread(&channel, &root, true);
+        }
     }
 
     pub(crate) fn sample_people(&self, query: &str) -> Vec<Person> {

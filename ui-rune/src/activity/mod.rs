@@ -99,11 +99,6 @@ impl Teams {
     /// the followed threads are read afresh, the feed's horizon moving to
     /// its newest row once the feed lands, as the official client's does.
     pub(crate) fn activity_shown(&mut self) {
-        #[cfg(target_arch = "wasm32")]
-        if self.m.read().activity.rows.is_empty() {
-            self.on_activity(Ok((crate::panel_scenes::fixture_feed(), Vec::new())));
-            self.on_followed(Ok(crate::panel_scenes::fixture_followed()));
-        }
         self.load_activity();
         self.refresh_followed_threads();
     }

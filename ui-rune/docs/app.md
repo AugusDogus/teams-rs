@@ -101,6 +101,10 @@ these actions should contact Microsoft or request capture permissions.
 Run `bun ui-rune/web/check-workspace.mjs` against the packaged site.
 The sample directory, messages, replies, files and calendar use one cast.
 Follow the planning invite from Activity to the chat and play its recap.
+Under Engineering, open “Staging deploy failing” from Incidents. The dot
+and Tobias’s unread reply in Activity should clear together. Send the
+suggested reply and reopen the thread. Its title should stay the same
+and the dot should stay gone.
 Search for “queue” to find a reply in Builds. Try the org chart, forwarding
 to personal notes, creating a group, moving chats to sections, reviewing
 a suggested reaction and sending a GIF. The GIF collection is bundled

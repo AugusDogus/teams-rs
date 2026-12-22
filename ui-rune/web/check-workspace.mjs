@@ -30,6 +30,7 @@ try {
     const sandbox = page.locator('#sandbox');
     const option = name => sandbox.getByRole('option', { name });
     const button = name => sandbox.getByRole('button', { name, exact: true });
+    const item = name => sandbox.getByRole('listitem', { name, exact: true });
     const press = locator => mobile ? locator.tap() : locator.click();
     // Rune paints into the canvas. Hit the bounds from its accessibility tree.
     async function hit(locator) {
@@ -99,6 +100,23 @@ try {
     await explore('files');
     await sandbox.getByRole('listitem', { name: /On-call rota/ }).waitFor();
 
+    // Reading a followed reply clears its dot and Activity entry together.
+    // Keep following through a send so a stale alert can't hide behind Unfollow.
+    const thread = item('Staging deploy failing');
+    const unreadThread = item('Staging deploy failing, unread');
+    if (mobile) {
+      await explore('thread');
+    } else {
+      await hit(unreadThread);
+      await thread.waitFor();
+      await hit(thread);
+    }
+    await button('Following').waitFor();
+    await explore('activity');
+    await item(/^Tobias Lindgren replied\. Incidents/).waitFor();
+    await item(/^Unread\. Camille Durand invited/).waitFor();
+    assert.equal(await unreadThread.count(), 0);
+
     await explore('org');
     await hit(button(/Sloane Avery, Product Designer/));
     await hit(button('Back'));
@@ -127,16 +145,20 @@ try {
     await hit(button('Approve suggested like reaction'));
     await button('like, 1').waitFor();
     await explore('thread');
-    await hit(button('Following'));
-    await button('Follow').waitFor();
+    await button('Following').waitFor();
     await hit(button(/Insert the suggested draft.*migration/));
     await hit(sandbox.getByRole('button', { name: 'Send', exact: true, disabled: false }));
     await button('Go to quoted message').waitFor();
+    if (!mobile) await thread.waitFor();
     await explore('notes');
     await message('Test the invite on a phone.');
     await explore('thread');
     await message('Tobias, I’ll check the queue after the next run');
     await button('Go to quoted message').waitFor();
+    if (!mobile) await thread.waitFor();
+    await hit(button('Following'));
+    await button('Follow').waitFor();
+    await thread.waitFor({ state: 'hidden' });
 
     await explore('agents');
     const settings = sandbox.getByRole('dialog', { name: 'Settings' });
