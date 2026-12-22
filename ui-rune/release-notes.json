@@ -1,4 +1,9 @@
 {
+  "0.1.53": [
+    "Suggested drafts with videos, images, or files now show attachment preview cards directly below the composer hint.",
+    "Automatic recording set to Teams, then local now records direct calls locally instead of leaving them off.",
+    "Inline video playback controls now sit cleanly below the video frame so bright corners never bleed through or cover the bottom edge."
+  ],
   "0.1.52": [
     "Meeting transcript, recording, and call events in the sidebar now show clean labels instead of raw JSON or XML.",
     "Clicking Share screen waits until you choose a screen or window before interrupting another presenter's share."
