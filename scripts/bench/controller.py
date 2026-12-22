@@ -26,8 +26,9 @@ release_check = runpy.run_path(str(SCRIPTS / "bench-release.py"))
 DEFAULT_GCP_ZONES = (
     "us-central1-a,us-central1-b,us-central1-c,"
     "us-east1-b,us-east1-c,us-east1-d,"
-    "us-east4-a,us-east4-b,us-east4-c,"
-    "us-west1-a,us-west1-b,us-west4-a"
+    "us-east4-a,us-east4-c,"
+    "us-west1-a,us-west1-b,us-west1-c,"
+    "us-west4-a,us-west4-c"
 )
 BASE = "551c6e171b8464a0a6e6730db5007b489ea85838"
 ROOT = Path.home() / ".local/share/teams-bench"
@@ -164,7 +165,15 @@ def lab_connection():
                 print(f"Started ephemeral {model} benchmark VM {name} in {zone}", file=sys.stderr)
                 break
             last_err = (proc.stderr or proc.stdout).strip()
-            if any(s in last_err for s in ("ZONE_RESOURCE_POOL_EXHAUSTED", "stockout", "does not have enough resources")):
+            if any(
+                s in last_err
+                for s in (
+                    "ZONE_RESOURCE_POOL_EXHAUSTED",
+                    "stockout",
+                    "does not have enough resources",
+                    "does not exist in zone",
+                )
+            ):
                 print(f"Zone {zone} has no {machine} {model} capacity, trying next", file=sys.stderr)
                 continue
             raise RuntimeError(f"Failed creating {name} ({model}) in {zone}: {last_err}")
