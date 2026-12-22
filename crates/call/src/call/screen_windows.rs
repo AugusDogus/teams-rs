@@ -83,13 +83,17 @@ impl Drop for Session {
     }
 }
 
-pub fn run_capture(frames: mpsc::SyncSender<ScreenFrame>, stop: Arc<AtomicBool>) -> Result<()> {
+pub fn run_capture(frames: mpsc::SyncSender<ScreenFrame>, stop: Arc<AtomicBool>, on_ready: impl FnOnce()) -> Result<()> {
     // SAFETY: the dedicated share thread owns the apartment and all D3D
     // operations. The frame callbacks below only wake that thread.
     unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
     let _apartment = Apartment;
     ensure!(GraphicsCaptureSession::IsSupported()?, "Windows screen sharing is unavailable on this device");
     let Some(item) = pick(&stop)? else { return Ok(()) };
+    if stop.load(Ordering::Relaxed) {
+        return Ok(());
+    }
+    on_ready();
     let (mut device, mut context) = (None, None);
     // SAFETY: default adapter, valid output pointers, no custom feature levels.
     unsafe {

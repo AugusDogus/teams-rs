@@ -1,4 +1,8 @@
 {
+  "0.1.52": [
+    "Meeting transcript, recording, and call events in the sidebar now show clean labels instead of raw JSON or XML.",
+    "Clicking Share screen waits until you choose a screen or window before interrupting another presenter's share."
+  ],
   "0.1.51": [
     "Updated Rune with idle GPU, font, and text memory cleanup, faster image and spellcheck handling, Linux file-chooser fixes, and leaner WebAssembly builds."
   ],

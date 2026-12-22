@@ -551,10 +551,16 @@ pub struct RustMedia {
     background: Arc<Mutex<crate::call::background::Background>>,
     /// What the SFU asks of the camera's encoding (none until it has).
     camera_caps: Arc<Mutex<Option<VideoCaps>>>,
-    /// Set to true to stop the running screen-share threads.
-    screen_stop: Arc<AtomicBool>,
-    /// True while a screen share is running.
+    /// Stop flag of the running screen-share attempt (each attempt gets its own
+    /// flag so a still-open OS picker cannot race with a later start/stop).
+    screen_stop: Mutex<Option<Arc<AtomicBool>>>,
+    /// Bumped on every screen-share start/stop; only the current generation
+    /// flips `sharing` or cleans up the local preview.
+    screen_gen: Arc<std::sync::atomic::AtomicU64>,
+    /// True only once the user has chosen a source and capture is active.
     sharing: Arc<AtomicBool>,
+    /// Wakes the session loop as soon as `sharing` flips.
+    share_notify: Arc<tokio::sync::Notify>,
     /// Keyframe requests from the SFU, consumed by the camera encoder.
     keyframe_wanted: Arc<AtomicBool>,
     /// Same for the screen-share encoder.
@@ -774,8 +780,10 @@ impl RustMedia {
         let camera_gen = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let background = Arc::new(Mutex::new(Default::default()));
         let camera_caps = Arc::new(Mutex::new(None));
-        let screen_stop = Arc::new(AtomicBool::new(false));
+        let screen_stop = Mutex::new(None);
+        let screen_gen = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let sharing = Arc::new(AtomicBool::new(false));
+        let share_notify = Arc::new(tokio::sync::Notify::new());
         let keyframe_wanted = Arc::new(AtomicBool::new(false));
         let share_keyframe_wanted = Arc::new(AtomicBool::new(false));
 
@@ -865,7 +873,9 @@ impl RustMedia {
             background,
             camera_caps,
             screen_stop,
+            screen_gen,
             sharing,
+            share_notify,
             keyframe_wanted,
             share_keyframe_wanted,
             mcp_rx: Mutex::new(Some(mcp_rx)),
@@ -925,21 +935,37 @@ impl RustMedia {
     }
 
     /// Start (or stop) sharing the screen on the share slot. Starting opens
-    /// the desktop portal's source picker.
+    /// the desktop portal's source picker; `is_sharing()` stays false until
+    /// the user actually confirms a source so opening or cancelling the picker
+    /// does not interrupt another presenter's screen share.
     pub fn set_screen_share(&self, on: bool) -> Result<()> {
-        self.screen_stop.store(true, Ordering::Relaxed);
+        if let Some(prev) = self.screen_stop.lock().ok().and_then(|mut g| g.take()) {
+            prev.store(true, Ordering::Relaxed);
+        }
+        let generation = self.screen_gen.fetch_add(1, Ordering::AcqRel) + 1;
         if !on {
-            self.sharing.store(false, Ordering::Relaxed);
+            if self.sharing.swap(false, Ordering::AcqRel) {
+                self.share_notify.notify_one();
+            }
+            if let Ok(mut v) = self.video.lock() {
+                v.remove(LOCAL_SHARE);
+            }
             return Ok(());
         }
         let slot = self.slots.share.context("the caller offered no screen channel")?;
-        std::thread::sleep(Duration::from_millis(50));
-        self.screen_stop.store(false, Ordering::Relaxed);
-        self.sharing.store(true, Ordering::Relaxed);
-        let stop = self.screen_stop.clone();
+        if self.sharing.swap(false, Ordering::AcqRel) {
+            self.share_notify.notify_one();
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        if let Ok(mut g) = self.screen_stop.lock() {
+            *g = Some(stop.clone());
+        }
         let sharing = self.sharing.clone();
+        let screen_gen = self.screen_gen.clone();
+        let share_notify = self.share_notify.clone();
         let video_tx = self.video_tx.clone();
         let video = self.video.clone();
+        let video_end = self.video.clone();
         let keyframe_wanted = self.share_keyframe_wanted.clone();
         let recorder = self.recorder.clone();
         let (frame_tx, frame_rx) = mpsc::sync_channel::<crate::call::screen::ScreenFrame>(2);
@@ -953,6 +979,18 @@ impl RustMedia {
                     }
                 });
         }
+        let on_ready = {
+            let sharing = sharing.clone();
+            let screen_gen = screen_gen.clone();
+            let share_notify = share_notify.clone();
+            let stop = stop.clone();
+            move || {
+                if !stop.load(Ordering::Relaxed) && screen_gen.load(Ordering::Acquire) == generation {
+                    sharing.store(true, Ordering::Release);
+                    share_notify.notify_one();
+                }
+            }
+        };
         // TEAMS_DEBUG_SHARE=test: a synthetic "screen" instead of the portal
         // (headless check of the share send/receive path).
         let synthetic = std::env::var("TEAMS_DEBUG_SHARE").as_deref() == Ok("test");
@@ -960,17 +998,30 @@ impl RustMedia {
             .name("teams-screen-capture".into())
             .spawn(move || {
                 let r = if synthetic {
+                    on_ready();
                     synthetic_screen(frame_tx, &stop)
                 } else {
-                    crate::call::screen::run_capture(frame_tx, stop.clone())
+                    crate::call::screen::run_capture(frame_tx, stop.clone(), on_ready)
                 };
                 if let Err(e) = r {
                     log::warn!("screen share ended: {e:#}");
                 }
-                sharing.store(false, Ordering::Relaxed);
                 stop.store(true, Ordering::Relaxed);
+                if screen_gen.load(Ordering::Acquire) == generation {
+                    if sharing.swap(false, Ordering::AcqRel) {
+                        share_notify.notify_one();
+                    }
+                    if let Ok(mut v) = video_end.lock() {
+                        v.remove(LOCAL_SHARE);
+                    }
+                }
             });
         Ok(())
+    }
+
+    /// Wakes when screen-share readiness or shutdown changes `is_sharing()`.
+    pub fn share_notify(&self) -> Arc<tokio::sync::Notify> {
+        self.share_notify.clone()
     }
 
     /// Whether a screen share is currently running.
@@ -1198,6 +1249,9 @@ impl RustMedia {
 impl Drop for RustMedia {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        if let Some(stop) = self.screen_stop.lock().ok().and_then(|mut g| g.take()) {
+            stop.store(true, Ordering::Relaxed);
+        }
         let _ = self.cmd_tx.send(Cmd::Stop);
         // The camera goes with the session, and is let go before a
         // session taking this one's place opens it (else: busy).

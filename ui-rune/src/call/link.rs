@@ -284,6 +284,9 @@ pub struct FakeState {
     pub speaking: bool,
     pub remote_speaking: bool,
     pub sharing: bool,
+    /// When true, `set_screen_share(true)` keeps `sharing == false` until a
+    /// test flips it manually (modeling the desktop OS source picker).
+    pub defer_share: bool,
     pub asked: Vec<Asked>,
     /// Its video sources' latest frames, by slot.
     pub frames: Vec<(usize, Frame)>,
@@ -358,7 +361,9 @@ impl CallLink for FakeCall {
     }
     fn set_screen_share(&self, on: bool) {
         self.with(|s| {
-            s.sharing = on;
+            if !on || !s.defer_share {
+                s.sharing = on;
+            }
             s.asked.push(Asked::Share(on));
         });
     }

@@ -4,7 +4,7 @@ cargo-features = ["profile-rustflags"]
 
 [package]
 name = "teams-rune"
-version = "0.1.51"
+version = "0.1.52"
 edition = "2024"
 license = "GPL-3.0-only"
 description = "Native Microsoft Teams desktop client built with Rune"

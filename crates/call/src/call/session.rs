@@ -909,6 +909,7 @@ async fn run_call(
     let mut watch: std::collections::HashMap<usize, (Option<u64>, std::time::Instant)> = Default::default();
     loop {
         let mut roster_dirty = false;
+        let share_notify = call.share_notify();
         let answer = tokio::select! {
             a = answer_rx.recv() => a,
             _ = async {
@@ -1239,18 +1240,40 @@ async fn run_call(
                             log::warn!("screen sharing unavailable: {e:#}");
                             continue;
                         }
-                        share_signaled = on;
-                        let told = VideoTold { renegotiation: renegotiation.as_ref(), links: media_links.as_ref(), slots, mids: &mids };
-                        if connected && told.can() {
-                            md_request_id += 1;
-                            told.tell(&sig, &call, camera_on, on, md_request_id).await;
-                        } else {
-                            video_signal_pending = true;
+                        // Only signal Teams (and unsubscribe any remote share)
+                        // when `call.is_sharing()` actually changes; opening or
+                        // cancelling the OS source picker leaves the active
+                        // presenter undisturbed.
+                        let sharing_now = call.is_sharing();
+                        if sharing_now != share_signaled {
+                            share_signaled = sharing_now;
+                            let told = VideoTold { renegotiation: renegotiation.as_ref(), links: media_links.as_ref(), slots, mids: &mids };
+                            if connected && told.can() {
+                                md_request_id += 1;
+                                told.tell(&sig, &call, camera_on, sharing_now, md_request_id).await;
+                            } else {
+                                video_signal_pending = true;
+                            }
+                            roster_dirty = true;
                         }
-                        roster_dirty = true;
                         None
                     }
                 }
+            }
+            _ = share_notify.notified() => {
+                let sharing_now = call.is_sharing();
+                if sharing_now != share_signaled {
+                    share_signaled = sharing_now;
+                    let told = VideoTold { renegotiation: renegotiation.as_ref(), links: media_links.as_ref(), slots, mids: &mids };
+                    if connected && told.can() {
+                        md_request_id += 1;
+                        told.tell(&sig, &call, camera_on, sharing_now, md_request_id).await;
+                    } else {
+                        video_signal_pending = true;
+                    }
+                    roster_dirty = true;
+                }
+                None
             }
             _ = tick.tick() => {
                 if answered && !connected && call.is_connected() {
@@ -1295,12 +1318,18 @@ async fn run_call(
                         }
                     }
                 }
-                if share_signaled && !call.is_sharing() {
-                    // Capture ended on its own (picker cancelled, source
-                    // closed): tell Teams the share slot is idle again.
-                    share_signaled = false;
-                    md_request_id += 1;
-                    VideoTold { renegotiation: renegotiation.as_ref(), links: media_links.as_ref(), slots, mids: &mids }.tell(&sig, &call, camera_on, false, md_request_id).await;
+                let sharing_now = call.is_sharing();
+                if sharing_now != share_signaled {
+                    // Capture became active after the picker confirmed, or
+                    // ended on its own (source closed): sync Teams and roster.
+                    share_signaled = sharing_now;
+                    if connected && told.can() {
+                        md_request_id += 1;
+                        told.tell(&sig, &call, camera_on, sharing_now, md_request_id).await;
+                    } else {
+                        video_signal_pending = true;
+                    }
+                    roster_dirty = true;
                 }
                 None
             }

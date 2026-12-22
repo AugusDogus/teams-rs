@@ -158,14 +158,23 @@ impl Teams {
     }
 
     /// Start sharing the screen (the desktop's picker chooses the source),
-    /// or stop.
+    /// or stop. While the OS picker is still open, `call.sharing` stays false
+    /// so any remote presenter remains visible until a source is actually chosen.
     pub fn toggle_share(&mut self) {
         let now = self.ui.clock.now();
         let mut m = self.m.write();
         let Some(call) = m.call.call.as_mut() else { return };
-        call.sharing = !call.sharing;
-        call.share_asked = Some(now);
-        call.link.set_screen_share(call.sharing);
+        if call.sharing {
+            call.sharing = false;
+            call.share_asked = None;
+            call.link.set_screen_share(false);
+        } else {
+            call.link.set_screen_share(true);
+            if call.link.is_sharing() {
+                call.sharing = true;
+                call.share_asked = Some(now);
+            }
+        }
         #[cfg(target_arch = "wasm32")]
         {
             m.call.ui.share_view.reset();

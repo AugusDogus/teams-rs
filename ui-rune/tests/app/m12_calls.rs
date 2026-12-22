@@ -268,6 +268,21 @@ fn the_controls_change_the_call_and_say_so_on_the_bar() {
     assert!(rt.state.m.read().call.call.as_ref().is_some_and(|c| c.sharing), "still starting");
     run_to(&mut rt, asked + 2.2);
     assert!(rt.state.m.read().call.call.as_ref().is_some_and(|c| !c.sharing), "given up");
+    // Desktop picker open: clicking Share leaves `sharing` false until the
+    // source is actually confirmed, then flips active on the next call tick.
+    call.with(|c| c.defer_share = true);
+    tap(&mut rt, "call-share");
+    let picked_at = rt.state.ui.clock.now();
+    run_to(&mut rt, picked_at + 0.3);
+    assert!(rt.state.m.read().call.call.as_ref().is_some_and(|c| !c.sharing), "picker still open");
+    assert!(rt.find("call-share-starting").is_none(), "no premature starting banner while picking");
+    call.with(|c| c.sharing = true);
+    run_to(&mut rt, picked_at + 0.6);
+    assert!(rt.state.m.read().call.call.as_ref().is_some_and(|c| c.sharing), "active once source chosen");
+    tap(&mut rt, "call-share");
+    settle(&mut rt);
+    assert!(rt.state.m.read().call.call.as_ref().is_some_and(|c| !c.sharing), "stopped cleanly");
+    call.with(|c| c.defer_share = false);
     // The microphone's menu: a device picked goes to the call.
     tap(&mut rt, "call-mic-more");
     settle(&mut rt);

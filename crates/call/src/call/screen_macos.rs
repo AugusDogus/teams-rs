@@ -33,7 +33,7 @@ fn read_frame(input: &mut impl Read) -> Result<ScreenFrame> {
     Ok(ScreenFrame { width, height, rgb })
 }
 
-pub fn run_capture(frames: mpsc::SyncSender<ScreenFrame>, stop: Arc<AtomicBool>) -> Result<()> {
+pub fn run_capture(frames: mpsc::SyncSender<ScreenFrame>, stop: Arc<AtomicBool>, on_ready: impl FnOnce() + Send) -> Result<()> {
     let mut child = crate::macos::helper()
         .arg("screen")
         // Keep the write end in Child so process exit closes it even if the
@@ -50,10 +50,14 @@ pub fn run_capture(frames: mpsc::SyncSender<ScreenFrame>, stop: Arc<AtomicBool>)
     // A separate reader allows cancellation even while the picker is open or
     // the selected source has stopped producing frames. Killing then reaping
     // the helper closes the pipe before the scoped reader is joined.
+    let mut on_ready = Some(on_ready);
     std::thread::scope(|scope| {
         let reader = scope.spawn(|| -> Result<()> {
             while !stop.load(Ordering::Relaxed) {
                 let frame = read_frame(&mut output)?;
+                if let Some(ready) = on_ready.take() {
+                    ready();
+                }
                 match frames.try_send(frame) {
                     Ok(()) | Err(mpsc::TrySendError::Full(_)) => {}
                     Err(mpsc::TrySendError::Disconnected(_)) => return Ok(()),

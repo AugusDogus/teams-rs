@@ -61,11 +61,17 @@ async fn open_portal() -> Result<(PortalSession, u32, OwnedFd)> {
 }
 
 /// Run the portal + PipeWire capture on the current thread until `stop` is
-/// set; frames go to `frames`. Blocks.
-pub fn run_capture(frames: mpsc::SyncSender<ScreenFrame>, stop: Arc<AtomicBool>) -> Result<()> {
+/// set; frames go to `frames`. `on_ready` runs once the user confirms a
+/// source in the portal picker. Blocks.
+pub fn run_capture(frames: mpsc::SyncSender<ScreenFrame>, stop: Arc<AtomicBool>, on_ready: impl FnOnce()) -> Result<()> {
     // ashpd runs on its own async-io reactor thread; blocking here is fine.
     let (session, node_id, fd) = futures::executor::block_on(open_portal())?;
+    if stop.load(Ordering::Relaxed) {
+        let _ = futures::executor::block_on(session.close());
+        return Ok(());
+    }
     log::info!("screen share: pipewire node {node_id}");
+    on_ready();
 
     pw::init();
     let mainloop = pw::main_loop::MainLoopRc::new(None).context("pw mainloop")?;

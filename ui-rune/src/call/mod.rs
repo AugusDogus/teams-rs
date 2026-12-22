@@ -722,8 +722,15 @@ impl Teams {
             if changed {
                 call.observe_attendance();
             }
-            // A share whose picker was cancelled, or whose source went.
-            if call.sharing && !call.link.is_sharing() && call.share_asked.is_none_or(|t| now - t > SHARE_GRACE) {
+            // Sync sharing state with the call link: flip on once a source is
+            // chosen in the OS picker, and flip off when capture ends or a
+            // synchronous start gives up after `SHARE_GRACE`.
+            let link_sharing = call.link.is_sharing();
+            if link_sharing && !call.sharing {
+                call.sharing = true;
+                call.share_asked = None;
+                changed = true;
+            } else if call.sharing && !link_sharing && call.share_asked.is_none_or(|t| now - t > SHARE_GRACE) {
                 call.sharing = false;
                 changed = true;
             }
