@@ -136,9 +136,10 @@ def lab_connection():
     name = f"teams-bench-run-{os.getpid()}-{int(time.time())}"
     chosen_zone = None
     last_err = ""
-    for zone in zones:
-        proc = subprocess.run(
-            [
+    models = [m.strip().upper() for m in os.environ.get("TEAMS_BENCH_GCP_MODELS", "STANDARD,SPOT").split(",") if m.strip()]
+    for model in models:
+        for zone in zones:
+            cmd = [
                 gcloud,
                 "compute",
                 "instances",
@@ -147,29 +148,30 @@ def lab_connection():
                 f"--project={project}",
                 f"--zone={zone}",
                 f"--machine-type={machine}",
-                "--provisioning-model=SPOT",
-                "--instance-termination-action=DELETE",
+                f"--provisioning-model={model}",
                 "--maintenance-policy=TERMINATE",
                 f"--source-snapshot={snapshot}",
                 "--boot-disk-size=50GB",
                 "--boot-disk-type=pd-balanced",
                 "--boot-disk-auto-delete",
                 "--quiet",
-            ],
-            text=True,
-            capture_output=True,
-        )
-        if proc.returncode == 0:
-            chosen_zone = zone
-            print(f"Started ephemeral Spot benchmark VM {name} in {zone}", file=sys.stderr)
+            ]
+            if model == "SPOT":
+                cmd.append("--instance-termination-action=DELETE")
+            proc = subprocess.run(cmd, text=True, capture_output=True)
+            if proc.returncode == 0:
+                chosen_zone = zone
+                print(f"Started ephemeral {model} benchmark VM {name} in {zone}", file=sys.stderr)
+                break
+            last_err = (proc.stderr or proc.stdout).strip()
+            if any(s in last_err for s in ("ZONE_RESOURCE_POOL_EXHAUSTED", "stockout", "does not have enough resources")):
+                print(f"Zone {zone} has no {machine} {model} capacity, trying next", file=sys.stderr)
+                continue
+            raise RuntimeError(f"Failed creating {name} ({model}) in {zone}: {last_err}")
+        if chosen_zone:
             break
-        last_err = (proc.stderr or proc.stdout).strip()
-        if any(s in last_err for s in ("ZONE_RESOURCE_POOL_EXHAUSTED", "stockout", "does not have enough resources")):
-            print(f"Zone {zone} has no {machine} Spot capacity, trying next", file=sys.stderr)
-            continue
-        raise RuntimeError(f"Failed creating {name} in {zone}: {last_err}")
     if not chosen_zone:
-        raise RuntimeError(f"No Spot {machine} capacity across zones ({', '.join(zones)}): {last_err}")
+        raise RuntimeError(f"No {machine} capacity across zones ({', '.join(zones)}): {last_err}")
 
     try:
         ip = run(
