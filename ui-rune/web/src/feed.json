@@ -16,10 +16,27 @@
       "text": "Let’s ship at 11. I’ll keep an eye on the error rate for the first half hour."
     },
     {
+      "id": "migration",
+      "conversation": "19:fx-eng-incidents@thread.tacv2",
+      "reply_to": "1761740000000",
+      "title": "Follow up on the migration",
+      "text": "Tobias, I’ll check the queue after the next run and post the timings here."
+    },
+    {
       "id": "coverage",
       "conversation": "19:fx-ops-standup@thread.v2",
       "title": "Arrange coverage",
       "text": "Felix, could you take the next shift while I’m in design review?"
+    }
+  ],
+  "reactions": [
+    {
+      "id": "green-build",
+      "conversation": "19:fx-release-train@thread.v2",
+      "message_id": "1793262720001",
+      "title": "Acknowledge the green builds",
+      "reaction": "like",
+      "reason": "Let Camille know you saw the build results."
     }
   ],
   "edits": [

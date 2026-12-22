@@ -162,7 +162,9 @@ impl Teams {
         else {
             return;
         };
-        if let Some(why) = self.held(Change::Other) {
+        if let Some(why) = self.held(Change::Other)
+            && !(cfg!(target_arch = "wasm32") && !self.svc.online())
+        {
             self.close_forward();
             self.hold("Forwarding a message", why);
             self.wake_for_timers(tx);
@@ -198,6 +200,24 @@ impl Teams {
         } else {
             note
         };
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            let message = forward.message.clone();
+            let mut failed = Vec::new();
+            for (target, title) in targets {
+                if let Err(reason) = self.forward_sample(&source, &message, &note, &target) {
+                    failed.push((target, title, reason));
+                }
+            }
+            if failed.is_empty() {
+                self.close_forward();
+                self.notify("Forwarded in this demo.");
+            } else if let Some(forward) = self.ui.forward.as_mut() {
+                forward.targets.retain(|(id, _)| failed.iter().any(|(target, _, _)| id == target));
+                forward.problem = failed.into_iter().map(|(_, title, reason)| (title, reason)).collect();
+            }
+            return;
+        }
         if let Some(forward) = self.ui.forward.as_mut() {
             forward.sending = true;
             forward.problem.clear();

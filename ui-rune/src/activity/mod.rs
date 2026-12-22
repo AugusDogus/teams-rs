@@ -251,6 +251,9 @@ impl Teams {
     /// client would take it (offline, as `Services::offline_mode` judges),
     /// else isn't asked for, quietly.
     fn may_mark(&mut self, feed: &str, what: &'static str, asked: Asked) -> bool {
+        if cfg!(target_arch = "wasm32") && !self.svc.online() {
+            return true;
+        }
         match asked {
             Asked::ByUser => match self.held(Change::Message(feed)) {
                 None => true,
@@ -325,7 +328,7 @@ impl Teams {
         let unread: Vec<String> = self.m.read().activity.rows.iter().filter(|a| !a.read).map(|a| a.id.clone()).collect();
         let unread_mentions: Vec<String> = self.m.read().activity.mentions.values().filter(|r| !r.read).map(|r| r.id.clone()).collect();
         let newest = teams_model::activity::newest(&self.m.read().activity.rows).map(|a| (a.id.clone(), a.horizon_ref.clone()));
-        let went = self.write(
+        let went = (cfg!(target_arch = "wasm32") && !self.svc.online()) || self.write(
             "Marking all activity read",
             Change::Other,
             move |client| async move {

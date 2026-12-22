@@ -222,7 +222,7 @@ impl Teams {
         self.restyle_composer(pane);
         #[cfg(target_arch = "wasm32")]
         if !self.svc.online() {
-            self.send_sample(pane, &outgoing.pending_id, conv);
+            self.send_sample(pane, &outgoing.pending_id, conv, outgoing.files);
             return true;
         }
         self.deliver(pane, outgoing);

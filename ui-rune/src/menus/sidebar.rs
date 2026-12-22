@@ -127,6 +127,11 @@ impl Teams {
     /// receipts are off, when the badge clears here only (the GPUI app's
     /// `mark_chat_read`).
     pub fn mark_chat_read(&mut self, id: &str) {
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            self.m.write().sidebar.set_unread(id, false);
+            return self.refresh_sidebar();
+        }
         const WHAT: &str = "Marking a chat read";
         if let Some(why) = self.held(Change::Other) {
             return self.hold(WHAT, why);
@@ -145,7 +150,8 @@ impl Teams {
     /// "Mark as unread" (the GPUI app's `mark_chat_unread`).
     pub fn mark_chat_unread(&mut self, id: &str) {
         let conv = id.to_owned();
-        if !self.write("Marking a chat unread", Change::Other, move |client| async move { client.mark_unread(&conv).await }, |_, _, _| false) {
+        if !(cfg!(target_arch = "wasm32") && !self.svc.online())
+            && !self.write("Marking a chat unread", Change::Other, move |client| async move { client.mark_unread(&conv).await }, |_, _, _| false) {
             return;
         }
         if self.m.write().sidebar.set_unread(id, true) {
@@ -163,6 +169,10 @@ impl Teams {
     /// once here, put back when the service refuses it.
     pub fn toggle_chat_mute(&mut self, id: &str) {
         let muted = !self.is_muted(id);
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            return self.set_chat_muted(id, muted);
+        }
         let (conv, back) = (id.to_owned(), id.to_owned());
         let what = if muted { "Muting a chat" } else { "Unmuting a chat" };
         let went = self.write(
@@ -194,6 +204,10 @@ impl Teams {
 
     /// Hide a chat; the sidebar comes back from a cold `/updates`.
     pub fn hide_chat(&mut self, id: &str) {
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            return self.hide_sample_chat(id);
+        }
         let conv = id.to_owned();
         self.write(
             "Hiding a chat",

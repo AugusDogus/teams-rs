@@ -145,6 +145,10 @@ impl Teams {
     }
 
     fn fetch_file_preview(&mut self, url: String, kind: PreviewKind) {
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() && (url.starts_with("attachment:") || url.starts_with("sample:")) {
+            return self.preview_sample_file(&url, kind);
+        }
         let (key, done_key) = (url.clone(), url.clone());
         let asked = self.svc.spawn(
             move |client| async move {
@@ -217,7 +221,8 @@ impl Teams {
         if is_picture(file) && self.m.read().media.picture(&crate::media::Pic::SharedFile(file.url.clone())).is_some() {
             return self.open_lightbox_on(crate::media::lightbox::Viewed::File(file.url.clone()));
         }
-        match self.m.read().previews.get(&file.url).cloned() {
+        let preview = self.m.read().previews.get(&file.url).cloned();
+        match preview {
             Some(FilePreview::Text { text, lines, truncated }) => {
                 self.ui.layers.text_viewer = Some(TextViewer { title: file.name.clone(), ext: file.ext.clone(), url: file.url.clone(), text, lines, truncated });
             }
@@ -232,6 +237,8 @@ impl Teams {
                     max_x: Rc::default(),
                 });
             }
+            #[cfg(target_arch = "wasm32")]
+            _ if file.url.starts_with("attachment:") => self.download_shared_file(file),
             _ => open_in_browser(&file.url, tx),
         }
     }

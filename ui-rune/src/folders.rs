@@ -78,6 +78,10 @@ impl Teams {
     /// `move_to_section`): into the new one at its top, then out of the
     /// old one.
     pub fn move_to_section(&mut self, id: &str, section: Option<String>) {
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            return self.drop_sample_chat(id, section.map_or(ChatDrop::OutOfSections, ChatDrop::SectionTop));
+        }
         let Some(version) = self.folders_version("Moving a chat to a section") else { return };
         let current = self.section_of(id);
         let Some(actions) = teams_model::folders::move_actions(current.as_deref(), section.as_deref(), id) else { return };
@@ -100,6 +104,12 @@ impl Teams {
             return self.notify(NOT_LOADED);
         }
         self.close_layer(crate::layers::Layer::NewSectionDialog);
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            let id = format!("fx-section-{}", self.m.read().sidebar.folders.len());
+            self.m.write().sidebar.folders.push(teams_model::FolderVm { id: id.clone(), name, chats: Vec::new() });
+            return self.move_chat_row(&conv, Some(&id), 0);
+        }
         let Some(version) = self.folders_version("Making a section") else { return };
         let previous = self.section_of(&conv);
         let asked = conv.clone();
@@ -130,6 +140,10 @@ impl Teams {
     /// change goes, the row moves at once and the write's reload settles
     /// it; where it is held, nothing moves.
     pub fn drop_chat(&mut self, id: &str, drop: ChatDrop) {
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            return self.drop_sample_chat(id, drop);
+        }
         const WHAT: &str = "Moving a chat";
         let Some(version) = self.folders_version(WHAT) else { return };
         let current = self.section_of(id);
@@ -143,7 +157,7 @@ impl Teams {
     /// `to` at `index`, or to the top of Recent (the GPUI app's
     /// `move_chat_row`). A section the sidebar isn't showing (it was
     /// empty) gets its row on the reload.
-    fn move_chat_row(&mut self, id: &str, to: Option<&str>, index: usize) {
+    pub(crate) fn move_chat_row(&mut self, id: &str, to: Option<&str>, index: usize) {
         {
             let sidebar = &mut self.m.write().sidebar;
             let lists = sidebar.folders.iter_mut().map(|f| &mut f.chats).chain(std::iter::once(&mut sidebar.recent));
@@ -167,6 +181,17 @@ impl Teams {
     /// sidebar takes the order at once.
     pub fn drop_section(&mut self, key: &str, onto: &str) {
         const WHAT: &str = "Reordering sections";
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            {
+                let folders = &mut self.m.write().sidebar.folders;
+                let Some(from) = folders.iter().position(|f| f.id == key) else { return };
+                let Some(to) = folders.iter().position(|f| f.id == onto) else { return };
+                let folder = folders.remove(from);
+                folders.insert(to, folder);
+            }
+            return self.refresh_sidebar();
+        }
         if key == onto {
             return;
         }

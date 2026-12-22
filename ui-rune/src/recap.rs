@@ -68,7 +68,10 @@ impl Teams {
     /// unless it was read already.
     pub fn open_recap(&mut self, card: &RecordingCard, when: &str) {
         #[cfg(target_arch = "wasm32")]
-        { self.ui.recaps.search = TextEdit::default(); }
+        {
+            self.ui.recaps.search = TextEdit::default();
+            self.recordings_shown();
+        }
         let cached = self.ui.recaps.transcripts.contains_key(&card.href);
         let transcript = if cached { Load::Loaded } else { Load::Loading };
         self.ui.layers.recap = Some(Recap { card: card.clone(), when: when.to_owned(), transcript });

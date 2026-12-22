@@ -2,10 +2,15 @@
 //! all conversations, calendars, calls and edits live in the fixture cache.
 mod calendar;
 mod camera;
+mod conversations;
+mod directory;
 pub(crate) mod drive;
 pub(crate) mod emoji;
 mod files;
+pub(crate) mod gifs;
+mod messages;
 mod playback;
+mod sidebar;
 pub(crate) mod workspace;
 pub(crate) use files::Pick;
 
@@ -22,6 +27,8 @@ pub(crate) struct Browser {
     pub expanded: bool,
     app: Option<AppHandle<Teams>>,
     event_number: u64,
+    hidden: Vec<teams_model::ChatVm>,
+    attachments: std::collections::VecDeque<(String, Vec<u8>)>,
     camera: rune::Pixels,
     pub slide: Option<rune::Pixels>,
     pub backgrounds: HashMap<PathBuf, Vec<u8>>,
@@ -37,6 +44,8 @@ impl Default for Browser {
             expanded: false,
             app: None,
             event_number: 0,
+            hidden: Vec::new(),
+            attachments: Default::default(),
             slide: None,
             camera: rune::Pixels::from_rgba(1, 1, vec![0; 4]),
             backgrounds: HashMap::new(),
@@ -67,8 +76,6 @@ fn try_boot() -> Result<Teams, String> {
     s.svc.offline_mode = teams_core::api::Mode::Live;
     workspace::seed(&mut s)?;
     calendar::seed(&mut s);
-    s.on_activity(Ok((panel_scenes::fixture_feed(), Vec::new())));
-    s.on_followed(Ok(panel_scenes::fixture_followed()));
     // Load examples once. Dock navigation never replaces a visitor's changes.
     s.receive_draft_feed(teams_model::suggested::Feed::parse(include_str!("feed.json")).map_err(|e| format!("Invalid demo draft feed: {e:?}"))?);
     s.m.write().compose.message_stash.entries = serde_json::from_str(include_str!("../../tests/fixtures/drafts/stash.json")).map_err(|e| format!("Invalid stash fixture: {e}"))?;
@@ -138,6 +145,9 @@ impl Teams {
         if self.search_open() {
             self.close_search();
         }
+        if self.ui.forward.is_some() {
+            self.close_forward();
+        }
         if self.call_shown() {
             self.end_call();
         }
@@ -178,7 +188,12 @@ impl Teams {
                     self.toggle_share();
                 }
             }
-            "search-query" => crate::overlay_scenes::show_query(self),
+            "search-query" => {
+                self.open_search();
+                self.ui.palette.field = rune::TextEdit::new("queue");
+                self.ui.palette.field.focused = true;
+                self.run_people_search();
+            }
             "thread" | "files" => {
                 self.close_thread();
                 self.open(Pane::Main, panel_scenes::INCIDENTS, None);
@@ -190,12 +205,33 @@ impl Teams {
             }
             _ => {
                 self.close_thread();
-                let chat = if page == "suggested-several" { workspace::STANDUP } else { scenes::DESIGN_REVIEW };
+                let chat = match page {
+                    "suggested-several" => workspace::STANDUP,
+                    "planning" => conversations::PLANNING,
+                    "notes" => conversations::NOTES,
+                    "builds" => conversations::BUILDS,
+                    "suggested-reaction" => "19:fx-release-train@thread.v2",
+                    _ => scenes::DESIGN_REVIEW,
+                };
                 if self.open_id(Pane::Main).as_deref() != Some(chat) {
                     self.open(Pane::Main, chat, None);
                 }
                 match page {
                     "new-chat" => self.open_new_chat(),
+                    "new-group" => self.open_palette(SearchMode::NewGroup),
+                    "org" => self.open_org_modal("fx-lena", "Clara Whitmore", crate::profile::OrgTab::Organization),
+                    "forward" => {
+                        let row = self.m.read().panes[Pane::Main.ix()].conv.as_ref()
+                            .and_then(|c| c.messages().iter().rev().find(|row| !row.from_me)).map(|row| row.id.clone());
+                        if let Some(id) = row {
+                            self.composer_mut(Pane::Main).edit.focused = false;
+                            self.start_forward(Pane::Main, &id);
+                        }
+                    }
+                    "gif" => {
+                        self.composer_mut(Pane::Main).edit.focused = false;
+                        self.open_gif_picker(Pane::Main, "composer-gif".into());
+                    }
                     "commands" => self.open_search(),
                     "status" => self.open_palette(SearchMode::Status),
                     "members" => self.open_members_menu(Pane::Main),
@@ -239,6 +275,7 @@ impl Teams {
         }
         if self.search_open() {
             return match self.ui.palette.mode {
+                SearchMode::NewGroup => "new-group",
                 SearchMode::People => "new-chat",
                 SearchMode::Status => "status",
                 _ if self.ui.palette.field.text.is_empty() => "commands",
@@ -254,6 +291,9 @@ impl Teams {
         if self.ui.shell.view == AppView::Calendar {
             return if self.ui.layers.new_event_form.is_some() { "schedule" } else { "calendar-week" };
         }
+        if self.ui.forward.is_some() { return "forward" }
+        if self.ui.layers.org_modal.is_some() { return "org" }
+        if self.ui.layers.gif_picker.is_some() { return "gif" }
         if self.ui.layers.members_menu.is_some() {
             return "members";
         }
@@ -270,8 +310,13 @@ impl Teams {
             return "stash-open";
         }
         let m = self.m.read();
-        if m.open_id(Pane::Main) == Some(workspace::STANDUP) {
-            return "suggested-several";
+        match m.open_id(Pane::Main) {
+            Some(workspace::STANDUP) => return "suggested-several",
+            Some(conversations::PLANNING) => return "planning",
+            Some(conversations::NOTES) => return "notes",
+            Some(conversations::BUILDS) => return "builds",
+            Some("19:fx-release-train@thread.v2") => return "suggested-reaction",
+            _ => {}
         }
         if m.open_id(Pane::Main) == Some(scenes::DESIGN_REVIEW)
             && let Some(edit) = m.compose.suggested.feed.as_ref().and_then(|feed| feed.edits.first())
@@ -282,7 +327,7 @@ impl Teams {
         "chat"
     }
 
-    pub(crate) fn send_sample(&mut self, pane: Pane, pending: &str, conv: String) {
+    pub(crate) fn send_sample(&mut self, pane: Pane, pending: &str, conv: String, files: Vec<(Vec<u8>, String)>) {
         let id = chrono::Utc::now().timestamp_millis().to_string();
         if let Some(chat) = self.m.write().conv_mut(pane)
             && let History::Known(rows) = &mut chat.history
@@ -290,13 +335,20 @@ impl Teams {
         {
             row.id = id.clone();
             row.pending = false;
+            for (index, file) in row.files.iter_mut().enumerate() {
+                file.url = format!("attachment:{id}-{index}");
+            }
             if teams_model::is_channel(&conv) {
                 row.thread_root = Some(id.clone());
             }
         }
+        for (index, (bytes, _)) in files.into_iter().enumerate() {
+            self.keep_sample_file(format!("attachment:{id}-{index}"), bytes);
+        }
+        let target = self.sample_target(&conv, &id);
+        self.on_sent(pane, pending, Ok(target.clone()));
         self.persist_sample(pane, &id);
-        self.refresh_chat_preview(pane, &conv);
-        self.on_sent(pane, pending, Ok(conv));
+        self.refresh_chat_preview(pane, &target);
     }
 
     pub(crate) fn edit_sample(&mut self, pane: Pane, id: &str, body: String) {

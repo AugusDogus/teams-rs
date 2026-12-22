@@ -68,6 +68,13 @@ impl Teams {
     pub fn remove_member(&mut self, conv: &str, object_id: &str) {
         let leaving = object_id == self.m.read().me.id;
         self.ui.layers.members_menu = None;
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            if leaving {
+                return self.hide_sample_chat(conv);
+            }
+            return self.update_sample_group(conv, |chat| chat.member_ids.retain(|id| id != object_id));
+        }
         let name = self.shown_person(object_id).unwrap_or_else(|| "them".to_owned());
         let (c, who) = (conv.to_owned(), object_id.to_owned());
         let what = if leaving { "Leaving a chat" } else { "Removing someone from a chat" };

@@ -436,6 +436,12 @@ impl Teams {
         {
             drafts.push(draft.clone());
         }
+        // On wide screens the channel and its thread share the same
+        // sample draft. Keep the reply beside the post it answers.
+        #[cfg(target_arch = "wasm32")]
+        if pane == Pane::Main && let Some(thread) = model.open_id(Pane::Thread) {
+            drafts.retain(|draft| !draft.is_for(thread));
+        }
         drafts.sort_by_key(|draft| (draft.reply_to.is_none(), draft.reply_to.as_deref().and_then(|id| id.parse::<u64>().ok()).unwrap_or(u64::MAX)));
         drafts
     }
@@ -458,9 +464,12 @@ impl Teams {
         }
         let conversation = model.open_id(pane)?;
         let inbox = &model.compose.suggested;
-        let mut drafts = inbox.waiting(conversation);
-        let first = drafts.next()?;
-        (drafts.next().is_none() && !inbox.hushed.contains(&first.id)).then(|| first.clone())
+        let drafts = inbox.waiting(conversation);
+        #[cfg(target_arch = "wasm32")]
+        let drafts = drafts.filter(|draft| pane != Pane::Main || !model.open_id(Pane::Thread).is_some_and(|thread| draft.is_for(thread)));
+        let mut candidates = drafts;
+        let first = candidates.next()?;
+        (candidates.next().is_none() && !inbox.hushed.contains(&first.id)).then(|| first.clone())
     }
 
     pub(super) fn accept_suggested_hint(&mut self, pane: Pane) -> bool {

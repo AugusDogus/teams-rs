@@ -53,6 +53,8 @@ impl Teams {
     /// The view on a person, over whatever was showing (their card goes).
     pub fn open_org_modal(&mut self, id: &str, name: &str, tab: OrgTab) {
         self.close_layer(Layer::ProfileCard);
+        #[cfg(target_arch = "wasm32")]
+        self.want_directory_avatars();
         let who = (id.to_owned(), name.to_owned());
         self.ui.layers.org_modal = Some(OrgModal { home: who.clone(), person: who, back: Vec::new(), forward: Vec::new(), tab, chain_expanded: false, works_page: 0 });
         self.ensure_people_card(id, name);

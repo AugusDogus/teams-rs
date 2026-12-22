@@ -91,11 +91,23 @@ same recording at the prior window size and speed. Back returns to the
 library. Leaving Recordings stops playback. Run
 `bun ui-rune/web/check-recordings.mjs` against the packaged site.
 In Schedule a meeting, add Clara, try a suggested time in Scheduler and
-save. Reopen the meeting from the week grid. Meetings are one-off and
-exist only until reload. Responses and moves stay local. In Channel files,
-check both workbook tabs and download a runbook. In Sample screen share,
+save. Reopen the meeting from the week grid. Series creates twelve occurrences
+in local wall time. Changes to an occurrence, responses and calendar visibility
+stay in this tab. In Channel files, check both workbook tabs and download a
+runbook. Switch to Builds for its own set of files. In Sample screen share,
 zoom and pan the bundled slide, stop sharing, then share again. None of
 these actions should contact Microsoft or request capture permissions.
+
+Run `bun ui-rune/web/check-workspace.mjs` against the packaged site.
+The sample directory, messages, replies, files and calendar use one cast.
+Follow the planning invite from Activity to the chat and play its recap.
+Search for “queue” to find a reply in Builds. Try the org chart, forwarding
+to personal notes, creating a group, moving chats to sections, reviewing
+a suggested reaction and sending a GIF. The GIF collection is bundled
+and searched locally. Text and workbook attachments use the regular file
+viewers. Downloads use only bundled files or files chosen in the tab.
+The tab keeps up to 128 sent file attachments totaling 64 MB, oldest out
+first. Reloading resets the sample workspace.
 
 Run `bun ui-rune/web/check-emoji.mjs` with Playwright Chromium installed
 (`bunx playwright@1.63.0 install chromium`). It checks desktop and phone

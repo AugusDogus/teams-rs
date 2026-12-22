@@ -1,0 +1,163 @@
+// Follow projects through the packaged workspace with only synthetic, local data.
+import assert from 'node:assert/strict';
+import { resolve, sep } from 'node:path';
+import { chromium } from 'playwright-core@1.63.0';
+
+const site = resolve(import.meta.dir, '../../site');
+const browser = await chromium.launch({ args: ['--disable-webgpu', '--mute-audio'] });
+try {
+  for (const mobile of [false, true]) {
+    const page = await browser.newPage({
+      viewport: mobile ? { width: 375, height: 812 } : { width: 1440, height: 1000 },
+      isMobile: mobile, hasTouch: mobile, colorScheme: mobile ? 'dark' : 'light',
+      reducedMotion: 'reduce', serviceWorkers: 'block',
+    });
+    page.setDefaultTimeout(10000);
+    const rejected = [];
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.route('**/*', route => {
+      const url = new URL(route.request().url());
+      const path = resolve(site, '.' + (url.pathname === '/' ? '/index.html' : url.pathname));
+      if (url.origin !== 'https://demo.test' || !path.startsWith(site + sep)) {
+        rejected.push(url.origin);
+        return route.abort();
+      }
+      return route.fulfill({ path });
+    });
+    await page.goto('https://demo.test/', { waitUntil: 'domcontentloaded' });
+    await page.locator('#sandbox[aria-busy=false] canvas#demo').waitFor();
+    const sandbox = page.locator('#sandbox');
+    const option = name => sandbox.getByRole('option', { name });
+    const button = name => sandbox.getByRole('button', { name, exact: true });
+    const press = locator => mobile ? locator.tap() : locator.click();
+    // Rune paints into the canvas. Hit the bounds from its accessibility tree.
+    async function hit(locator) {
+      await locator.waitFor();
+      const rect = await locator.boundingBox();
+      assert(rect);
+      const x = rect.x + rect.width / 2;
+      const y = rect.y + rect.height / 2;
+      if (mobile) await page.touchscreen.tap(x, y);
+      else await page.mouse.click(x, y);
+    }
+    async function explore(scene) {
+      await press(page.locator('#explore'));
+      await press(page.locator(`[data-scene="${scene}"]`));
+    }
+    async function type(text) {
+      await page.keyboard.press('Control+a');
+      await page.keyboard.type(text);
+    }
+    async function message(text) {
+      await page.waitForFunction(text => document.querySelector('#sandbox [role="main"], #sandbox main')?.textContent.includes(text), text);
+    }
+
+    await explore('planning');
+    await hit(button('View recap'));
+    await hit(button('Play here'));
+    await button('Full screen').waitFor();
+    await button(/Play from .*Clara Whitmore/).first().waitFor();
+
+    await explore('gif');
+    await button('Send GIF, Heart').waitFor();
+    await page.keyboard.type('rocket');
+    await button('Send GIF, Heart').waitFor({ state: 'hidden' });
+    assert.equal(await button(/Send GIF,/).count(), 1);
+    await hit(button('Send GIF, Rocket launch'));
+    await message('[Image]');
+    await explore('forward');
+    await hit(option('Theo Hartley (You)'));
+    await page.locator('textarea[aria-label="Optional message"]:focus').waitFor({ state: 'attached' });
+    await page.keyboard.type('For the next review');
+    await hit(sandbox.getByRole('button', { name: 'Forward', exact: true, disabled: false }));
+    await sandbox.getByRole('dialog', { name: 'Forward message' }).waitFor({ state: 'hidden' });
+    await explore('notes');
+    await button('Open original message from Clara Whitmore').waitFor();
+    await message('For the next review');
+
+    const chooser = page.waitForEvent('filechooser');
+    await hit(button('Attach files'));
+    const content = Buffer.from('# Launch checklist\nTest the invite on a phone.');
+    await (await chooser).setFiles({ name: 'launch.md', mimeType: 'text/markdown', buffer: content });
+    await hit(sandbox.getByRole('button', { name: 'Send', exact: true, disabled: false }));
+    await message('Test the invite on a phone.');
+    const saved = page.waitForEvent('download');
+    await hit(button('Save to Downloads'));
+    const download = await saved;
+    assert.deepEqual(await Bun.file(await download.path()).bytes(), new Uint8Array(content));
+
+    await explore('search-query');
+    await hit(option(/Felix Calder in Builds.*queue depth alert/));
+    await hit(button('Follow'));
+    await hit(button('Following'));
+    await button('Follow').waitFor();
+    await hit(button('Close the thread'));
+    await hit(button('Files'));
+    await sandbox.getByRole('listitem', { name: /Nightly report.md/ }).waitFor();
+    assert.equal(await sandbox.getByRole('listitem', { name: /On-call rota/ }).count(), 0);
+    await explore('files');
+    await sandbox.getByRole('listitem', { name: /On-call rota/ }).waitFor();
+
+    await explore('org');
+    await hit(button(/Sloane Avery, Product Designer/));
+    await hit(button('Back'));
+    await hit(button('Chat'));
+    await button('View recap').waitFor();
+    await message('I’ll put both in the prototype.');
+
+    await explore('new-group');
+    await hit(option(/Sloane Avery/));
+    await button('Remove Sloane Avery').waitFor();
+    await hit(option(/Clara Whitmore/));
+    await hit(option(/New group with Sloane Avery, Clara Whitmore/));
+    await button('Attach files').waitFor();
+    await page.keyboard.type('Prototype run tonight');
+    await page.keyboard.press('Enter');
+    await message('Prototype run tonight');
+    await explore('notes');
+    await message('Test the invite on a phone.');
+    await explore('search-query');
+    await option(/queue depth alert/).waitFor();
+    await type('Prototype run');
+    await hit(option(/Prototype run tonight/));
+    await message('Prototype run tonight');
+
+    await explore('suggested-reaction');
+    await hit(button('Approve suggested like reaction'));
+    await button('like, 1').waitFor();
+    await explore('thread');
+    await hit(button('Following'));
+    await button('Follow').waitFor();
+    await hit(button(/Insert the suggested draft.*migration/));
+    await hit(sandbox.getByRole('button', { name: 'Send', exact: true, disabled: false }));
+    await button('Go to quoted message').waitFor();
+    await explore('notes');
+    await message('Test the invite on a phone.');
+    await explore('thread');
+    await message('Tobias, I’ll check the queue after the next run');
+    await button('Go to quoted message').waitFor();
+
+    await explore('activity');
+    await hit(sandbox.getByRole('listitem', { name: /Camille Durand invited/ }));
+    await sandbox.getByRole('dialog', { name: 'Launch planning' }).waitFor();
+    await hit(button('Open chat'));
+    await button('View recap').waitFor();
+    await explore('schedule');
+    const series = sandbox.getByRole('radio', { name: 'Series' });
+    await series.waitFor();
+    await page.keyboard.type('Review practice');
+    await hit(series);
+    await hit(sandbox.getByRole('menuitemcheckbox', { name: 'Every day' }));
+    await hit(button('Save'));
+    const event = sandbox.getByRole('dialog', { name: 'Review practice' });
+    await event.waitFor();
+    assert.match(await event.ariaSnapshot(), /Repeats/);
+
+    assert.deepEqual(errors, []);
+    assert.deepEqual(rejected, []);
+    await page.close();
+  }
+} finally {
+  await browser.close();
+}

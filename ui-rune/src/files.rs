@@ -70,7 +70,7 @@ impl Teams {
         });
         #[cfg(target_arch = "wasm32")]
         if !self.svc.online() {
-            self.on_channel_folder(&channel, Ok(("fx-drive".into(), "fx-root".into(), crate::web::drive::entries("fx-root"))));
+            self.on_channel_folder(&channel, Ok(("fx-drive".into(), "fx-root".into(), crate::web::drive::entries(&channel, "fx-root"))));
             return;
         }
         let conv = channel.clone();
@@ -126,7 +126,7 @@ impl Teams {
         let (conv, listed) = (panel.channel_id.clone(), item.clone());
         #[cfg(target_arch = "wasm32")]
         if !self.svc.online() {
-            let rows = crate::web::drive::entries(&item);
+            let rows = crate::web::drive::entries(&conv, &item);
             self.on_folder_listed(&conv, &item, Ok(rows));
             return;
         }

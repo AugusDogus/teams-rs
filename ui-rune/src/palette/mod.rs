@@ -160,6 +160,8 @@ impl Teams {
     /// The palette open in `mode`, its field empty and focused; a box's
     /// mention list closes, the palette taking the keyboard over it.
     pub fn open_palette(&mut self, mode: SearchMode) {
+        #[cfg(target_arch = "wasm32")]
+        self.want_directory_avatars();
         for pane in Pane::ALL {
             self.composer_mut(pane).picker = None;
         }

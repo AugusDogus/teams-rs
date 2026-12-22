@@ -50,6 +50,15 @@ impl Teams {
         {
             return;
         }
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            if outcome == Outcome::Done {
+                self.toggle_reaction(pane, &item.message, item.reaction.key(), true);
+            }
+            self.m.write().compose.suggested.settled.insert(item.id.clone());
+            self.refresh_sidebar();
+            return;
+        }
         let source = self.m.read().compose.suggested.source.clone();
         let Some(source) = source.filter(|_| self.svc.live()) else {
             self.notify("Open the live app with the draft feed connected to review reactions.");

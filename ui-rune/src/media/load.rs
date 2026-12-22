@@ -41,14 +41,13 @@ impl Teams {
     fn fetch_picture(&mut self, pic: Pic) {
         #[cfg(target_arch = "wasm32")]
         if !self.svc.online() {
-            if let Pic::Avatar(id) = &pic
-                && let Some(bytes) = crate::web::workspace::avatar(id)
-            {
-                let now = self.ui.clock.now();
-                self.m.write().media.fetched(&pic, Ok(Some(bytes.to_vec())), now);
-                return;
-            }
-            if let Some(bytes) = crate::web::workspace::bundled_emoji(&pic) {
+            let bundled = match &pic {
+                Pic::Avatar(id) => crate::web::workspace::avatar(id),
+                Pic::Remote(url) => crate::web::gifs::bytes(url),
+                Pic::RecordingThumb(id) => crate::recordings::RecordingsUi::cover(id),
+                _ => crate::web::workspace::bundled_emoji(&pic),
+            };
+            if let Some(bytes) = bundled {
                 let now = self.ui.clock.now();
                 self.m.write().media.fetched(&pic, Ok(Some(bytes.to_vec())), now);
                 return;

@@ -57,9 +57,6 @@ impl Teams {
         if self.open_id(pane).is_none() {
             return;
         }
-        if cfg!(target_arch = "wasm32") {
-            return self.notify("Open the desktop app to search the live GIF library.");
-        }
         let search = &mut self.ui.gifs.search;
         *search = TextEdit::new("");
         search.focused = true;
@@ -70,6 +67,10 @@ impl Teams {
     /// The search changed: it goes once typing pauses.
     fn gif_query_changed(&mut self) {
         self.ui.gifs.seq += 1;
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            return self.search_gifs_now();
+        }
         let at = self.ui.clock.now() + SEARCH_DEBOUNCE;
         self.ui.timers.arm(at, Timer::GifSearch(self.ui.gifs.seq));
     }
@@ -87,6 +88,11 @@ impl Teams {
         self.ui.gifs.seq += 1;
         let seq = self.ui.gifs.seq;
         let query = self.ui.gifs.search.text.trim().to_owned();
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            self.on_gifs(seq, Ok(crate::web::gifs::search(&query)));
+            return;
+        }
         self.svc.spawn(move |client| async move { client.search_gifs(&query).await }, move |s: &mut Teams, result, _| s.on_gifs(seq, result));
     }
 
@@ -125,6 +131,10 @@ impl Teams {
         if self.message_write(&conv) == MessageWrite::ReadOnly {
             self.refused_here("GIF not sent");
             return;
+        }
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            return self.send_sample_gif(pane, &conv, &gif);
         }
         self.svc.spawn(
             move |client| async move { client.send_gif(&conv, &gif).await },
@@ -187,7 +197,8 @@ pub fn view(s: &Teams, _size: [f32; 2]) -> Option<El> {
         .leading_icon(k.glyph.search)
         .leading_icon_size(14.0)
         .placeholder("Search GIFs")
-        .trailing(text("GIPHY").font(k.ty.small).color(t.ghost))
+        .label("Search GIFs")
+        .trailing(text(if cfg!(target_arch = "wasm32") { "Larkspur" } else { "GIPHY" }).font(k.ty.small).color(t.ghost))
         .on_edit(|s: &mut Teams| &mut s.ui.gifs.search)
         .on_change(|s: &mut Teams, _: &mut Tx| s.gif_query_changed())
         .on_key(|s: &mut Teams, ev: &KeyEvent, tx: &mut Tx| s.gif_key(ev, tx))

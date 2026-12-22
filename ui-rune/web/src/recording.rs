@@ -41,6 +41,14 @@ impl RecordingsUi {
         Self { local, shared, followed: None }
     }
 
+    pub(crate) fn sample_card(&self, id: &str) -> Option<RecordingCard> {
+        self.shared.iter().find(|entry| entry.card.href == id).map(|entry| entry.card.clone())
+    }
+
+    pub(crate) fn cover(id: &str) -> Option<&'static [u8]> {
+        meeting(id)?.cover
+    }
+
     pub fn wake_with(&mut self, _: rune::Waker) {}
 
     fn transcript_ready(&self, id: &str) -> bool {
@@ -124,6 +132,7 @@ impl Teams {
 
     pub(crate) fn play_recap_here(&mut self, card: &RecordingCard) {
         self.close_layer(crate::layers::Layer::Recap);
+        self.show_view(teams_model::AppView::Recordings);
         self.open_recording(&card.href);
         self.play_video_from(0);
     }

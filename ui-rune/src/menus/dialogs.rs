@@ -92,6 +92,13 @@ impl Teams {
     pub fn rename_group(&mut self) {
         let Some(RenameDialog { conv, .. }) = self.ui.layers.rename_dialog.take() else { return };
         let topic = std::mem::take(&mut self.ui.menus.rename).text.trim().to_owned();
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            return self.update_sample_group(&conv, |chat| {
+                chat.titled = !topic.is_empty();
+                chat.title = topic;
+            });
+        }
         self.write("Naming a group", Change::Other, move |client| async move { client.set_topic(&conv, &topic).await }, |s: &mut Teams, _, _| {
             s.after_membership_change();
             true
@@ -108,6 +115,14 @@ impl Teams {
     /// Add the dialog's person with the history chosen.
     pub fn add_member(&mut self) {
         let Some(AddMemberDialog { conv, person, history }) = self.ui.layers.add_member_dialog.take() else { return };
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            return self.update_sample_group(&conv, |chat| {
+                if !chat.member_ids.contains(&person.object_id) {
+                    chat.member_ids.push(person.object_id);
+                }
+            });
+        }
         let share = history.share_history_time();
         let name = if self.m.read().prefs.streamer_mode { teams_model::streamer::scramble(&person.display_name) } else { person.display_name.clone() };
         let ids = vec![person.object_id];

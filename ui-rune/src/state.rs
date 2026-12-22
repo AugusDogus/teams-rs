@@ -408,6 +408,10 @@ impl Teams {
     /// `title`, else the id. The composer keeps the chat left's draft and
     /// takes this one's.
     pub fn open(&mut self, pane: Pane, id: &str, title: Option<String>) {
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            self.reveal_sample_chat(id);
+        }
         if pane == Pane::Main && self.open_id(Pane::Main).as_deref() != Some(id) {
             self.main_conv_left();
         }
@@ -435,6 +439,8 @@ impl Teams {
             _ => match recent.or_else(|| self.svc.cache.load(&messages)) {
                 Some(page) => History::Known(page),
                 None if pane == Pane::Thread && !self.svc.online() => self.offline_thread_history(id),
+                #[cfg(target_arch = "wasm32")]
+                None if !self.svc.online() => History::Known(Vec::new()),
                 None => History::NotCached,
             },
         };

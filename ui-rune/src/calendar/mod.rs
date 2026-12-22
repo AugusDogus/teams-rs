@@ -395,6 +395,15 @@ impl Teams {
     pub fn open_meeting_notice(&mut self, meeting: Option<MeetingRef>) {
         let Some(m) = meeting else { return self.show_view(teams_model::AppView::Calendar) };
         self.leave_settings();
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() && m.event_id == "AAMkFXplanning=" {
+            let event = self.m.read().calendar.own.iter().find(|e| e.id == "fx-ev-planning").cloned();
+            if let Some(event) = event && let Some(at) = event.start {
+                self.cal_go_to(at.date_naive());
+                return self.open_event(event);
+            }
+            return self.show_view(teams_model::AppView::Calendar);
+        }
         let day = m.start.map(|t| t.with_timezone(&Local).date_naive()).unwrap_or_else(|| self.ui.cal.today());
         self.cal_go_to(day);
         if self.ui.cal.view != CalView::Month {
@@ -433,6 +442,10 @@ impl Teams {
             let m = &mut *m;
             let c = &mut m.calendar;
             c.events = cal::merge_events(&c.own, &c.shared);
+            #[cfg(target_arch = "wasm32")]
+            if !self.svc.online() {
+                c.events.retain(|e| e.calendar_id.as_ref().is_none_or(|id| m.prefs.shown_calendars.contains(id)));
+            }
             let names = &m.sidebar.names;
             let organizers: HashSet<&str> = c.events.iter().filter(|e| !e.all_day && !e.organizer.is_empty()).map(|e| e.organizer.as_str()).collect();
             c.organizer_ids = names.iter().filter(|(_, n)| organizers.contains(n.as_str())).map(|(id, n)| (n.clone(), id.clone())).collect();
@@ -454,6 +467,10 @@ impl Teams {
         }
         cal::toggle_shown(&mut self.m.write().prefs.shown_calendars, &c);
         self.prefs_changed();
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            return self.merge_events();
+        }
         self.calendar_changed();
     }
 

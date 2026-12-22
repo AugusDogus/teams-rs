@@ -131,8 +131,46 @@ impl Pick {
 }
 
 impl Teams {
+    pub(super) fn keep_sample_file(&mut self, key: String, bytes: Vec<u8>) {
+        let files = &mut self.ui.web.attachments;
+        let mut size = files.iter().map(|(_, data)| data.len()).sum::<usize>() + bytes.len();
+        files.push_back((key, bytes));
+        while size > 64 * 1024 * 1024 || files.len() > 128 {
+            let Some((_, oldest)) = files.pop_front() else { break };
+            size -= oldest.len();
+        }
+    }
+
+    fn sample_file(&self, url: &str) -> Option<&[u8]> {
+        self.ui.web.attachments.iter().find(|(id, _)| id == url).map(|(_, bytes)| bytes.as_slice()).or_else(|| super::drive::sample_file(url))
+    }
+
+    pub(crate) fn preview_sample_file(&mut self, url: &str, kind: teams_model::preview::PreviewKind) {
+        use crate::viewers::Fetched;
+        let preview = match self.sample_file(url) {
+            None => {
+                self.m.write().previews.insert(url, crate::viewers::FilePreview::Unavailable("Attach the file again to preview it.".into()));
+                return;
+            }
+            Some(bytes) if bytes.len() as u64 > kind.cap() => None,
+            Some(bytes) if kind == teams_model::preview::PreviewKind::Sheet => Some(match teams_model::sheet::Workbook::parse(bytes.to_vec()) {
+                Ok(book) => Fetched::Sheet(book),
+                Err(e) => Fetched::Unreadable(format!("{e:#}")),
+            }),
+            Some(bytes) => {
+                let (text, truncated) = teams_model::preview::text_of(bytes);
+                Some(Fetched::Text { text, truncated })
+            }
+        };
+        self.on_file_preview(url, Ok(preview));
+    }
+
     pub(crate) fn download_shared_file(&mut self, file: &teams_core::util::FileCard) {
-        if !super::drive::save(&file.url) {
+        if let Some(bytes) = self.sample_file(&file.url) {
+            super::drive::download(&file.name, bytes);
+        } else if file.url.starts_with("attachment:") {
+            self.notify("This tab keeps the last 128 files up to 64 MB. Attach the file again to download it.");
+        } else {
             self.notify("This attachment isn’t part of the sample drive.");
         }
     }

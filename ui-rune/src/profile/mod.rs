@@ -141,6 +141,8 @@ impl Teams {
     /// Open (or start) the 1:1 chat with `person` in the main pane.
     pub fn open_person_chat(&mut self, person: &Person, tx: &mut Tx) {
         let id = teams_model::vm::one_on_one_thread_id(&self.m.read().me.id, &person.object_id);
+        #[cfg(target_arch = "wasm32")]
+        let id = self.sample_chat_for(&person.object_id).unwrap_or(id);
         self.show_chat_titled(&id, Some(person.display_name.clone()), tx);
     }
 
