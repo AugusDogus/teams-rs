@@ -70,6 +70,9 @@ fn a_video_file_shows_as_its_tile_and_a_press_plays_it_there() {
     assert!(rt.update_if(|s, _| s.video_ready(&video_source(), Ok(player))));
     ticks(&mut rt, 2);
     assert!(rt.find("inline-video").is_some() && rt.find("video-controls").is_some() && rt.find("video-expand").is_some());
+    let [_, pic_y, _, pic_h] = element(&rt, "inline-video-picture").rect;
+    let [_, bar_y, _, bar_h] = element(&rt, "video-controls").rect;
+    assert!(pic_y + pic_h <= bar_y + 0.5 && bar_h > 0.0, "controls sit below the video picture without overlapping its bottom corners");
     assert!(matches!(rt.state.video_card_state(&video_file()), CardState::Playing(s) if s.playing));
     assert!(rt.find("preview-open").is_none(), "the running player has its own controls");
     press(&mut rt, Key::Text(" ".into()), Mods::default());

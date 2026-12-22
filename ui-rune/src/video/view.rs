@@ -129,20 +129,27 @@ fn speed_indicator(t: &Look) -> El {
 
 /// The video playing in its card: the picture at the tile's size (the
 /// poster, faded, until a picture comes), a press on it playing or
-/// pausing, the compact controls along its foot, their slider at the
-/// `volume` the player plays at. The controls are there from the start,
-/// at nothing of nothing while the file is on its way, as the GPUI app's
-/// are: the strip coming with the first picture moved what lay over it.
+/// pausing, and the compact controls directly below it so bright frames
+/// never bleed through rounded clip corners or hide behind the bar.
 fn inline(v: &VideoPlayer, media: &Media, volume: f32, size: (f32, f32), t: &Look) -> El {
-    let picture = picture(v, media, t).key("inline-video-picture");
+    let top = [6.0, 6.0, 0.0, 0.0];
+    let bottom = [0.0, 0.0, 6.0, 6.0];
+    let stage = col()
+        .size(size.0, size.1)
+        .corners(top)
+        .clip_corners(top)
+        .fill(Color::BLACK)
+        .child(picture(v, media, t).key("inline-video-picture"));
     let bar = col()
-        .pin(Some(0.0), None, Some(0.0), Some(0.0))
-        // Keep the dark kit’s track and time legible over bright frames.
-        .fill(Color::BLACK.alpha(0.85))
+        .w_full()
+        .corners(bottom)
+        .clip_corners(bottom)
+        // Keep the dark kit’s track and time legible in light and dark themes.
+        .fill(rune_theme_opencode::kit(true).c.bg_deep)
         // A press on the strip is its own, not the picture's.
         .on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default)
         .child(control_strip(v, true, volume, t, None, false));
-    col().key("inline-video").size(size.0, size.1).radius(6.0).clip_rounded(6.0).fill(Color::BLACK).child(picture).child(bar)
+    col().key("inline-video").w(size.0).child(stage).child(bar)
 }
 
 /// The picture filling what holds it: the surface once a picture came,
@@ -174,8 +181,7 @@ pub(crate) fn picture(v: &VideoPlayer, media: &Media, t: &Look) -> El {
             let words = col().key("video-error-scroll").grow(1.0).shrink().min_w(0.0).min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false })
                 .child(text(why).font(look::NOTE).color(k.c.danger.icon).wrap().w_full());
             let error = row().w_full().min_h(0.0).shrink().gap(8.0).child(words).child(chrome::keeps_focus(copy));
-            let bottom = if v.inline() { INLINE_CONTROLS_H } else { 0.0 };
-            p = p.child(col().pin(Some(0.0), Some(0.0), Some(0.0), Some(bottom)).center().child(note().w_full().min_h(0.0).shrink().child(error)));
+            p = p.child(col().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).center().child(note().w_full().min_h(0.0).shrink().child(error)));
         }
         Phase::Ready(_) => {
             let label = if v.shown.playing { "Pause" } else { "Play" };
@@ -227,7 +233,7 @@ fn speed_picker(v: &VideoPlayer, k: &rune_kit::Kit, floating: &mut Vec<El>) -> E
         .build(k, floating).w(76.0).center()
 }
 
-/// The inline strip always sits over darkened video, even in a light window.
+/// The inline strip sits on a dark bar, even in a light window.
 fn control_strip(v: &VideoPlayer, compact: bool, volume: f32, t: &Look, actions: Option<El>, narrow: bool) -> El {
     let shown = v.controls_state();
     let k = if compact { rune_theme_opencode::kit(true) } else { &t.kit };
