@@ -140,7 +140,7 @@ fn list(s: &Teams, entries: &[Item<'_>], t: &Look, width: f32) -> El {
 }
 
 /// Reserve the same overflow count column for both recording sources.
-fn face_stack(faces: impl Iterator<Item = El>, count: usize, t: &Look) -> El {
+pub(super) fn face_stack(faces: impl Iterator<Item = El>, count: usize, t: &Look) -> El {
     let more = if count > 4 { format!("+{}", count - 4) } else { String::new() };
     row().key("rec-faces").items_center()
         .children(faces.take(4).enumerate().map(|(n, face)| {
@@ -350,7 +350,7 @@ fn recording(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
         _ => "Transcribe".to_owned(),
     };
     let k = &t.kit;
-    let header = header(e, t)
+    let header = header(&e.title, t)
         .child(text(shown_dir(e, t)).font(PATH).color(t.tertiary).truncate().grow(1.0).shrink().min_w(0.0));
     let id = e.id.clone();
     let header = match progress.filter(|p| running(Some(p))) {
@@ -399,7 +399,7 @@ fn recording(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
     detail(s, header, left, transcript(s, e, progress, t), stacked, transcript_w, t)
 }
 
-pub(super) fn header(e: &Entry, t: &Look) -> El {
+pub(super) fn header(title: &str, t: &Look) -> El {
     let back = Action::new("Back").on_press(|s: &mut Teams| s.close_recording()).build(t.paint()).key("rec-back");
     row()
         .key("rec-header")
@@ -409,7 +409,7 @@ pub(super) fn header(e: &Entry, t: &Look) -> El {
         .gap(10.0)
         .items_center()
         .child(back)
-        .child(t.name(&e.title).font(HEAD_TITLE).color(t.text).truncate().shrink().min_w(0.0))
+        .child(t.name(title).font(HEAD_TITLE).color(t.text).truncate().shrink().min_w(0.0))
 }
 
 pub(super) fn pane_widths(width: f32) -> (bool, f32, f32) {

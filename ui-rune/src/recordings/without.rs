@@ -1,5 +1,5 @@
 //! Builds without calls have no local recording library. The browser
-//! demo provides a single bundled meeting with its own decoder.
+//! demo plays bundled meetings with its own decoder.
 
 #[cfg(not(target_arch = "wasm32"))]
 use rune::Tx;
@@ -8,6 +8,9 @@ use rune::Tx;
 mod item;
 #[cfg(target_arch = "wasm32")]
 mod view;
+#[cfg(target_arch = "wasm32")]
+#[path = "../../web/src/recording_catalog.rs"]
+mod catalog;
 #[cfg(target_arch = "wasm32")]
 #[path = "../../web/src/recording.rs"]
 mod browser;

@@ -42,12 +42,12 @@ use teams_core::util::FileCard;
 use teams_model::call::PlaybackSpeed;
 
 pub use view::{card, layer_view};
-#[cfg(feature = "calls")]
+#[cfg(any(feature = "calls", target_arch = "wasm32"))]
 pub(crate) use view::playback_surface;
 #[cfg(any(feature = "calls", target_arch = "wasm32"))]
 pub(crate) use view::controls;
 #[cfg(target_arch = "wasm32")]
-pub(crate) use view::picture;
+pub(crate) use view::{audio_controls, picture};
 
 use crate::media::Pic;
 use crate::state::{Pane, Teams};

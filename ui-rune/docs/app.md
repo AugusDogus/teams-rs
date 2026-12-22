@@ -74,16 +74,22 @@ and check that the button moves clear of Exit fullscreen. After exiting,
 the divider and reserved space should disappear, including on phones.
 Switch from Suggested edit to Stash and back to Chat before the highlight
 fades. Chat should stay selected.
-Choose Recordings from the sidebar or Explore demo. The demo starts in Grid
-with a cover from the first video frame. Switch to List and back. Opening
-Design review loads `site/stories/review.js` on demand. The browser decodes
-the WebM with the three generated voices into Rune pixels. The local
-player shares the desktop transcript rows and transport controls. Disk paths, attendance
-lookups and transcription jobs stay on desktop. Pick a speaker or timestamp,
-scrub, change speed and hold for 2×. Full screen uses the demo viewport
-directly. Exit or Escape restores the same recording at the prior window
-size and speed. Back returns to the library. Leaving Recordings stops
-playback. Run `bun ui-rune/web/check-recordings.mjs` against the packaged site.
+Choose Recordings from the sidebar or Explore demo. Grid and List mix
+three local examples with three Teams recaps. Opening a player or downloading
+a video loads that clip from `site/stories`. The covers and cue points are bundled.
+Launch planning, Search incident review and Field guide colors show
+attendees, people seen in the call and transcript speakers respectively.
+Check the names on hover, recap search, WebVTT and video downloads, and Play
+here. Playback stays inside the demo. The generated conversations and
+participant lists come from `web/src/recording_catalog.rs`.
+Design review and Mobile walkthrough have video and timed transcripts.
+Ops standup is audio only. Transcribe reveals its prepared transcript for the
+session. The demo runs no speech model, meeting service or disk scan.
+Pick a speaker or timestamp, scrub, change speed and hold for 2×.
+Full screen uses the demo viewport directly. Exit or Escape restores the
+same recording at the prior window size and speed. Back returns to the
+library. Leaving Recordings stops playback. Run
+`bun ui-rune/web/check-recordings.mjs` against the packaged site.
 In Schedule a meeting, add Clara, try a suggested time in Scheduler and
 save. Reopen the meeting from the week grid. Meetings are one-off and
 exist only until reload. Responses and moves stay local. In Channel files,

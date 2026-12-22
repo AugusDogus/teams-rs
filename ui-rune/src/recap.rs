@@ -16,7 +16,9 @@ use std::collections::HashMap;
 use rune::{Color, El, Key, SurfaceFit, TextEdit, TextStyle, Tx, col, el, icon, row, text};
 use anomaly_rune_ui::{Button as Action, ButtonSize, ButtonTone};
 use rune_kit::{Button, ButtonVariant, TextInput};
-use teams_core::util::{FileCard, RecordingCard, VttCue, parse_vtt};
+#[cfg(not(target_arch = "wasm32"))]
+use teams_core::util::FileCard;
+use teams_core::util::{RecordingCard, VttCue, parse_vtt};
 use teams_model::MessageVm;
 
 use crate::icons;
@@ -65,6 +67,8 @@ impl Teams {
     /// Open `card`'s recap (recorded `when`), its transcript asked for
     /// unless it was read already.
     pub fn open_recap(&mut self, card: &RecordingCard, when: &str) {
+        #[cfg(target_arch = "wasm32")]
+        { self.ui.recaps.search = TextEdit::default(); }
         let cached = self.ui.recaps.transcripts.contains_key(&card.href);
         let transcript = if cached { Load::Loaded } else { Load::Loading };
         self.ui.layers.recap = Some(Recap { card: card.clone(), when: when.to_owned(), transcript });
@@ -114,6 +118,7 @@ impl Teams {
     }
 
     /// Play here: the recording over the window, in this copy's player.
+    #[cfg(not(target_arch = "wasm32"))]
     fn play_recap_here(&mut self, card: &RecordingCard) {
         let file = FileCard { name: card.file_name.clone().unwrap_or_else(|| format!("{}.mp4", card.title)), ext: "mp4".to_owned(), url: card.href.clone() };
         self.open_video(Pane::Main, "", &file, false);
@@ -123,11 +128,6 @@ impl Teams {
     }
 
     /// Save the recording's video to Downloads (the live copy only).
-    #[cfg(target_arch = "wasm32")]
-    fn download_recording(&mut self, _: &RecordingCard) {
-        self.notify("Open the desktop app to download a recording.");
-    }
-
     #[cfg(not(target_arch = "wasm32"))]
     fn download_recording(&mut self, card: &RecordingCard) {
         let href = card.href.clone();
@@ -140,11 +140,6 @@ impl Teams {
     }
 
     /// Save the transcript to Downloads as WebVTT (the live copy only).
-    #[cfg(target_arch = "wasm32")]
-    fn download_transcript(&mut self, _: &RecordingCard) {
-        self.notify("Open the desktop app to download a transcript.".to_owned());
-    }
-
     #[cfg(not(target_arch = "wasm32"))]
     fn download_transcript(&mut self, card: &RecordingCard) {
         let href = card.href.clone();
@@ -236,7 +231,9 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
     let card = &r.card;
     let width = (size[0] - 48.0).clamp(320.0, 1140.0);
     let stacked = width < 600.0;
+    #[cfg(not(target_arch = "wasm32"))]
     let href = card.href.clone();
+    #[cfg(not(target_arch = "wasm32"))]
     let open_in_browser = move |_: &mut Teams, tx: &mut Tx| {
         if let Err(e) = tx.open_url(&href) {
             log::warn!("a recording's link didn't open: {e}");
@@ -250,9 +247,15 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
     }
     let badge = col().size(72.0, 72.0).radius(36.0).center().fill(k.c.black.alpha(0.6)).border(2.0, k.c.white.alpha(0.9)).child(icon(&icons::PLAY, 28.0).color(k.c.white));
     let player = player.child(col().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).center().child(badge));
-    let player = Button::new("Watch in browser").variant(ButtonVariant::Ghost)
+    #[cfg(not(target_arch = "wasm32"))]
+    let preview = Button::new("Watch in browser").on_press(open_in_browser.clone());
+    #[cfg(target_arch = "wasm32")]
+    let preview = {
+        let c = card.clone();
+        Button::new("Play recording").on_press(move |s: &mut Teams| s.play_recap_here(&c))
+    };
+    let player = preview.variant(ButtonVariant::Ghost)
         .label_with(move |_, _| player)
-        .on_press(open_in_browser.clone())
         .build(k).key("recap-player").w_full().px(0.0);
     let player = if stacked {
         player.h(((width - 32.0) * 9.0 / 16.0).min(240.0))
@@ -265,18 +268,17 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
         Some(d) => format!("Recorded {} · {d} · Playback runs in your browser.", r.when),
         None => format!("Recorded {} · Playback runs in your browser.", r.when),
     };
+    let actions = row().w_full().flex_wrap().gap(8.0)
+        .child(Action::new("Play here").icon(&icons::PLAY).tone(ButtonTone::Primary).on_press(move |s: &mut Teams| s.play_recap_here(&c_here)).build(t.paint()).key("recap-play"));
+    #[cfg(not(target_arch = "wasm32"))]
+    let actions = actions.child(Action::new("Watch in browser").icon(&icons::GLOBE).on_press(open_in_browser).build(t.paint()).key("recap-watch"));
+    let actions = actions.child(Action::new("Download video").icon(&icons::DOWNLOAD).on_press(move |s: &mut Teams| s.download_recording(&c_video)).build(t.paint()).key("recap-dl-video"));
     let video_side = if stacked { col().w_full() } else { col().h_full().grow(1.0).shrink() };
     let video_side = video_side
         .min_w(0.0)
         .gap(14.0)
         .child(player)
-        .child(
-            row().w_full().flex_wrap()
-                .gap(8.0)
-                .child(Action::new("Play here").icon(&icons::PLAY).tone(ButtonTone::Primary).on_press(move |s: &mut Teams| s.play_recap_here(&c_here)).build(t.paint()).key("recap-play"))
-                .child(Action::new("Watch in browser").icon(&icons::GLOBE).on_press(open_in_browser).build(t.paint()).key("recap-watch"))
-                .child(Action::new("Download video").icon(&icons::DOWNLOAD).on_press(move |s: &mut Teams| s.download_recording(&c_video)).build(t.paint()).key("recap-dl-video")),
-        )
+        .child(actions)
         .child(text(note).font(look::META).color(t.tertiary).wrap().w_full());
     let query = s.ui.recaps.search.text.trim().to_lowercase();
     let mut list = col().key("recap-transcript").w_full().px(14.0).py(10.0).gap(12.0);

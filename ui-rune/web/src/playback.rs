@@ -11,7 +11,7 @@ use wasm_bindgen::prelude::*;
 extern "C" {
     type Sample;
     #[wasm_bindgen(constructor)]
-    fn new(frame: JsValue, wake: JsValue) -> Sample;
+    fn new(id: &str, frame: JsValue, wake: JsValue) -> Sample;
     #[wasm_bindgen(method)]
     fn play(this: &Sample);
     #[wasm_bindgen(method)]
@@ -70,19 +70,37 @@ impl Playback for Player {
 }
 
 impl Teams {
-    pub(crate) fn sample_meeting(&mut self, id: String, title: String) {
-        let source = Source::Recording(id);
+    pub(crate) fn sample_meeting(&mut self, id: &str, title: &str, poster: Option<crate::Pic>) {
+        let source = Source::Recording(id.into());
         if self.ui.layers.video_player.as_ref().is_some_and(|v| v.source == source) {
             return;
         }
         let Some(app) = self.ui.web.app.clone() else { return };
-        let slot = VideoPlayer::new(source.clone(), title, None, true);
+        let slot = VideoPlayer::new(source.clone(), title.into(), poster, true);
         let pixels = Pixels::from_rgba(1, 1, vec![0; 4]);
         let output = pixels.clone();
         let frame = Closure::<dyn Fn(u32, u32, Vec<u8>)>::new(move |w, h, bytes| output.set(w, h, bytes));
         let wake = Closure::<dyn Fn()>::new(move || app.update(|_, _| {}));
-        let clip = Sample::new(frame.into_js_value(), wake.into_js_value());
+        let clip = Sample::new(id, frame.into_js_value(), wake.into_js_value());
         self.ui.layers.video_player = Some(slot);
         self.video_ready(&source, Ok(Box::new(Player { clip, pixels })));
+    }
+}
+
+#[wasm_bindgen(module = "/browser.js")]
+extern "C" {
+    #[wasm_bindgen(js_name = downloadRecording)]
+    fn download_recording(id: &str, title: &str) -> js_sys::Promise;
+}
+
+impl Teams {
+    pub(crate) fn download_sample_video(&mut self, id: &str, title: &str) {
+        let Some(app) = self.ui.web.app.clone() else { return };
+        let pending = download_recording(id, title);
+        wasm_bindgen_futures::spawn_local(async move {
+            if wasm_bindgen_futures::JsFuture::from(pending).await.is_err() {
+                app.update(|s, _| s.notify("Couldn’t download the sample video. Check your connection and retry."));
+            }
+        });
     }
 }

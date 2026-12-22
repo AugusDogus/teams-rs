@@ -7,7 +7,7 @@ use wasm_bindgen::prelude::*;
 #[wasm_bindgen(module = "/browser.js")]
 extern "C" {
     #[wasm_bindgen(js_name = downloadSample)]
-    fn download(name: &str, bytes: &[u8]);
+    pub(crate) fn download(name: &str, bytes: &[u8]);
 }
 
 struct Document {

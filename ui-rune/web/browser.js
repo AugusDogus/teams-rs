@@ -151,24 +151,38 @@ export class Camera {
 
 // A separate classic script keeps the video out of the initial download
 // and avoids a tainted canvas when browsing an offline file:// checkout.
-let recording;
-function loadRecording() {
-  return recording ??= new Promise((resolve, reject) => {
-    const script = document.createElement('script');
-    script.src = 'stories/review.js';
-    script.onload = () => window.teamsReviewVideo ? resolve(window.teamsReviewVideo) : reject();
-    script.onerror = reject;
-    document.head.append(script);
-  }).catch(error => {
-    recording = undefined;
-    throw error;
-  });
+const recordings = new Map();
+function loadRecording(id) {
+  if (!recordings.has(id)) {
+    const pending = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = `stories/${id}.js`;
+      script.onload = () => {
+        const data = id === 'review' ? window.teamsReviewVideo : script.recording;
+        if (data) resolve(data);
+        else reject(new Error('Missing sample media'));
+      };
+      script.onerror = reject;
+      document.head.append(script);
+    });
+    recordings.set(id, pending.catch(error => {
+      recordings.delete(id);
+      throw error;
+    }));
+  }
+  return recordings.get(id);
 }
 
-// Decode only the bundled, synthetic meeting. The Rune player owns the
-// controls and clock. Browser playback needs no account or device access.
+export async function downloadRecording(id, title) {
+  const link = document.createElement('a');
+  link.href = await loadRecording(id);
+  link.download = title + '.webm';
+  link.click();
+}
+
+// Decode only bundled meetings. The Rune player owns the controls and clock.
 export class Sample {
-  constructor(frame, wake) {
+  constructor(id, frame, wake) {
     const video = this.video = document.createElement('video');
     video.playsInline = true;
     video.preload = 'auto';
@@ -179,7 +193,7 @@ export class Sample {
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     let last = -1;
     const draw = () => {
-      if (this.closed || video.readyState < 2 || video.seeking || last === video.currentTime) return;
+      if (this.closed || !video.videoWidth || video.readyState < 2 || video.seeking || last === video.currentTime) return;
       last = video.currentTime;
       if (canvas.width !== video.videoWidth) {
         canvas.width = video.videoWidth;
@@ -198,7 +212,7 @@ export class Sample {
     this.cancel = () => { if (this.frame !== undefined) cancel(this.frame); };
     video.onplaying = () => {
       this.cancel();
-      tick();
+      if (video.videoWidth) tick();
     };
     video.onloadeddata = video.onseeked = () => { draw(); wake(); };
     video.onpause = video.onended = video.ondurationchange = wake;
@@ -213,7 +227,7 @@ export class Sample {
       if (!entry.isIntersecting) this.pause();
     });
     this.offscreen.observe(document.getElementById('demo'));
-    loadRecording().then(url => {
+    loadRecording(id).then(url => {
       if (this.closed) return;
       const { position, playing } = this.pending;
       this.pending = null;

@@ -12,12 +12,13 @@ try {
       isMobile: mobile, hasTouch: mobile, colorScheme: mobile ? 'dark' : 'light',
       reducedMotion: 'reduce', serviceWorkers: 'block',
     });
-    let clips = 0;
+    const clips = [];
     await page.route('**/*', route => {
       const url = new URL(route.request().url());
       const path = resolve(site, '.' + (url.pathname === '/' ? '/index.html' : url.pathname));
       if (url.origin !== 'https://demo.test' || !path.startsWith(site + sep)) return route.abort();
-      if (url.pathname === '/stories/review.js') clips++;
+      const media = url.pathname.match(/^\/stories\/(review|launch|mobile|incident|standup|palette)\.js$/);
+      if (media) clips.push(media[1]);
       return route.fulfill({ path });
     });
     await page.addInitScript(phone => {
@@ -83,10 +84,12 @@ try {
     await hit(button('Recordings'));
     const grid = button(/Design review.*Local/);
     await grid.waitFor();
+    const library = sandbox.getByRole('list', { name: 'Recordings' });
+    assert.equal(await library.getByRole('button').count(), 6);
     await hit(sandbox.getByRole('radio', { name: 'List' }));
     const row = sandbox.getByRole('listitem', { name: 'Design review, Local' });
     await row.waitFor();
-    assert.equal(clips, 0);
+    assert.deepEqual(clips, []);
     await hit(row);
     await hit(sandbox.getByRole('combobox', { name: 'Playback speed' }));
     await hit(sandbox.getByRole('option', { name: '0.5×', exact: true }));
@@ -147,7 +150,72 @@ try {
     await page.waitForFunction(() => window.clip.paused && !window.clip.hasAttribute('src'));
     await explore('recording');
     await grid.waitFor();
-    assert.equal(clips, 1);
+    assert.deepEqual(clips, ['review']);
+
+    // The dialog uses a cached transcript. Playback and download share the
+    // same lazy media request. A new recap starts with an empty search.
+    await hit(sandbox.getByRole('radio', { name: 'List' }));
+    await row.waitFor();
+    const entry = name => library.getByRole('listitem', { name });
+    const launch = entry(/Launch planning, Teams, Attendees: Clara Whitmore/);
+    await hit(launch);
+    const recap = sandbox.getByRole('dialog');
+    await recap.waitFor();
+    assert.deepEqual(clips, ['review']);
+    const search = recap.getByRole('textbox', { name: 'Search transcript' });
+    await recap.getByText(/fifty people/).waitFor();
+    await hit(search);
+    await page.keyboard.type('batches');
+    await recap.getByText(/send the invites/).waitFor();
+    await recap.getByText(/fifty people/).waitFor({ state: 'hidden' });
+    if (!mobile) {
+      const download = async name => {
+        const received = page.waitForEvent('download');
+        await hit(button(name));
+        const file = await received;
+        assert.equal(await file.failure(), null);
+        return file;
+      };
+      const transcript = await download('Download');
+      assert.equal(transcript.suggestedFilename(), 'Launch planning.vtt');
+      const vtt = await Bun.file(await transcript.path()).text();
+      assert.match(vtt, /^WEBVTT/);
+      assert.match(vtt, /00:00:04.633 --> 00:00:08.712\n<v Felix Calder>/);
+      const video = await download('Download video');
+      assert.equal(video.suggestedFilename(), 'Launch planning.webm');
+      assert(Bun.file(await video.path()).size > 100000);
+    }
+    await hit(button('Play here'));
+    await button('Back').waitFor();
+    await page.waitForFunction(() => !window.clip.paused && window.clip.videoWidth > 0);
+    await hit(button('Back'));
+    await launch.waitFor();
+    assert.deepEqual(clips, ['review', 'launch']);
+    for (const [title, phrase, seconds] of [
+      [/Search incident review, Teams, Seen in call:/, /queue had filled up/, 15],
+      [/Field guide colors, Teams, Speakers:/, /warm apricot/, 13],
+    ]) {
+      await hit(entry(title));
+      await recap.getByText(phrase).waitFor();
+      await hit(button('Play recording'));
+      await button('Back').waitFor();
+      await page.waitForFunction(n => !window.clip.paused && Math.round(window.clip.duration) === n, seconds);
+      await hit(button('Back'));
+      await row.waitFor();
+    }
+    await hit(entry(/Ops standup, Local, No transcript/));
+    await hit(button('Play'));
+    await page.waitForFunction(() => !window.clip.paused && !window.clip.videoWidth);
+    assert.equal(await button('Full screen').count(), 0);
+    await hit(button('Transcribe'));
+    await hit(button(/Play from .*Theo Hartley/));
+    await page.waitForFunction(() => window.clip.currentTime >= 3.865);
+    await hit(button('Back'));
+    await entry(/^Ops standup, Local$/).waitFor();
+    await hit(entry(/Mobile walkthrough, Local/));
+    await hit(button(/Play from .*Clara Whitmore/));
+    await page.waitForFunction(() => window.clip.currentTime >= 3.78 && window.clip.videoWidth > 0);
+    assert.deepEqual(clips, ['review', 'launch', 'incident', 'palette', 'standup', 'mobile']);
     await page.close();
   }
 } finally {

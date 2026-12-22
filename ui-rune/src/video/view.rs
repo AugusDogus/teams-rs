@@ -185,6 +185,11 @@ pub(crate) fn picture(v: &VideoPlayer, media: &Media, t: &Look) -> El {
     p
 }
 
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn audio_controls(v: &VideoPlayer, width: f32, volume: f32, t: &Look) -> El {
+    control_strip(v, false, volume, t, None, width < 460.0)
+}
+
 #[cfg(any(feature = "calls", target_arch = "wasm32"))]
 pub fn controls(v: &VideoPlayer, width: f32, volume: f32, t: &Look) -> El {
     #[cfg(target_arch = "wasm32")]
