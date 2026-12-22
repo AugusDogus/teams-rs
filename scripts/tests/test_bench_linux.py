@@ -78,3 +78,41 @@ class BenchLinux(unittest.TestCase):
             row2 = bench.record("strobe", 1, "teams")
         self.assertEqual(row2["gpu_percent"], 0.4)
         self.assertEqual(row2["vram_mib"], 30.0)
+
+    def test_nvml_sampler_counts_other_pid_timestamps_as_zero_and_handles_idle(self):
+        class FakeLib:
+            def __init__(self, responses):
+                self._responses = list(responses)
+
+            def nvmlDeviceGetProcessUtilization(self, handle, buf, count_ptr, last_ts):
+                if not self._responses:
+                    return bench.NVML_ERROR_NOT_FOUND
+                rc, rows = self._responses.pop(0)
+                if rc != bench.NVML_SUCCESS:
+                    return rc
+                count_ptr._obj.value = len(rows)
+                for idx, (pid, ts, sm) in enumerate(rows):
+                    buf[idx].pid = pid
+                    buf[idx].timeStamp = ts
+                    buf[idx].smUtil = sm
+                return bench.NVML_SUCCESS
+
+        sampler = bench._NvmlSampler(100)
+        sampler._handles = [1]
+        # Prime returns ts=1000; next poll returns ts=2000 (other pid only) and ts=3000 (our pid + child = 6%)
+        sampler._lib = FakeLib([
+            (bench.NVML_SUCCESS, [(999, 1000, 12)]),
+            (bench.NVML_SUCCESS, [(999, 2000, 10), (100, 3000, 4), (101, 3000, 2)]),
+            (bench.NVML_ERROR_NOT_FOUND, []),
+        ])
+        with patch.object(bench, "process_tree", return_value={100: [101]}):
+            sampler._last_ts = {0: sampler._prime_ts(1)}
+            self.assertEqual(sampler._last_ts[0], 1000)
+            sampler._last_record_wall = 10.0
+            with patch.object(bench.time, "monotonic", return_value=10.5):
+                sampler._sample_util()
+            self.assertEqual(sampler._samples, [0.0, 6.0])
+            self.assertEqual(sampler._last_ts[0], 3000)
+            with patch.object(bench.time, "monotonic", return_value=12.5):
+                sampler._sample_util()
+            self.assertEqual(sampler._samples, [0.0, 6.0, 0.0, 0.0])

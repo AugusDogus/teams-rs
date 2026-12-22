@@ -105,9 +105,10 @@ class _NvmlSampler:
         self._handles: list[ctypes.c_void_p] = []
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        self._buckets: list[float] = []
+        self._samples: list[float] = []
         self._vram_mib: float | None = None
         self._last_ts: dict[int, int] = {}
+        self._last_record_wall: float = 0.0
 
     def start(self) -> bool:
         try:
@@ -130,11 +131,26 @@ class _NvmlSampler:
             return False
         self._lib = lib
         self._handles = handles
-        now_us = int(time.time() * 1_000_000)
-        self._last_ts = {idx: now_us for idx in range(len(handles))}
+        self._last_ts = {idx: self._prime_ts(handle) for idx, handle in enumerate(handles)}
+        self._last_record_wall = time.monotonic()
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
         return True
+
+    def _prime_ts(self, handle: ctypes.c_void_p) -> int:
+        fallback = int(time.time() * 1_000_000)
+        fn = getattr(self._lib, "nvmlDeviceGetProcessUtilization", None)
+        if fn is None:
+            return fallback
+        count = ctypes.c_uint(128)
+        buf = (_NvmlProcessUtilSample * count.value)()
+        rc = fn(handle, buf, ctypes.byref(count), ctypes.c_ulonglong(0))
+        if rc == NVML_ERROR_INSUFFICIENT_SIZE and count.value > 0:
+            buf = (_NvmlProcessUtilSample * count.value)()
+            rc = fn(handle, buf, ctypes.byref(count), ctypes.c_ulonglong(0))
+        if rc != NVML_SUCCESS or count.value == 0:
+            return fallback
+        return max(int(buf[i].timeStamp) for i in range(count.value))
 
     def stop(self) -> dict[str, float]:
         if self._lib is None:
@@ -142,7 +158,7 @@ class _NvmlSampler:
         self._stop.set()
         if self._thread is not None:
             self._thread.join(timeout=5.0)
-        self._sample_util()
+        self._sample_util(final=True)
         vram = self._sample_vram()
         if vram is not None:
             self._vram_mib = vram
@@ -152,14 +168,14 @@ class _NvmlSampler:
             pass
         self._lib = None
         out: dict[str, float] = {}
-        if self._buckets:
-            out["gpu_percent"] = round(sum(self._buckets) / len(self._buckets), 3)
+        if self._samples:
+            out["gpu_percent"] = round(sum(self._samples) / len(self._samples), 3)
         if self._vram_mib is not None:
             out["vram_mib"] = round(self._vram_mib, 1)
         return out
 
     def _run(self) -> None:
-        while not self._stop.wait(1.0):
+        while not self._stop.wait(0.5):
             self._sample_util()
 
     def _tree_pids(self) -> set[int]:
@@ -174,17 +190,20 @@ class _NvmlSampler:
             pending.extend(children.get(cur, []))
         return seen
 
-    def _sample_util(self) -> None:
+    def _sample_util(self, final: bool = False) -> None:
         if self._lib is None:
             return
         pids = self._tree_pids()
         fn = getattr(self._lib, "nvmlDeviceGetProcessUtilization", None)
         if fn is None:
             return
-        total_sm = 0.0
+        now = time.monotonic()
+        any_ts = False
+        per_ts_total: dict[int, float] = {}
+        all_ts_union: set[int] = set()
         for idx, handle in enumerate(self._handles):
             last_ts = self._last_ts.get(idx, 0)
-            count = ctypes.c_uint(64)
+            count = ctypes.c_uint(128)
             buf = (_NvmlProcessUtilSample * count.value)()
             rc = fn(handle, buf, ctypes.byref(count), ctypes.c_ulonglong(last_ts))
             if rc == NVML_ERROR_INSUFFICIENT_SIZE and count.value > 0:
@@ -196,14 +215,27 @@ class _NvmlSampler:
             max_ts = last_ts
             for i in range(count.value):
                 s = buf[i]
-                if s.timeStamp > max_ts:
-                    max_ts = s.timeStamp
+                ts = int(s.timeStamp)
+                if ts <= last_ts:
+                    continue
+                if ts > max_ts:
+                    max_ts = ts
+                all_ts_union.add(ts)
                 if s.pid in pids and s.smUtil <= 100:
-                    per_ts[s.timeStamp] = per_ts.get(s.timeStamp, 0) + int(s.smUtil)
-            self._last_ts[idx] = max_ts
-            if per_ts:
-                total_sm += sum(min(100, v) for v in per_ts.values()) / len(per_ts)
-        self._buckets.append(min(100.0, total_sm))
+                    per_ts[ts] = per_ts.get(ts, 0) + int(s.smUtil)
+            if max_ts > last_ts:
+                self._last_ts[idx] = max_ts
+                any_ts = True
+            for ts, val in per_ts.items():
+                per_ts_total[ts] = min(100.0, per_ts_total.get(ts, 0.0) + min(100, val))
+        if any_ts:
+            for ts in sorted(all_ts_union):
+                self._samples.append(per_ts_total.get(ts, 0.0))
+            self._last_record_wall = now
+        elif now - self._last_record_wall >= 1.0 or (final and not self._samples):
+            ticks = max(1, int(now - self._last_record_wall))
+            self._samples.extend([0.0] * ticks)
+            self._last_record_wall = now
 
     def _sample_vram(self) -> float | None:
         if self._lib is None:

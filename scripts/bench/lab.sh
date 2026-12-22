@@ -14,6 +14,9 @@ cleanup() {
     if [[ -n "$ids" ]]; then
         docker stop --timeout 3 $ids >/dev/null
     fi
+    if [[ ${BENCH_GPU:-nvidia} = nvidia ]]; then
+        nvidia-smi -rgc >/dev/null 2>&1 || true
+    fi
 }
 trap cleanup EXIT
 trap 'exit 1' TERM INT
@@ -28,6 +31,11 @@ quiet() {
     exit 1
 }
 quiet
+if [[ ${BENCH_GPU:-nvidia} = nvidia ]]; then
+    # Pin L4 graphics clock to P0 so NVML process utilization does not stall in P8 or alias across P-states.
+    nvidia-smi -pm 1 >/dev/null
+    nvidia-smi -lgc "${BENCH_GPU_CLOCK:-1005},${BENCH_GPU_CLOCK:-1005}" >/dev/null
+fi
 bash scripts/windows.sh
 python3 -B - <<'CHECK'
 import os,json

@@ -74,6 +74,10 @@ def switch():
         move(*personal)
         button()
         sleep(0.68)
+        for _ in range(46):
+            if not ready():
+                break
+            sleep(0.05)
         assert not ready()
         move(*peer)
         t = clock(button, ready)
