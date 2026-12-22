@@ -103,7 +103,11 @@ impl PreJoin {
             RecordingChoice::Off => None,
             RecordingChoice::Use(mode) => Some(mode),
         };
-        choice.filter(|mode| *mode == RecordTo::Local || !matches!(self.target, JoinTarget::Person(_)))
+        if matches!(self.target, JoinTarget::Person(_)) {
+            choice.and_then(RecordTo::for_direct_call)
+        } else {
+            choice
+        }
     }
 
     pub fn new(target: JoinTarget, title: String, devices: Devices, background: Background) -> PreJoin {

@@ -109,12 +109,13 @@ recording preferences stay local.
 - **Microsoft Teams** asks Teams to record meetings in your organization and
   transcribe in US English when allowed. Teams notifies participants. Look in
   **Recordings** or the meeting chat. Recording can continue after you leave.
-- **Teams, then local** also allows a local recording from the point of a
-  technical failure if meeting policy permits local recording and transcription.
-  Tell participants in advance. A permission denial or uncertain outcome
-  never triggers fallback.
+- **Teams, then local** records meetings in Teams first and falls back to local
+  recording from the point of a technical failure if meeting policy permits
+  local recording and transcription. Direct calls record on this computer. Tell
+  participants in advance. A permission denial or uncertain outcome never
+  triggers fallback.
 
-Both Teams options leave direct calls off. The client leaves an existing Teams
+**Microsoft Teams** leaves direct calls off. The client leaves an existing Teams
 recording alone and won't restart one that someone stops.
 
 **Recordings** shows **Local** and **Teams** items together. Open a Teams

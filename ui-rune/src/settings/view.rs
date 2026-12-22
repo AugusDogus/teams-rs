@@ -359,7 +359,7 @@ fn calls(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
     let detail = match destination {
         RecordTo::Local => "Calls and meetings stay on this computer. Tell participants before recording.",
         RecordTo::Teams => "Meetings only. Teams notifies everyone and transcribes when allowed. Recording can continue after you leave.",
-        RecordTo::PreferTeams => "Meetings only. Teams notifies everyone. Tell participants in advance about local recording.",
+        RecordTo::PreferTeams => "Meetings prefer Microsoft Teams with local fallback. Direct calls record on this computer. Tell participants before local recording.",
     };
     let target = setting_row(s, t, "row-record-to", "Record to", detail, select);
     let note = if cfg!(target_arch = "wasm32") {
@@ -368,7 +368,7 @@ fn calls(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
         match destination {
             RecordTo::Local => super::audio::recording_note(),
             RecordTo::Teams => "Find the recap in Recordings or the meeting chat. Direct calls stay off.".into(),
-            RecordTo::PreferTeams => "Direct calls stay off. Local recording starts only on a technical failure, with permission to record locally and transcribe.".into(),
+            RecordTo::PreferTeams => "Direct calls record locally on this computer. In meetings, local recording starts only on a technical failure, with permission to record locally and transcribe.".into(),
         }
     };
     let camera = super::camera::view(s, t);

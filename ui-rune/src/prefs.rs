@@ -56,6 +56,13 @@ impl RecordTo {
         }
     }
 
+    pub fn for_direct_call(self) -> Option<Self> {
+        match self {
+            Self::Local | Self::PreferTeams => Some(Self::Local),
+            Self::Teams => None,
+        }
+    }
+
     fn local(&self) -> bool { *self == Self::Local }
 }
 
@@ -302,7 +309,7 @@ impl Prefs {
     }
 
     pub fn direct_recording(&self) -> Option<RecordTo> {
-        self.recording().filter(RecordTo::local)
+        self.recording().and_then(RecordTo::for_direct_call)
     }
 
     pub fn interface_zoom(&self) -> u16 {

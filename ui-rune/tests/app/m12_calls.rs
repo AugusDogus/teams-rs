@@ -620,6 +620,57 @@ fn a_meeting_can_override_the_recording_destination_without_changing_the_default
 }
 
 #[test]
+fn teams_then_local_records_direct_calls_locally_and_still_allows_turning_off() {
+    use teams_rune::RecordTo;
+    let (mut s, dialer) = calls::calling(2);
+    {
+        let mut m = s.m.write();
+        m.prefs.record_calls = true;
+        m.prefs.record_to = RecordTo::PreferTeams;
+    }
+    assert_eq!(s.m.read().prefs.direct_recording(), Some(RecordTo::Local));
+    let mut rt = shown(s);
+    // Outgoing direct call pre-join falls back to local recording by default.
+    rt.update(|s, _| s.start_direct_call("fx-mira", None));
+    settle(&mut rt);
+    assert_eq!(
+        testing::element(&rt, "prejoin-subtitle").text.as_deref(),
+        Some("This call will record locally. Let everyone know."),
+    );
+    tap(&mut rt, "prejoin-join");
+    settle(&mut rt);
+    rt.update(|s, _| s.end_call());
+    settle(&mut rt);
+    // Direct call pre-join can still override recording to Off for one call.
+    rt.update(|s, _| s.start_direct_call("fx-mira", None));
+    settle(&mut rt);
+    tap(&mut rt, "prejoin-dev-Recording-trigger");
+    settle(&mut rt);
+    testing::tap_label(&mut rt, "option", "Off");
+    settle(&mut rt);
+    assert_eq!(
+        testing::element(&rt, "prejoin-subtitle").text.as_deref(),
+        Some("Automatic recording is off for this call."),
+    );
+    tap(&mut rt, "prejoin-join");
+    settle(&mut rt);
+    rt.update(|s, _| s.end_call());
+    settle(&mut rt);
+    let recorded: Vec<_> = dialer.choices().iter().map(|(_, c)| c.record).collect();
+    assert_eq!(recorded, [Some(RecordTo::Local), None]);
+    assert_eq!(rt.state.m.read().prefs.recording(), Some(RecordTo::PreferTeams));
+    // Teams-only still leaves direct calls off.
+    rt.update(|s, _| s.m.write().prefs.record_to = RecordTo::Teams);
+    assert_eq!(rt.state.m.read().prefs.direct_recording(), None);
+    rt.update(|s, _| s.start_direct_call("fx-mira", None));
+    settle(&mut rt);
+    assert_eq!(
+        testing::element(&rt, "prejoin-subtitle").text.as_deref(),
+        Some("Automatic recording is off for this call."),
+    );
+}
+
+#[test]
 fn each_join_reads_record_calls_as_settings_have_it_then() {
     let (mut s, dialer) = calls::calling(2);
     s.start_call(MEETING_URL, None);
