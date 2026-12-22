@@ -1,5 +1,6 @@
 //! The site mounts the desktop client's window. Only the backend changes:
 //! all conversations, calendars, calls and edits live in the fixture cache.
+mod activity;
 mod calendar;
 mod camera;
 mod conversations;
@@ -74,8 +75,8 @@ fn try_boot() -> Result<Teams, String> {
     // As in the app's call fixtures, permit local changes. The backend
     // remains Offline and has no client, account, runtime or disk cache.
     s.svc.offline_mode = teams_core::api::Mode::Live;
-    workspace::seed(&mut s)?;
     calendar::seed(&mut s);
+    workspace::seed(&mut s)?;
     if let crate::Cache::Fixtures(files) = &mut s.svc.cache {
         files.insert(crate::settings::agents::FILE.into(), crate::settings::scenes::MCP_AUTH.into());
     }

@@ -1,18 +1,7 @@
 //! Session-local deliveries through the same history and sidebar as typed messages.
 use crate::{Cache, History, Pane, Teams};
 use teams_core::api::models::{ForwardContext, Gif};
-use teams_model::{MessageVm, activity::FollowedThread};
-
-pub(super) fn sample_thread(channel: &str, name: &str, post: &MessageVm, latest: &MessageVm) -> FollowedThread {
-    FollowedThread {
-        feed_id: format!("fx-follow-{channel}-{}", post.id), channel_id: channel.into(), channel_name: name.into(),
-        root_id: post.id.clone(), title: post.subject.clone().unwrap_or_else(|| teams_core::util::html_to_text(&post.html)),
-        latest_ms: chrono::DateTime::parse_from_rfc3339(&latest.iso).map_or(0, |t| t.timestamp_millis()),
-        latest_id: latest.id.parse().unwrap_or_default(),
-        latest_time: latest.time.clone(), actor: latest.sender.clone(), preview: teams_core::util::html_to_text(&latest.html),
-        unread: false,
-    }
-}
+use teams_model::MessageVm;
 
 impl Teams {
     pub(super) fn sample_target(&self, conversation: &str, id: &str) -> String {
@@ -95,20 +84,5 @@ impl Teams {
             self.refresh_sidebar();
         }
         Ok(())
-    }
-
-    pub(crate) fn follow_sample_thread(&mut self, channel: &str, root: &str, following: bool) {
-        let mut m = self.m.write();
-        m.activity.followed.retain(|f| f.channel_id != channel || f.root_id != root);
-        if following && let Some(chat) = &m.panes[Pane::Main.ix()].conv
-            && let Some(post) = chat.messages().iter().find(|row| row.id == root)
-        {
-            let latest = chat.threads.get(root).and_then(|rows| rows.last()).unwrap_or(post);
-            let thread = sample_thread(channel, &chat.title, post, latest);
-            m.follows.entry(root.to_owned()).or_default().read_until = thread.latest_id;
-            m.activity.followed.insert(0, thread);
-        }
-        drop(m);
-        self.refresh_sidebar();
     }
 }

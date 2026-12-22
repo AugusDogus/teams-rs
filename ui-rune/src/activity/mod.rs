@@ -234,6 +234,10 @@ impl Teams {
         if let Some((thread, Some(message))) = mention {
             self.mark_mention_row_read(&thread, &message);
         }
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            self.sync_sample_read_marks();
+        }
         if self.m.read().sidebar.in_activity() {
             self.refresh_sidebar();
         }
@@ -353,6 +357,10 @@ impl Teams {
             }
             for r in self.m.write().activity.mentions.values_mut() {
                 r.read = true;
+            }
+            #[cfg(target_arch = "wasm32")]
+            if !self.svc.online() {
+                self.sync_sample_read_marks();
             }
             if self.m.read().sidebar.in_activity() {
                 self.refresh_sidebar();

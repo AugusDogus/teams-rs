@@ -470,6 +470,10 @@ impl Teams {
         self.ui.transcript.flash[pane.ix()] = None;
         self.ui.transcript.seen_by[pane.ix()] = None;
         self.restore_composer(pane);
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() && pane == Pane::Main && self.transcript_drawn(pane) {
+            self.mark_open_read(pane);
+        }
     }
 
     /// The conversation open in `pane`, if any.

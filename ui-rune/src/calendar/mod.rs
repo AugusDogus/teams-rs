@@ -396,8 +396,8 @@ impl Teams {
         let Some(m) = meeting else { return self.show_view(teams_model::AppView::Calendar) };
         self.leave_settings();
         #[cfg(target_arch = "wasm32")]
-        if !self.svc.online() && m.event_id == "AAMkFXplanning=" {
-            let event = self.m.read().calendar.own.iter().find(|e| e.id == "fx-ev-planning").cloned();
+        if !self.svc.online() {
+            let event = self.m.read().calendar.own.iter().find(|e| e.id == m.event_id).cloned();
             if let Some(event) = event && let Some(at) = event.start {
                 self.cal_go_to(at.date_naive());
                 return self.open_event(event);

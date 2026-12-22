@@ -100,22 +100,33 @@ try {
     await explore('files');
     await sandbox.getByRole('listitem', { name: /On-call rota/ }).waitFor();
 
-    // Reading a followed reply clears its dot and Activity entry together.
-    // Keep following through a send so a stale alert can't hide behind Unfollow.
+    // One thread ends with my reply. Another has a reply to my post.
+    // A third in a different channel must stay unread until acknowledged.
     const thread = item('Staging deploy failing');
-    const unreadThread = item('Staging deploy failing, unread');
+    const incoming = item(/^Postmortem notes .+, unread$/);
+    const reply = item(/^Unread\. Felix Calder replied\. Incidents/);
+    const other = item(/^Unread\. Clara Whitmore replied\. General/);
     if (mobile) {
-      await explore('thread');
+      await explore('activity');
+      await other.waitFor();
+      await hit(reply);
     } else {
-      await hit(unreadThread);
       await thread.waitFor();
-      await hit(thread);
+      await hit(incoming);
+      await item(/^Postmortem notes .+Files tab\.$/).waitFor();
+      await hit(item(/^Postmortem notes .+Files tab\.$/));
     }
     await button('Following').waitFor();
+    await message('Read them, looks complete.');
     await explore('activity');
-    await item(/^Tobias Lindgren replied\. Incidents/).waitFor();
+    await item(/^Felix Calder replied\. Incidents/).waitFor();
+    await other.waitFor();
     await item(/^Unread\. Camille Durand invited/).waitFor();
-    assert.equal(await unreadThread.count(), 0);
+    assert.equal(await item(/^Unread\. Tobias Lindgren replied\. Incidents/).count(), 0);
+    assert.equal(await incoming.count(), 0);
+    await hit(button('Mark all read'));
+    await other.waitFor({ state: 'hidden' });
+    if (!mobile) assert.equal(await item('Waitlist launch, unread').count(), 0);
 
     await explore('org');
     await hit(button(/Sloane Avery, Product Designer/));
@@ -146,6 +157,7 @@ try {
     await button('like, 1').waitFor();
     await explore('thread');
     await button('Following').waitFor();
+    await message("Thanks, I'll rerun the pipeline once it's in.");
     await hit(button(/Insert the suggested draft.*migration/));
     await hit(sandbox.getByRole('button', { name: 'Send', exact: true, disabled: false }));
     await button('Go to quoted message').waitFor();

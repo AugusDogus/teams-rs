@@ -1,11 +1,11 @@
 //! Complete the sparse screenshot fixtures for browsing and searching.
 //! Seed once at boot, then keep local changes when navigating between examples.
-use crate::{Cache, History, Pane, Sidebar, Teams, media::Pic, panel_scenes};
+use crate::{Cache, History, Pane, Sidebar, Teams, media::Pic};
 use std::collections::HashMap;
 use teams_core::api::models::{MessageHit, Person};
 use chrono::{DateTime, Duration, Utc};
-use super::conversations;
-use teams_core::util::{compose_html, html_to_text};
+use super::{activity, conversations};
+use teams_core::util::{compose_html_mentions, html_to_text, parse_mentions};
 use teams_model::{ChatVm, MessageVm};
 
 pub const STANDUP: &str = "19:fx-ops-standup@thread.v2";
@@ -89,8 +89,17 @@ fn sample_history(
         let id = format!("fx-{author}");
         let name = names.get(&id).map_or(author, String::as_str);
         let card = recordings.sample_card(body);
-        let html = if body.starts_with('<') { body.to_owned() } else { compose_html(card.as_ref().map_or(body, |c| &c.title)) };
+        let (html, mentions) = if body.starts_with('<') {
+            (body.to_owned(), None)
+        } else {
+            let text = card.as_ref().map_or(body, |c| &c.title);
+            let candidates: Vec<_> = if text.contains('@') { names.iter().map(|(id, name)| (id.clone(), name.clone())).collect() } else { Vec::new() };
+            compose_html_mentions(text, &teams_model::composer::mentions_named(text, &candidates))
+        };
         let mut row = teams_model::send::pending_message(&time.timestamp_millis().to_string(), (&id, name), time, &html, &[], &[]);
+        if let Some(mentions) = mentions {
+            row.mentions = parse_mentions(Some(&serde_json::json!({ "mentions": mentions })));
+        }
         row.pending = false;
         row.from_me = author == "me";
         row.recording = card;
@@ -147,6 +156,7 @@ pub fn seed(s: &mut Teams) -> Result<(), String> {
     super::directory::seed(s);
     let mut model = s.m.write();
     let m = &mut *model;
+    let mut feed = activity::invitations(&m.calendar.own);
     let sidebar = &mut m.sidebar;
     let mut clara = teams_model::vm::synthesize_chat(conversations::CLARA, &m.me.id, &m.me.name);
     clara.user_id = Some("fx-lena".into());
@@ -172,18 +182,16 @@ pub fn seed(s: &mut Teams) -> Result<(), String> {
         } else {
             sample_history(chat, &sidebar.names, &s.ui.recordings, latest, &mut replies)
         };
-        if chat.id == panel_scenes::INCIDENTS {
-            // Start at the incoming reply in Activity, before Theo's scripted answer.
-            // The visitor gets to write that answer or send the waiting draft.
-            let root = panel_scenes::INCIDENT_POST;
-            let Some(post) = rows.iter().find(|row| row.id == root) else { return Err("Missing Incidents post".into()) };
-            let Some(thread) = replies.get_mut(root) else { return Err("Missing Incidents thread".into()) };
-            thread.pop_if(|row| row.from_me);
-            let Some(reply) = thread.last() else { return Err("Missing Incidents reply".into()) };
-            let mut followed = super::messages::sample_thread(&chat.id, &chat.title, post, reply);
-            followed.unread = !reply.from_me;
-            m.follows.insert(root.into(), teams_model::vm::ThreadFollow { state: "explicitFollow".into(), read_until: 0 });
-            m.activity.followed.push(followed);
+        if teams_model::is_channel(&chat.id) {
+            for post in &rows {
+                let chain = replies.get(&post.id).map_or(&[][..], Vec::as_slice);
+                if let Some(thread) = activity::followed(&mut m.follows, &chat.id, &chat.title, post, chain) {
+                    activity::replies(&mut feed, &thread, post, chain);
+                    m.activity.followed.push(thread);
+                }
+            }
+        } else {
+            activity::chat_events(&mut feed, chat, &rows, &sidebar.names, &m.me.id);
         }
         let Some(last) = rows.last() else { return Err(format!("Missing demo history for {}", chat.id)) };
         let preview = crate::sync::preview_of_message(last);
@@ -201,16 +209,6 @@ pub fn seed(s: &mut Teams) -> Result<(), String> {
         }
     }
     drop(model);
-    let mut feed = panel_scenes::fixture_feed();
-    let ages = [3, 175, 190, 470, 1500];
-    for (message, age) in feed.iter_mut().zip(ages) {
-        if let Some(activity) = message.properties.as_mut().and_then(|p| p.get_mut("activity")) {
-            activity["activityTimestamp"] = (now - Duration::minutes(age)).to_rfc3339().into();
-            if activity["sourceUserId"] == "8:orgid:fx-tomas" {
-                activity["sourceUserImDisplayName"] = "Tobias Lindgren".into();
-            }
-        }
-    }
     s.on_activity(Ok((feed, Vec::new())));
     s.refresh_sidebar();
     Ok(())
@@ -232,10 +230,18 @@ impl Teams {
     // The channel owns the sample history. Mirror a change into the other
     // pane as a service push would, without caching a second, stale thread.
     pub(crate) fn persist_sample(&mut self, pane: Pane, id: &str) {
-        let Some(root) = self.thread_root() else { return self.persist_messages(pane) };
+        let root = self.thread_root();
+        if pane == Pane::Main && root.as_deref() != Some(id) {
+            self.persist_messages(pane);
+            if self.open_id(pane).is_some_and(|channel| teams_model::is_channel(&channel)) {
+                self.sync_sample_thread(id);
+            }
+            return;
+        }
+        let Some(root) = root else { return self.persist_messages(pane) };
         let other = match pane {
             Pane::Thread => Pane::Main,
-            Pane::Main if id == root => Pane::Thread,
+            Pane::Main => Pane::Thread,
             _ => return self.persist_messages(pane),
         };
         let mut model = self.m.write();
@@ -262,9 +268,7 @@ impl Teams {
         drop(model);
         self.thread_after_posts();
         self.persist_messages(Pane::Main);
-        if self.thread_followed() && let Some(channel) = self.open_id(Pane::Main) {
-            self.follow_sample_thread(&channel, &root, true);
-        }
+        self.sync_sample_thread(&root);
     }
 
     pub(crate) fn sample_people(&self, query: &str) -> Vec<Person> {

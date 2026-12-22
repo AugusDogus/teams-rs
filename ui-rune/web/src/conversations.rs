@@ -31,7 +31,7 @@ pub(super) fn history(id: &str) -> &'static [Line] {
             ("sam", "Yes, and the queue alert stayed quiet."),
             ("jonah", "I can cover until design review. Who’s around after that?"),
             ("me", "The rollback is ready. Anything else to check?"),
-            ("sam", "Nothing blocking from me."),
+            ("sam", "Nothing blocking from me. @Theo Hartley, can you confirm the deploy window?"),
         ],
         PLANNING => &[
             ("priya", "The signup page is ready for a small group. How many invites should go first?"),
@@ -139,7 +139,12 @@ pub(super) fn posts(channel: &str) -> &'static [(&'static str, &'static [Line])]
         ],
         "19:fx-eng-general@thread.tacv2" => &[
             ("Friday demos", &[("jonah", "Five minutes each. Bring something people can try."), ("mira", "I’ll show the new mobile agenda."), ("sam", "I can show the search recovery dashboard.")]),
-            ("Waitlist launch", &[("priya", "We’re starting with fifty invites on Tuesday. The checklist is in Files."), ("oskar", "Invite link review is complete."), ("me", "I’ll check the first signup on mobile.")]),
+            ("Waitlist launch", &[
+                ("priya", "We’re starting with fifty invites on Tuesday. The checklist is in Files."),
+                ("oskar", "Invite link review is complete."),
+                ("me", "I’ll check the first signup on mobile."),
+                ("lena", "Could you check the confirmation email on your phone too?"),
+            ]),
         ],
         "19:fx-ops-general@thread.tacv2" => &[
             ("Moving the studio", &[("kenji", "Keep the blue crates for microphones and cameras."), ("nina", "I labelled the boom arms."), ("me", "The spare cables are in the top drawer.")]),

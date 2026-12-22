@@ -221,7 +221,7 @@ impl Teams {
         #[cfg(target_arch = "wasm32")]
         if !self.svc.online() {
             self.set_follow(&root, !following);
-            self.follow_sample_thread(&channel, &root, !following);
+            self.sync_sample_thread(&root);
             return;
         }
         let what = if following { "Unfollowing a thread" } else { "Following a thread" };
