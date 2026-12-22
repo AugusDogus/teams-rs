@@ -1,8 +1,8 @@
-use rune::{El, Key, TextEdit, col, el, icon, row, text};
+use rune::{Color, El, Key, TextEdit, col, el, icon, row, text};
 use anomaly_rune_ui::{Button as Action, ButtonSize, ButtonTone, StatusPill, Tone};
 use rune_kit::{Button, ButtonVariant, Collapsible, ControlSize, IconButton, IconButtonVariant, ScrollBar, TextInput};
 use teams_core::draft_feed::{Outcome, Source};
-use teams_model::suggested::SuggestedDraft;
+use teams_model::suggested::{DraftFile, SuggestedDraft};
 
 use super::{Change, FeedbackFor};
 use crate::chrome;
@@ -29,7 +29,17 @@ pub fn hint(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
     }
     let words = draft.text.trim().to_owned();
     let end = words.len();
-    let label = format!("{words}. Press Tab to insert the suggested draft.");
+    let label = if draft.attachments.is_empty() {
+        format!("{words}. Press Tab to insert the suggested draft.")
+    } else {
+        let names: Vec<&str> = draft.attachments.iter().map(|file| file.name.as_str()).collect();
+        let count = draft.attachments.len();
+        format!(
+            "{words}. Includes {count} attachment{}: {}. Press Tab to insert the suggested draft.",
+            if count == 1 { "" } else { "s" },
+            names.join(", "),
+        )
+    };
     let tab = t.hint("insert-hint", &["Tab"]);
     let style = t.message_font(look::BODY);
     // Its quotes marked as the box will draw them once it is put in.
@@ -55,6 +65,7 @@ pub fn hint(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
     // Leave eight lines for the banner, controls and some conversation.
     let line = style.line_px();
     let lines = rune::memo::layout_size(pane.key()).map_or(1.0, |[_, h]| (h / line - 8.0).floor().clamp(1.0, 24.0));
+    let files = attachment_previews(&draft.attachments, "suggested-hint-files", true, t).map(El::inert);
     Some(
         col()
             .key(format!("draft-scroll-{}", draft.id))
@@ -62,6 +73,7 @@ pub fn hint(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
             .max_h(lines * line)
             .scroll(rune::ScrollSpec { stick_bottom: false })
             .child(hint.inert())
+            .children(files)
             .scroll_bar(&t.kit),
     )
 }
@@ -167,14 +179,118 @@ fn dismiss_button(pane: Pane, draft: &SuggestedDraft, source: &str, t: &Look) ->
         .on_press(move |s: &mut Teams| s.dismiss_suggestion(pane, id.clone()))
 }
 
-/// A paperclip and how many files a draft comes with, where it has any.
+/// A paperclip (or media icon) and how many files a draft comes with, where it has any.
 fn files_mark(draft: &SuggestedDraft, t: &Look) -> Option<El> {
     let held = draft.attachments.len();
     (held > 0).then(|| {
+        let glyph = if draft.attachments.iter().all(is_video_file) {
+            &icons::VIDEO
+        } else if draft.attachments.iter().all(DraftFile::is_picture) {
+            &icons::IMAGE
+        } else {
+            &icons::PAPERCLIP
+        };
         row().key(format!("suggestion-files-{}", draft.id)).gap(3.0).items_center().shrink_by(0.0)
-            .child(icon(&icons::PAPERCLIP, 12.0).color(t.tertiary))
+            .child(icon(glyph, 12.0).color(t.tertiary))
             .child(text(held.to_string()).font(t.kit.ty.text_xsmall).color(t.tertiary))
     })
+}
+
+fn file_ext(file: &DraftFile) -> Option<&str> {
+    std::path::Path::new(&file.name).extension().and_then(|e| e.to_str()).filter(|e| !e.is_empty())
+}
+
+fn is_video_file(file: &DraftFile) -> bool {
+    file_ext(file).is_some_and(|ext| crate::video::is_video(&ext.to_ascii_lowercase()))
+}
+
+fn attachment_detail(file: &DraftFile) -> String {
+    let ext = file_ext(file).map(str::to_ascii_uppercase);
+    let mut parts: Vec<String> = Vec::with_capacity(3);
+    if is_video_file(file) {
+        parts.push("Video".to_owned());
+        if let Some(ext) = ext {
+            parts.push(ext);
+        }
+    } else if file.is_picture() {
+        parts.push("Image".to_owned());
+        if let Some(ext) = ext {
+            parts.push(ext);
+        }
+    } else {
+        parts.push(ext.unwrap_or_else(|| "File".to_owned()));
+    }
+    if let Some(bytes) = file.size {
+        parts.push(crate::files::human_size(bytes));
+    }
+    parts.join(" · ")
+}
+
+/// Preview cards for a draft's attachments, laid out below the draft words
+/// where attached videos, pictures, and files sit on the sent message.
+fn attachment_previews(files: &[DraftFile], key: &'static str, muted: bool, t: &Look) -> Option<El> {
+    if files.is_empty() || t.streamer {
+        return None;
+    }
+    let k = &t.kit;
+    let (card_bg, title_ink, meta_ink, icon_ink) = if muted {
+        (k.c.bg_deep.alpha(0.65), t.secondary, t.tertiary, t.tertiary)
+    } else {
+        (t.raised, t.text, t.secondary, t.secondary)
+    };
+    let mut strip = row().key(key).w_full().pt(8.0).gap(8.0).flex_wrap();
+    for (ix, file) in files.iter().enumerate() {
+        let thumb = if is_video_file(file) {
+            let badge = col()
+                .size(22.0, 22.0)
+                .radius(11.0)
+                .fill(Color::BLACK.alpha(if muted { 0.35 } else { 0.55 }))
+                .border(1.0, Color::WHITE.alpha(if muted { 0.45 } else { 0.8 }))
+                .center()
+                .child(icon(&icons::PLAY, 10.0).color(Color::WHITE.alpha(if muted { 0.7 } else { 0.95 })));
+            col()
+                .size(56.0, 36.0)
+                .shrink_by(0.0)
+                .radius(k.radius.md)
+                .fill(k.c.bg_deep)
+                .border(1.0, k.c.border_muted)
+                .center()
+                .child(badge)
+        } else {
+            let glyph = if file.is_picture() { &icons::IMAGE } else { &icons::FILE };
+            col()
+                .size(40.0, 36.0)
+                .shrink_by(0.0)
+                .radius(k.radius.md)
+                .fill(k.c.bg_deep)
+                .border(1.0, k.c.border_muted)
+                .center()
+                .child(icon(glyph, 16.0).color(icon_ink))
+        };
+        let meta = col()
+            .min_w(0.0)
+            .shrink()
+            .gap(1.0)
+            .child(text(file.name.clone()).font(k.ty.text_xsmall_medium).color(title_ink).truncate())
+            .child(text(attachment_detail(file)).font(k.ty.small).color(meta_ink).truncate());
+        let card = row()
+            .key(format!("{key}-{ix}"))
+            .items_center()
+            .gap(10.0)
+            .pl(6.0)
+            .pr(12.0)
+            .py(6.0)
+            .max_w(320.0)
+            .min_w(0.0)
+            .shrink()
+            .radius(k.radius.lg)
+            .fill(card_bg)
+            .border(1.0, k.c.border_muted)
+            .child(thumb)
+            .child(meta);
+        strip = strip.child(card);
+    }
+    Some(strip)
 }
 
 /// One of several drafts: its place in the order, what it says (its
@@ -368,17 +484,9 @@ fn preview(s: &Teams, draft: &SuggestedDraft, t: &Look) -> El {
         let html = teams_core::util::compose_html(draft.text.trim());
         crate::html_view::piece(&html, &mut crate::html_view::Ctx::new(t, t.text, "suggested-words"))
     };
-    // The files it comes with, by name (none of them while the screen is
-    // shown).
-    let files = (!draft.attachments.is_empty() && !t.streamer).then(|| {
-        let names: Vec<&str> = draft.attachments.iter().map(|file| file.name.as_str()).collect();
-        row()
-            .key("suggested-files")
-            .pt(6.0)
-            .gap(5.0)
-            .child(icon(&icons::PAPERCLIP, 12.0).color(t.tertiary).mt(2.0))
-            .child(text(names.join(", ")).font(k.ty.text_xsmall).color(t.secondary).wrap().grow(1.0).min_w(0.0))
-    });
+    // The files it comes with, shown as preview cards (none while the
+    // screen is shown).
+    let files = attachment_previews(&draft.attachments, "suggested-files", false, t);
     col()
         .key("suggested-preview")
         .w_full()

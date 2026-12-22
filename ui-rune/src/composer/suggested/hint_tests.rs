@@ -1,5 +1,5 @@
 use rune::{Key, Mods, Runtime};
-use teams_model::suggested::Feed;
+use teams_model::suggested::{DraftFile, Feed};
 
 use crate::testing::{DESIGN_REVIEW, element, fixtures, press, runtime_sized, settle, tap};
 use crate::{Pane, Teams};
@@ -19,6 +19,62 @@ fn long_hint(size: (f32, f32)) -> (Runtime<Teams>, String) {
     let mut rt = runtime_sized(teams, size);
     settle(&mut rt);
     (rt, words)
+}
+
+fn video_hint(size: (f32, f32)) -> Runtime<Teams> {
+    let mut teams = fixtures();
+    teams.open(Pane::Main, DESIGN_REVIEW, None);
+    teams.focus_composer(Pane::Main);
+    let mut feed = Feed::parse(include_str!("../../../tests/fixtures/drafts/design-review.json")).expect("design review fixture");
+    feed.drafts[0].text = "Walkthrough video attached below.".into();
+    feed.drafts[0].attachments = vec![DraftFile {
+        name: "walkthrough.mp4".into(),
+        url: "https://larkspur.example/files/walkthrough.mp4".into(),
+        size: Some(4_500_000),
+    }];
+    teams.receive_draft_feed(feed);
+    let mut rt = runtime_sized(teams, size);
+    settle(&mut rt);
+    rt
+}
+
+#[test]
+fn video_attachment_appears_under_the_composer_hint_and_hides_in_streamer_mode() {
+    let mut rt = video_hint((980.0, 680.0));
+    let hint = element(&rt, "suggested-hint");
+    let files = element(&rt, "suggested-hint-files");
+    let card = element(&rt, "suggested-hint-files-0");
+    assert!(files.rect[1] >= hint.rect[1] + hint.rect[3] - 1.0, "attachments should sit under the draft text: hint={:?} files={:?}", hint.rect, files.rect);
+    assert!(card.visible[2] > 0.0 && card.visible[3] > 0.0, "video preview card should be visible: {:?}", card.visible);
+    let elements = rt.elements();
+    assert!(elements.iter().any(|e| e.path.starts_with(&format!("{}/", card.path)) && e.text.as_deref() == Some("walkthrough.mp4")));
+    assert!(elements.iter().any(|e| e.path.starts_with(&format!("{}/", card.path)) && e.text.as_deref() == Some("Video · MP4 · 4.3 MB")));
+    assert!(hint.label.as_deref().is_some_and(|l| l.contains("walkthrough.mp4")));
+
+    // Expanding the formatted preview shows the same video card under suggested-files.
+    tap(&mut rt, "suggestion-design-review-next-steps");
+    settle(&mut rt);
+    let expanded = element(&rt, "suggested-files-0");
+    let elements = rt.elements();
+    assert!(elements.iter().any(|e| e.path.starts_with(&format!("{}/", expanded.path)) && e.text.as_deref() == Some("walkthrough.mp4")));
+    assert!(elements.iter().any(|e| e.path.starts_with(&format!("{}/", expanded.path)) && e.text.as_deref() == Some("Video · MP4 · 4.3 MB")));
+
+    // Narrow pane stays within bounds with zero overflow or key warnings.
+    let narrow = video_hint((420.0, 560.0));
+    assert!(narrow.key_warnings().expect("key diagnostics").is_empty());
+    assert!(narrow.overflow_warnings().is_empty(), "{:?}", narrow.overflow_warnings());
+    let send = element(&narrow, "composer-send").rect;
+    assert!(send[1] + send[3] <= 560.0, "Send fell outside narrow window: {send:?}");
+
+    // Streamer mode hides private attachment names everywhere.
+    rt.update(|s, _| s.m.write().prefs.streamer_mode = true);
+    settle(&mut rt);
+    assert!(rt.find("suggested-hint-files").is_none());
+    assert!(rt.find("suggested-files").is_none());
+    assert!(rt.elements().iter().all(|e| {
+        e.text.as_deref().is_none_or(|t| !t.contains("walkthrough.mp4"))
+            && e.label.as_deref().is_none_or(|l| !l.contains("walkthrough.mp4"))
+    }));
 }
 
 #[test]

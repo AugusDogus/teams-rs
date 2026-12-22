@@ -567,7 +567,9 @@ fn staged(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         strip = strip.child(card(format!("staged-img-{ix}"), frame.child(buttons), im.name.upload(), im.name.anonymise));
     }
     for (ix, f) in c.staged.files.iter().enumerate() {
-        let ext = f.name.own.rsplit_once('.').map(|(_, e)| e.to_uppercase()).unwrap_or_default();
+        let ext_raw = f.name.own.rsplit_once('.').map(|(_, e)| e).unwrap_or_default();
+        let ext = ext_raw.to_uppercase();
+        let glyph = if crate::video::is_video(&ext_raw.to_ascii_lowercase()) { &icons::VIDEO } else { &icons::FILE };
         let buttons = row()
             .pin(None, Some(3.0), Some(3.0), None)
             .gap(3.0)
@@ -579,7 +581,7 @@ fn staged(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         let frame = frame()
             .center()
             .gap(4.0)
-            .child(icon(&icons::FILE, 26.0).color(k.c.icon_faint))
+            .child(icon(glyph, 26.0).color(k.c.icon_faint))
             .child(text(ext).font(k.ty.small_medium).color(t.tertiary))
             .child(buttons);
         strip = strip.child(card(format!("staged-file-{ix}"), frame, f.name.upload(), f.name.anonymise));
