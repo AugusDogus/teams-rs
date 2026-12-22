@@ -1,11 +1,11 @@
 --- a/crates/rune-runtime/src/runtime/scroll/offset.rs
 +++ b/crates/rune-runtime/src/runtime/scroll/offset.rs
-@@ -69,6 +69,7 @@
+@@ -68,6 +68,7 @@
          let mut jumps = Vec::new();
          // Anchored jumps, placed again from the new layout once virtual rows land.
          let mut anchors = Vec::new();
 +        let mut relative = Vec::new();
-         let (mut any_hand, mut any_glide, mut hand_moved): (bool, bool, Vec<NodeId>) = (false, false, Vec::new());
+         let (mut any_hand, mut hand_moved): (bool, Vec<NodeId>) = (false, Vec::new());
          for r in requests {
              any_hand |= r.hand;
 @@ -190,6 +191,9 @@

@@ -1,4 +1,7 @@
 {
+  "0.1.50": [
+    "Updated Rune and Anomaly UI with lower idle memory and GPU buffer use, occlusion sleeping on Linux and Windows, and faster web demo and accessibility updates."
+  ],
   "0.1.49": [
     "Updated Rune with Vulkan, DX12, Metal, blur, drop-shadow, text, image, and Wayland clipboard and AppImage relaunch improvements.",
     "The web demo now focuses Emoji search immediately after switching from Team call, Channel thread, or Weekly calendar."
