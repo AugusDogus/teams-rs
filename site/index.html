@@ -68,10 +68,6 @@
         <div class="titlebar">
           <button id="zoom" aria-controls="sandbox" aria-label="Enter fullscreen" title="Enter fullscreen" disabled></button>
           <img src="glass/chat.webp" alt="" width="18" height="15">Teams
-          <button id="try-recording" data-jump="recording" aria-label="Open sample recording">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l6-3.5z" fill="currentColor"/></svg>
-            <span>Sample </span>recording
-          </button>
         </div>
         <div class="window">
           <div class="still">
@@ -96,8 +92,7 @@
             <input id="find-example" type="search" aria-label="Search demo features" placeholder="Search features" autocomplete="off">
             <div class="example-list">
               <section><h3>Meetings</h3>
-                <button data-scene="recording" data-keywords="transcription speaker audio replay seek playback speed video captions"><img src="glass/mic.webp" loading="lazy" alt=""><span>Meeting recording<small>Pick a transcript line to play it</small></span></button>
-                <button data-scene="video" data-keywords="playback recording fullscreen volume mute"><img src="glass/camera.webp" loading="lazy" alt=""><span>Video player<small>Choose a speed or hold for 2×</small></span></button>
+                <button data-scene="recording" data-keywords="meeting transcription speaker audio replay seek playback speed video captions fullscreen volume mute"><img src="glass/mic.webp" loading="lazy" alt=""><span>Recordings<small>Open a meeting and play from the transcript</small></span></button>
                 <button data-scene="call-6" data-preview data-keywords="meeting camera microphone grid devices"><img src="glass/camera.webp" loading="lazy" alt=""><span>Team call<small>Try the roster, chat and layouts</small></span></button>
                 <button data-scene="share" data-keywords="screen sharing presentation zoom meeting"><img src="glass/camera.webp" loading="lazy" alt=""><span>Sample screen share<small>Zoom in on a slide in a team call</small></span></button>
                 <button data-scene="calendar-week" data-preview data-keywords="agenda day month events"><img src="glass/date.webp" loading="lazy" alt=""><span>Weekly calendar<small>Open a meeting or change views</small></span></button>
@@ -224,9 +219,8 @@
   <section class="chapter recap" aria-labelledby="recap-title">
     <div class="story">
       <h2 id="recap-title">Who said what?</h2>
-      <p>Hover over avatars on Teams recordings to see names from the attendance report, call roster or transcript. Pick a line in a local transcript to replay it at speeds from 0.5× to 2×.</p>
-      <button class="jump" data-jump="recording">Open the recording</button>
-      <button class="jump" data-jump="video">Try the video player</button>
+      <p>Hover over avatars on Teams recordings to see names from the attendance report, call roster or transcript. Choose a speaker or timestamp in a local transcript to play from there at 0.5× to 2× speed.</p>
+      <button class="jump" data-jump="recording">Open Recordings</button>
     </div>
     <audio controls preload="none" src="stories/meeting.mp3"></audio>
     <div class="playback">
@@ -335,7 +329,7 @@ Explain what the connection can access, then wait for me to approve it in teams.
       <h2 id="faq-title">Good to know</h2>
       <details open>
         <summary>Can I use my work account?</summary>
-        <p>Sign in to the desktop app with your usual Teams account. Your organization’s sign-in policies still apply. The browser demo uses sample conversations. Changes last until you reload. Meetings send no invitations, and screen sharing uses a sample slide. Open <strong>Explore demo</strong> to search for features or choose <strong>Sample recording</strong> to try playback with generated voices.</p>
+        <p>Sign in to the desktop app with your usual Teams account. Your organization’s sign-in policies still apply. The browser demo uses sample conversations. Changes last until you reload. Meetings send no invitations, and screen sharing uses a sample slide. In <strong>Recordings</strong>, open <strong>Design review</strong> to try playback with generated voices.</p>
       </details>
       <details>
         <summary>Is this a native app?</summary>

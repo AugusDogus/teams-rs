@@ -22,6 +22,7 @@ use teams_core::util::{VttCue, parse_vtt};
 use teams_model::AppView;
 
 pub use fixture::{FIXTURE_ME, fixture_root, write_fixture};
+pub use item::Tile;
 pub(crate) use view::SWITCH_WIDTH;
 pub use view::{card_key, layout_switch, short_duration, view};
 
@@ -141,17 +142,11 @@ pub fn running(p: Option<&Progress>) -> bool {
     matches!(p, Some(Progress::Queued | Progress::Downloading(..) | Progress::Transcribing(_) | Progress::Paused(_)))
 }
 
-/// One person of a recorded call as a tile, lit as the call lit them.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Tile {
-    pub name: String,
-    /// Their user object id, for their picture, when known.
-    pub user_id: Option<String>,
-    pub is_me: bool,
-    pub ring: bool,
-}
-
 impl Teams {
+    pub(crate) fn recording_is_open(&self) -> bool {
+        self.ui.recordings.open.is_some()
+    }
+
     /// The view shown (the GPUI app's `show_recordings`): the listing and
     /// the queue read, the queue's tick running while it shows.
     pub fn recordings_shown(&mut self) {

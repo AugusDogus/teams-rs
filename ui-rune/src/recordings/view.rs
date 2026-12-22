@@ -2,26 +2,36 @@
 //! `recording_card`, `render_recording`): the grid of cards, or the open
 //! recording's stage, controls and transcript.
 
-use rune::{Color, El, ScrollSpec, SurfaceFit, TextStyle, col, el, icon, memo, row, text};
-use anomaly_rune_ui::{Button as Action, ButtonTone, Segmented, StatusPill, Tone};
-use rune_kit::{Button, ButtonVariant, ControlSize, ListRow, Progress as Bar};
+use rune::{El, ScrollSpec, SurfaceFit, TextStyle, col, el, icon, row, text};
+use anomaly_rune_ui::{Button as Action, Segmented, StatusPill, Tone};
+use rune_kit::{Button, ButtonVariant, ControlSize, ListRow};
 use chrono::Datelike;
-use teams_call::call::record::Entry;
+use teams_core::recordings::Entry;
+#[cfg(feature = "calls")]
+use rune::{Color, memo};
+#[cfg(feature = "calls")]
+use anomaly_rune_ui::ButtonTone;
+#[cfg(feature = "calls")]
+use rune_kit::Progress as Bar;
+#[cfg(feature = "calls")]
 use teams_call::transcribe::Progress;
 
-use super::{Tile, progress_label, running};
-use super::item::Item;
-use super::people::Group;
+#[cfg(feature = "calls")]
+use super::{people::Group, progress_label, running};
+use super::item::{Item, Shared, Tile};
+#[cfg(target_arch = "wasm32")]
+use super::browser::{shared_faces, transcript_status};
 use crate::icons;
 use crate::look::Look;
 use crate::media::Pic;
 use crate::prefs::RecordingsLayout;
-use crate::recap::{CUE_TEXT, CUE_TIME, SPEAKER, speaker};
+use crate::recap::{CUE_TEXT, CUE_TIME, SPEAKER};
 use crate::state::Teams;
 
 const CARD_TITLE: TextStyle = crate::look::TITLE;
 const CARD_LINE: TextStyle = crate::look::SMALL;
 const HEAD_TITLE: TextStyle = crate::look::TITLE;
+#[cfg(feature = "calls")]
 const PATH: TextStyle = crate::look::SMALL;
 const NOTE: TextStyle = crate::look::NOTE;
 const TILE_NAME: TextStyle = crate::look::LABEL;
@@ -31,14 +41,14 @@ const TILE_NAME_SMALL: TextStyle = crate::look::META;
 pub(crate) const SWITCH_WIDTH: f32 = 400.0;
 
 /// The view, `width` points wide.
+#[cfg(feature = "calls")]
 pub fn view(s: &Teams, width: f32) -> El {
     let t = Look::current();
     let r = &s.ui.recordings;
     if let Some(e) = r.open.as_deref().and_then(|id| s.recording(id)) {
         return recording(s, e, width, &t);
     }
-    let mut items: Vec<_> = r.entries.iter().map(Item::Local).chain(r.shared.cards.iter().map(Item::Teams)).collect();
-    if items.is_empty() {
+    if r.entries.is_empty() && r.shared.cards.is_empty() {
         if r.shared.loading {
             return col().grow(1.0).center().child(crate::sidebar::loader(s, "recordings-loading", 22.0, &t).label("Checking Teams recordings"));
         }
@@ -50,25 +60,30 @@ pub fn view(s: &Teams, width: f32) -> El {
         return anomaly_rune_ui::EmptyState::new("recordings-empty", &icons::RECORDINGS, "No recordings yet.")
             .description(note).build(t.paint()).grow(1.0).min_h(0.0).justify_center().px(8.0);
     }
+    library(s, width, &r.entries, &r.shared.cards, r.shared.partial, &t)
+}
+
+pub(super) fn library(s: &Teams, width: f32, entries: &[Entry], shared: &[Shared], partial: bool, t: &Look) -> El {
+    let mut items: Vec<_> = entries.iter().map(Item::Local).chain(shared.iter().map(Item::Teams)).collect();
     items.sort_by_cached_key(|item| std::cmp::Reverse(item.date()));
     let (key, content) = match s.m.read().prefs.recordings_layout.unwrap_or_default() {
-        RecordingsLayout::List => ("recordings-list", list(s, &items, &t, width)),
+        RecordingsLayout::List => ("recordings-list", list(s, &items, t, width)),
         RecordingsLayout::Grid => {
             let inset = if width < SWITCH_WIDTH { 6.0 } else { 22.0 };
             let area = (width - 2.0 * inset).max(1.0);
             let columns = ((area + 16.0) / 276.0).floor().max(1.0);
             let card_width = ((area - 16.0 * (columns - 1.0)) / columns).floor();
-            let grid = row().key("recordings-cards").w_full().flex_wrap().gap(16.0).px(inset).py(22.0).children(items.iter().map(|&item| item.watch(card(s, item, card_width, &t))));
+            let grid = row().key("recordings-cards").w_full().flex_wrap().gap(16.0).px(inset).py(22.0).children(items.iter().map(|&item| item.watch(card(s, item, card_width, t))));
             ("recordings-grid", grid)
         }
     };
     let surface = crate::scrollbar::Surface::Plain(crate::scrollbar::Plain::Recordings);
     let list = col().key(surface.key()).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false })
-        .children(r.shared.partial.then(|| text("Some Teams recordings may be missing. Reopen Recordings to check again.").key("recordings-partial").font(NOTE).color(t.secondary).wrap().w_full().px(16.0).pt(8.0)))
+        .children(partial.then(|| text("Some Teams recordings may be missing. Reopen Recordings to check again.").key("recordings-partial").font(NOTE).color(t.secondary).wrap().w_full().px(16.0).pt(8.0)))
         .child(content.key(key).role("list").label("Recordings"));
     let list = crate::scrollbar::watch(s, surface, list);
     if width < SWITCH_WIDTH {
-        col().w_full().grow(1.0).min_h(0.0).child(row().pt(8.0).px(16.0).child(layout_switch(s, &t))).child(list)
+        col().w_full().grow(1.0).min_h(0.0).child(row().pt(8.0).px(16.0).child(layout_switch(s, t))).child(list)
     } else {
         list
     }
@@ -136,6 +151,7 @@ fn face_stack(faces: impl Iterator<Item = El>, count: usize, t: &Look) -> El {
 
 /// Keep the photo stack beside the badges on narrow rows and grid cards.
 /// The button owns the accessible name, including the source of the names.
+#[cfg(feature = "calls")]
 fn shared_faces(s: &Teams, entry: Item<'_>, t: &Look, label: &mut String, details: &mut String) -> Option<El> {
     let Item::Teams(e) = entry else { return None };
     if t.streamer { return None }
@@ -291,6 +307,7 @@ fn card(s: &Teams, entry: Item<'_>, width: f32, t: &Look) -> El {
         .build(k).key(entry.key()).w(width).h_fit().px(0.0).radius(k.radius.xl).clip_rounded(k.radius.xl)
 }
 
+#[cfg(feature = "calls")]
 /// Keep pills short. The complete status belongs in the accessible name
 /// and tooltip, with the selectable failure in the transcript pane.
 fn transcript_status(s: &Teams, entry: &Entry, t: &Look, label: &mut String) -> Option<El> {
@@ -316,13 +333,12 @@ fn transcript_status(s: &Teams, entry: &Entry, t: &Look, label: &mut String) -> 
 }
 
 /// Both the home directory and the recording name can identify people.
+#[cfg(feature = "calls")]
 fn shown_dir(e: &Entry, t: &Look) -> String {
     if t.streamer { "Local recording".into() } else { e.dir.display().to_string() }
 }
 
-/// The open recording: Back, its title and where it is, the Transcribe
-/// action or where the transcript is; under them the stage with the
-/// controls, and the transcript beside it.
+#[cfg(feature = "calls")]
 fn recording(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
     let r = &s.ui.recordings;
     let progress = r.queue.get(&e.id);
@@ -334,19 +350,10 @@ fn recording(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
         _ => "Transcribe".to_owned(),
     };
     let k = &t.kit;
-    let back = Action::new("Back").on_press(|s: &mut Teams| s.close_recording()).build(t.paint()).key("rec-back");
-    let mut header = row()
-        .key("rec-header")
-        .w_full()
-        .px(18.0)
-        .py(12.0)
-        .gap(10.0)
-        .items_center()
-        .child(back)
-        .child(t.name(&e.title).font(HEAD_TITLE).color(t.text).truncate().shrink().min_w(0.0))
+    let header = header(e, t)
         .child(text(shown_dir(e, t)).font(PATH).color(t.tertiary).truncate().grow(1.0).shrink().min_w(0.0));
     let id = e.id.clone();
-    header = match progress.filter(|p| running(Some(p))) {
+    let header = match progress.filter(|p| running(Some(p))) {
         // A kit Progress under what it is doing: the model's bytes, the
         // audio's percent, or waiting (indeterminate).
         Some(p) => {
@@ -362,11 +369,7 @@ fn recording(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
             header.child(Action::new(action).tone(tone).on_press(move |s: &mut Teams| s.transcribe_recording(&id)).build(t.paint()).key("rec-transcribe"))
         }
     };
-    // Keep the scrubber and volume reachable beside a long transcript.
-    // Below the two panes' minimum width, put the transcript under the player.
-    let stacked = width < 680.0;
-    let transcript_w = (width * 0.4).clamp(320.0, 620.0);
-    let player_w = if stacked { width } else { width - transcript_w - 1.0 };
+    let (stacked, player_w, transcript_w) = pane_widths(width);
     let player = s.recording_player(&e.id);
     let at = s.recording_at(&e.id);
     // The stage, as the call's: the shared screen when there was one by
@@ -374,19 +377,11 @@ fn recording(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
     let share = player.filter(|v| v.shown.pictured);
     let tiles = s.recording_tiles(e, at);
     let padding = if stacked { 8.0 } else { 24.0 };
-    let layout = Layout::new(tiles.len(), stacked || share.is_some(), Some(player_w - 2.0 * padding));
     let mut stage = col().key("rec-stage").w_full().grow(1.0).min_h(0.0).clip_soft(0.0).center().gap(16.0).padding(padding);
     if let Some(v) = share {
         stage = stage.child(col().w_full().grow(1.0).min_h(0.0).child(el().key("rec-share").role("image").w_full().h_full().native_surface(&v.surface, SurfaceFit::Fit)));
     }
-    let tiles: Vec<El> = tiles.iter().enumerate().map(|(n, tile)| tile_view(s, n, tile, &layout, t)).collect();
-    let grid = grid(tiles, layout.cols);
-    let tiles = if layout.small {
-        rune_kit::ScrollOverflow::new("rec-strip", col().w_full().scroll_x().child(grid)).fill(t.canvas).build(k).w_full()
-    } else {
-        grid
-    };
-    stage = stage.child(tiles);
+    stage = stage.child(participants(s, &tiles, stacked || share.is_some(), player_w - 2.0 * padding, t));
     if let Some(v) = player {
         stage = crate::video::playback_surface(stage, v, t);
     }
@@ -401,6 +396,33 @@ fn recording(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
         (None, None) => col(),
     };
     let left = col().grow(1.0).min_w(0.0).min_h(0.0).child(stage).child(controls);
+    detail(s, header, left, transcript(s, e, progress, t), stacked, transcript_w, t)
+}
+
+pub(super) fn header(e: &Entry, t: &Look) -> El {
+    let back = Action::new("Back").on_press(|s: &mut Teams| s.close_recording()).build(t.paint()).key("rec-back");
+    row()
+        .key("rec-header")
+        .w_full()
+        .px(18.0)
+        .py(12.0)
+        .gap(10.0)
+        .items_center()
+        .child(back)
+        .child(t.name(&e.title).font(HEAD_TITLE).color(t.text).truncate().shrink().min_w(0.0))
+}
+
+pub(super) fn pane_widths(width: f32) -> (bool, f32, f32) {
+    // Keep the scrubber and volume reachable beside a long transcript.
+    // Below the two panes' minimum width, put the transcript under the player.
+    let stacked = width < 680.0;
+    let transcript_w = (width * 0.4).clamp(320.0, 620.0);
+    let player_w = if stacked { width } else { width - transcript_w - 1.0 };
+    (stacked, player_w, transcript_w)
+}
+
+pub(super) fn detail(s: &Teams, header: El, left: El, transcript: El, stacked: bool, transcript_w: f32, t: &Look) -> El {
+    let k = &t.kit;
     let right = col()
         .key("rec-transcript")
         .min_h(0.0)
@@ -408,7 +430,7 @@ fn recording(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
             s,
             crate::scrollbar::Surface::RecordingTranscript,
             col().w_full().grow(1.0).min_h(0.0),
-            col().key("rec-scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(transcript(s, e, progress, t)),
+            col().key("rec-scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(transcript),
         ));
     let body = if stacked {
         col().child(left.w_full()).child(rune_kit::Divider::horizontal().build(k)).child(right.w_full().grow(1.0))
@@ -419,6 +441,7 @@ fn recording(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
     col().key("recording").w_full().grow(1.0).min_h(0.0).child(header).child(rune_kit::Divider::horizontal().build(k)).child(body)
 }
 
+#[cfg(feature = "calls")]
 /// The transcript beside the stage: each line's speaker, a time that
 /// plays from there, the words (selectable); the line being spoken lit.
 fn transcript(s: &Teams, e: &Entry, progress: Option<&Progress>, t: &Look) -> El {
@@ -436,7 +459,10 @@ fn transcript(s: &Teams, e: &Entry, progress: Option<&Progress>, t: &Look) -> El
             for (n, cue) in cues.iter().enumerate() {
                 let lit = current == Some(n);
                 let version = (&cue.start, &cue.speaker, &cue.text, lit, t.rev, s.m.read().media.len());
-                list = list.child(memo(format!("rec-cue-{n}"), version, || cue_row(s, n, cue, lit, t)));
+                list = list.child(memo(format!("rec-cue-{n}"), version, || {
+                    let face = crate::recap::speaker(s, cue.speaker.as_deref().unwrap_or("Unknown"), 26.0);
+                    cue_row(n, cue, super::cue_ms(&cue.start), face, lit, t)
+                }));
             }
         }
         (None, Some(_)) => list = list.child(line("The transcript shows here when it is made.".to_owned(), t.tertiary)),
@@ -446,9 +472,8 @@ fn transcript(s: &Teams, e: &Entry, progress: Option<&Progress>, t: &Look) -> El
     list
 }
 
-fn cue_row(s: &Teams, n: usize, cue: &teams_core::util::VttCue, lit: bool, t: &Look) -> El {
+pub(super) fn cue_row(n: usize, cue: &teams_core::util::VttCue, ms: Option<u64>, face: El, lit: bool, t: &Look) -> El {
     let name = cue.speaker.clone().unwrap_or_else(|| "Unknown".to_owned());
-    let ms = super::cue_ms(&cue.start);
     // The name and time play from this line, the time turning accent
     // under the pointer to say so; the words stay selectable.
     let heading = row().shrink().min_w(0.0)
@@ -473,7 +498,7 @@ fn cue_row(s: &Teams, n: usize, cue: &teams_core::util::VttCue, lit: bool, t: &L
         .px(8.0)
         .py(6.0)
         .radius(t.kit.radius.lg)
-        .child(col().pt(1.0).child(speaker(s, &name, 26.0)))
+        .child(col().pt(1.0).child(face))
         .child(
             col()
                 .grow(1.0)
@@ -487,6 +512,17 @@ fn cue_row(s: &Teams, n: usize, cue: &teams_core::util::VttCue, lit: bool, t: &L
         r = r.fill(t.overlay);
     }
     r
+}
+
+pub(super) fn participants(s: &Teams, tiles: &[Tile], small: bool, width: f32, t: &Look) -> El {
+    let layout = Layout::new(tiles.len(), small, Some(width));
+    let tiles: Vec<El> = tiles.iter().enumerate().map(|(n, tile)| tile_view(s, n, tile, &layout, t)).collect();
+    let grid = grid(tiles, layout.cols);
+    if layout.small {
+        rune_kit::ScrollOverflow::new("rec-strip", col().w_full().scroll_x().child(grid)).fill(t.canvas).build(&t.kit).w_full()
+    } else {
+        grid
+    }
 }
 
 /// How the stage's tiles are laid out (the GPUI app's `TileLayout`): a
@@ -556,26 +592,5 @@ fn tile_view(s: &Teams, n: usize, tile: &Tile, layout: &Layout, t: &Look) -> El 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::Layout;
-
-    #[test]
-    fn a_length_is_said_to_the_minute_as_the_gpui_apps() {
-        use super::short_duration;
-        assert_eq!(short_duration(6), "6 sec");
-        assert_eq!(short_duration(26 * 60 + 4), "26 min");
-        assert_eq!(short_duration(26 * 60 + 30), "27 min");
-        assert_eq!(short_duration(3600 + 2 * 60 + 59), "1 h 2 min");
-    }
-
-    #[test]
-    fn tiles_lay_out_as_the_calls_do() {
-        let three = Layout::new(3, false, None);
-        assert_eq!((three.cols, three.w, three.avatar), (2, 340.0, 64.0));
-        let strip = Layout::new(3, true, None);
-        assert_eq!((strip.cols, strip.w, strip.avatar), (3, 160.0, 36.0));
-        // Narrowed to fit, never under 72.
-        assert_eq!(Layout::new(2, false, Some(500.0)).w, 244.0);
-        assert_eq!(Layout::new(5, false, Some(100.0)).w, 72.0);
-    }
-}
+#[path = "view_tests.rs"]
+mod tests;

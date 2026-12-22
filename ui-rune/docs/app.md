@@ -74,13 +74,16 @@ and check that the button moves clear of Exit fullscreen. After exiting,
 the divider and reserved space should disappear, including on phones.
 Switch from Suggested edit to Stash and back to Chat before the highlight
 fades. Chat should stay selected.
-Search Explore demo for playback. Meeting recording and Video player share
-`site/stories/review.js`, an on-demand WebM with the three generated
-voices from the site's audio sample. The browser decodes the clip into
-Rune pixels. The transport controls are shared with desktop. Pick each
-transcript line, scrub, change speed, hold for 2× and release, then expand
-and close the player. The chosen speed and position should survive. Leaving
-Recordings stops playback. Check the title bar shortcut on phones too.
+Choose Recordings from the sidebar or Explore demo. The demo starts in Grid
+with a cover from the first video frame. Switch to List and back. Opening
+Design review loads `site/stories/review.js` on demand. The browser decodes
+the WebM with the three generated voices into Rune pixels. The local
+player shares the desktop transcript rows and transport controls. Disk paths, attendance
+lookups and transcription jobs stay on desktop. Pick a speaker or timestamp,
+scrub, change speed and hold for 2×. Full screen uses the demo viewport
+directly. Exit or Escape restores the same recording at the prior window
+size and speed. Back returns to the library. Leaving Recordings stops
+playback. Run `bun ui-rune/web/check-recordings.mjs` against the packaged site.
 In Schedule a meeting, add Clara, try a suggested time in Scheduler and
 save. Reopen the meeting from the week grid. Meetings are one-off and
 exist only until reload. Responses and moves stay local. In Channel files,
@@ -98,7 +101,7 @@ The demo keeps the Teams shortcut catalog and renders unbundled emoji
 with the browser’s local emoji font on demand. Artwork and glyph coverage
 vary by device.
 With the demo script blocked, only the eight static examples should be
-listed and the recording shortcut should take you to the audio sample.
+listed and Open Recordings should focus the audio sample.
 
 Enable Rune's browser bindings and image codecs explicitly when building
 without default features. Check for illustrated faces in chat and calls.

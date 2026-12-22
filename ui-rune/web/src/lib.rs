@@ -6,7 +6,6 @@ pub(crate) mod drive;
 pub(crate) mod emoji;
 mod files;
 mod playback;
-pub(crate) mod recording;
 pub(crate) mod workspace;
 pub(crate) use files::Pick;
 
@@ -85,6 +84,7 @@ fn try_boot() -> Result<Teams, String> {
     }
     let dialer = call::link::FakeDialer { devices, roster, ..Default::default() };
     s.m.write().call.dialer = Some(Box::new(std::sync::Arc::new(dialer)));
+    s.m.write().prefs.recordings_layout = Some(crate::prefs::RecordingsLayout::Grid);
     s.m.write().prefs.own_bubbles = Some(false);
     s.m.write().prefs.teams_in_sidebar = Some(false);
     // Keep the composer readable over scrolled messages without backdrop blur.
@@ -154,12 +154,9 @@ impl Teams {
         self.ui.transcript.jumps[Pane::Main.ix()] = None;
         self.ui.transcript.flash[Pane::Main.ix()] = None;
         match page {
-            "recording" | "video" => {
-                self.show_view(AppView::Recordings);
-                if page == "video" {
-                    self.expand_video();
-                }
-                return;
+            "recording" => {
+                self.close_recording();
+                return self.show_view(AppView::Recordings);
             }
             "activity" => return self.show_view(AppView::Activity),
             "calendar-week" | "schedule" => {
@@ -249,7 +246,7 @@ impl Teams {
             };
         }
         if self.ui.shell.view == AppView::Recordings {
-            return if self.ui.layers.video_player.as_ref().is_some_and(|v| !v.inline()) { "video" } else { "recording" };
+            return "recording";
         }
         if self.ui.shell.view == AppView::Activity {
             return "activity";
@@ -337,6 +334,9 @@ impl Demo {
             s.resize_demo(width);
         });
     }
+    pub fn exit_video(&self) {
+        self.0.update(|s, _| { s.return_to_recording(); });
+    }
     pub fn close(&self) {
         self.1.stop();
         self.0.quit();
@@ -375,9 +375,10 @@ pub fn mount(present: js_sys::Function, page: String, theme: String, dark: bool,
         .on_frame_drawn(move |runtime| {
             camera::sync(&runtime.state, &camera, &mut last_camera);
             let scene = runtime.state.current_scene();
-            if shown != Some(scene) {
-                match present.call1(&JsValue::NULL, &scene.into()) {
-                    Ok(_) => shown = Some(scene),
+            let full_video = runtime.state.meeting_player().is_some_and(|v| !v.inline());
+            if shown != Some((scene, full_video)) {
+                match present.call2(&JsValue::NULL, &scene.into(), &full_video.into()) {
+                    Ok(_) => shown = Some((scene, full_video)),
                     Err(error) => log::error!("Could not present the demo scene: {error:?}"),
                 }
             }

@@ -467,13 +467,27 @@ impl Teams {
     #[cfg(target_arch = "wasm32")]
     pub(crate) fn return_to_recording(&mut self) -> bool {
         let Some(v) = self.ui.layers.video_player.as_mut() else { return false };
-        if !matches!(v.source, Source::Recording(_)) { return false; }
+        if v.inline() || !matches!(v.source, Source::Recording(_)) { return false; }
+        v.speed_menu = false;
         v.presentation = Presentation::Inline;
         true
     }
 
     fn toggle_video_full_screen(&mut self, was_full_screen: bool, tx: &mut Tx) {
         let Some(v) = self.ui.layers.video_player.as_mut() else { return };
+        // The website owns browser fullscreen. Skip the file dialog and
+        // keep the same decoder when the recording fills the demo.
+        #[cfg(target_arch = "wasm32")]
+        if matches!(v.source, Source::Recording(_)) {
+            if v.inline() {
+                v.presentation = Presentation::FullScreen { was_full_screen: false };
+                v.focused = true;
+            } else {
+                self.return_to_recording();
+            }
+            tx.instant();
+            return;
+        }
         match v.presentation {
             Presentation::Dialog => {
                 v.presentation = Presentation::FullScreen { was_full_screen };

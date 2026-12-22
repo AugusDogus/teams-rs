@@ -1,0 +1,155 @@
+// Exercise the packaged player without an account, devices or external requests.
+import assert from 'node:assert/strict';
+import { resolve, sep } from 'node:path';
+import { chromium } from 'playwright-core@1.63.0';
+
+const site = resolve(import.meta.dir, '../../site');
+const browser = await chromium.launch({ args: ['--disable-webgpu', '--mute-audio'] });
+try {
+  for (const mobile of [false, true]) {
+    const page = await browser.newPage({
+      viewport: mobile ? { width: 375, height: 812 } : { width: 1440, height: 1000 },
+      isMobile: mobile, hasTouch: mobile, colorScheme: mobile ? 'dark' : 'light',
+      reducedMotion: 'reduce', serviceWorkers: 'block',
+    });
+    let clips = 0;
+    await page.route('**/*', route => {
+      const url = new URL(route.request().url());
+      const path = resolve(site, '.' + (url.pathname === '/' ? '/index.html' : url.pathname));
+      if (url.origin !== 'https://demo.test' || !path.startsWith(site + sep)) return route.abort();
+      if (url.pathname === '/stories/review.js') clips++;
+      return route.fulfill({ path });
+    });
+    await page.addInitScript(phone => {
+      // Exercise the viewport fallback as well as Chromium's Fullscreen API.
+      if (phone) Object.defineProperty(document, 'fullscreenEnabled', { value: false });
+      const play = HTMLVideoElement.prototype.play;
+      HTMLVideoElement.prototype.play = function () {
+        window.clip = this;
+        return play.call(this);
+      };
+    }, mobile);
+    await page.goto('https://demo.test/', { waitUntil: 'domcontentloaded' });
+    await page.locator('#sandbox[aria-busy=false] canvas#demo').waitFor();
+    const sandbox = page.locator('#sandbox');
+    const expand = page.locator('#expand');
+    const button = name => sandbox.getByRole('button', { name, exact: true });
+    const press = locator => mobile ? locator.tap() : locator.click();
+    // Rune paints into the canvas. Hit the bounds from its accessibility tree.
+    async function hit(locator) {
+      await locator.waitFor();
+      const rect = await locator.boundingBox();
+      assert(rect);
+      const x = rect.x + rect.width / 2;
+      const y = rect.y + rect.height / 2;
+      if (mobile) await page.touchscreen.tap(x, y);
+      else await page.mouse.click(x, y);
+    }
+    async function explore(scene) {
+      await press(page.locator('#explore'));
+      await press(page.locator(`[data-scene="${scene}"]`));
+    }
+    // CSS resizes the host before Rune publishes the new control bounds.
+    async function resized(selector = '#main-pane') {
+      await page.waitForFunction(selector => {
+        const canvas = document.querySelector('#demo');
+        const pane = document.querySelector(selector);
+        return pane?.clientHeight === canvas.clientHeight && canvas.width === canvas.clientWidth;
+      }, selector);
+    }
+    async function fullscreen() {
+      await hit(button('Full screen'));
+      await button('Exit full screen').waitFor();
+      await expand.waitFor({ state: 'hidden' });
+      await resized('#video-fullscreen-panel');
+      assert.equal(await sandbox.getByRole('combobox', { name: 'Playback speed' }).count(), 1);
+      await page.waitForFunction(() => document.querySelector('#sandbox').clientHeight === innerHeight);
+    }
+    async function inline(expanded) {
+      await button('Full screen').waitFor();
+      await expand.waitFor();
+      await resized();
+      assert.equal(await expand.getAttribute('aria-expanded'), String(expanded));
+      assert.equal(await sandbox.getByRole('dialog').count(), 0);
+    }
+    async function restored(expanded) {
+      await inline(expanded);
+      assert.equal(await page.evaluate(() => window.clip.currentTime), pausedAt);
+      assert.equal(await page.evaluate(() => window.clip.playbackRate), 0.5);
+    }
+
+    assert.equal(await page.locator('#try-recording, [data-scene="video"]').count(), 0);
+    if (mobile) await hit(button('Show sidebar'));
+    await hit(button('Recordings'));
+    const grid = button(/Design review.*Local/);
+    await grid.waitFor();
+    await hit(sandbox.getByRole('radio', { name: 'List' }));
+    const row = sandbox.getByRole('listitem', { name: 'Design review, Local' });
+    await row.waitFor();
+    assert.equal(clips, 0);
+    await hit(row);
+    await hit(sandbox.getByRole('combobox', { name: 'Playback speed' }));
+    await hit(sandbox.getByRole('option', { name: '0.5×', exact: true }));
+    await hit(button(/Play from .*Theo Hartley/));
+    await page.waitForFunction(() => window.clip?.currentTime >= 3.282 && !window.clip.paused);
+    await hit(button('Pause').first());
+    await page.waitForFunction(() => window.clip.paused);
+    const pausedAt = await page.evaluate(() => window.clip.currentTime);
+    assert(pausedAt >= 3.282 && pausedAt < 7.567);
+
+    await fullscreen();
+    if (mobile) await page.keyboard.press('Escape');
+    else {
+      await page.waitForFunction(() => document.fullscreenElement === document.documentElement);
+      await page.evaluate(() => document.exitFullscreen());
+    }
+    await restored(false);
+    if (mobile) {
+      // The player's exit overlaps the demo's expand button after resize.
+      // One tap must never activate both.
+      await fullscreen();
+      await hit(button('Exit full screen'));
+      await restored(false);
+    }
+    await press(expand);
+    await page.waitForFunction(() => document.querySelector('#sandbox').clientHeight === innerHeight);
+    await resized();
+    await fullscreen();
+    await hit(button('Exit full screen'));
+    await restored(true);
+    await fullscreen();
+    await page.keyboard.press('Escape');
+    await restored(true);
+    await press(expand);
+    await resized();
+    await hit(button('Back'));
+    await row.waitFor();
+    await hit(sandbox.getByRole('radio', { name: 'Grid' }));
+    await hit(grid);
+    await hit(button(/Play from .*Sloane Avery/));
+    await page.waitForFunction(() => !window.clip.paused);
+    const playing = await page.evaluateHandle(() => {
+      const video = window.clip;
+      const state = { video, interrupted: false };
+      video.addEventListener('pause', () => {
+        if (!video.ended) state.interrupted = true;
+      });
+      return state;
+    });
+    await fullscreen();
+    await hit(button('Exit full screen'));
+    await inline(false);
+    // Slow renderers can take longer than the 11-second clip to resize.
+    assert(await playing.evaluate(({ video, interrupted }) =>
+      video === window.clip && !interrupted && (!video.paused || video.ended)));
+    await playing.dispose();
+    await explore('chat');
+    await page.waitForFunction(() => window.clip.paused && !window.clip.hasAttribute('src'));
+    await explore('recording');
+    await grid.waitFor();
+    assert.equal(clips, 1);
+    await page.close();
+  }
+} finally {
+  await browser.close();
+}

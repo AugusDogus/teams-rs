@@ -302,21 +302,6 @@ h1 img {
 #explore svg:last-child { width: 15px; stroke-width: 2.1; }
 #explore[aria-expanded="true"] { background: var(--tint); }
 #explore[aria-expanded="true"] svg:last-child { rotate: 180deg; }
-#try-recording {
-  position: absolute;
-  right: 8px;
-  display: flex;
-  align-items: center;
-  padding: 0 8px;
-  height: 28px;
-  border-radius: 8px;
-  font-size: 12px;
-  font-weight: 550;
-  outline-offset: -2px;
-}
-#try-recording svg { margin-right: 5px; }
-#try-recording span { margin-right: .25em; }
-#try-recording:hover { background: var(--tint); }
 #examples {
   position: absolute;
   z-index: 2;
@@ -368,10 +353,6 @@ h1 img {
   .example-list section:not([hidden]) { grid-template-columns: 1fr; }
   #examples { left: 6px; }
 }
-@container (max-width: 405px) {
-  #try-recording span { display: none; }
-  #try-recording { text-transform: capitalize; right: 2px; }
-}
 .themes { --size: clamp(34px, 3.15cqw, 44px); }
 .orb, #mode, #expand {
   display: grid;
@@ -393,6 +374,7 @@ h1 img {
 }
 #mode { margin-left: 10px; }
 #mode svg, #expand svg { width: 21px; height: 21px; }
+#expand[hidden] { display: none; }
 #expand:disabled { opacity: .45; cursor: default; }
 :root[data-paused] #motion svg:first-child, :root:not([data-paused]) #motion svg:nth-child(2),
 :root[data-mode="dark"] #mode > :first-child, :root:not([data-mode="dark"]) #mode > :last-child { display: none; }

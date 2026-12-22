@@ -5,7 +5,7 @@
   const circuit = chip.parentElement;
   const show = createConcert(circuit);
   const clip = document.querySelector('.recap audio');
-  const media = document.querySelectorAll('[data-scene="video"], [data-scene="recording"]');
+  const recordings = document.querySelector('[data-scene="recording"]');
   let demoVisible = true;
   let context, score, suspend;
   let held, holdTimer, preview;
@@ -17,7 +17,7 @@
 
   function blocked() {
     return document.hidden || !document.hasFocus() || root.hasAttribute('data-expanded') || !clip.paused ||
-      (demoVisible && [...media].some(button => button.ariaPressed === 'true'));
+      (demoVisible && recordings.ariaPressed === 'true');
   }
 
   // Create the instruments on the first playable interaction.
@@ -100,7 +100,7 @@
     checkMedia();
   }).observe(document.querySelector('.window'));
   const observer = new MutationObserver(checkMedia);
-  for (const button of media) observer.observe(button, { attributeFilter: ['aria-pressed'] });
+  observer.observe(recordings, { attributeFilter: ['aria-pressed'] });
   observer.observe(root, { attributeFilter: ['data-expanded'] });
   clip.addEventListener('play', silence);
   window.addEventListener('blur', silence);

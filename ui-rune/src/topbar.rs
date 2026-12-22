@@ -67,8 +67,8 @@ pub fn view(s: &Teams, t: &Look, width: f32, cx: &Cx<Teams>, floating: &mut Vec<
         .build(&t.kit).key("sidebar-toggle").size(26.0, 26.0);
     let bar = Toolbar::new().leading(toggle);
     let bar = match shell.view {
-        #[cfg(feature = "calls")]
-        AppView::Recordings if s.ui.recordings.open.is_none() => {
+        #[cfg(any(feature = "calls", target_arch = "wasm32"))]
+        AppView::Recordings if !s.recording_is_open() => {
             let bar = bar.leading(title.truncate().shrink());
             if width < crate::recordings::SWITCH_WIDTH { bar } else { bar.trailing(crate::recordings::layout_switch(s, t)) }
         }

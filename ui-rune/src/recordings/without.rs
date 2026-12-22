@@ -1,18 +1,31 @@
 //! Builds without calls have no local recording library. The browser
 //! demo provides a single bundled meeting with its own decoder.
 
+#[cfg(not(target_arch = "wasm32"))]
 use rune::Tx;
 
 #[cfg(target_arch = "wasm32")]
-pub use crate::web::recording::view;
+mod item;
+#[cfg(target_arch = "wasm32")]
+mod view;
+#[cfg(target_arch = "wasm32")]
+#[path = "../../web/src/recording.rs"]
+mod browser;
+#[cfg(target_arch = "wasm32")]
+pub use browser::{RecordingsUi, view};
+#[cfg(target_arch = "wasm32")]
+pub(crate) use view::{SWITCH_WIDTH, layout_switch};
+
 #[cfg(not(target_arch = "wasm32"))]
 use crate::look::Look;
 use crate::state::Teams;
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Nothing to keep.
 #[derive(Default)]
 pub struct RecordingsUi;
 
+#[cfg(not(target_arch = "wasm32"))]
 impl RecordingsUi {
     pub fn of(_: &crate::services::Cache) -> RecordingsUi {
         RecordingsUi
@@ -22,10 +35,8 @@ impl RecordingsUi {
 }
 
 impl Teams {
-    pub fn recordings_shown(&mut self) {
-        #[cfg(target_arch = "wasm32")]
-        self.sample_meeting();
-    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn recordings_shown(&mut self) {}
 
     pub fn recordings_started(&mut self) {}
 
@@ -35,14 +46,8 @@ impl Teams {
         false
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn recordings_poll(&mut self, _: &mut Tx) -> bool {
-        #[cfg(target_arch = "wasm32")]
-        if self.ui.shell.view != teams_model::AppView::Recordings
-            && self.ui.layers.video_player.as_ref().is_some_and(|v| matches!(v.source, crate::video::Source::Recording(_)))
-        {
-            self.ui.layers.video_player = None;
-            return true;
-        }
         false
     }
 }

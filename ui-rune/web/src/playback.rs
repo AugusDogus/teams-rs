@@ -70,13 +70,13 @@ impl Playback for Player {
 }
 
 impl Teams {
-    pub(crate) fn sample_meeting(&mut self) {
-        let source = Source::Recording("design-review".into());
+    pub(crate) fn sample_meeting(&mut self, id: String, title: String) {
+        let source = Source::Recording(id);
         if self.ui.layers.video_player.as_ref().is_some_and(|v| v.source == source) {
             return;
         }
         let Some(app) = self.ui.web.app.clone() else { return };
-        let slot = VideoPlayer::new(source.clone(), "Design review".into(), None, true);
+        let slot = VideoPlayer::new(source.clone(), title, None, true);
         let pixels = Pixels::from_rgba(1, 1, vec![0; 4]);
         let output = pixels.clone();
         let frame = Closure::<dyn Fn(u32, u32, Vec<u8>)>::new(move |w, h, bytes| output.set(w, h, bytes));

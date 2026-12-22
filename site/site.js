@@ -109,7 +109,7 @@ async function showPreview(next) {
 
 function navigateDemo() {
   const page = selection.scene.dataset.scene;
-  if (['search-query', 'suggested-edit', 'new-chat', 'emoji', 'commands', 'status', 'video', 'recording'].includes(page)) {
+  if (['search-query', 'suggested-edit', 'new-chat', 'emoji', 'commands', 'status', 'recording'].includes(page)) {
     canvas.focus({ preventScroll: true });
   }
   demo.navigate(page);
@@ -138,7 +138,9 @@ async function mountDemo() {
   let timeout;
   function fallback(message) {
     clearTimeout(timeout);
-    collapse();
+    demoExpanded = false;
+    videoExpanded = false;
+    syncExpansion();
     demo?.close();
     demo?.free();
     demo = null;
@@ -151,10 +153,15 @@ async function mountDemo() {
     notice.textContent = message;
     showPreview(selection);
   }
-  function presented(page) {
+  function presented(page, fullVideo = false) {
     if (!canvas.isConnected) return;
     clearTimeout(timeout);
     sandbox.ariaBusy = 'false';
+    if (fullVideo !== videoExpanded) {
+      videoExpanded = fullVideo;
+      syncExpansion();
+      canvas.focus({ preventScroll: true });
+    }
     const scene = scenes.find(button => button.dataset.scene === page);
     if (scene) selection = { ...selection, scene };
     apply(selection);
@@ -183,6 +190,9 @@ async function mountDemo() {
 
 // Keep the same canvas mounted on entry and exit. Fixed positioning also
 // covers browsers where the Fullscreen API is unavailable or denied.
+// The video borrows the same viewport. Closing it restores the user's demo size.
+let demoExpanded = false;
+let videoExpanded = false;
 const stage = document.querySelector('.stage');
 const outside = document.querySelectorAll('.intro, main > :not(.hero), footer');
 function resizeDemo() {
@@ -190,7 +200,10 @@ function resizeDemo() {
 }
 new ResizeObserver(resizeDemo).observe(sandbox);
 
-function setExpanded(value) {
+function syncExpansion() {
+  expand.hidden = videoExpanded;
+  const value = demoExpanded || videoExpanded;
+  if (stage.classList.contains('expanded') === value) return;
   if (value) root.style.setProperty('--hero-height', `${stage.parentElement.offsetHeight}px`);
   else root.style.removeProperty('--hero-height');
   stage.classList.toggle('expanded', value);
@@ -199,22 +212,10 @@ function setExpanded(value) {
   for (const element of outside) element.inert = value;
   expand.ariaExpanded = String(value);
   expand.title = expand.ariaLabel = value ? 'Exit fullscreen' : 'Expand demo';
-  if (!value) expand.focus({ preventScroll: true });
-}
-
-function collapse() {
-  if (!stage.classList.contains('expanded')) return;
-  setExpanded(false);
-  if (ownsFullscreen && document.fullscreenElement === root) document.exitFullscreen().catch(console.error);
-}
-
-zoom.disabled = false;
-zoom.addEventListener('click', () => expand.click());
-document.querySelector('.titlebar').addEventListener('dblclick', () => expand.click());
-expand.addEventListener('click', () => {
-  if (stage.classList.contains('expanded')) return collapse();
-  showExamples(false);
-  setExpanded(true);
+  if (!value) {
+    if (ownsFullscreen && document.fullscreenElement === root) document.exitFullscreen().catch(console.error);
+    return;
+  }
   if (document.fullscreenEnabled && !document.fullscreenElement) {
     // Rune mounts its IME textarea under body, outside the canvas container.
     ownsFullscreen = true;
@@ -223,21 +224,40 @@ expand.addEventListener('click', () => {
       // The window already fills the viewport in embedded browsers.
     });
   }
-});
+}
+
+function toggleDemo() {
+  if (videoExpanded) return;
+  showExamples(false);
+  demoExpanded = !demoExpanded;
+  syncExpansion();
+  if (!demoExpanded) expand.focus({ preventScroll: true });
+}
+
+zoom.disabled = false;
+zoom.addEventListener('click', toggleDemo);
+document.querySelector('.titlebar').addEventListener('dblclick', toggleDemo);
+expand.addEventListener('click', toggleDemo);
+// Rune handles the tap on pointerup. After the player shrinks, a browser's
+// synthetic click can hit the demo's expand button at the same coordinates.
+canvas.addEventListener('touchend', event => {
+  if (videoExpanded && event.cancelable) event.preventDefault();
+}, { passive: false });
 document.addEventListener('fullscreenchange', () => {
   if (!ownsFullscreen) return;
   if (document.fullscreenElement !== root) {
     ownsFullscreen = false;
-    collapse();
+    if (videoExpanded) demo?.exit_video();
+    else if (demoExpanded) toggleDemo();
   } else if (!stage.classList.contains('expanded')) {
     document.exitFullscreen().catch(console.error);
   }
 });
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && stage.classList.contains('expanded') && (event.target === expand || selection.scene.dataset.scene !== 'video')) {
+  if (event.key === 'Escape' && demoExpanded && !videoExpanded) {
     event.preventDefault();
     event.stopPropagation();
-    collapse();
+    toggleDemo();
   }
 }, true);
 

@@ -9,6 +9,7 @@ use teams_core::util::{PreviewIcon, RecordingCard};
 use teams_model::sync::{PAGE, PREFETCH_AT_ONCE};
 use teams_model::{AppView, MessageVm};
 
+use super::item::Shared;
 use crate::{Cache, Teams};
 
 const CHECK_INTERVAL: f64 = 30.0;
@@ -20,12 +21,6 @@ pub(super) struct Library {
     pub partial: bool,
     next_check: f64,
     recent: Vec<(String, Option<String>)>,
-}
-
-pub(super) struct Shared {
-    pub card: RecordingCard,
-    pub when: String,
-    pub thread: String,
 }
 
 impl Shared {

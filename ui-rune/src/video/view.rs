@@ -187,6 +187,13 @@ pub(crate) fn picture(v: &VideoPlayer, media: &Media, t: &Look) -> El {
 
 #[cfg(any(feature = "calls", target_arch = "wasm32"))]
 pub fn controls(v: &VideoPlayer, width: f32, volume: f32, t: &Look) -> El {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let narrow = width < 520.0;
+        let actions = video_actions(v, false, narrow, &t.kit);
+        control_strip(v, false, volume, t, Some(actions), narrow)
+    }
+    #[cfg(feature = "calls")]
     control_strip(v, false, volume, t, None, width < 460.0)
 }
 

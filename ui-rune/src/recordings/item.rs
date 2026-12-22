@@ -1,10 +1,27 @@
 //! Keep the two sources distinct, including when opening a recording.
 //! A Teams share has no local path, participant track or transcription job.
-use teams_call::call::record::Entry;
+use teams_core::recordings::Entry;
+use teams_core::util::RecordingCard;
 
-use super::library::Shared;
 use super::view::card_key;
 use crate::{Pic, Teams};
+
+/// One person of a recorded call as a tile, lit as the call lit them.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Tile {
+    pub name: String,
+    /// Their user object id, for their picture, when known.
+    pub user_id: Option<String>,
+    pub is_me: bool,
+    pub ring: bool,
+}
+
+pub(super) struct Shared {
+    pub card: RecordingCard,
+    pub when: String,
+    #[cfg(feature = "calls")]
+    pub thread: String,
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum Item<'a> {
