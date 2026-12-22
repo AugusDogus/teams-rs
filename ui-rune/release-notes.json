@@ -1,4 +1,7 @@
 {
+  "0.1.51": [
+    "Updated Rune with idle GPU, font, and text memory cleanup, faster image and spellcheck handling, Linux file-chooser fixes, and leaner WebAssembly builds."
+  ],
   "0.1.50": [
     "Updated Rune and Anomaly UI with lower idle memory and GPU buffer use, occlusion sleeping on Linux and Windows, and faster web demo and accessibility updates."
   ],

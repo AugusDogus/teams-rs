@@ -674,6 +674,22 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### 47e44b2, 2026-12-22
+
+[Rune dev](https://github.com/anomalyco/rune/compare/226c4ed...47e44b2)
+advanced 91 commits to `47e44b20fc92f0c26d8df33a89694a60f7555038`.
+Anomaly UI remains at `9406330fe476c33294a066801e361bae9d7164dd`, and
+`scripts/prepare-anomaly.sh` aligns its library and showcase with
+desktop and web. All six Linux patches apply cleanly without changes.
+
+Rune adds idle rest trimming for offscreen effect textures, oversized
+GPU buffers, desktop font caches, and text wrap caches; ImageAtlas
+residency and LRU eviction fixes; Windows event-driven occlusion and
+overlay rest handling; scoped outer modal trap resolution; Linux
+FileChooser portal v3 folder-selection check; faster Hunspell, SVG,
+Markdown, WebP, AVIF, and tiled-paint paths; WebGPU bind-group caching
+and release `wasm32` `track_caller` gating.
+
 ### 226c4ed, 2026-12-22
 
 [Rune dev](https://github.com/anomalyco/rune/compare/cfff261...226c4ed)
