@@ -125,7 +125,8 @@ pub fn view(s: &Teams, t: &Look, width: f32, cx: &Cx<Teams>, floating: &mut Vec<
             }
         }
     };
-    if let Some(controls) = crate::window_frame::buttons(s, cx, t) {
+    let prejoin_here = s.call_drawn_here() && s.m.read().call.call.is_none() && s.m.read().call.prejoin.is_some();
+    if !prejoin_here && let Some(controls) = crate::window_frame::buttons(s, cx, t) {
         bar.trailing(rune_kit::Divider::vertical().build(&t.kit).key("window-controls-divider").h(16.0).mx(6.0)).trailing(controls)
     } else {
         bar

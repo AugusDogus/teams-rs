@@ -38,11 +38,7 @@ pub fn view(s: &Teams, size: [f32; 2], cx: &Cx<Teams>, floating: &mut Vec<El>) -
     if let Some(call) = &m.call.call {
         Some(surface(s, call, size, &t, cx, floating))
     } else {
-        m.call.prejoin.as_ref().map(|pre| {
-            let controls = crate::window_frame::buttons(s, cx, &t);
-            prejoin::view(s, pre, size, &t, floating)
-                .children(controls.map(|controls| controls.pin(None, Some(11.0), Some(12.0), None)))
-        })
+        m.call.prejoin.as_ref().map(|pre| prejoin::view(s, pre, size, &t, cx, floating))
     }
 }
 
@@ -62,7 +58,6 @@ pub fn ringing(s: &Teams) -> Option<El> {
 /// The bar's menus go into `floating`, over the window, each closing
 /// through its own close ([`Teams::close_call_popover`]).
 fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look, cx: &Cx<Teams>, floating: &mut Vec<El>) -> El {
-    let k = &t.kit;
     let title = t.name(&call.title).key("call-title").font(TextStyle::new(14.0, 600.0)).color(t.text).truncate().shrink();
     // A box for the clock as it reads now, room for it to grow (the view
     // runs again when the state changes the words).
@@ -122,6 +117,25 @@ fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look, cx: &Cx<Teams
     if let Some(controls) = crate::window_frame::buttons(s, cx, t) {
         toolbar = toolbar.trailing(controls);
     }
+    let shell_box = shell_box("call-shell", s, cx, t, shell, toolbar);
+    el().key("call-surface")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        // A press off the menus closes the one open; nothing under the
+        // surface sees it.
+        .on_press(|s: &mut Teams| s.close_call_popover())
+        .cursor(rune::Cursor::Default)
+        // The bar runs the window's width under the stage and the side
+        // panel, as the GPUI app's: under the stage alone, a panel dragged
+        // wide left it less room than its buttons take, and they ran out
+        // over the panel and the window's edge (Augie, 2026-12-09).
+        .child(col().key("call-rows").w_full().h_full().child(shell_box).child(bar(s, call, t, compact)))
+        .children(edge)
+}
+
+/// A `SplitView` with a meeting-window toolbar, backed by `t.sidebar` on framed
+/// Linux windows so the caption strip stays opaque without an extra layer.
+pub(super) fn shell_box(key: &'static str, s: &Teams, cx: &Cx<Teams>, t: &Look, shell: SplitView, toolbar: Toolbar) -> El {
+    let k = &t.kit;
     let meeting_backed = s.m.win() == crate::host::Win::Meeting
         && crate::window_frame::backs_canvas(s, cx, t)
         && k.c.bg_base == t.canvas
@@ -141,21 +155,9 @@ fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look, cx: &Cx<Teams
         .flat_main(true)
         .reduced_motion(cx.is_reduced_motion());
     let shell = if meeting_backed { shell.no_background() } else { shell }.build(shell_k);
-    let shell_box = el().key("call-shell").w_full().grow(1.0).min_h(0.0)
+    el().key(key).w_full().grow(1.0).min_h(0.0)
         .children(meeting_backed.then(|| el().pin(Some(0.0), Some(0.0), Some(0.0), None).h(TOOLBAR_HEIGHT).fill(t.sidebar).inert()))
-        .child(shell);
-    el().key("call-surface")
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        // A press off the menus closes the one open; nothing under the
-        // surface sees it.
-        .on_press(|s: &mut Teams| s.close_call_popover())
-        .cursor(rune::Cursor::Default)
-        // The bar runs the window's width under the stage and the side
-        // panel, as the GPUI app's: under the stage alone, a panel dragged
-        // wide left it less room than its buttons take, and they ran out
-        // over the panel and the window's edge (Augie, 2026-12-09).
-        .child(col().key("call-rows").w_full().h_full().child(shell_box).child(bar(s, call, t, compact)))
-        .children(edge)
+        .child(shell)
 }
 
 /// A group of bar buttons on one rounded surface.

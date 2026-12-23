@@ -407,17 +407,24 @@ impl Teams {
             tx.instant();
             return true;
         }
-        if self.m.read().call.prejoin.is_some() && self.call_drawn_here() && ev.key == Key::Enter && ev.mods == rune::Mods::default() {
-            if self.ui.layers.top().is_some() || self.search_open() || self.ui.call_here.pickers.iter().any(|p| p.is_open()) {
-                return false;
-            }
-            // Holding Enter to select a device must never join the meeting.
-            if tx.key_repeat() {
+        if self.m.read().call.prejoin.is_some() && self.call_drawn_here() && ev.mods == rune::Mods::default() {
+            if ev.key == Key::Escape && self.m.win() == crate::host::Win::Meeting && self.ui.layers.top().is_none() && !self.search_open() {
+                self.prejoin_escape();
+                tx.instant();
                 return true;
             }
-            self.join_from_prejoin();
-            tx.instant();
-            return true;
+            if ev.key == Key::Enter {
+                if self.ui.layers.top().is_some() || self.search_open() || self.ui.call_here.pickers.iter().any(|p| p.is_open()) {
+                    return false;
+                }
+                // Holding Enter to select a device must never join the meeting.
+                if tx.key_repeat() {
+                    return true;
+                }
+                self.join_from_prejoin();
+                tx.instant();
+                return true;
+            }
         }
         self.shortcut_command(ev).filter(|command| command.in_call_only()).is_some_and(|command| self.run_shortcut(command, None, tx))
     }

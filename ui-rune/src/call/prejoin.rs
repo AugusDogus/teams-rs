@@ -8,8 +8,9 @@
 
 use std::sync::Arc;
 
-use rune::{Color, El, Live, col, el, icon, row, text};
-use anomaly_rune_ui::{Button, ButtonTone, Picker, PickerStyle};
+use rune::{Color, Cx, El, Live, TextStyle, col, el, icon, row, text};
+use anomaly_rune_ui::{Button, ButtonTone, Picker, PickerStyle, StatusPill, Tone as StatusTone};
+use rune_kit::shell::{SplitView, TOOLBAR_HEIGHT, Toolbar};
 use rune_kit::{Badge, ControlSize, IconButton, IconButtonVariant, ListRow, Switch};
 use teams_model::call::Background;
 
@@ -263,32 +264,31 @@ impl Teams {
     }
 }
 
-/// The screen: a dialog on the Kit's overlay surface (as `chrome::Dialog`
-/// draws one: its title, the line under it and a Close button in its
-/// header) with the preview, the microphone's and the camera's kit
-/// Switches, an Anomaly picker for devices, background and recording, and Cancel
-/// and Join now as Anomaly buttons. Over the main window it sits under the
-/// Kit's scrim; in the meeting's own window, which shows nothing else, on
-/// the window's canvas (the GPUI app's), which `chrome::Dialog` can't
-/// give it. The pickers mount their lists in `floating` so the scrolling
-/// card does not clip them.
-pub fn view(s: &Teams, pre: &PreJoin, [width, height]: [f32; 2], t: &Look, floating: &mut Vec<El>) -> El {
+/// The pre-join screen: in the meeting's own window (`Win::Meeting`), a flat
+/// layout on the window's canvas under the shared call `Toolbar` (draggable
+/// titlebar, recording badge and working window controls, with no nested modal
+/// card or duplicate close button). Over the main window (`Win::Main`), a modal
+/// dialog card under the Kit's scrim so chat underneath stays dimmed and
+/// blocked. Pickers mount their popups in `floating` so scrolling never clips
+/// them.
+pub fn view(s: &Teams, pre: &PreJoin, [width, height]: [f32; 2], t: &Look, cx: &Cx<Teams>, floating: &mut Vec<El>) -> El {
     let k = &t.kit;
     let m = s.m.read();
     let me = &m.me;
+    let in_meeting_window = s.m.win() == crate::host::Win::Meeting;
     // Keep the fifth picker above the footer at 640 pt with a two-line note.
     // On shorter screens the preview and choices scroll together.
     let preview_height = (height - 532.0).clamp(108.0, 172.0);
     let size = (preview_height - 64.0).min(72.0);
     let face = {
         let picture = s.m.read().media.picture(&Pic::Avatar(me.id.clone()));
-        let ring = el().key("prejoin-ring").pin(Some(-5.0), Some(-5.0), Some(-5.0), Some(-5.0)).radius(size / 2.0 + 5.0).border(2.0, t.accent).opacity(pre.ring.get()).live_opacity(&pre.ring);
-        el().size(size, size).child(crate::avatar::person(&me.name, &me.id, picture.as_ref(), size)).child(ring)
+        let ring = el().key("prejoin-ring").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(size / 2.0 + 5.0).border(2.0, t.accent).opacity(pre.ring.get()).live_opacity(&pre.ring);
+        col().size(size + 10.0, size + 10.0).center().child(crate::avatar::person(&me.name, &me.id, picture.as_ref(), size)).child(ring)
     };
     let camera = s_camera(s, pre, t, preview_height - 64.0);
     let picture = match camera {
         Some(video) => video,
-        None => col().py(3.0).child(face),
+        None => face,
     };
     let meter = row().key("prejoin-meter").role("meter").label("Microphone level").gap(3.0).h(10.0).children(pre.meter.iter().map(|cell| el().size(6.0, 10.0).radius(2.0).fill(t.overlay_strong).live_fill(cell)));
     let preview = col()
@@ -323,18 +323,60 @@ pub fn view(s: &Teams, pre: &PreJoin, [width, height]: [f32; 2], t: &Look, float
     let cancel = Button::new("Cancel").tone(ButtonTone::Ghost).on_press(|s: &mut Teams| s.cancel_prejoin()).build(t.paint()).key("prejoin-cancel");
     let join = Button::new("Join now").tone(ButtonTone::Primary).on_press(|s: &mut Teams| s.join_from_prejoin()).build(t.paint()).key("prejoin-join");
     let (cancel, join) = (crate::chrome::keeps_focus(cancel), crate::chrome::keeps_focus(join));
+    let rec = pre.recording(&m.prefs);
+    let subtitle = match rec {
+        None => "Automatic recording is off for this call.",
+        Some(RecordTo::Local) => "This call will record locally. Let everyone know.",
+        Some(RecordTo::Teams) => "Teams will notify everyone if recording starts. It may continue after you leave.",
+        Some(RecordTo::PreferTeams) => "Teams notifies everyone. Tell them in advance about local fallback.",
+    };
+    let body = col().key("prejoin-body").w_full().shrink().min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(preview).child(rows);
+    if in_meeting_window {
+        let title = t.name(&pre.title).key("prejoin-title").font(TextStyle::new(14.0, 600.0)).color(t.text).truncate().shrink();
+        let rec_label = match rec {
+            None => "Recording off",
+            Some(RecordTo::Local) => "Local recording",
+            Some(RecordTo::Teams) => "Teams recording",
+            Some(RecordTo::PreferTeams) => "Teams, then local",
+        };
+        let status = StatusPill::new(rec_label).key("prejoin-recording").tone(StatusTone::Muted).compact(width < 640.0).build(t.paint());
+        let mut toolbar = Toolbar::new().leading(title).leading(status.role("status").label(rec_label));
+        if let Some(controls) = crate::window_frame::buttons(s, cx, t) {
+            toolbar = toolbar.trailing(controls);
+        }
+        let footer = col()
+            .w_full()
+            .px(16.0)
+            .pt(12.0)
+            .pb(4.0)
+            .gap(10.0)
+            .child(text(subtitle).key("prejoin-subtitle").font(k.ty.ui.lh(18.0)).color(k.c.text_muted).wrap().w_full())
+            .child(row().w_full().gap(8.0).justify_end().child(cancel).child(join));
+        let content = col()
+            .key("prejoin-card")
+            .w_full()
+            .max_w(520.0)
+            .max_h((height - TOOLBAR_HEIGHT - 32.0).max(200.0))
+            .child(body)
+            .child(footer);
+        let backdrop = col()
+            .key("prejoin-backdrop")
+            .w_full()
+            .h_full()
+            .fill(t.canvas)
+            .padding(16.0)
+            .center()
+            .child(content);
+        return col()
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .child(super::view::shell_box("prejoin-shell", s, cx, t, SplitView::new(backdrop), toolbar));
+    }
     let footer = row().w_full().px(16.0).pt(12.0).pb(16.0).gap(8.0).justify_end().child(cancel).child(join);
     // The header as `chrome::Dialog` draws its: the title (a direct
     // call's is a name, scrambled in streamer mode as kit text is), the
     // line under it, Close.
     let title_font = rune::TextStyle { size: 15.0, tracking: -0.13, ..k.ty.ui_medium }.lh(20.0);
     let close = IconButton::new(k.glyph.close).variant(IconButtonVariant::Ghost).control_size(ControlSize::Regular).label("Close").help("Close").on_press(|s: &mut Teams| s.cancel_prejoin()).build(k);
-    let subtitle = match pre.recording(&m.prefs) {
-        None => "Automatic recording is off for this call.",
-        Some(RecordTo::Local) => "This call will record locally. Let everyone know.",
-        Some(RecordTo::Teams) => "Teams will notify everyone if recording starts. It may continue after you leave.",
-        Some(RecordTo::PreferTeams) => "Teams notifies everyone. Tell them in advance about local fallback.",
-    };
     let header = row()
         .key("header")
         .w_full()
@@ -353,7 +395,6 @@ pub fn view(s: &Teams, pre: &PreJoin, [width, height]: [f32; 2], t: &Look, float
     // tall) the card stops 16 points short of its edges and what is
     // between its head and its buttons scrolls: the title, Close, Cancel
     // and Join now are always there to press.
-    let body = col().key("prejoin-body").w_full().shrink().min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(preview).child(rows);
     let card = crate::chrome::overlay(t, col().key("prejoin-card").role("dialog").label(t.shown(&pre.title).into_owned()).w_full().max_w(520.0).max_h((height - 32.0).max(240.0)).radius(6.0))
         .child(header)
         .child(body)
@@ -362,19 +403,10 @@ pub fn view(s: &Teams, pre: &PreJoin, [width, height]: [f32; 2], t: &Look, float
         .on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default)
         .modal(false, |s: &mut Teams| s.prejoin_escape())
         .modal_scope("interaction-scope");
-    // Over the main window, the Kit's scrim; in the meeting's own window,
-    // the app's canvas (the GPUI app's). A press on it closes the screen.
-    // Blurring a solid canvas has no effect. During the fade it would
-    // otherwise promote the whole meeting window to a GPU surface.
-    let (ground, card) = if s.m.win() == crate::host::Win::Meeting {
-        (t.canvas, card.backdrop_blur(0.0))
-    } else {
-        (t.scrim, card)
-    };
     col()
         .key("prejoin-backdrop")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .fill(ground)
+        .fill(t.scrim)
         .padding(16.0)
         .center()
         .transition(rune::Transition::opacity())

@@ -561,3 +561,41 @@ fn speaker_rings_follow_the_microphone_in_the_separate_window() {
         assert_eq!(ring(&rt, "me"), 0.0);
     }
 }
+
+#[test]
+fn meeting_window_prejoin_uses_a_flat_toolbar_with_reachable_window_controls_and_escape() {
+    let (_main, meeting, _dialer) = calls::prejoin_apart();
+    let mut mt = meeting_shown(meeting);
+    // Dedicated meeting window uses the shared toolbar with no duplicate inner Close button.
+    assert!(mt.find("prejoin-shell").is_some(), "shared meeting toolbar shell");
+    assert!(mt.find("prejoin-title").is_some() && mt.find("prejoin-recording").is_some());
+    assert!(mt.find("close").is_none(), "no duplicate inner card close button in the meeting window");
+    #[cfg(target_os = "linux")]
+    {
+        let close = testing::element(&mt, "wc-close");
+        assert!(close.rect[2] > 0.0 && close.rect[3] > 0.0, "window close button is laid out");
+        // Not blocked by a modal trap: clicking wc-close hits it without cancelling via modal backdrop.
+        assert!(testing::element(&mt, "prejoin-card").role != "dialog", "flat canvas layout, not a nested modal dialog");
+    }
+    // Opening a picker and pressing Escape closes the picker first, then a second Escape cancels pre-join.
+    tap(&mut mt, "prejoin-dev-Speaker-trigger");
+    settle(&mut mt);
+    assert!(mt.find("prejoin-dev-Speaker-listbox").is_some());
+    testing::press(&mut mt, Key::Escape, Mods::default());
+    settle(&mut mt);
+    assert!(mt.find("prejoin-dev-Speaker-listbox").is_none() && mt.state.m.read().call.prejoin.is_some());
+    testing::press(&mut mt, Key::Escape, Mods::default());
+    settle(&mut mt);
+    assert!(mt.state.m.read().call.prejoin.is_none());
+
+    // In the main window (meeting_window = false), pre-join keeps its modal card and inner Close,
+    // while window caption controls stay outside interaction-scope so they remain reachable.
+    let (s, _dialer) = calls::prejoin();
+    let rt = main_shown(s);
+    assert!(rt.find("close").is_some(), "main-window overlay keeps its card close button");
+    #[cfg(target_os = "linux")]
+    {
+        let close = testing::element(&rt, "wc-close");
+        assert!(!close.path.contains("/interaction-scope/"), "caption controls sit outside the modal scope: {}", close.path);
+    }
+}

@@ -255,8 +255,13 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .children(crate::layers::view(s, [width, height], call_menus, cx))
         .children(crate::menus::field::view(s, [width, height]))
         .children(floating);
+    let prejoin_controls = (s.call_drawn_here() && s.m.read().call.call.is_none() && s.m.read().call.prejoin.is_some())
+        .then(|| window_frame::buttons(s, cx, &t))
+        .flatten()
+        .map(|controls| controls.pin(None, Some(11.0), Some(12.0), None));
     let interaction = col().key("interaction-scope").w_full().h_full().child(interaction);
     let content = col().w_full().h_full().child(interaction)
+        .children(prejoin_controls)
         .children((notice_over_window && s.ui.layers.lightbox.is_none()).then(|| main_notice(s, cx)).flatten())
         .children(crate::call::view::ringing(s))
         .children(crate::mcp::approval_card(s))
