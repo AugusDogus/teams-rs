@@ -7,5 +7,5 @@ EnvironmentFile=%h/.local/share/teams-bench/lab.env
 Environment=VERCEL_TELEMETRY_DISABLED=1
 UMask=0077
 TimeoutStartSec=infinity
-ExecStart=/usr/bin/python3 -B %h/.local/share/teams-bench/runner/scripts/bench/controller.py
+ExecStart=/usr/bin/python3 -B %h/.local/share/teams-bench/runner/scripts/bench/controller.py --latest-only
 ExecStopPost=/bin/sh -c 'if [ "$SERVICE_RESULT" != success ]; then notify-send "Teams benchmarks" "A run needs review. Check journalctl --user -u teams-bench.service"; fi'

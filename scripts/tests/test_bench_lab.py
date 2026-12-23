@@ -164,6 +164,22 @@ class LabAutomation(unittest.TestCase):
             self.assertEqual(tag_commit("v0.1.49"), "a" * 40)
             self.assertEqual(tag_commit("v0.1.50"), "c" * 40)
 
+    def test_monthly_gcp_run_cap_blocks_when_limit_reached(self):
+        check = controller["check_monthly_gcp_budget"]
+        record = controller["record_monthly_gcp_run"]
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            with (
+                patch.dict(check.__globals__, RESULTS=folder),
+                patch.dict("os.environ", {"TEAMS_BENCH_MAX_MONTHLY_RUNS": "2"}),
+            ):
+                log, used, limit = check("2026-12")
+                self.assertEqual((used, limit), (0, 2))
+                record(log, "vm-1", "us-central1-a", "STANDARD")
+                record(log, "vm-2", "us-central1-b", "STANDARD")
+                with self.assertRaisesRegex(RuntimeError, r"2/2"):
+                    check("2026-12")
+
 
 class Stability(unittest.TestCase):
     def test_one_outlier_keeps_the_median_but_three_disjoint_samples_need_review(self):

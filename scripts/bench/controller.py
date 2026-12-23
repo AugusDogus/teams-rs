@@ -39,6 +39,32 @@ DEFAULT_GCP_ZONES = (
 BASE = "551c6e171b8464a0a6e6730db5007b489ea85838"
 ROOT = Path.home() / ".local/share/teams-bench"
 RESULTS = ROOT / "reports"
+# Keep ephemeral g2-standard-4 runs (~$1.80 each) comfortably below monthly cloud credits.
+DEFAULT_MAX_MONTHLY_GCP_RUNS = 25
+
+
+def monthly_gcp_log(month=None):
+    ym = month or time.strftime("%Y-%m", time.gmtime())
+    return RESULTS / f"gcp-runs-{ym}.log"
+
+
+def check_monthly_gcp_budget(month=None):
+    raw = os.environ.get("TEAMS_BENCH_MAX_MONTHLY_RUNS", str(DEFAULT_MAX_MONTHLY_GCP_RUNS)).strip()
+    limit = int(raw)
+    if limit <= 0:
+        raise RuntimeError("TEAMS_BENCH_MAX_MONTHLY_RUNS must be positive")
+    log = monthly_gcp_log(month)
+    used = len([line for line in log.read_text().splitlines() if line.strip()]) if log.exists() else 0
+    if used >= limit:
+        raise RuntimeError(f"Monthly GCP benchmark cap reached ({used}/{limit} runs in {log.stem}); skipping VM launch")
+    return log, used, limit
+
+
+def record_monthly_gcp_run(log, name, zone, model):
+    log.parent.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    with log.open("a") as f:
+        f.write(f"{stamp} {name} {zone} {model}\n")
 
 
 def run(*args):
@@ -145,6 +171,7 @@ def lab_connection():
         yield host, ssh, None, False
         return
 
+    budget_log, used, limit = check_monthly_gcp_budget()
     gcloud = os.environ.get("TEAMS_BENCH_GCLOUD", str(Path.home() / ".local/bin/gcloud"))
     snapshot = os.environ.get("TEAMS_BENCH_GCP_SNAPSHOT", "teams-bench-lab-v2")
     machine = os.environ.get("TEAMS_BENCH_GCP_MACHINE", "g2-standard-4")
@@ -179,7 +206,11 @@ def lab_connection():
             proc = subprocess.run(cmd, text=True, capture_output=True)
             if proc.returncode == 0:
                 chosen_zone = zone
-                print(f"Started ephemeral {model} benchmark VM {name} in {zone}", file=sys.stderr)
+                record_monthly_gcp_run(budget_log, name, zone, model)
+                print(
+                    f"Started ephemeral {model} benchmark VM {name} in {zone} ({used + 1}/{limit} monthly runs)",
+                    file=sys.stderr,
+                )
                 break
             last_err = (proc.stderr or proc.stdout).strip()
             if any(
