@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>teams.rs</title>
-  <meta name="description" content="An independent, open source Microsoft Teams client for Linux and macOS, with a Windows preview. Try it in your browser.">
+  <meta name="description" content="A native Microsoft Teams client for Linux and macOS, with a Windows preview. Stash messages, review suggested replies and connect agents via MCP.">
   <link rel="icon" type="image/webp" href="glass/chat.webp">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://teams.rs/">
   <meta property="og:title" content="teams.rs">
-  <meta property="og:description" content="A native Microsoft Teams client written in Rust. Available for Linux and macOS, with a Windows preview.">
+  <meta property="og:description" content="A native Microsoft Teams client built in Rust with Rune. Stash messages, record calls automatically and connect your agent via MCP.">
   <meta property="og:image" content="https://teams.rs/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
@@ -43,7 +43,7 @@
     </div>
     <header class="intro">
       <h1 id="title" aria-label="teams.rs">teams<a href="#shortcuts" aria-label="Explore keyboard shortcuts"><img src="glass/chat.webp" alt="." width="80" height="68"></a>rs</h1>
-      <p>A Rust client for Microsoft Teams. <br>Linux, macOS and Windows preview.</p>
+      <p>Microsoft Teams, native on Linux. <br>Built with Rust and Rune.</p>
       <button id="sound" class="pill" aria-pressed="true" aria-label="Site sounds" title="Mute site sounds" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M3 9h4l5-4v14l-5-4H3z"/>
@@ -91,8 +91,14 @@
           <div id="examples" role="group" aria-label="Explore features" hidden>
             <input id="find-example" type="search" aria-label="Search demo features" placeholder="Search features" autocomplete="off">
             <div class="example-list">
+              <section><h3>Stash and drafts</h3>
+                <button data-scene="stash-open" data-preview data-keywords="t3 code ctrl+s files attachments"><img src="glass/archive.webp" loading="lazy" alt=""><span>Stashed messages<small>Restore an unfinished message</small></span></button>
+                <button data-scene="suggested-several" data-preview data-keywords="agents feed replies ai"><img src="glass/drafts.webp" loading="lazy" alt=""><span>Suggested drafts<small>Choose a reply for Ops standup</small></span></button>
+                <button data-scene="suggested-edit" data-preview data-keywords="agents edits"><img src="glass/pencil.webp" loading="lazy" alt=""><span>Suggested edit<small>Compare a proposed change</small></span></button>
+                <button data-scene="suggested-reaction" data-keywords="agents emoji like approve dismiss release train"><img src="glass/activity.webp" loading="lazy" alt=""><span>Suggested reaction<small>Approve or dismiss a proposed like</small></span></button>
+              </section>
               <section><h3>Meetings</h3>
-                <button data-scene="recording" data-keywords="meeting recap transcript attendees search download transcription speaker audio replay seek playback speed video captions fullscreen volume mute"><img src="glass/mic.webp" loading="lazy" alt=""><span>Recordings<small>Search a recap or replay a conversation</small></span></button>
+                <button data-scene="recording" data-keywords="automatic local meeting recap transcript attendees search download transcription speaker audio replay seek playback speed video captions fullscreen volume mute"><img src="glass/mic.webp" loading="lazy" alt=""><span>Recordings<small>Browse local and Teams recordings</small></span></button>
                 <button data-scene="planning" data-keywords="weekly waitlist launch recording video meeting transcript"><img src="glass/chat.webp" loading="lazy" alt=""><span>Planning chat<small>Watch a recap from a conversation</small></span></button>
                 <button data-scene="call-6" data-preview data-keywords="meeting camera microphone grid devices"><img src="glass/camera.webp" loading="lazy" alt=""><span>Team call<small>Try the roster, chat and layouts</small></span></button>
                 <button data-scene="share" data-keywords="screen sharing presentation zoom meeting"><img src="glass/camera.webp" loading="lazy" alt=""><span>Sample screen share<small>Zoom in on a slide in a team call</small></span></button>
@@ -113,12 +119,6 @@
                 <button data-scene="forward" data-keywords="quote sender recipients"><img src="glass/send.webp" loading="lazy" alt=""><span>Forward a message<small>Add a note and choose where it goes</small></span></button>
                 <button data-scene="notes" data-keywords="self personal private checklist table code"><img src="glass/pencil.webp" loading="lazy" alt=""><span>Personal notes<small>Keep a checklist in your own chat</small></span></button>
               </section>
-              <section><h3>Drafts</h3>
-                <button data-scene="suggested-several" data-preview data-keywords="agents replies ai"><img src="glass/drafts.webp" loading="lazy" alt=""><span>Suggested drafts<small>Review suggestions before inserting</small></span></button>
-                <button data-scene="suggested-edit" data-preview data-keywords="agents edits"><img src="glass/pencil.webp" loading="lazy" alt=""><span>Suggested edit<small>Compare a proposed change</small></span></button>
-                <button data-scene="suggested-reaction" data-keywords="agents emoji like approve dismiss release train"><img src="glass/activity.webp" loading="lazy" alt=""><span>Suggested reaction<small>Approve or dismiss a proposed like</small></span></button>
-                <button data-scene="stash-open" data-preview data-keywords="drafts ctrl+s attachments"><img src="glass/archive.webp" loading="lazy" alt=""><span>Stashed messages<small>Restore an unfinished message</small></span></button>
-              </section>
               <section><h3>Search and people</h3>
                 <button data-scene="search-query" data-preview data-keywords="find messages"><img src="glass/lens.webp" loading="lazy" alt=""><span>Message search<small>Find a message or a thread reply</small></span></button>
                 <button data-scene="new-chat" data-keywords="dm group people"><img src="glass/chat.webp" loading="lazy" alt=""><span>New chat<small>Look up Clara or Felix</small></span></button>
@@ -128,11 +128,11 @@
                 <button data-scene="status" data-keywords="available busy away"><img src="glass/activity.webp" loading="lazy" alt=""><span>Presence<small>Change your status</small></span></button>
               </section>
               <section><h3>Settings</h3>
-                <button data-scene="appearance" data-keywords="contrast motion zoom font bubbles sidebar"><img src="glass/pencil.webp" loading="lazy" alt=""><span>Appearance<small>Adjust text, spacing and themes</small></span></button>
+                <button data-scene="appearance" data-keywords="contrast motion zoom font bubbles sidebar opencode vs code"><img src="glass/pencil.webp" loading="lazy" alt=""><span>Appearance<small>Adjust text, spacing and themes</small></span></button>
                 <button data-scene="shortcuts" data-keywords="keybindings"><img src="glass/channels.webp" loading="lazy" alt=""><span>Keyboard shortcuts<small>Look up a key or reassign it</small></span></button>
                 <button data-scene="notifications" data-keywords="privacy notifications receipts"><img src="glass/activity.webp" loading="lazy" alt=""><span>General settings<small>Explore alerts and streamer mode</small></span></button>
                 <button data-scene="devices" data-keywords="background microphone speakers video"><img src="glass/camera.webp" loading="lazy" alt=""><span>Call settings<small>Explore camera and audio options</small></span></button>
-                <button data-scene="agents" data-keywords="mcp feed access permissions revoke"><img src="glass/drafts.webp" loading="lazy" alt=""><span>Agent settings<small>Manage sample agents and review drafts</small></span></button>
+                <button data-scene="agents" data-keywords="local mcp server feed access permissions revoke"><img src="glass/drafts.webp" loading="lazy" alt=""><span>Agent settings<small>Manage sample agents and review drafts</small></span></button>
               </section>
               <p id="no-results" role="status" hidden>No matches. Try “video” or “drafts”.</p>
             </div>
@@ -161,10 +161,9 @@
 
   <section id="stash" class="chapter spread" aria-labelledby="stash-title">
     <div class="story">
-      <h2 id="stash-title">Finish that thought later.</h2>
-      <p>Stash a reply with its files and mentions. On desktop, see what’s attached before you insert a suggested draft. Clear the text to send just the files.</p>
+      <h2 id="stash-title">Stash a message.</h2>
+      <p>Halfway through a long reply? Press <span class="stash-key">Ctrl+S</span> to set it aside and keep chatting. Inspired by T3 Code, the stash holds up to 20 messages. Restore one in any chat with its files and @mentions.</p>
       <button class="jump" data-jump="stash-open">Open the stash</button>
-      <button class="jump" data-jump="thread">Try a thread</button>
     </div>
     <div class="stationery">
       <button class="folder" aria-label="Show the next stashed message">
@@ -181,55 +180,33 @@
     </div>
   </section>
 
-  <section id="shortcuts" aria-label="Keyboard shortcuts">
-    <div class="orbit">
-      <div class="keys"></div>
-      <div class="legend">
-        <div aria-live="polite" aria-atomic="true">
-          <div id="chord"></div>
-          <h2 id="action"></h2>
-          <p id="detail"></p>
-        </div>
-        <div class="controls">
-          <button id="previous" aria-label="Previous shortcut"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg></button>
-          <button id="next" aria-label="Next shortcut"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
-          <button id="reset" aria-label="Reset shortcut positions"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v6h6M4.5 10a8 8 0 1 1 .7 6"/></svg></button>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section class="chapter week" aria-labelledby="week-title">
+  <section class="chapter drafts" id="drafts" aria-labelledby="drafts-title">
     <div class="story">
-      <h2 id="week-title">From calendar to call.</h2>
-      <p>Open a meeting from your calendar. Check your camera and choose where to record before you join.</p>
-      <button class="jump" data-jump="calendar-week">Explore the calendar</button>
-      <button class="jump" data-jump="call-6">Try a sample call</button>
+      <h2 id="drafts-title">Pick up any draft.</h2>
+      <p>Each team’s Drafts list takes you back to the exact thread you left. An optional draft feed can suggest replies and edits. Press Tab to insert a reply, then make it yours before you send.</p>
     </div>
-    <div class="planner">
+    <div class="notebook" role="group" aria-label="Open a draft in the demo">
       <div class="rings" aria-hidden="true"></div>
-      <div class="month">
-        <div>October <span>2026</span></div>
-        <div class="clock" role="radiogroup" aria-label="Sample calendar time format">
-          <label><input type="radio" name="clock" value="12" aria-label="12-hour clock" checked>12h</label>
-          <label><input type="radio" name="clock" value="24" aria-label="24-hour clock">24h</label>
-        </div>
-      </div>
-      <div class="days" role="group" aria-label="Choose a day in October 2026">
-        <button aria-pressed="false">Mon<b>26</b></button>
-        <button aria-pressed="false">Tue<b>27</b></button>
-        <button aria-pressed="true">Wed<b>28</b></button>
-        <button aria-pressed="false">Thu<b>29</b></button>
-        <button aria-pressed="false">Fri<b>30</b></button>
-      </div>
-      <div class="agenda" aria-live="polite" aria-atomic="true"></div>
+      <h3>Try a draft</h3>
+      <button data-jump="thread">
+        <img src="glass/channels.webp" loading="lazy" alt="">
+        <span><b>Incidents</b>Reply to Tobias about the migration</span>
+      </button>
+      <button data-jump="suggested-several">
+        <img src="glass/drafts.webp" loading="lazy" alt="">
+        <span><b>Ops standup</b>Choose between two suggestions</span>
+      </button>
+      <button data-jump="suggested-edit">
+        <img src="glass/pencil.webp" loading="lazy" alt="">
+        <span><b>Design review</b>Compare a suggested edit</span>
+      </button>
     </div>
   </section>
 
   <section class="chapter recap" aria-labelledby="recap-title">
     <div class="story">
-      <h2 id="recap-title">Who said what?</h2>
-      <p>Search a Teams recap by speaker or phrase. In a local recording, pick a timestamp to hear the conversation at 0.5× to 2× speed.</p>
+      <h2 id="recap-title">Record automatically.</h2>
+      <p>Record meetings in Teams when policy allows, or save audio and shared screens on your computer. The app can transcribe locally, too. Pick a line to hear that moment.</p>
       <button class="jump" data-jump="recording">Open Recordings</button>
     </div>
     <audio controls preload="none" src="stories/meeting.mp3"></audio>
@@ -277,12 +254,13 @@
       <img class="day" src="glass/link-light.webp" width="600" height="210" alt="" loading="lazy">
       <canvas id="mesh" aria-hidden="true"></canvas>
     </div>
-    <h2 id="agent-title">Connect an agent</h2>
-    <p>Ask Claude Code or Codex for a meeting brief based on your Teams chats, email, and calendar.</p>
+    <h2 id="agent-title">Bring Teams to your agent.</h2>
+    <p>Connect Claude Code or Codex to the desktop app’s local MCP server. Ask it to turn yesterday’s chats, email and meeting transcripts into a standup brief.</p>
     <button id="instructions" class="pill" aria-live="polite">
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="3"/><path d="M5 16H4a1 1 0 0 1-1-1V6a3 3 0 0 1 3-3h9a1 1 0 0 1 1 1v1"/></svg>
       <span>Copy agent instructions</span>
     </button>
+    <button class="jump" data-jump="agents">Explore agent permissions</button>
     <pre id="prompt" tabindex="0" hidden>Help me connect you to teams.rs, my desktop Teams client, through its local MCP server.
 
 Check that I’m signed in to teams.rs on this computer. In Settings → Agents, have me confirm the MCP server shows Listening. Use the address shown there in place of the default below. Check for an existing connection before adding one. Configure only the client I’m using.
@@ -292,10 +270,28 @@ For Claude Code, run `claude mcp add --transport http teams http://127.0.0.1:732
 Explain what the connection can access, then wait for me to approve it in teams.rs. Never ask me to paste tokens or passwords. Verify by listing available tools without opening my messages. Ask what I want to do before reading my data or making changes.</pre>
   </section>
 
+  <section id="shortcuts" aria-label="Writing shortcuts">
+    <div class="orbit">
+      <div class="keys"></div>
+      <div class="legend">
+        <div aria-live="polite" aria-atomic="true">
+          <div id="chord"></div>
+          <h2 id="action"></h2>
+          <p id="detail"></p>
+        </div>
+        <div class="controls">
+          <button id="previous" aria-label="Previous shortcut"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg></button>
+          <button id="next" aria-label="Next shortcut"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
+          <button id="reset" aria-label="Reset shortcut positions"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v6h6M4.5 10a8 8 0 1 1 .7 6"/></svg></button>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <section class="chapter prints" aria-labelledby="prints-title">
     <div class="story">
-      <h2 id="prints-title">Pick a palette.</h2>
-      <p>Choose a theme for the live demo. On your desktop, set a different one for day and night.</p>
+      <h2 id="prints-title">Familiar by design.</h2>
+      <p>A sidebar for each team, controls you’ll recognize from OpenCode, and colors from your editor. Import a VS Code theme or pick a different palette for day and night.</p>
     </div>
     <div class="swatches" role="group" aria-label="Demo theme"></div>
     <button class="jump" id="see-theme">See <span>OpenCode</span> in the demo</button>
@@ -338,15 +334,15 @@ Explain what the connection can access, then wait for me to approve it in teams.
       <h2 id="faq-title">Good to know</h2>
       <details open>
         <summary>Can I use my work account?</summary>
-        <p>Sign in to the desktop app with your usual Teams account. Your organization’s sign-in policies still apply. The browser demo uses sample conversations. Changes last until you reload. Meetings send no invitations, and screen sharing uses a sample slide. <strong>Recordings</strong> includes six fictional meetings with generated voices.</p>
+        <p>Sign in to the desktop app with your Teams account. Your organization’s policies still apply. The browser demo uses fictional conversations and resets when you reload.</p>
       </details>
       <details>
-        <summary>Is this a native app?</summary>
-        <p>Yes. The Rust client connects directly to Microsoft after browser sign-in. Teams app links open the installation dialog in Teams on the web.</p>
+        <summary>Why build a Linux client?</summary>
+        <p>Microsoft <a href="https://learn.microsoft.com/en-us/microsoftteams/get-clients">retired its Linux desktop client</a>. We built teams.rs in Rust with <a href="https://github.com/anomalyco/rune">Rune</a> to give Linux users a native app. After browser sign-in, it connects directly to Microsoft.</p>
       </details>
       <details>
-        <summary>Where do recordings go?</summary>
-        <p>Find Teams recordings in the meeting chat or <strong>Recordings</strong>. With automatic recording set to <strong>Teams, then local</strong>, your computer records direct calls. Tell everyone before recording locally, since only Teams sends a notice. <a href="https://github.com/AugusDogus/teams-rs#automatic-recording">Recording options</a></p>
+        <summary>How does automatic recording work?</summary>
+        <p>In <strong>Settings → Calls</strong>, choose where to save and turn on <strong>Record automatically</strong>. With <strong>Teams, then local</strong>, direct calls record locally. Meetings switch to local recording only after certain technical failures and when policy permits. Tell everyone before recording locally. Only Teams sends a notice. <a href="https://github.com/AugusDogus/teams-rs#automatic-recording">Recording options</a></p>
       </details>
       <details>
         <summary>What can an agent access?</summary>
@@ -367,6 +363,7 @@ Explain what the connection can access, then wait for me to approve it in teams.
     </div>
     <img class="summit-mark" src="glass/chat.webp" loading="lazy" width="128" height="108" alt="">
     <h2 id="summit-title">Get teams.rs</h2>
+    <p>Linux, macOS and Windows preview.</p>
     <div class="platforms">
       <button class="pill primary" data-open="download" aria-haspopup="dialog">Download</button>
       <button class="pill" data-open="build" aria-haspopup="dialog">Build from source</button>

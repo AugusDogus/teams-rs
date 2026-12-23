@@ -11,41 +11,6 @@
     current = (current + 1) % letters.length;
     showLetter();
   });
-
-  // Highlights from the same October work week as Rune's cal_scenes.
-  const schedule = [
-    [['09:00', 'Standup'], ['10:00', 'Design review'], ['10:30', 'Roadmap sync']],
-    [['14:00', 'Release train'], ['16:00', 'Deploy window']],
-    [['09:00', 'Standup'], ['10:00', 'Pairing'], ['13:00', 'Customer call']],
-    [['All day', 'Offsite'], ['15:00', 'Planning']],
-    [['All day', 'Offsite'], ['16:00', 'Demo day']],
-  ];
-  const days = [...document.querySelectorAll('.days button')];
-  const agenda = document.querySelector('.agenda');
-  const clock = document.querySelector('.clock');
-  const use24 = clock.querySelector('[value="24"]');
-  function formatTime(when) {
-    if (use24.checked || when === 'All day') return when;
-    const [hours, minute] = when.split(':');
-    const hour = Number(hours);
-    return `${hour % 12 || 12}:${minute} ${hour < 12 ? 'AM' : 'PM'}`;
-  }
-  function showDay(index) {
-    days.forEach((day, i) => {
-      day.ariaPressed = String(i === index);
-    });
-    agenda.replaceChildren(...schedule[index].map(([when, name]) => {
-      const line = document.createElement('div');
-      const time = document.createElement('span');
-      time.textContent = formatTime(when);
-      line.append(time, name);
-      return line;
-    }));
-  }
-  days.forEach((day, i) => day.addEventListener('click', () => showDay(i)));
-  const refreshDay = () => showDay(days.findIndex(day => day.ariaPressed === 'true'));
-  clock.addEventListener('change', refreshDay);
-  refreshDay();
 })();
 
 // The sample is a local, synthetic recording. The waveform is its amplitude

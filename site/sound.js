@@ -234,8 +234,10 @@
       const paper = effect();
       paper?.rustle();
       paper?.pop(65, .6);
-    } else if (button.matches('.days button')) effect()?.pop(notes[Array.from(button.parentElement.children).indexOf(button)]);
-    else if (button.matches('#instructions, .copy')) effect()?.phrase([69, 74, 78], .084, .06);
+    } else if (button.matches('.notebook button')) {
+      const drafts = button.parentElement.querySelectorAll('button');
+      effect()?.pop(notes[Array.from(drafts).indexOf(button)]);
+    } else if (button.matches('#instructions, .copy')) effect()?.phrase([69, 74, 78], .084, .06);
     else if (button.matches('h1 a, #reset')) effect()?.phrase([86, 81, 78, 74, 69], .075, .052);
     else if (button.matches('#explore, [data-jump], [data-scene], .choices button')) effect()?.pop(66, .55);
   });

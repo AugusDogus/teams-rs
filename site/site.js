@@ -145,6 +145,7 @@ async function mountDemo() {
     demo?.free();
     demo = null;
     canvas.remove();
+    document.querySelector('[data-jump="agents"]').hidden = true;
     if (!selection.scene.hasAttribute('data-preview')) selection = { ...selection, scene: chat };
     filterExamples();
     sandbox.ariaBusy = 'false';
@@ -351,7 +352,7 @@ for (const buttons of [scenes, themes, swatches]) {
 for (const button of document.querySelectorAll('[data-jump], #see-theme')) {
   button.addEventListener('click', () => {
     const scene = scenes.find(scene => scene.dataset.scene === button.dataset.jump);
-    if (scene && !canvas.isConnected && !scene.hasAttribute('data-preview')) {
+    if (button.dataset.jump === 'recording' && !canvas.isConnected) {
       document.querySelector('.recap').scrollIntoView({ block: 'center' });
       document.querySelector('.listen').focus({ preventScroll: true });
       return;

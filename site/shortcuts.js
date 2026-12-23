@@ -1,19 +1,18 @@
 const shortcuts = [
-  { id: 'lens', keys: 'Mod K', title: 'Find that conversation.', text: 'Search chats, people and messages.', angle: 11, glow: '#56cbff66' },
-  { id: 'archive', keys: 'Mod S', title: 'Stash a message.', text: 'Pick it up later in any chat.', angle: -12, glow: '#9864ff66' },
-  { id: 'date', keys: 'Mod 4', title: 'Open your calendar.', text: 'Join a meeting right from the event.', angle: -16, glow: '#f4603366' },
-  { id: 'camera', keys: 'Mod Shift O', title: 'Toggle your camera.', text: 'Go on or off video during a call.', angle: 15, glow: '#66fb9366' },
-  { id: 'mic', keys: 'Mod Shift M', title: 'Mute your mic.', text: 'Press again to unmute.', angle: 7, glow: '#fd589966' },
-  { id: 'activity', keys: 'Mod 1', title: 'Open Activity.', text: 'See mentions, replies and reactions.', angle: 24, glow: '#ffbc4166' },
-  { id: 'chat', keys: 'Mod 2', title: 'Back to chat.', text: 'Return to your last conversation.', angle: -7, glow: '#4864ff66' },
-  { id: 'pencil', keys: 'Mod N', title: 'Start a chat.', text: 'Pick someone to write to.', angle: -9, glow: '#a572ff66' },
-  { id: 'send', keys: 'Enter', title: 'Send a message.', text: 'Use Shift and Enter for a new line.', angle: 19, glow: '#64cbfc66' },
+  { id: 'archive', keys: 'Mod S', title: 'Stash a message.', text: 'Press it again in an empty composer to bring a message back.', angle: -12, glow: '#9864ff66' },
+  { id: 'drafts', keys: 'Tab', title: 'Take a suggestion.', text: 'Insert the suggested reply and keep typing.', angle: 15, glow: '#56cbff66' },
+  { id: 'chat', keys: 'Mod Shift 9', title: 'Quote a few lines.', text: 'Turn the selected lines into a quote and answer between them.', angle: -7, glow: '#4864ff66' },
+  { id: 'pencil', keys: 'Mod Shift R', title: 'Answer in red.', text: 'Color your answers inside a pasted checklist.', angle: -9, glow: '#a572ff66' },
+  { id: 'activity', keys: 'Backspace', title: 'Shorten a mention.', text: 'Right after @Clara Whitmore, trim it to @Clara and keep the tag.', angle: 24, glow: '#ffbc4166' },
+  { id: 'channels', keys: 'Esc', title: 'Hide a suggestion.', text: 'Clear the hint for this session and write your own reply.', angle: 7, glow: '#fd589966' },
+  { id: 'send', keys: 'Enter', title: 'Restore a message.', text: 'In the stash, use the arrow keys to pick a message, then restore it.', angle: 19, glow: '#64cbfc66' },
 ];
 
 const desk = document.querySelector('.keys');
 const legend = document.querySelector('.legend');
 const compact = matchMedia('(max-width: 700px)');
 const modifier = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
+document.querySelector('.stash-key').textContent = modifier + '+S';
 let selected = 0;
 let width, height, size;
 let drag;

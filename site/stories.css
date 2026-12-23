@@ -17,7 +17,7 @@
   max-width: 32em;
   margin: 20px auto 0;
 }
-.jump {
+.jump:where(:not([hidden])) {
   display: inline-flex;
   gap: 10px;
   align-items: center;
@@ -32,7 +32,7 @@
   font-size: 1.15em;
   line-height: 1;
 }
-.jump + .jump { margin-left: 28px; }
+.stash-key { white-space: nowrap; font-weight: 620; color: var(--ink); }
 .spread {
   display: grid;
   grid-template-columns: minmax(0, 555px) minmax(0, 665px);
@@ -127,21 +127,21 @@
 }
 .pocket img { width: 30%; filter: drop-shadow(0 1cqw .9cqw #3117854d); }
 
-/* Tear-off week calendar */
-.week {
-  padding-block: calc(var(--space) * 1.25) calc(var(--space) * 1.55);
+/* A ring-bound index of drafts in the demo. */
+.drafts {
+  padding-block: calc(var(--space) * .65) calc(var(--space) * 1.55);
 }
-.week::before {
+.drafts::before {
   content: "";
   position: absolute;
-  inset: 16% 0 0;
+  inset: 24% 0 0;
   z-index: -1;
   background: var(--lake, url(stories/morning.webp)) center / 100% 100% no-repeat;
   mask-image: linear-gradient(transparent, black 25% 82%, transparent);
 }
-:root[data-mode="dark"] .week { --lake: url(stories/evening.webp); }
-.planner {
-  width: min(94%, 540px);
+:root[data-mode="dark"] .drafts { --lake: url(stories/evening.webp); }
+.notebook {
+  width: min(94%, 560px);
   margin: clamp(65px, 6vw, 100px) auto 0;
   padding: 2.6em 2em 1.9em;
   border-radius: 1.25em;
@@ -169,49 +169,30 @@
   border-radius: .3em;
   filter: drop-shadow(.15em .12em .12em #0e193b55);
 }
-.month { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: min(6.5vw, 1.65em); letter-spacing: -.055em; font-weight: 620; }
-.month span { color: #d14330; }
-.clock {
+.notebook h3 {
+  margin: 0 0 .35em;
+  font-size: 1.65em;
+  letter-spacing: -.05em;
+  font-weight: 620;
+}
+.notebook button {
   display: flex;
-  border-radius: 12px;
-  padding: 3px;
-  background: #eaeaf0;
-  font-size: clamp(13px, .5em, 16px);
-  letter-spacing: -.02em;
+  align-items: center;
+  gap: 1em;
+  width: 100%;
+  border-radius: .6em;
+  padding: .95em .4em;
+  text-align: left;
+  color: #58566d;
+  font-size: .95em;
+  letter-spacing: -.025em;
+  line-height: 1.35;
 }
-.clock label {
-  display: grid;
-  place-items: center;
-  position: relative;
-  width: 3.2em;
-  min-height: 2.5em;
-  color: #535268;
-  border-radius: 9px;
-}
-.clock label:has(:checked) { color: #171628; background: white; box-shadow: 0 1px 4px #16132025; }
-.clock label:has(:focus-visible) { outline: 2px solid #25263a; }
-.days { display: grid; grid-template-columns: repeat(5, 1fr); margin: 1.3em -.6em 1.15em; }
-.days button { color: #555466; font-size: .85em; font-weight: 500; border-radius: .7em; padding: .5em 0; }
-.days b { position: relative; display: block; font-size: 1.75em; line-height: 1.55; font-weight: 530; color: #171628; }
-.days [aria-pressed=true] b::before {
-  content: "";
-  position: absolute;
-  inset: 0 50% auto auto;
-  translate: 50% 0;
-  width: 1.84em;
-  height: 1.45em;
-  border: .09em solid #e44530;
-  border-radius: 49% 62% 44% 57%;
-  transform: rotate(-14deg);
-  box-shadow: 0 -1px #ee5733;
-}
-.agenda { height: 8.85em; }
-.agenda div { display: flex; align-items: center; height: 2.95em; border-top: 1px solid #dedce4; font-weight: 530; }
-.agenda div::before { content: ""; width: .5em; height: .5em; border-radius: 50%; background: #7b52e6; margin-right: .8em; }
-.agenda div:nth-child(2)::before { background: #ea753b; }
-.agenda div:nth-child(3)::before { background: #15957b; }
-.agenda span, .elapsed, .transcript time { font-variant-numeric: tabular-nums; }
-.agenda span { width: 6.4em; color: #615e73; font-size: .87em; }
+.notebook button + button { border-top: 1px solid #2621521a; }
+.notebook img { width: 2.6em; filter: drop-shadow(0 .25em .18em #29247029); }
+.notebook b { display: block; font-size: 1.1em; font-weight: 600; color: #25263a; }
+.notebook button::after { content: "↗"; margin-left: auto; color: #61439b; font-size: 1.3em; }
+.elapsed, .transcript time { font-variant-numeric: tabular-nums; }
 
 /* The waveform is cut from the same sample as the transcript. */
 .recap { padding-bottom: calc(.85 * var(--space)); }
@@ -393,7 +374,7 @@
   border-radius: inherit;
 }
 .workloads label { padding-inline: clamp(10px, 1.5vw, 22px); white-space: nowrap; }
-.benchmarks input, .clock input {
+.benchmarks input {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -477,6 +458,7 @@
 .summit .clouds { top: 9%; }
 .summit .clouds.far { top: 6%; }
 .summit-mark { width: clamp(96px, 11vw, 184px); height: auto; margin: auto auto 18px; filter: drop-shadow(0 16px 24px #33288233); }
+.summit p { margin-top: 14px; color: var(--secondary); font-size: clamp(17px, 1.6vw, 24px); }
 .summit h2 { font-size: clamp(48px, 6.3vw, 105px); }
 .platforms { margin-top: 32px; display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; }
 .platforms .pill { min-height: 3em; padding-inline: 1.35em; font-size: clamp(15px, 1.4vw, 21px); }
@@ -484,7 +466,8 @@
 @media (hover: hover) and (pointer: fine) {
   .jump:hover::after { translate: 2px -2px; }
   .folder:hover .letter.front { translate: 0 -6%; }
-  .days button:hover { background: #4f431110; }
+  .notebook button:hover { background: #7244ce0d; }
+  .notebook button:hover img { transform: translateY(-.12em) rotate(-9deg) scale(1.08); }
   .listen:hover { transform: scale(1.07); }
   .transcript button:enabled:hover { background: var(--tint); color: var(--ink); }
   .swatches button:hover { z-index: 3; translate: 0 -2cqw; }
@@ -495,12 +478,9 @@
   :root:not([data-paused], [data-expanded]) .swatches button { transition: transform .4s var(--ease), translate .32s var(--ease); }
   :root:not([data-paused], [data-expanded]) .circuit img { transition: transform .65s var(--ease); }
   :root:not([data-paused]) .meter::after { transition: background-size .4s var(--ease); }
-  :root:not([data-paused], [data-expanded]) .agenda div { animation: turn .3s var(--ease) both; }
-  .agenda div:nth-child(2) { animation-delay: .04s; }
-  .agenda div:nth-child(3) { animation-delay: .08s; }
+  :root:not([data-paused], [data-expanded]) .notebook img { transition: transform .3s var(--ease); }
   .jump::after { transition: translate .2s var(--ease); }
 }
-@keyframes turn { from { opacity: 0; transform: translateY(8px); } }
 
 @media (min-width: 821px) and (max-width: 1090px), (max-width: 440px) {
   .readings figcaption { min-height: 2.8em; }
@@ -513,7 +493,7 @@
   .metrics { justify-content: center; gap: 4vw; }
   .benchmarks .story { align-self: start; min-width: 0; }
   .circuit { width: min(78%, 350px); margin-inline: auto; }
-  .week::before { inset: 20% 0 0; background-size: auto 100%; }
+  .drafts::before { inset: 27% 0 0; background-size: auto 100%; }
   .swatches { flex-wrap: wrap; margin-block: 62px 24px; row-gap: 3cqw; }
   .swatches button { width: 32cqw; padding: 1.25cqw 1.25cqw 2cqw; border-radius: 2cqw; font-size: clamp(13px, 3cqw, 20px); }
   .swatches img { margin-bottom: 1.5cqw; border-radius: 1.3cqw; }
@@ -531,10 +511,9 @@
   .story h2, #agent-title { font-size: clamp(36px, 10.6vw, 52px); }
   .story > p { font-size: 17px; margin-top: 15px; }
   .jump { margin-top: 12px; }
-  :is(.week, #stash) .jump { display: flex; margin: 3px auto 0; }
-  :is(.week, #stash) .jump:first-of-type { margin-top: 16px; }
-  .week::before { inset: 25% 0 0; }
-  .planner { padding: 2.2em 1.4em 1.35em; margin-top: 52px; }
+  .drafts::before { inset: 32% 0 0; }
+  .notebook { padding: 2.2em 1.1em 1em; margin-top: 52px; }
+  .notebook button { gap: .7em; }
   .transcript button { padding: .9em .75em; gap: .75em; align-items: start; }
   .transcript img { width: 2em; height: 2em; }
   .playback { margin-block: 26px; }
@@ -546,7 +525,8 @@
   .summit .sky { background-size: auto 100%; top: 28%; }
 }
 @media (scripting: none) {
-  .jump, .week, .prints, .playback, .stationery { display: none; }
+  .jump, .notebook, .swatches, .playback, .stationery { display: none; }
+  .drafts::before { display: none; }
   .spread#stash { grid-template-columns: 1fr; text-align: center; }
   .recap audio { display: block; margin: 30px auto; max-width: 100%; }
   .transcript button { cursor: auto; }
