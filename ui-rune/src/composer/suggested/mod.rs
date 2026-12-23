@@ -414,8 +414,7 @@ impl Teams {
             let inbox = &model.compose.suggested;
             (inbox.placed_targets(&model.me.id), inbox.placed.clone(), inbox.in_box.clone())
         };
-        let mut cache = self.svc.cache.clone();
-        let mut save = move || {
+        let save = move |cache: &mut crate::Cache| {
             if let Err(error) = cache.save(new_chat::TARGETS, &targets) {
                 log::warn!("could not save draft recipients: {error}");
             }
@@ -425,9 +424,13 @@ impl Teams {
                 }
             }
         };
-        match self.svc.writer() {
-            Some(writer) => writer.submit(save),
-            None => save(),
+        if matches!(self.svc.cache, crate::Cache::Disk(_))
+            && let Some(writer) = self.svc.writer()
+        {
+            let mut cache = self.svc.cache.clone();
+            writer.submit(move || save(&mut cache));
+        } else {
+            save(&mut self.svc.cache);
         }
     }
 
