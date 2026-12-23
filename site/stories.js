@@ -24,7 +24,7 @@
   const elapsed = document.querySelector('.elapsed');
   const speed = document.querySelector('.timing select');
   const cues = [...document.querySelectorAll('[data-start]')];
-  const note = document.querySelector('.sample');
+  const note = document.querySelector('.recap .sample');
   const caption = note.textContent;
   clip.controls = false;
 
@@ -164,4 +164,53 @@
     });
   });
   chart.hidden = false;
+})();
+
+// Replay the same warm launch medians as Chat → Launch on a shared clock.
+(() => {
+  const times = linuxReadings.launch;
+  const longest = Math.max(...times);
+  const launch = document.querySelector('.launch');
+  const dials = launch.querySelectorAll('.dial');
+  const replay = launch.querySelector('button');
+  const label = replay.querySelector('span');
+  const idleLabel = label.textContent;
+  let frame;
+
+  function draw(elapsed) {
+    dials.forEach((dial, i) => {
+      const seconds = Math.min(elapsed, times[i]);
+      dial.style.setProperty('--arc', 270 * seconds / longest + 'deg');
+      dial.textContent = seconds.toFixed(2) + ' s';
+    });
+  }
+
+  function finish() {
+    cancelAnimationFrame(frame);
+    frame = null;
+    label.textContent = idleLabel;
+    draw(longest);
+  }
+
+  replay.addEventListener('click', () => {
+    if (frame != null) return finish();
+    const start = performance.now();
+    label.textContent = 'Show results';
+    function tick(now) {
+      const elapsed = Math.max(0, now - start) * 5 / 1000;
+      if (elapsed >= longest || root.hasAttribute('data-paused')) return finish();
+      draw(elapsed);
+      frame = requestAnimationFrame(tick);
+    }
+    tick(start);
+  });
+  new IntersectionObserver(([entry]) => {
+    if (!entry.isIntersecting && frame != null) finish();
+  }).observe(launch);
+  dials.forEach((dial, i) => {
+    dial.role = 'img';
+    dial.ariaLabel = times[i].toFixed(2) + ' seconds';
+  });
+  draw(longest);
+  launch.hidden = false;
 })();

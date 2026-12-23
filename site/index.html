@@ -207,11 +207,29 @@
         <img src="glass/drafts.webp" loading="lazy" alt="">
         <span><b>Ops standup</b>Choose between two suggestions</span>
       </button>
-      <button data-jump="suggested-edit">
+      <button data-jump="chat">
         <img src="glass/pencil.webp" loading="lazy" alt="">
-        <span><b>Design review</b>Compare a suggested edit</span>
+        <span><b>Design review</b>Reply to Clara about spacing</span>
       </button>
     </div>
+  </section>
+
+  <section class="chapter spread edits" id="edits" aria-labelledby="edits-title">
+    <div class="story">
+      <h2 id="edits-title">After you hit Send.</h2>
+      <p>Your draft feed can suggest a clearer way to say something you’ve already posted. Review the change and apply it before anyone replies or reacts.</p>
+      <button class="jump" data-jump="suggested-edit">Review the edit in chat</button>
+    </div>
+    <figure class="proof">
+      <figcaption><img src="stories/fx-me.png" alt="" width="46" height="46" loading="lazy">You in Design review</figcaption>
+      <div class="revision" aria-live="polite" aria-atomic="true">
+        <p>Let’s keep it and revisit <mark>the timestamp contrast </mark>with the theme work.</p>
+      </div>
+      <div class="switcher" role="radiogroup" aria-label="Message version">
+        <label><input type="radio" name="revision" value="original">Original</label>
+        <label><input type="radio" name="revision" value="suggestion" checked>Suggested edit</label>
+      </div>
+    </figure>
   </section>
 
   <section class="chapter recap" aria-labelledby="recap-title">
@@ -266,7 +284,41 @@
       <canvas id="mesh" aria-hidden="true"></canvas>
     </div>
     <h2 id="agent-title">Bring Teams to your agent.</h2>
-    <p>Connect Claude Code or Codex to the desktop app’s local MCP server. Ask it to turn yesterday’s chats, email and meeting transcripts into a standup brief.</p>
+    <p>Connect Codex, Claude Code or OpenCode to the desktop app’s local MCP server. Your agent can read a local transcript and see what was on screen when someone spoke.</p>
+    <div class="walkthrough">
+      <div class="switcher" role="radiogroup" aria-label="Sample agent task">
+        <label><input type="radio" name="task" value="agenda">Find a time</label>
+        <label><input type="radio" name="task" value="call" checked>Check a detail</label>
+        <label><input type="radio" name="task" value="email">Draft an email</label>
+      </div>
+      <div class="answers" aria-live="polite" aria-atomic="true">
+        <figure class="agenda">
+          <img src="stories/walkthrough-4.webp" width="960" height="540" loading="lazy" alt="The shared agenda highlights Weekly planning at 14:30.">
+          <figcaption>
+            <h3>When’s Weekly planning?</h3>
+            <p>It’s at 2:30 PM on the shared agenda, between Lunch crew and Team sync.</p>
+            <blockquote>“Can I still see the afternoon if I’m in a call?”<cite>Clara Whitmore · 0:04</cite></blockquote>
+          </figcaption>
+        </figure>
+        <figure class="call">
+          <img src="stories/walkthrough-7.webp" width="960" height="540" loading="lazy" alt="A green Call in progress bar appears above the day’s meetings.">
+          <figcaption>
+            <h3>Where did the call go?</h3>
+            <p>It’s in the green bar above the agenda. You can still see the afternoon’s meetings while you’re on the call.</p>
+            <blockquote>“Yes. The call folds into this little green bar.”<cite>Sloane Avery · 0:07</cite></blockquote>
+          </figcaption>
+        </figure>
+        <figure class="email">
+          <img src="stories/walkthrough-11.webp" width="960" height="540" loading="lazy" alt="The final slide shows the agenda and call bar together under One layout.">
+          <figcaption>
+            <h3>Draft a follow-up for Sloane.</h3>
+            <p>Hi Sloane, I liked how the call tucks into the agenda. Let’s use that layout on tablets too. Could you share a tablet mockup?</p>
+            <blockquote>“I like that. Let’s use the same layout on tablets.”<cite>Theo Hartley · 0:11</cite></blockquote>
+          </figcaption>
+        </figure>
+      </div>
+      <p class="sample">Sample responses based on the demo’s Mobile walkthrough recording</p>
+    </div>
     <button id="instructions" class="pill" aria-live="polite">
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="3"/><path d="M5 16H4a1 1 0 0 1-1-1V6a3 3 0 0 1 3-3h9a1 1 0 0 1 1 1v1"/></svg>
       <span>Copy agent instructions</span>
@@ -276,7 +328,7 @@
 
 Check that I’m signed in to teams.rs on this computer. In Settings → Agents, have me confirm the MCP server shows Listening. Use the address shown there in place of the default below. Check for an existing connection before adding one. Configure only the client I’m using.
 
-For Claude Code, run `claude mcp add --transport http teams http://127.0.0.1:7325/mcp` and guide me through /mcp to sign in. For Codex, run `codex mcp add teams --url http://127.0.0.1:7325/mcp` followed by `codex mcp login teams`. If the client needs a restart, tell me when.
+For Claude Code, run `claude mcp add --transport http teams http://127.0.0.1:7325/mcp` and guide me through /mcp to sign in. For Codex, run `codex mcp add teams --url http://127.0.0.1:7325/mcp` followed by `codex mcp login teams`. For OpenCode, add `"teams": {"type": "remote", "url": "http://127.0.0.1:7325/mcp"}` under mcp in the configuration and run `opencode mcp auth teams`. If the client needs a restart, tell me when.
 
 Explain what the connection can access, then wait for me to approve it in teams.rs. Never ask me to paste tokens or passwords. Verify by listing available tools without opening my messages. Ask what I want to do before reading my data or making changes.</pre>
   </section>
@@ -290,35 +342,90 @@ Explain what the connection can access, then wait for me to approve it in teams.
     <button class="jump" id="see-theme">See <span>OpenCode</span> in the demo</button>
   </section>
 
-  <section class="chapter spread benchmarks" id="benchmarks" aria-labelledby="bench-title">
-    <div class="circuit">
-      <canvas id="aurora" aria-hidden="true"></canvas>
-      <img src="stories/chip.webp" alt="" loading="lazy" width="1040" height="1040">
-      <button id="concert" aria-label="Hold to play music" aria-keyshortcuts="ArrowLeft ArrowRight" hidden></button>
-    </div>
+  <section class="chapter benchmarks" id="benchmarks" aria-labelledby="bench-title">
     <div class="story">
       <h2 id="bench-title">Linux benchmarks</h2>
       <p data-benchmark="0.1.54">Three clients, one Teams account, one Linux machine running Xwayland. We tested <a href="https://github.com/AugusDogus/teams-rs/commit/0bf13b9356710b139ede72a98a5098bd68964360">teams.rs 0.1.54</a> on December 23, 2026.</p>
-      <div class="workloads" role="radiogroup" aria-label="Activity"></div>
-      <div class="metrics" role="radiogroup" aria-label="Measurement"></div>
-      <figure class="readings" aria-live="polite" aria-atomic="true" hidden>
-        <figcaption></figcaption>
-        <div class="meter">teams.rs<span></span></div>
-        <div class="meter">Teams for Linux<span></span></div>
-        <div class="meter">Teams in Chrome<span></span></div>
-        <p class="call-layout" hidden>Same 640 × 360 feed. The default video tile is smaller in teams.rs.</p>
-      </figure>
-      <details class="method">
-        <summary>How we measured</summary>
-        <p>We compared the signed Linux package with Teams for Linux 2.33.1 and Chrome 159 on a GCP g2-standard-4 VM (4 vCPU, 16 GiB RAM) with an NVIDIA L4 GPU. Each client had 1280 × 820 pixels on a separate virtual display.</p>
-        <p>All three opened the same group chat. We sampled memory every minute for two hours. We also ran the previous signed teams.rs release to check for regressions. Both teams.rs builds used read-only profiles for idle and chat tests.</p>
-        <p>Each client joined a two-person test meeting separately, with its camera and mic off. The sender streamed a 640 × 360 test pattern at 20 frames per second. Default video layouts differ.</p>
-        <p>For idle, scrolling and calls, we took the median of three 30-second samples per app, including helpers and the full Chrome process tree. RAM is Linux proportional set size (PSS), which splits shared pages among processes. RAM and VRAM are end readings. <a href="https://github.com/anomalyco/strobe">Strobe 0.44.1</a> averaged CPU use over each sample, paired with NVML per-process GPU 3D % (excluding video engines) and VRAM at a locked 1005 MHz L4 graphics clock.</p>
-        <p>Once a second, we scrolled three wheel steps up and three down, 50 ms apart. One more step down settled the chat at the bottom. We checked that the transcript moved and returned each time.</p>
-        <p>We timed five launches with warm caches, including navigation, and 15 trials each for chat switching, typing and the first wheel step. Times are medians to a visible response. For scroll gaps, we sent three wheel steps 50 ms apart, 24 times. Each 150 ms window includes the wait for motion and the time after the last change.</p>
-        <p><a data-samples href="stories/linux-0.1.54.json">Raw samples and test setup</a> · <a href="https://github.com/AugusDogus/teams-rs/tree/main/scripts/bench">Benchmark scripts</a></p>
-        <p>Earlier runs include the <a href="stories/linux-0.1.44.json">0.1.44 comparison (Ryzen 9 5950X / Intel Arc A750)</a>, <a href="stories/linux-0.1.35.json">0.1.35 comparison</a>, <a href="stories/linux-0.1.7.json">0.1.7 candidate</a>, <a href="stories/linux.json">pre-0.1.3 comparison</a>, <a href="stories/linux-0.1.3.json">partial 0.1.3 retest</a> and <a href="stories/linux-software.json">software rendering results</a>.</p>
-      </details>
+    </div>
+    <figure class="launch" hidden>
+      <figcaption>From launch to a visible message and composer. Median of five launches with warm caches.</figcaption>
+      <div class="clocks">
+        <div><div class="dial"></div>teams.rs</div>
+        <div><div class="dial"></div>Teams for Linux</div>
+        <div><div class="dial"></div>Teams in Chrome</div>
+      </div>
+      <button class="pill">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v6h6M4.5 10a8 8 0 1 1 .7 6"/></svg>
+        <span>Replay at 5×</span>
+      </button>
+    </figure>
+    <div class="spread comparison">
+      <div class="circuit">
+        <canvas id="aurora" aria-hidden="true"></canvas>
+        <img src="stories/chip.webp" alt="" loading="lazy" width="1040" height="1040">
+        <button id="concert" aria-label="Hold to play music" aria-keyshortcuts="ArrowLeft ArrowRight" hidden></button>
+      </div>
+      <div class="story">
+        <h3>All measurements</h3>
+        <div class="workloads" role="radiogroup" aria-label="Activity"></div>
+        <div class="metrics" role="radiogroup" aria-label="Measurement"></div>
+        <figure class="readings" aria-live="polite" aria-atomic="true" hidden>
+          <figcaption></figcaption>
+          <div class="meter">teams.rs<span></span></div>
+          <div class="meter">Teams for Linux<span></span></div>
+          <div class="meter">Teams in Chrome<span></span></div>
+          <p class="call-layout" hidden>Same 640 × 360 feed. The default video tile is smaller in teams.rs.</p>
+        </figure>
+        <details class="method">
+          <summary>How we measured</summary>
+          <p>We compared the signed Linux package with Teams for Linux 2.33.1 and Chrome 159 on a GCP g2-standard-4 VM (4 vCPU, 16 GiB RAM) with an NVIDIA L4 GPU. Each client had 1280 × 820 pixels on a separate virtual display.</p>
+          <p>All three opened the same group chat. We sampled memory every minute for two hours. We also ran the previous signed teams.rs release to check for regressions. Both teams.rs builds used read-only profiles for idle and chat tests.</p>
+          <p>Each client joined a two-person test meeting separately, with its camera and mic off. The sender streamed a 640 × 360 test pattern at 20 frames per second. Default video layouts differ.</p>
+          <p>For idle, scrolling and calls, we took the median of three 30-second samples per app, including helpers and the full Chrome process tree. RAM is Linux proportional set size (PSS), which splits shared pages among processes. RAM and VRAM are end readings. <a href="https://github.com/anomalyco/strobe">Strobe 0.44.1</a> averaged CPU use over each sample, paired with NVML per-process GPU 3D % (excluding video engines) and VRAM at a locked 1005 MHz L4 graphics clock.</p>
+          <p>Once a second, we scrolled three wheel steps up and three down, 50 ms apart. One more step down settled the chat at the bottom. We checked that the transcript moved and returned each time.</p>
+          <p>We timed five launches with warm caches, including navigation, and 15 trials each for chat switching, typing and the first wheel step. Times are medians to a visible response. For scroll gaps, we sent three wheel steps 50 ms apart, 24 times. Each 150 ms window includes the wait for motion and the time after the last change.</p>
+          <p><a data-samples href="stories/linux-0.1.54.json">Raw samples and test setup</a> · <a href="https://github.com/AugusDogus/teams-rs/tree/main/scripts/bench">Benchmark scripts</a></p>
+          <p>Earlier runs include the <a href="stories/linux-0.1.44.json">0.1.44 comparison (Ryzen 9 5950X / Intel Arc A750)</a>, <a href="stories/linux-0.1.35.json">0.1.35 comparison</a>, <a href="stories/linux-0.1.7.json">0.1.7 candidate</a>, <a href="stories/linux.json">pre-0.1.3 comparison</a>, <a href="stories/linux-0.1.3.json">partial 0.1.3 retest</a> and <a href="stories/linux-software.json">software rendering results</a>.</p>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <section class="chapter spread inside" id="inside" aria-labelledby="inside-title">
+    <div class="story">
+      <h2 id="inside-title">Inside teams.rs</h2>
+      <p>Microsoft <a href="https://learn.microsoft.com/en-us/microsoftteams/get-clients">retired its Linux desktop client</a>. We built a new one in Rust with Rune. Explore the source, layer by layer.</p>
+      <ul class="sources">
+        <li><a href="https://github.com/AugusDogus/teams-rs/tree/main/ui-rune">Desktop app</a>
+          <p>The web demo runs the same chat window and composer, compiled to WebAssembly.</p></li>
+        <li><a href="https://github.com/anomalyco/rune">Rune</a>
+          <p>The UI framework lays out text, draws the window and handles your input.</p></li>
+        <li><a href="https://github.com/AugusDogus/teams-rs/tree/main/crates/core">Teams core</a>
+          <p>After browser sign-in, the client talks directly to Microsoft to sync messages and meetings.</p></li>
+      </ul>
+    </div>
+    <div class="layers" aria-hidden="true">
+      <div class="core">
+        <svg viewBox="0 0 400 250">
+          <g id="traces">
+            <path d="M0 18h46l39 39h52l46 46h196M10 71h44l64 64h32l54 54h88l33 33h75M0 190h30l35-35h36l42 42h44l30 30h47l23 23M0 204h39l35-35h20l45 45h43l36 36M0 230h49l41-41 61 61M0 82h49l34 34v14H34L0 164M0 50h51l33 33h49l64 64h203"/>
+            <circle cx="65" cy="155" r="4"/><circle cx="182" cy="214" r="4"/><circle cx="49" cy="230" r="4"/><circle cx="34" cy="130" r="4"/><circle cx="287" cy="189" r="4"/>
+          </g>
+          <use href="#traces" transform="rotate(180 200 125)"/>
+        </svg>
+      </div>
+      <div class="layout">
+        <svg viewBox="0 0 400 250">
+          <path d="M23 0v250M110 0v250M0 24h400M26 51h80M26 78h80M26 105h80M26 132h80M26 159h80M26 186h80M26 213h80"/>
+          <rect x="126" y="194" width="258" height="44" rx="9"/>
+          <path stroke-width="5" d="M136 206h84M136 226h28M369 226h6M141 168h87M141 178h144M141 129h126M141 139h54M141 88h67M141 98h128"/>
+          <circle cx="128" cy="169" r="6"/><circle cx="128" cy="130" r="6"/><circle cx="128" cy="89" r="6"/>
+        </svg>
+      </div>
+      <div class="surface">
+        <img src="shots/chat-opencode-light.webp" width="1280" height="800" loading="lazy" alt="">
+        <img src="shots/chat-opencode-dark.webp" width="1280" height="800" loading="lazy" alt="">
+      </div>
     </div>
   </section>
 
@@ -330,8 +437,8 @@ Explain what the connection can access, then wait for me to approve it in teams.
         <p>Sign in to the desktop app with your Teams account. Your organization’s policies still apply. The browser demo uses fictional conversations and resets when you reload.</p>
       </details>
       <details>
-        <summary>Why build a Linux client?</summary>
-        <p>Microsoft <a href="https://learn.microsoft.com/en-us/microsoftteams/get-clients">retired its Linux desktop client</a>. We built teams.rs in Rust with <a href="https://github.com/anomalyco/rune">Rune</a> to give Linux users a native app. After browser sign-in, it connects directly to Microsoft.</p>
+        <summary>Which computers can run teams.rs?</summary>
+        <p>Choose the Linux x64 AppImage, the macOS 14+ app for Apple silicon or Intel, or the Windows 11 x64 preview. The <a href="https://github.com/AugusDogus/teams-rs#download">install guide</a> lists Linux dependencies and first launch steps.</p>
       </details>
       <details>
         <summary>How does automatic recording work?</summary>

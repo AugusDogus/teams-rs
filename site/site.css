@@ -451,7 +451,7 @@ dialog form button {
     linear-gradient(transparent, black 18%, black 82%, transparent);
   mask-composite: intersect;
 }
-#agents p {
+#agents > p {
   margin-block: 18px 28px;
   color: var(--secondary);
   font-size: clamp(17px, 1.45vw, 22px);

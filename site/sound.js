@@ -225,11 +225,12 @@
       effect()?.pop(notes[Array.from(drafts).indexOf(button)]);
     } else if (button.matches('#instructions, .copy')) effect()?.phrase([69, 74, 78], .084, .06);
     else if (button.matches('.wordmark, .opening a')) effect()?.phrase([86, 81, 78, 74, 69], .075, .052);
-    else if (button.matches('#explore, [data-jump], [data-scene], .choices button')) effect()?.pop(66, .55);
+    else if (button.matches('#explore, [data-jump], [data-scene], .choices button, .launch button')) effect()?.pop(66, .55);
   });
-  document.querySelector('#benchmarks').addEventListener('change', event => {
-    const choices = [...event.target.closest('[role=radiogroup]').querySelectorAll('input')];
-    const index = choices.indexOf(event.target);
-    effect()?.phrase([notes[index], notes[index + 2]], .071, .056);
-  });
+  for (const group of document.querySelectorAll('.switcher, .workloads, .metrics')) {
+    group.addEventListener('change', event => {
+      const index = [...group.querySelectorAll('input')].indexOf(event.target);
+      effect()?.phrase([notes[index], notes[index + 2]], .071, .056);
+    });
+  }
 })();
