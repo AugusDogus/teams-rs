@@ -3,66 +3,66 @@
   "app": "teams-rune",
   "artifact": "desktop",
   "channel": "beta",
-  "sequence": 55,
+  "sequence": 56,
   "release": {
-    "version": "0.1.54",
+    "version": "0.1.55",
     "rollout_percent": 100,
     "targets": {
       "linux-x64-appimage": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.54/teams.AppImage",
-        "size": 76925432,
-        "sha256": "fb2457f2160a5ce24700173a7b036250f97a5a46f2ce337584785fd988f4365b",
-        "signature": "p8IRqQ0HgiYvJGx7GZ+lHwnFOJXOOHR5XlIZx8qsB9Nd3o/hnXhlYKK53WmpUcQMhdV+THyNT0AbuEGjiRZqAg=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.55/teams.AppImage",
+        "size": 76880376,
+        "sha256": "d568969c12dc533a41d54e373b71a27ba4ef7f6100aae121373978604586a5c5",
+        "signature": "rtqzNcs6ohdqoB7feLOWhgzoej/79JL8DrD9Yu+Oi8uZs4P++Nud5jqnwVjASaAOgZOGlucKDSvah+ao0vmCDw=="
       },
       "linux-x64-tar": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.54/Teams-0.1.54-linux-x64.tar.zst",
-        "size": 70001086,
-        "sha256": "a60c3dda64d1e3474bc031e437a7a6dfa6dae8a8c31dcb111e8030c39c1769c8",
-        "signature": "3o/I4oTQE7s5eaYcg/Z23anL0mfC4ynsBZgbhz1IS+n41JrlDvk+m556y9XuMazrif3OZhvs5lR6n3EREbzMDQ=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.55/Teams-0.1.55-linux-x64.tar.zst",
+        "size": 69999295,
+        "sha256": "4605df31dd88887b85bea711a86ca13f2b0a7e7ee2a1c3ea852ffbbef9f0d68b",
+        "signature": "uWkgRYV+IH8W2stmcAYHVAopNW2k52n97ftK9AOGwofkXocXkJBT59lu7+w3gyG2k3vrsamIpnqQzVle+0W8Bg=="
       },
       "linux-x64-zst": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.54/Teams-0.1.54-linux-x64-update.tar.zst",
-        "size": 69999508,
-        "sha256": "d93ab59a851cb392452fd422226ff451e6130419502ad0a780c87864a7deec09",
-        "signature": "D0cKaj/OxTSWrkkGchCb4tSMiQ7wLgWl+a53MC5c5sRoYudtF8aQjEMNaXdnAflAwAiAwbEP5BQsU+sOMlbJCw=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.55/Teams-0.1.55-linux-x64-update.tar.zst",
+        "size": 69998763,
+        "sha256": "91a421d0d0f6c93a0fd51656ddfeb42feff436d2826130ba4d557a50e0e94d27",
+        "signature": "5W1tg1ru9HIp+ZAWa0Yj+mEmNr507QdSlNBizYDbv2FriOqiT+KgNSDGKILE+jatvgnEbyyGMstmZO6raV+aBA=="
       },
       "macos-arm64-dmg": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.54/Teams-0.1.54-macos-arm64.dmg",
-        "size": 73758145,
-        "sha256": "08e826cec07ee2f4b09a6162c7d26f60d0865b1e6f4ee074317eea3f72eea590",
-        "signature": "PVN2SbAvwT04fK/7niUO7P93GdnklUPzjy/tEspLylp9csLcLnSlrs+CuxmNPBdUJGggi/k44izNP0VY1//OAQ=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.55/Teams-0.1.55-macos-arm64.dmg",
+        "size": 73773743,
+        "sha256": "1966f885f18aa9c29cb01c4560049e75477e7af0040710ff362fa9bd575850b8",
+        "signature": "7bTF3jL0xY6ruoddPgzRuh6cerI6PmdGThO0K217wstnyfatoRXeGgviBQjftsKlJC2Y46twAgQk6HlYcwpLCA=="
       },
       "macos-arm64-zst": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.54/Teams-0.1.54-macos-arm64.tar.zst",
-        "size": 56340622,
-        "sha256": "807e3a1d63d8832b07cd3a837bfe19ba4763a045836c49e33b9daaf404d60410",
-        "signature": "utn/l2OK+I1WFUR7oC3YW2fDWI3ovPrTaRl1ccEOJ7Dtq0gIt8GOKkwL0F3URI70g0mO5W4KUJkAvhJS86GbAw=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.55/Teams-0.1.55-macos-arm64.tar.zst",
+        "size": 56344799,
+        "sha256": "ea47e2355b501f9da3a62fd1d16e47def0c3ebc96b7e43c45eabe698130319dd",
+        "signature": "a9FC123WjcDbjgQPSIhUaXxj2YU2q1eisyOXXn1sryHyPJsXUqo+Om5uSyRmkhTNHLbRWl+GvIeE16r1chwLBA=="
       },
       "macos-x64-dmg": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.54/Teams-0.1.54-macos-x64.dmg",
-        "size": 65353342,
-        "sha256": "693229f741e17db79866c07f686dfba240e37c5e7d3af01815d0aaf4db875190",
-        "signature": "ndaWbV8RyizKlKNBf2DeHo9kxJH/77Dl61OY620BncW5rZHYK6NsPy0KEQf25XO6yx8ZnOwBXQ5hS1MN/RjtBA=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.55/Teams-0.1.55-macos-x64.dmg",
+        "size": 65342702,
+        "sha256": "070b87921c61931757b26e827772c636bc1ef91918172f0070c136ddf142397c",
+        "signature": "oToVKhZEmpcb+jnYDkzztoCwTyLIdGJttxhJxD5DhSUDXvK+0U2sU1dVu7gonigFi4AZ0h8kBbQ6gKJxYSuKCw=="
       },
       "macos-x64-zst": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.54/Teams-0.1.54-macos-x64.tar.zst",
-        "size": 49745111,
-        "sha256": "0e993881665a9c473a494df598ad854e8895e2abe9da3f6ea6ce5d076c133b08",
-        "signature": "6PJ2x5/XN4Jkv0AYFIb+yIqkNZtByWJydWNJRs139Tm2iierhIsYiBin8jhx8WxMUWE+qBsgYIMOcsPybM3hBg=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.55/Teams-0.1.55-macos-x64.tar.zst",
+        "size": 49734278,
+        "sha256": "98d9352cf10d7722a19af41470dbda57b4621151f406c88f5a69e87a3e762316",
+        "signature": "pH0Ehqj6HhvaVn8nPLlbrLwCI1vFr1q2YnqQVa7naDOOaDKOEIY1dW9KtAO+tPdEYKoUN6BOGVW0tyst7WtQCw=="
       },
       "windows-x64-zip": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.54/Teams-0.1.54-windows-x64.zip",
-        "size": 68625746,
-        "sha256": "233b79bcd6521ee3eac1334c1bc7034d331339b1c5378f708a613c3abbecdad0",
-        "signature": "e0o2P40bLwLUOSc5HCNSQUlTJmn80LM19Ywn1SnrTcWyxa/gFg/NdNYfRslD37UPzMN/odANR7brnyAXU+6fBQ=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.55/Teams-0.1.55-windows-x64.zip",
+        "size": 68619938,
+        "sha256": "314ae24fefecab6ff5c315cf1c6b2be2f8f38781bc38b6ae5dd289537db06ce1",
+        "signature": "h/inmRnWmvdlsSpDy6dZhSngpweVDglC4ztTzJTFnYRMrGFNKjCNR68p6epTQYVesDx0Y4jJHu+o3hVjQviODw=="
       },
       "windows-x64-zst": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.54/Teams-0.1.54-windows-x64.tar.zst",
-        "size": 61393409,
-        "sha256": "d0ea86d6a00f6d59763da077d74d65c51dacf25eb0bb15d883962793512ff16d",
-        "signature": "3QNxna0At86lqI1s9DruQHFOQvvkmy5nkF1ytUJ6P4gXuEZ8lrCDoRyfIHaol8Q30Fl+hM6zVeWjJ+wnS+pdCg=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.55/Teams-0.1.55-windows-x64.tar.zst",
+        "size": 61383333,
+        "sha256": "280f69dd2adf9f809111eb1e96c050171baeedb8e4e78778fd36f0795230266b",
+        "signature": "u8Iw80qdHthDp7HCmgc0Kcm3NPEp07k3TYg4JtKrDrxKiQuqcX5BKXlDOJiLNk2tL5AIfM0rcOSI55ypZDMODg=="
       }
     },
-    "notes": "Pre-join in the meeting window now uses the same top toolbar as active calls with working window controls and no nested modal card.\nClicking the inline Tab badge on a suggested draft now inserts the draft, and blank composer toolbar space uses the normal cursor."
+    "notes": "Clicking Tab or Insert on a suggested draft now puts the text into the composer immediately while attachments download and draft state saves in the background.\nThe clickable inline Tab badge is now exposed to assistive technology, and scrolling reuses cached message media metadata."
   }
 }
