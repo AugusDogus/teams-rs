@@ -80,6 +80,9 @@ try {
     }
 
     assert.equal(await page.locator('#try-recording, [data-scene="video"]').count(), 0);
+    await press(page.getByRole('link', { name: 'Try the demo' }));
+    const stage = await page.locator('#try').boundingBox();
+    assert(stage && stage.y >= 0 && stage.y + stage.height <= page.viewportSize().height);
     if (mobile) await hit(button('Show sidebar'));
     await hit(button('Recordings'));
     const grid = button(/Design review.*Local/);

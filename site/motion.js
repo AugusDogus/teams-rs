@@ -1,7 +1,6 @@
-// The signal only draws while visible. The sky and shortcut icons use CSS.
+// The signal only draws while visible. The sky uses CSS.
 (() => {
   const motion = document.querySelector('#motion');
-  const keys = document.querySelector('.keys');
   const mesh = document.querySelector('#mesh');
   const signal = mesh.parentElement;
   const light = {
@@ -175,7 +174,7 @@
   // Recolour the still frame too when animations are paused.
   new MutationObserver(paint).observe(root, { attributes: true, attributeFilter: ['data-mode'] });
   new MutationObserver(sync).observe(root, { attributes: true, attributeFilter: ['data-expanded'] });
-  for (const element of [...document.querySelectorAll('.sky'), mesh, keys]) observer.observe(element);
+  for (const element of [...document.querySelectorAll('.sky'), mesh]) observer.observe(element);
   motion.addEventListener('click', () => {
     paused = !paused;
     sync();

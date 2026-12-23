@@ -190,20 +190,6 @@
     group.addEventListener('pointerleave', () => { previous = null; });
   }
 
-  const desk = document.querySelector('.keys');
-  desk.addEventListener('shortcut', event => {
-    const key = notes[event.detail];
-    effect()?.phrase([key, key + 12], .082, .069);
-  });
-  let lastImpact = -Infinity;
-  desk.addEventListener('impact', ({ detail }) => {
-    const now = performance.now();
-    if (now - lastImpact < 74) return;
-    lastImpact = now;
-    const x = Math.max(0, Math.min(1, detail.x));
-    effect()?.pop(notes[Math.round(x * (notes.length - 1))] - 12, Math.min(1, detail.impulse * .48), x - .5);
-  });
-
   // Moving over the signal plucks it like a harp. Wait for a real gesture
   // before playing hover sounds so the browser never queues them on load.
   let lastString, lastPluck = -Infinity;
@@ -226,7 +212,7 @@
   mesh.addEventListener('pointerleave', () => { lastString = null; });
 
   document.addEventListener('click', event => {
-    const button = event.target.closest?.('button, h1 a');
+    const button = event.target.closest?.('button, .wordmark, .opening a');
     if (!button) return;
     if (button.matches('.orb, .swatches button')) effect()?.palette(tunes[selection.theme.dataset.theme]);
     else if (button === mode) effect()?.palette(selection.dark ? [81, 76, 69] : [69, 76, 81], .078);
@@ -238,7 +224,7 @@
       const drafts = button.parentElement.querySelectorAll('button');
       effect()?.pop(notes[Array.from(drafts).indexOf(button)]);
     } else if (button.matches('#instructions, .copy')) effect()?.phrase([69, 74, 78], .084, .06);
-    else if (button.matches('h1 a, #reset')) effect()?.phrase([86, 81, 78, 74, 69], .075, .052);
+    else if (button.matches('.wordmark, .opening a')) effect()?.phrase([86, 81, 78, 74, 69], .075, .052);
     else if (button.matches('#explore, [data-jump], [data-scene], .choices button')) effect()?.pop(66, .55);
   });
   document.querySelector('#benchmarks').addEventListener('change', event => {

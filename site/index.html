@@ -13,7 +13,7 @@
   <meta property="og:image" content="https://teams.rs/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="An unsent reply in the Incidents thread appears in the Engineering team’s Drafts list.">
+  <meta property="og:image:alt" content="Microsoft Teams, native on Linux. The Design review chat in teams.rs against a mountain landscape at dusk.">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="stylesheet" href="site.css">
   <link rel="stylesheet" href="stories.css">
@@ -21,7 +21,6 @@
   <link rel="preload" as="fetch" href="teams-demo.wasm" crossorigin fetchpriority="high">
   <script defer src="teams-demo.js"></script>
   <script defer src="site.js"></script>
-  <script defer src="shortcuts.js"></script>
   <script defer src="motion.js"></script>
   <script defer src="stories/measurements.js"></script>
   <script defer src="stories.js"></script>
@@ -32,38 +31,50 @@
 <body>
 <main>
   <section class="hero" id="home" aria-labelledby="title">
-    <div class="sky" aria-hidden="true">
-      <div class="sun"></div>
-      <div class="clouds"></div>
-      <div class="clouds far"></div>
-      <div class="meteor"></div>
-      <svg class="birds" viewBox="0 0 85 40">
-        <path d="M1 14q7-1 10 5 4-5 11-4-6 1-11 7-3-5-10-8M32 28q6 1 8 6 4-3 9-2-6 1-10 5-1-5-7-9M54 6q9-2 13 4 4-7 16-8-10 3-15 12-6-7-14-8"/>
-      </svg>
-    </div>
-    <header class="intro">
-      <h1 id="title" aria-label="teams.rs">teams<a href="#shortcuts" aria-label="Explore keyboard shortcuts"><img src="glass/chat.webp" alt="." width="80" height="68"></a>rs</h1>
-      <p>Microsoft Teams, native on Linux. <br>Built with Rust and Rune.</p>
-      <button id="sound" class="pill" aria-pressed="true" aria-label="Site sounds" title="Mute site sounds" hidden>
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M3 9h4l5-4v14l-5-4H3z"/>
-          <path class="waves" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/>
-          <path class="cross" d="M16 10l5 5m0-5-5 5"/>
+    <div class="ridge">
+      <div class="sky" aria-hidden="true">
+        <div class="sun"></div>
+        <div class="clouds"></div>
+        <div class="clouds far"></div>
+        <div class="meteor"></div>
+        <svg class="birds" viewBox="0 0 85 40">
+          <path d="M1 14q7-1 10 5 4-5 11-4-6 1-11 7-3-5-10-8M32 28q6 1 8 6 4-3 9-2-6 1-10 5-1-5-7-9M54 6q9-2 13 4 4-7 16-8-10 3-15 12-6-7-14-8"/>
         </svg>
-      </button>
-      <div class="actions">
-        <button class="pill primary" data-open="download" aria-haspopup="dialog">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
-          Download
-        </button>
-        <noscript><a class="pill primary" href="https://github.com/AugusDogus/teams-rs#download">Download</a></noscript>
-        <a class="pill github" aria-label="GitHub" href="https://github.com/AugusDogus/teams-rs">
-          <svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor" stroke="none"><path d="M12 .8a11.5 11.5 0 0 0-3.64 22.41c.58.11.79-.25.79-.55v-2.14c-3.21.7-3.89-1.36-3.89-1.36-.52-1.34-1.28-1.7-1.28-1.7-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.2 1.77 1.2 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.56-.29-5.25-1.28-5.25-5.7 0-1.26.45-2.3 1.19-3.1-.12-.29-.51-1.47.11-3.06 0 0 .97-.31 3.17 1.18a10.96 10.96 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.59.23 2.77.11 3.06.74.8 1.19 1.84 1.19 3.1 0 4.43-2.7 5.4-5.27 5.69.42.36.78 1.06.78 2.14v3.16c0 .31.21.67.8.55A11.5 11.5 0 0 0 12 .8Z"/></svg>
-          <span>GitHub</span>
-        </a>
       </div>
-    </header>
-    <div class="stage" role="region" aria-label="Interactive demo">
+      <header class="intro">
+        <a class="wordmark" href="#home" aria-label="teams.rs">teams<img src="glass/chat.webp" alt="." width="80" height="68">rs</a>
+        <nav aria-label="Main">
+          <a href="#stash">Features</a>
+          <a href="#agents">Agents</a>
+          <a href="#benchmarks">Benchmarks</a>
+          <a href="#faq">FAQ</a>
+        </nav>
+        <button id="sound" class="pill" aria-pressed="true" aria-label="Site sounds" title="Mute site sounds" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 9h4l5-4v14l-5-4H3z"/>
+            <path class="waves" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/>
+            <path class="cross" d="M16 10l5 5m0-5-5 5"/>
+          </svg>
+        </button>
+        <div class="actions">
+          <button class="pill primary" data-open="download" aria-haspopup="dialog">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
+            Download
+          </button>
+          <noscript><a class="pill primary" href="https://github.com/AugusDogus/teams-rs#download">Download</a></noscript>
+          <a class="pill github" aria-label="GitHub" href="https://github.com/AugusDogus/teams-rs">
+            <svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor" stroke="none"><path d="M12 .8a11.5 11.5 0 0 0-3.64 22.41c.58.11.79-.25.79-.55v-2.14c-3.21.7-3.89-1.36-3.89-1.36-.52-1.34-1.28-1.7-1.28-1.7-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.2 1.77 1.2 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.56-.29-5.25-1.28-5.25-5.7 0-1.26.45-2.3 1.19-3.1-.12-.29-.51-1.47.11-3.06 0 0 .97-.31 3.17 1.18a10.96 10.96 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.59.23 2.77.11 3.06.74.8 1.19 1.84 1.19 3.1 0 4.43-2.7 5.4-5.27 5.69.42.36.78 1.06.78 2.14v3.16c0 .31.21.67.8.55A11.5 11.5 0 0 0 12 .8Z"/></svg>
+            <span>GitHub</span>
+          </a>
+        </div>
+      </header>
+      <div class="opening">
+        <h1 id="title">Microsoft Teams,<br>native on Linux.</h1>
+        <p>An independent desktop client<br>built in Rust with Rune.</p>
+        <a class="pill primary" href="#try"><span>Try the demo</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16m-7-7 7 7 7-7"/></svg></a>
+      </div>
+    </div>
+    <div class="stage" id="try" role="region" aria-label="Interactive demo">
       <div class="desktop">
         <div class="titlebar">
           <button id="zoom" aria-controls="sandbox" aria-label="Enter fullscreen" title="Enter fullscreen" disabled></button>
@@ -162,7 +173,7 @@
   <section id="stash" class="chapter spread" aria-labelledby="stash-title">
     <div class="story">
       <h2 id="stash-title">Stash a message.</h2>
-      <p>Halfway through a long reply? Press <span class="stash-key">Ctrl+S</span> to set it aside and keep chatting. Inspired by T3 Code, the stash holds up to 20 messages. Restore one in any chat with its files and @mentions.</p>
+      <p>Halfway through a long reply? Press <kbd>Ctrl+S</kbd> to set it aside and keep chatting. Inspired by T3 Code, the stash holds up to 20 messages. Restore one in any chat with its files and @mentions.</p>
       <button class="jump" data-jump="stash-open">Open the stash</button>
     </div>
     <div class="stationery">
@@ -183,7 +194,7 @@
   <section class="chapter drafts" id="drafts" aria-labelledby="drafts-title">
     <div class="story">
       <h2 id="drafts-title">Pick up any draft.</h2>
-      <p>Each team’s Drafts list takes you back to the exact thread you left. An optional draft feed can suggest replies and edits. Press Tab to insert a reply, then make it yours before you send.</p>
+      <p>Each team’s Drafts list takes you back to the exact thread you left. An optional draft feed can suggest replies and edits. Press <kbd>Tab</kbd> to insert a reply, then make it yours before you send.</p>
     </div>
     <div class="notebook" role="group" aria-label="Open a draft in the demo">
       <div class="rings" aria-hidden="true"></div>
@@ -268,24 +279,6 @@ Check that I’m signed in to teams.rs on this computer. In Settings → Agents,
 For Claude Code, run `claude mcp add --transport http teams http://127.0.0.1:7325/mcp` and guide me through /mcp to sign in. For Codex, run `codex mcp add teams --url http://127.0.0.1:7325/mcp` followed by `codex mcp login teams`. If the client needs a restart, tell me when.
 
 Explain what the connection can access, then wait for me to approve it in teams.rs. Never ask me to paste tokens or passwords. Verify by listing available tools without opening my messages. Ask what I want to do before reading my data or making changes.</pre>
-  </section>
-
-  <section id="shortcuts" aria-label="Writing shortcuts">
-    <div class="orbit">
-      <div class="keys"></div>
-      <div class="legend">
-        <div aria-live="polite" aria-atomic="true">
-          <div id="chord"></div>
-          <h2 id="action"></h2>
-          <p id="detail"></p>
-        </div>
-        <div class="controls">
-          <button id="previous" aria-label="Previous shortcut"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg></button>
-          <button id="next" aria-label="Next shortcut"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
-          <button id="reset" aria-label="Reset shortcut positions"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v6h6M4.5 10a8 8 0 1 1 .7 6"/></svg></button>
-        </div>
-      </div>
-    </div>
   </section>
 
   <section class="chapter prints" aria-labelledby="prints-title">

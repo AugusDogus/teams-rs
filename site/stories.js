@@ -1,4 +1,5 @@
 (() => {
+  if (/Mac|iPhone|iPad/.test(navigator.platform)) document.querySelector('#stash kbd').textContent = '⌘S';
   const folder = document.querySelector('.folder');
   const letters = [...folder.querySelectorAll('.letter')];
   let current = letters.length - 1;

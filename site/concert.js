@@ -1,7 +1,7 @@
 function createConcert(circuit) {
   const canvas = circuit.querySelector('canvas');
   const ctx = canvas.getContext('2d');
-  const icons = [...document.querySelectorAll('.keys img')];
+  const icons = [];
   const stars = Array.from({ length: 260 }, () => ({
     angle: Math.random() * 2 * Math.PI,
     offset: Math.random(),
@@ -92,7 +92,7 @@ function createConcert(circuit) {
       ctx.restore();
     }
 
-    // On the second phrase the shortcut icons come back, one per beat.
+    // On the second phrase the glass icons appear, one per beat.
     // Their translucent glass needs normal compositing even in night mode.
     ctx.globalCompositeOperation = 'source-over';
     const cycle = beat % 64;
@@ -115,7 +115,13 @@ function createConcert(circuit) {
 
   function start(clock) {
     circuit.classList.add('playing');
-    for (const icon of icons) icon.loading = 'eager';
+    if (!icons.length) {
+      for (const name of ['archive', 'drafts', 'chat', 'pencil', 'activity', 'channels', 'send']) {
+        const icon = new Image();
+        icon.src = 'glass/' + name + '.webp';
+        icons.push(icon);
+      }
+    }
     let last = -Infinity;
     function animate(now) {
       if (root.hasAttribute('data-paused')) {

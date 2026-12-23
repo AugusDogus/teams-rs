@@ -145,6 +145,8 @@ async function mountDemo() {
     demo?.free();
     demo = null;
     canvas.remove();
+    document.querySelector('.opening a span').textContent = 'View previews';
+    stage.ariaLabel = 'App previews';
     document.querySelector('[data-jump="agents"]').hidden = true;
     if (!selection.scene.hasAttribute('data-preview')) selection = { ...selection, scene: chat };
     filterExamples();
@@ -195,7 +197,7 @@ async function mountDemo() {
 let demoExpanded = false;
 let videoExpanded = false;
 const stage = document.querySelector('.stage');
-const outside = document.querySelectorAll('.intro, main > :not(.hero), footer');
+const outside = document.querySelectorAll('.ridge, main > :not(.hero), footer');
 function resizeDemo() {
   demo?.resize(sandbox.clientWidth, stage.classList.contains('expanded'));
 }
