@@ -28,7 +28,7 @@ use super::receipts::{self, ReceiptIndex};
 use crate::composer::MAX_W;
 use crate::composer::suggested::reactions as suggested_reactions;
 use crate::look::Look;
-use crate::media::{Media, Pic, message_pictures};
+use crate::media::{Media, Pic, message_animations, message_pictures};
 use crate::reactions::{Bar, chips, toolbar};
 use crate::state::{Model, OpenConv, Pane, Teams};
 
@@ -234,6 +234,7 @@ struct CachedRow {
     followed: bool,
     local_time: Option<chrono::DateTime<chrono::Local>>,
     pics: Vec<Pic>,
+    anims: Vec<Pic>,
 }
 
 struct RowSnapshot {
@@ -370,32 +371,51 @@ impl PaneCache {
             followed,
             local_time: cur_time,
             pics: message_pictures(m, custom_emoji),
+            anims: message_animations(m, custom_emoji),
         }
     }
 
-    fn snapshot(&mut self, model: &Model, pane: Pane, i: usize, clock_now: impl FnOnce() -> f64) -> Option<RowSnapshot> {
+    fn cached_row(&mut self, model: &Model, pane: Pane, i: usize) -> Option<Rc<CachedRow>> {
         let p = &model.panes[pane.ix()];
         let conv = p.conv.as_ref()?;
         let messages = conv.messages();
-        let m = messages.get(i)?;
+        messages.get(i)?;
         self.ensure_conv(p.rev, conv);
         if self.catalog_rev != model.emoji.catalog_rev {
             self.catalog_rev = model.emoji.catalog_rev;
             self.rows.clear();
         }
-        let row = if let Some(row) = self.rows.get(&i) {
-            row.clone()
-        } else {
-            // Bound retained pictures, timestamps and keys even when scrolling a long history.
-            if self.rows.len() >= 512 {
-                self.rows.retain(|j, _| i.abs_diff(*j) <= 128);
-                self.times.retain(|j, _| i.abs_diff(*j) <= 129);
-                self.day_labels.clear();
-            }
-            let row = Rc::new(self.compute_row(pane, messages, i, conv.unread_after, &model.emoji.custom));
-            self.rows.insert(i, row.clone());
-            row
-        };
+        if let Some(row) = self.rows.get(&i) {
+            return Some(row.clone());
+        }
+        // Bound retained pictures, timestamps and keys even when scrolling a long history.
+        if self.rows.len() >= 512 {
+            self.rows.retain(|j, _| i.abs_diff(*j) <= 128);
+            self.times.retain(|j, _| i.abs_diff(*j) <= 129);
+            self.day_labels.clear();
+        }
+        let row = Rc::new(self.compute_row(pane, messages, i, conv.unread_after, &model.emoji.custom));
+        self.rows.insert(i, row.clone());
+        Some(row)
+    }
+
+    pub(super) fn row_pics(&mut self, model: &Model, pane: Pane, i: usize, out: &mut Vec<Pic>) {
+        if let Some(row) = self.cached_row(model, pane, i) {
+            out.extend(row.pics.iter().cloned());
+        }
+    }
+
+    pub(super) fn row_anims(&mut self, model: &Model, pane: Pane, i: usize, out: &mut Vec<Pic>) {
+        if let Some(row) = self.cached_row(model, pane, i) {
+            out.extend(row.anims.iter().cloned());
+        }
+    }
+
+    fn snapshot(&mut self, model: &Model, pane: Pane, i: usize, clock_now: impl FnOnce() -> f64) -> Option<RowSnapshot> {
+        let row = self.cached_row(model, pane, i)?;
+        let conv = model.panes[pane.ix()].conv.as_ref()?;
+        let messages = conv.messages();
+        let m = messages.get(i)?;
         let day = row.day_date.map(|d| self.day_label(d, clock_now()));
         let receipt_index = if m.from_me {
             self.receipt_index(messages, conv.reads.until)

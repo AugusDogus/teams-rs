@@ -124,6 +124,54 @@ impl TranscriptUi {
             rows[pane.ix()].discard_stale(&model.panes[pane.ix()]);
         }
     }
+
+    /// Cached pictures for `near` rows (and thread repliers) plus animations for
+    /// `shown` rows when `include_anims` is true, avoiding HTML re-parses during scroll.
+    pub(crate) fn collect_row_media(
+        &self,
+        model: &crate::state::Model,
+        pane: Pane,
+        near: std::ops::Range<usize>,
+        shown: std::ops::Range<usize>,
+        include_anims: bool,
+    ) -> (Vec<crate::media::Pic>, Vec<crate::media::Pic>) {
+        let Some(conv) = model.panes[pane.ix()].conv.as_ref() else {
+            return (Vec::new(), Vec::new());
+        };
+        let messages = conv.messages();
+        let near = near.start.min(messages.len())..near.end.min(messages.len());
+        let shown = shown.start.min(messages.len())..shown.end.min(messages.len());
+        let mut caches = self.row_cache.borrow_mut();
+        let cache = &mut caches[pane.ix()];
+        let mut pics = Vec::new();
+        let mut anims = Vec::new();
+        for i in near {
+            cache.row_pics(model, pane, i, &mut pics);
+            if let Some(replies) = conv.threads.get(&messages[i].id) {
+                pics.extend(repliers(replies, &model.me).into_iter().map(|(_, id)| crate::media::Pic::Avatar(id)));
+            }
+            if include_anims && shown.contains(&i) {
+                cache.row_anims(model, pane, i, &mut anims);
+            }
+        }
+        (pics, anims)
+    }
+
+    /// Cached animations for `shown` rows without re-parsing message HTML.
+    pub(crate) fn collect_row_animations(&self, model: &crate::state::Model, pane: Pane, shown: std::ops::Range<usize>) -> Vec<crate::media::Pic> {
+        let Some(conv) = model.panes[pane.ix()].conv.as_ref() else {
+            return Vec::new();
+        };
+        let len = conv.messages().len();
+        let shown = shown.start.min(len)..shown.end.min(len);
+        let mut caches = self.row_cache.borrow_mut();
+        let cache = &mut caches[pane.ix()];
+        let mut anims = Vec::new();
+        for i in shown {
+            cache.row_anims(model, pane, i, &mut anims);
+        }
+        anims
+    }
 }
 
 /// The copy book of `pane`'s conversation, built on demand and cached while

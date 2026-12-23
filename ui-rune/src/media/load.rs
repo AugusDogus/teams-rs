@@ -22,7 +22,7 @@ impl Teams {
     /// fetched (once at a time, and not again soon after a failure).
     pub fn want_picture(&mut self, pic: &Pic) {
         let now = self.ui.clock.now();
-        if self.m.write().media.want(pic, now) == Want::Fetch {
+        if self.m.write_here().media.want(pic, now) == Want::Fetch {
             let bundled = match pic {
                 Pic::Reaction(key) => crate::reactions::bundled(key),
                 _ => None,
@@ -168,39 +168,33 @@ impl Teams {
     pub(crate) fn want_message_pictures(&mut self, pane: Pane, rows: Range<usize>) {
         self.ui.transcript.rows[pane.ix()] = rows.clone();
         let drawn = self.transcript_drawn(pane);
-        let playing = if drawn { self.transcript_animations(pane) } else { Vec::new() };
         self.ui.transcript.playing[pane.ix()] = drawn;
-        let (pics, strips) = {
+        let (pics, strips, playing) = {
             let m = self.m.read();
             let Some(conv) = m.panes[pane.ix()].conv.as_ref() else { return };
-            let messages = conv.messages();
-            let around = rows.start.saturating_sub(AROUND)..(rows.end + AROUND).min(messages.len());
-            let near = messages.get(around).unwrap_or_default();
-            let mut pics: Vec<Pic> = near.iter().flat_map(|msg| message_pictures(msg, &m.emoji.custom)).collect();
-            // The faces in a post's footer: who answered it.
-            pics.extend(near.iter().filter_map(|msg| conv.threads.get(&msg.id)).flat_map(|replies| crate::transcript::repliers(replies, &m.me)).map(|(_, id)| Pic::Avatar(id)));
+            let len = conv.messages().len();
+            let near = rows.start.saturating_sub(AROUND)..(rows.end + AROUND).min(len);
+            let shown = rows.start.min(len)..rows.end.min(len);
+            let (pics, playing) = self.ui.transcript.collect_row_media(&m, pane, near, shown, drawn);
             let strips = pics.iter().filter(|pic| matches!(pic, Pic::Emoji(_) | Pic::EmojiFrame(_))).cloned().collect::<Vec<_>>();
-            (pics, strips)
+            (pics, strips, playing)
         };
         for pic in &pics {
             self.want_picture(pic);
         }
-        self.m.write().media.show(Region::Transcript(pane), pics);
+        self.m.write_here().media.show(Region::Transcript(pane), pics);
         self.want_quick_reactions();
         for pic in &strips {
             self.want_strip(pic);
         }
-        self.m.write().media.show_animations(Region::Transcript(pane), playing);
+        self.m.write_here().media.show_animations(Region::Transcript(pane), playing);
     }
 
     /// The animations of the rows `pane`'s list last showed.
     pub(crate) fn transcript_animations(&self, pane: Pane) -> Vec<Pic> {
         let m = self.m.read();
-        let Some(conv) = m.panes[pane.ix()].conv.as_ref() else { return Vec::new() };
-        let messages = conv.messages();
-        let rows = &self.ui.transcript.rows[pane.ix()];
-        let shown = rows.start.min(messages.len())..rows.end.min(messages.len());
-        messages.get(shown).unwrap_or_default().iter().flat_map(|msg| message_animations(msg, &m.emoji.custom)).collect()
+        let rows = self.ui.transcript.rows[pane.ix()].clone();
+        self.ui.transcript.collect_row_animations(&m, pane, rows)
     }
 
     /// The poll's part: a pane's animations play while its transcript is
@@ -223,7 +217,7 @@ impl Teams {
                 continue;
             }
             let playing = if drawn { self.transcript_animations(pane) } else { Vec::new() };
-            self.m.write().media.show_animations(Region::Transcript(pane), playing);
+            self.m.write_here().media.show_animations(Region::Transcript(pane), playing);
             // The box under it plays with it.
             self.show_box_animations(pane);
             changed = true;
@@ -235,7 +229,7 @@ impl Teams {
     /// composer), asked for the first time only: the GIF the GPUI app keeps
     /// of it, as its `fetch_emoji_anim` reads it first, else its strip.
     pub(crate) fn want_strip(&mut self, pic: &Pic) {
-        if !self.m.write().media.anims.want_strip(pic) {
+        if !self.m.write_here().media.anims.want_strip(pic) {
             return;
         }
         let dark = crate::look::Look::current().theme.is_dark;

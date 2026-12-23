@@ -41,15 +41,18 @@ pub fn hint(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
         )
     };
     let tab = crate::chrome::keeps_focus(
-        t.hint("insert-hint", &["Tab"])
+        row()
+            .key("insert-hint")
             .role("button")
             .label("Insert suggested draft")
             .help("Insert suggested draft (Tab)")
+            .radius(4.0)
             .hover(t.kit.c.hover)
             .cursor(rune::Cursor::Pointer)
             .on_press(move |s: &mut Teams| {
                 s.accept_suggested_hint(pane);
-            }),
+            })
+            .child(t.hint("insert-hint-cap", &["Tab"])),
     );
     let style = t.message_font(look::BODY);
     // Its quotes marked as the box will draw them once it is put in.

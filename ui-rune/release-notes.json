@@ -1,4 +1,8 @@
 {
+  "0.1.55": [
+    "Clicking Tab or Insert on a suggested draft now puts the text into the composer immediately while attachments download and draft state saves in the background.",
+    "The clickable inline Tab badge is now exposed to assistive technology, and scrolling reuses cached message media metadata."
+  ],
   "0.1.54": [
     "Pre-join in the meeting window now uses the same top toolbar as active calls with working window controls and no nested modal card.",
     "Clicking the inline Tab badge on a suggested draft now inserts the draft, and blank composer toolbar space uses the normal cursor."

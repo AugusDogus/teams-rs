@@ -137,6 +137,12 @@ fn clicking_the_inline_tab_badge_inserts_one_line_and_multiline_drafts() {
     let tab = element(&rt, "insert-hint");
     assert_eq!(tab.role, "button");
     assert!(tab.visible[2] > 0.0 && tab.visible[3] > 0.0);
+    assert!(
+        rt.accessibility_tree().nodes.iter().any(|(_, n)| {
+            n.role() == rune::rune_a11y::Role::Button && n.label() == Some("Insert suggested draft")
+        }),
+        "inline Tab badge should be exposed in the accessibility tree",
+    );
     tap(&mut rt, "insert-hint");
     settle(&mut rt);
     assert_eq!(rt.state.composer(Pane::Main).text(), "Looks good to ship.");
@@ -155,4 +161,18 @@ fn clicking_the_inline_tab_badge_inserts_one_line_and_multiline_drafts() {
     settle(&mut rt);
     assert_eq!(rt.state.composer(Pane::Main).text(), words);
     assert!(element(&rt, "composer-input").focused);
+
+    // Draft with a video attachment: clicking Tab inserts the text immediately
+    // while keeping the file owed until the background fetch completes.
+    let mut rt = video_hint((980.0, 680.0));
+    tap(&mut rt, "insert-hint");
+    settle(&mut rt);
+    assert_eq!(rt.state.composer(Pane::Main).text(), "Walkthrough video attached below.");
+    assert!(rt.state.suggestion_files_owed(Pane::Main).is_some(), "attachment stays owed until fetched");
+    rt.update(|s, _| s.composer_mut(Pane::Main).edit.insert(" "));
+    rt.update(|s, _| s.give_suggestion_files(Pane::Main, vec![b"video-bytes".to_vec()]));
+    settle(&mut rt);
+    assert_eq!(rt.state.composer(Pane::Main).edit.text, "Walkthrough video attached below. ");
+    assert_eq!(rt.state.composer(Pane::Main).staged.files.len(), 1);
+    assert!(rt.state.suggestion_files_owed(Pane::Main).is_none());
 }

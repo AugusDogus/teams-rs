@@ -409,16 +409,25 @@ impl Teams {
         if !self.svc.live() {
             return;
         }
-        let model = self.m.read();
-        let inbox = &model.compose.suggested;
-        let targets = inbox.placed_targets(&model.me.id);
-        if let Err(error) = self.svc.cache.save(new_chat::TARGETS, &targets) {
-            log::warn!("could not save draft recipients: {error}");
-        }
-        for (file, entries) in [(PLACED, &inbox.placed), (IN_BOX, &inbox.in_box)] {
-            if let Err(error) = self.svc.cache.save(file, entries) {
-                log::warn!("could not save {file}: {error}");
+        let (targets, placed, in_box) = {
+            let model = self.m.read();
+            let inbox = &model.compose.suggested;
+            (inbox.placed_targets(&model.me.id), inbox.placed.clone(), inbox.in_box.clone())
+        };
+        let mut cache = self.svc.cache.clone();
+        let mut save = move || {
+            if let Err(error) = cache.save(new_chat::TARGETS, &targets) {
+                log::warn!("could not save draft recipients: {error}");
             }
+            for (file, entries) in [(PLACED, &placed), (IN_BOX, &in_box)] {
+                if let Err(error) = cache.save(file, entries) {
+                    log::warn!("could not save {file}: {error}");
+                }
+            }
+        };
+        match self.svc.writer() {
+            Some(writer) => writer.submit(save),
+            None => save(),
         }
     }
 
@@ -578,46 +587,17 @@ impl Teams {
 
     fn load_suggestion_files(&mut self, target: ReplyTarget, draft: SuggestedDraft) {
         let pane = target.pane;
-        let Some(conversation) = self.open_id(pane) else { return };
-        if draft.attachments.is_empty() {
-            self.place_suggestion(target, &draft, Vec::new());
+        if self.open_id(pane).is_none() {
             return;
         }
-        let Some(source) = self.m.read().compose.suggested.source.clone() else {
-            return;
-        };
-        let files = draft.attachments.clone();
-        self.composer_mut(pane).fetching_suggestion = Some(draft.id.clone());
-        let started = self.svc.spawn(
-            move |_| async move {
-                let mut fetched = Vec::with_capacity(files.len());
-                for file in files {
-                    let bytes = source.file(&file.url).await.map_err(|error| format!("{}: {error}", file.name))?;
-                    fetched.push((file, bytes));
-                }
-                Ok::<_, String>(fetched)
-            },
-            move |s, result, _| {
-                if s.open_id(pane).as_deref() != Some(&conversation) || s.composer(pane).fetching_suggestion.as_deref() != Some(&draft.id) {
-                    return false;
-                }
-                s.composer_mut(pane).fetching_suggestion = None;
-                if s.m.read().compose.suggested.find(&draft.id) != Some(&draft) {
-                    return true;
-                }
-                match result {
-                    Ok(files) => s.place_suggestion(target, &draft, files),
-                    Err(error) => s.show_toast(
-                        pane,
-                        format!("Could not insert the draft. Its attachment could not be fetched ({error})."),
-                        Some("Could not insert the draft because its attachment could not be fetched."),
-                    ),
-                }
-                true
-            },
-        );
-        if !started {
-            self.composer_mut(pane).fetching_suggestion = None;
+        // Place the draft text immediately so clicking Tab or Insert swaps
+        // without waiting on attachment downloads. When attachments are
+        // present, leave them owed (blocking Send) and fetch in the background.
+        let owed = !draft.attachments.is_empty();
+        self.place_suggestion(target, &draft, Vec::new());
+        if owed {
+            let now = self.ui.clock.now();
+            self.keep_suggestion_files(pane, now);
         }
     }
 
@@ -772,12 +752,16 @@ impl Teams {
             }
             Way::Behind | Way::After => {}
         }
-        let text = (!matches!(way, Way::Behind)).then(|| self.composer(pane).edit.text.trim_end().to_owned());
+        let text = (!matches!(way, Way::Behind) && pictures > 0).then(|| self.composer(pane).edit.text.trim_end().to_owned());
         let given = self.stage_suggestion_files(pane, &draft.id, files, text);
         {
             let mut model = self.m.write();
             let inbox = &mut model.compose.suggested;
-            inbox.staged_files.insert(conversation.clone(), (draft.id.clone(), given));
+            if given.len() == draft.attachments.len() {
+                inbox.staged_files.insert(conversation.clone(), (draft.id.clone(), given));
+            } else {
+                inbox.staged_files.remove(&conversation);
+            }
             inbox.files_refused.remove(&conversation);
         }
         self.composer_changed(pane);
@@ -863,7 +847,11 @@ impl Teams {
             inbox.placed.insert(draft.id.clone(), draft.text.trim().to_owned());
             inbox.displaced.remove(&conversation);
             inbox.changes.remove(&conversation);
-            inbox.staged_files.insert(conversation.clone(), (draft.id.clone(), given));
+            if given.len() == draft.attachments.len() {
+                inbox.staged_files.insert(conversation.clone(), (draft.id.clone(), given));
+            } else {
+                inbox.staged_files.remove(&conversation);
+            }
             inbox.files_refused.remove(&conversation);
         }
         let already_listed = self.m.read().compose.drafts.get(&conversation).is_some();
