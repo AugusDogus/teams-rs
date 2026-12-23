@@ -122,3 +122,37 @@ fn a_wrapped_hint_scrolls_to_tab_without_moving_the_controls() {
     press(&mut rt, Key::Tab, Mods::default());
     assert_eq!(rt.state.composer(Pane::Main).text(), words);
 }
+
+#[test]
+fn clicking_the_inline_tab_badge_inserts_one_line_and_multiline_drafts() {
+    // One-line draft: clicking Tab directly inserts the draft even though it sits on line 1.
+    let mut teams = fixtures();
+    teams.open(Pane::Main, DESIGN_REVIEW, None);
+    teams.focus_composer(Pane::Main);
+    let mut feed = Feed::parse(include_str!("../../../tests/fixtures/drafts/design-review.json")).expect("design review fixture");
+    feed.drafts[0].text = "Looks good to ship.".into();
+    teams.receive_draft_feed(feed);
+    let mut rt = runtime_sized(teams, (980.0, 680.0));
+    settle(&mut rt);
+    let tab = element(&rt, "insert-hint");
+    assert_eq!(tab.role, "button");
+    assert!(tab.visible[2] > 0.0 && tab.visible[3] > 0.0);
+    tap(&mut rt, "insert-hint");
+    settle(&mut rt);
+    assert_eq!(rt.state.composer(Pane::Main).text(), "Looks good to ship.");
+    assert!(element(&rt, "composer-input").focused);
+
+    // Multi-line draft: clicking ghost text away from Tab focuses without inserting; clicking Tab inserts.
+    let (mut rt, words) = long_hint((1150.0, 920.0));
+    let hint = element(&rt, "suggested-hint").rect;
+    rt.pointer_move(hint[0] + 12.0, hint[1] + 8.0);
+    rt.pointer_down(hint[0] + 12.0, hint[1] + 8.0);
+    rt.pointer_up(hint[0] + 12.0, hint[1] + 8.0);
+    settle(&mut rt);
+    assert!(rt.state.composer(Pane::Main).text().is_empty(), "clicking ghost text should focus, not insert");
+    assert!(element(&rt, "composer-input").focused);
+    tap(&mut rt, "insert-hint");
+    settle(&mut rt);
+    assert_eq!(rt.state.composer(Pane::Main).text(), words);
+    assert!(element(&rt, "composer-input").focused);
+}

@@ -40,7 +40,17 @@ pub fn hint(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
             names.join(", "),
         )
     };
-    let tab = t.hint("insert-hint", &["Tab"]);
+    let tab = crate::chrome::keeps_focus(
+        t.hint("insert-hint", &["Tab"])
+            .role("button")
+            .label("Insert suggested draft")
+            .help("Insert suggested draft (Tab)")
+            .hover(t.kit.c.hover)
+            .cursor(rune::Cursor::Pointer)
+            .on_press(move |s: &mut Teams| {
+                s.accept_suggested_hint(pane);
+            }),
+    );
     let style = t.message_font(look::BODY);
     // Its quotes marked as the box will draw them once it is put in.
     let quotes: Vec<rune::LineFill> = teams_core::util::quote_runs(&words)
@@ -72,7 +82,7 @@ pub fn hint(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
             .w_full()
             .max_h(lines * line)
             .scroll(rune::ScrollSpec { stick_bottom: false })
-            .child(hint.inert())
+            .child(hint.cursor(rune::Cursor::Text))
             .children(files)
             .scroll_bar(&t.kit),
     )

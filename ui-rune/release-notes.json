@@ -1,6 +1,7 @@
 {
   "0.1.54": [
-    "Pre-join in the meeting window now uses the same top toolbar as active calls with working window controls and no nested modal card."
+    "Pre-join in the meeting window now uses the same top toolbar as active calls with working window controls and no nested modal card.",
+    "Clicking the inline Tab badge on a suggested draft now inserts the draft, and blank composer toolbar space uses the normal cursor."
   ],
   "0.1.53": [
     "Suggested drafts with videos, images, or files now show attachment preview cards directly below the composer hint.",

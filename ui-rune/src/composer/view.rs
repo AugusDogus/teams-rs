@@ -271,14 +271,14 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
     let field = super::art::grow(s, pane, field, style, t.text, chips.as_deref().unwrap_or(&[]), exact);
     let mut text_area = col().key("composer-text-area").w_full().min_h(24.0);
     if let Some(suggested) = suggested {
-        // The field lies over the hint's first line: a press on the lines
-        // under it is the box's too, and gives it the keyboard (the GPUI
-        // app's hint focuses its field).
+        // Mount the empty field underneath the hint so the inline Tab button
+        // stays clickable even on a one-line draft, while presses elsewhere in
+        // the hint focus the field.
         text_area = text_area
             .cursor(rune::Cursor::Text)
             .on_press(move |s: &mut Teams| s.focus_composer(pane))
-            .child(suggested)
-            .child(field.wheel_passes_below().pin(Some(0.0), Some(0.0), Some(0.0), None));
+            .child(field.wheel_passes_below().pin(Some(0.0), Some(0.0), Some(0.0), None))
+            .child(suggested);
     } else {
         text_area = text_area.child(field);
     }
@@ -317,8 +317,10 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
     // emoji at the right, as the official client's has, beside where its
     // picker opens.)
     let tools = if forward { tools.justify_end() } else { tools };
-    // Disabled Send ignores the press. Let the row keep the box typing.
+    // Disabled Send ignores the press. Let the row keep the box typing without
+    // showing a clickable pointer cursor across blank toolbar space.
     let controls = row().w_full().items_center().preserve_focus_on_press(true)
+        .cursor(rune::Cursor::Default)
         .on_background_press(move |s: &mut Teams| s.focus_composer(pane))
         .child(tools).children((!forward).then_some(send));
     if forward {
