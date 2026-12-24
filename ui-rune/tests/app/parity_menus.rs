@@ -265,7 +265,7 @@ fn says(rt: &Runtime<Teams>, key: &str) -> Vec<String> {
 }
 
 #[test]
-fn m23_general_is_grouped_and_worded_as_the_gpui_apps_page() {
+fn m23_general_groups_settings_and_explains_what_streamer_mode_hides() {
     let mut rt = scene("chat");
     open_settings(&mut rt, SettingsPage::General);
     let page = says(&rt, "settings-page");
@@ -290,14 +290,14 @@ fn m23_general_is_grouped_and_worded_as_the_gpui_apps_page() {
     ];
     let places: Vec<usize> = order.iter().map(|words| at(words)).collect();
     assert!(places.windows(2).all(|w| w[0] < w[1]), "in order: {places:?}");
-    // Each row's copy is the GPUI app's one line.
+    // The privacy row distinguishes previews from messages in the open chat.
     for words in [
         "For new messages outside the open chat. Muted chats stay quiet.",
         "Play a sound with each notification.",
         super::shortcut("Formatting shows as you type (Ctrl+B, Ctrl+I, Ctrl+U).", "Formatting shows as you type (⌘B, ⌘I, ⌘U)."),
         "Ask before a message is deleted. Hold Shift while clicking Delete message to skip the question.",
         "Meetings and calls get their own window.",
-        "Blur names and pictures while you stream or record.",
+        "Mask names, blur avatars and hide message previews. Open messages stay readable.",
     ] {
         at(words);
     }

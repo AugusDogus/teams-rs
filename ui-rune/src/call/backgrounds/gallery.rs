@@ -125,8 +125,9 @@ pub(crate) fn gallery(s: &Teams, prefix: &'static str, width: f32, t: &Look) -> 
         let background = Background::Image(path.clone());
         let label = picture_label(&background, index, t);
         let pic = Pic::Local(path.to_string_lossy().into_owned());
-        let face = match s.m.read().media.picture(&pic) {
-            Some(picture) => el().w_full().h_full().pixels_fit(picture.pixels(), SurfaceFit::Fill).blur(t.picture_blur()).inert(),
+        let picture = s.m.read().media.picture(&pic);
+        let face = match picture.as_ref().and_then(|p| t.picture_pixels(p)) {
+            Some(pixels) => el().w_full().h_full().pixels_fit(pixels, SurfaceFit::Fill).blur(t.picture_blur()).inert(),
             None => col().center().w_full().h_full().child(text(&label).font(look::META).color(t.text).truncate()),
         };
         let on = current == background;

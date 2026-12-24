@@ -317,8 +317,7 @@ fn picker_row(s: &Teams, draft: &SuggestedDraft, n: usize, of: usize, pane: Pane
         Some(target) => match s.message_in(pane, target) {
             Some(message) => {
                 let said = teams_core::util::html_to_text(&message.html).split_whitespace().collect::<Vec<_>>().join(" ");
-                // (The names it holds are scrambled while the screen is shown.)
-                let said = t.scrubbed(&s.known_names(pane), &said).into_owned();
+                let said = t.message_preview(&said);
                 let who = if message.from_me { "you".to_owned() } else { t.shown(&message.sender).into_owned() };
                 // (A message of pictures alone has no words to show.)
                 if said.is_empty() { format!("Answers {who}, {} (a picture or a file)", message.display_time()) } else { format!("Answers {who}, {}: {said}", message.display_time()) }

@@ -52,6 +52,16 @@ impl Look {
         if self.streamer { Cow::Owned(scramble_names(words, known)) } else { Cow::Borrowed(words) }
     }
 
+    /// Snippets can contain short names or fragments that cannot be matched
+    /// against the directory. Keep them out of the accessible label too.
+    pub fn message_preview<'a>(&self, words: &'a str) -> &'a str {
+        if self.streamer && !words.is_empty() { "Preview hidden" } else { words }
+    }
+
+    pub(crate) fn picture_pixels<'a>(&self, picture: &'a crate::media::Picture) -> Option<&'a rune::Pixels> {
+        if self.streamer { picture.private_pixels() } else { Some(picture.pixels()) }
+    }
+
     /// How much a name's text is blurred: none outside streamer mode.
     pub fn name_blur(&self) -> f32 {
         if self.streamer { TEXT_BLUR } else { 0.0 }
@@ -113,6 +123,16 @@ pub fn scramble_names(words: &str, known: &[String]) -> String {
         .collect()
 }
 
+/// Render and copy the same masked prose. Leave mention text to the
+/// renderer (or `redact_mentions` for a copy) so it is scrambled just once.
+pub(crate) fn masked_prose(html: &str, known: &[String]) -> String {
+    teams_model::html::map_message_prose(html, |text, out| {
+        if !text.is_empty() {
+            out.push_str(&scramble_names(text, known));
+        }
+    })
+}
+
 /// `html` with each mention's text scrambled: an `<a href="mention:…">`
 /// as the app's HTML has them, or a `<span itemtype="…/Mention">` as a
 /// message cached before that came.
@@ -147,13 +167,12 @@ pub fn redact_mentions(html: &str) -> String {
     out
 }
 
-/// A message as a copy of it reads in streamer mode: its sender's and its
-/// quote's author's names scrambled, the known names in its quote and its
-/// subject, and its mentions.
+/// A message as a copy of it reads in streamer mode, including the
+/// sender, quoted author, mentions and known names in its prose.
 pub fn redacted_message(m: &MessageVm, known: &[String]) -> MessageVm {
     let mut m = m.clone();
     m.sender = scramble(&m.sender);
-    m.html = redact_mentions(&m.html);
+    m.html = redact_mentions(&masked_prose(&m.html, known));
     if let Some(reply) = m.reply.as_mut() {
         reply.author = scramble(&reply.author);
         reply.preview = scramble_names(&reply.preview, known);
@@ -211,6 +230,15 @@ mod tests {
         assert!(!out.contains("Isla") && !out.contains("Vale") && !out.contains("Bo Hart"), "{out}");
         assert!(out.contains(&format!(r#"<a href="mention:0">{}</a>"#, scramble("Isla"))), "{out}");
         assert!(out.contains(r#"<a href="https://x.example">a link</a>"#) && out.contains(r#"<span class="x">kept</span>"#), "{out}");
+    }
+
+    #[test]
+    fn prose_masking_preserves_markup_and_leaves_mentions_to_their_own_mask() {
+        let html = r#"<p>Thanks <b>Clara!</b> <a href="mention:0">Clara</a> <a href="https://larkspur.example/Clara">Clara</a> <code>Clara</code> Clarabelle</p>"#;
+        let masked = masked_prose(html, &["Clara".into()]);
+        let name = scramble("Clara");
+        assert_eq!(masked, format!(r#"<p>Thanks <b>{name}!</b> <a href="mention:0">Clara</a> <a href="https://larkspur.example/Clara">{name}</a> <code>Clara</code> Clarabelle</p>"#));
+        assert!(redact_mentions(&masked).contains(&format!(r#"<a href="mention:0">{name}</a>"#)));
     }
 
     #[test]

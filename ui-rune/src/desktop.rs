@@ -233,22 +233,15 @@ impl Teams {
     /// Show the notification for `msg` (tagged with its conversation, so a
     /// newer one replaces it and a click knows where to go), with the
     /// sender's picture when it is cached, else the app's icon, and the
-    /// sound when that is on. In streamer mode the banner, drawn on the
-    /// screen being shared, names nobody as the window doesn't: the
-    /// sender's and the chat's names scrambled, the names the window knows
-    /// of scrambled in the message, the app's icon for the picture.
+    /// sound when that is on. In streamer mode the banner uses scrambled
+    /// names, the app's icon and no message text.
     fn show_notification(&mut self, conv: &str, msg: &PushMessage) {
-        let streamer = self.m.read().prefs.streamer_mode;
-        let known_now = streamer.then(|| self.known_names(Pane::Main));
         let model = self.m.read();
+        let streamer = model.prefs.streamer_mode;
         let chat = model.sidebar.find(conv);
-        let (title, body) = if let Some(known_now) = known_now {
-            let (title, body) = teams_model::notify::text_shown(chat, msg, teams_model::streamer::scramble);
-            let mut known = (*known_now).clone();
-            known.push(msg.sender_name.clone());
-            known.sort_by(|a, b| b.len().cmp(&a.len()).then(a.cmp(b)));
-            known.dedup();
-            (title, crate::streamer::scramble_names(&body, &known))
+        let (title, body) = if streamer {
+            let (title, _) = teams_model::notify::text_shown(chat, msg, teams_model::streamer::scramble);
+            (title, "New message".to_owned())
         } else {
             teams_model::notify::text(chat, msg)
         };

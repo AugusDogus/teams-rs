@@ -32,9 +32,9 @@ pub fn scramble(name: &str) -> String {
 
 /// Names of everyone the window knows of: ourselves, the open chat's
 /// senders and the authors it quotes, the resolved ids' names, and the
-/// people in 1:1 and unnamed group chats. Only names of two words or more
-/// (a lone first name would match ordinary words), longest first so a
-/// scan matches "Wren Ashby" before "Wren".
+/// people in 1:1 and unnamed group chats. Limit first names to participants
+/// in the open conversation so a large directory doesn't mask ordinary
+/// words. Longest first so a scan matches "Wren Ashby" before "Wren".
 pub fn known_names<'a>(
     me: &str,
     messages: &[MessageVm],
@@ -53,6 +53,10 @@ pub fn known_names<'a>(
         }
     }
     names.retain(|n| n.split_whitespace().count() >= 2);
+    let participants = messages.iter().flat_map(|m| {
+        std::iter::once(m.sender.as_str()).chain(m.reply.as_ref().map(|r| r.author.as_str()))
+    });
+    names.extend(participants.filter_map(|n| n.split_whitespace().next()).map(str::to_owned));
     names.sort_by(|a, b| b.len().cmp(&a.len()).then(a.cmp(b)));
     names.dedup();
     names

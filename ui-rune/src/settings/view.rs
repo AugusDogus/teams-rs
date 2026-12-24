@@ -302,7 +302,7 @@ fn general(s: &Teams, t: &Look) -> El {
     ];
     let privacy = vec![
         toggle(s, Toggle::AnonymiseFiles, t, "Send attachments under a made-up name. Your own file keeps its name."),
-        toggle(s, Toggle::StreamerMode, t, "Blur names and pictures while you stream or record."),
+        toggle(s, Toggle::StreamerMode, t, "Mask names, blur avatars and hide message previews. Open messages stay readable."),
     ];
     settings::page(t.paint(), "general", [
         section(t, "Notifications", notifications),

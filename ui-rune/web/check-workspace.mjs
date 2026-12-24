@@ -54,6 +54,51 @@ try {
       await page.waitForFunction(text => document.querySelector('#sandbox [role="main"], #sandbox main')?.textContent.includes(text), text);
     }
 
+    if (!mobile) {
+      // CPU painting can ignore blur layers. Check the actual avatar inside
+      // the circle, away from its outline, before and after both toggles.
+      await press(page.getByRole('link', { name: 'Try the demo' }));
+      const thanks = sandbox.getByRole('article', { name: /\. Thanks \w+!$/ });
+      const waiting = sandbox.getByRole('list', { name: 'Waiting on you' });
+      const avatarDetail = () => thanks.getByRole('img').evaluate(face => {
+        const canvas = document.querySelector('canvas#demo');
+        const area = canvas.getBoundingClientRect();
+        const box = face.getBoundingClientRect();
+        const scale = canvas.width / area.width;
+        const x = (box.x - area.x + box.width / 4) * scale;
+        const y = (box.y - area.y + box.height / 2) * scale;
+        const row = canvas.getContext('2d').getImageData(x, y, box.width * scale / 2, 1).data;
+        let contrast = 0;
+        for (let i = 4; i < row.length; i++) contrast = Math.max(contrast, Math.abs(row[i] - row[i - 4]));
+        return contrast;
+      });
+      const original = await avatarDetail();
+      assert(original > 50, 'the fixture avatar has sharp details');
+      assert.match(await waiting.ariaSnapshot(), /Clara:/);
+      for (const enabled of [true, false]) {
+        await explore('notifications');
+        const dialog = sandbox.getByRole('dialog', { name: 'Settings' });
+        const privacy = dialog.getByRole('switch', { name: 'Streamer mode' });
+        const bounds = await dialog.boundingBox();
+        assert(bounds);
+        await page.mouse.move(bounds.x + bounds.width * 0.67, bounds.y + bounds.height * 0.65);
+        for (let step = 0; step < 10; ++step) {
+          const rect = await privacy.boundingBox();
+          if (rect && rect.y + rect.height < bounds.y + bounds.height - 20) break;
+          await page.mouse.wheel(0, 230);
+        }
+        await hit(privacy);
+        await dialog.getByRole('switch', { name: 'Streamer mode', checked: enabled }).waitFor();
+        await hit(dialog.getByRole('button', { name: 'Close settings' }));
+        await dialog.waitFor({ state: 'hidden' });
+        assert.equal((await waiting.ariaSnapshot()).includes('Clara:'), !enabled);
+        assert.equal((await thanks.ariaSnapshot()).includes('Clara'), !enabled);
+        const detail = await avatarDetail();
+        if (enabled) assert(detail < original / 4, 'the CPU canvas still shows the original face');
+        else assert.equal(detail, original, 'the original avatar returns');
+      }
+    }
+
     await explore('planning');
     await hit(button('View recap'));
     await hit(button('Play here'));

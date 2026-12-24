@@ -480,7 +480,7 @@ fn context_bar(pane: Pane, c: &Composer, t: &Look, square: bool) -> Option<El> {
         Context::Reply(r) => {
             // One line, cut by the bar's width (not at 80 characters,
             // mid-word with no mark).
-            let preview = r.preview.split_whitespace().collect::<Vec<_>>().join(" ");
+            let preview = t.message_preview(&r.preview).split_whitespace().collect::<Vec<_>>().join(" ");
             let who = row()
                 .min_w(0.0)
                 .gap(4.0)

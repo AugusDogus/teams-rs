@@ -224,8 +224,11 @@ impl Teams {
     }
 
     fn hit_item(&self, hit: &MessageHit) -> Item {
-        let preview = teams_core::util::html_to_text(&hit.preview).replace('\n', " ");
-        let chat_title = self.m.read().sidebar.title_of(&hit.conversation_id).map(str::to_owned).unwrap_or_else(|| hit.to.clone());
+        let model = self.m.read();
+        let chat_title = model.sidebar.title_of(&hit.conversation_id).map(str::to_owned).unwrap_or_else(|| hit.to.clone());
+        let subtitle = (!model.prefs.streamer_mode).then(|| {
+            teams_core::util::html_to_text(&hit.preview).replace('\n', " ").chars().take(120).collect()
+        });
         let sender = if hit.sender.is_empty() { "Message".to_owned() } else { hit.sender.clone() };
         let to = if hit.conversation_id.ends_with("@unq.gbl.spaces") { "to" } else { "in" };
         Item {
@@ -234,7 +237,7 @@ impl Teams {
             title_rest: (!chat_title.is_empty() && chat_title != sender).then(|| format!("{to} {chat_title}")),
             title: sender,
             named: true,
-            subtitle: Some(preview.chars().take(120).collect()),
+            subtitle,
             trailing: hit.time.as_deref().and_then(teams_model::vm::rel_time),
             action: Action::OpenMessage { conv: hit.conversation_id.clone(), msg_id: hit.message_id.clone(), root: hit.parent_id.clone(), title: chat_title },
         }

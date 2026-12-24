@@ -170,13 +170,13 @@ fn in_streamer_mode_a_notification_names_nobody_and_shows_no_face() {
     let mut s = window(Mode::Live, &record);
     s.m.write().prefs.streamer_mode = true;
     let mut msg = message(NOW, SOMEONE, &[]);
-    msg.content = "<p>Ask Jordan Price about it</p>".into();
+    msg.content = "<p>Ask Jordan Price and Nora about it</p>".into();
     s.on_pushes(pushed(DESIGN_REVIEW, msg));
     let asked = record.take();
     let [Asked::Show(shown)] = asked.as_slice() else { panic!("one notification: {asked:?}") };
     let (person, chat) = (scramble("Jordan Price"), scramble("Design review"));
     assert_eq!(shown.title, format!("{person} in {chat}"));
-    assert_eq!(shown.body, format!("Ask {person} about it"));
+    assert_eq!(shown.body, "New message", "even short names in the message must stay private");
     assert!(!matches!(shown.image, Some(Picture::Rgba(_))), "the app's icon, never the sender's picture");
 }
 

@@ -530,7 +530,7 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
             &bar,
             model.emoji.rev,
             s.thread_root().as_deref() == Some(m.id.as_str()),
-            known_slice.len(),
+            t.streamer.then_some((model.sidebar.rev, model.panes[pane.ix()].rev, known_slice.len())),
             crate::viewers::card::version(&model.previews, &m.files),
             files_ver,
             // A list of who reacted closed a moment ago: its chips' rest.
@@ -564,8 +564,12 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
         }
         if !setup {
             let author = if m.from_me { "You".into() } else { t.shown(&m.sender).into_owned() };
-            let body = teams_core::util::html_to_text(&m.html);
-            let spoken = if t.streamer { crate::streamer::scramble_names(&body, known_slice) } else { body };
+            let spoken = if t.streamer {
+                let body = teams_core::util::html_to_text(&crate::streamer::redact_mentions(&m.html));
+                crate::streamer::scramble_names(&body, known_slice)
+            } else {
+                teams_core::util::html_to_text(&m.html)
+            };
             c = c.role("article").label(format!("{author}, {}. {spoken}", m.display_time()));
             let edit = proposal.as_ref().map(|proposal| crate::composer::suggested::edits::view(pane, m, proposal, &t));
             c = c.child(col().w_full().max_w(MAX_W)
@@ -888,7 +892,7 @@ fn bubble(s: &Teams, pane: Pane, m: &MessageVm, wide: bool, flash: Option<bool>,
         }
         None => {
             let root = m.thread_root.as_deref() == Some(m.id.as_str());
-            let shape = body::Shape { lit, me: &s.m.read().me.name, picture_w: room.picture, post: root };
+            let shape = body::Shape { lit, me: &s.m.read().me.name, known, picture_w: room.picture, post: root };
             let body = body::body_shaped(pane, m, crate::html_view::Art { media, custom: &s.m.read().emoji.custom }, t, color, shape, forward);
             b.child(if faint { body.opacity(FAINT) } else { body })
         }

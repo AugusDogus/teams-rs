@@ -21,6 +21,8 @@ pub mod anim;
 pub mod keep;
 pub mod lightbox;
 mod load;
+#[cfg(test)]
+mod privacy_tests;
 pub mod worker;
 
 pub use load::{message_animations, message_pictures};
@@ -29,7 +31,7 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use rune::{Image, ImageCache, Pixels, Waker};
@@ -169,12 +171,33 @@ impl Pic {
 #[derive(Clone)]
 pub struct Picture {
     image: Image,
+    blurred: Arc<OnceLock<Option<Pixels>>>,
     pub(crate) page_ground: Option<[u8; 3]>,
 }
 
 impl Picture {
+    fn new(image: Image) -> Self {
+        Self { image, blurred: Arc::default(), page_ground: None }
+    }
+
     pub fn pixels(&self) -> &Pixels {
         self.image.pixels()
+    }
+
+    /// Rune can skip layer blur on CPU. Only hand the renderer an already
+    /// blurred thumbnail in streamer mode, even in the first frame. Cloned
+    /// handles share the result until the source picture is replaced.
+    pub(crate) fn private_pixels(&self) -> Option<&Pixels> {
+        self.blurred.get_or_init(|| {
+            // At most 15 pixels on the long edge. Keep the blur proportional
+            // to the picture so even a large profile card reveals no detail.
+            let [w, h] = self.image.size()?;
+            let level = w.max(h).checked_ilog2()?.saturating_sub(3) as usize;
+            let (w, h, rgba) = self.image.mip_to_rgba(level)?;
+            let small = image::RgbaImage::from_raw(w, h, rgba)?;
+            let blurred = image::imageops::blur(&small, w.max(h) as f32 / 4.0);
+            Some(Pixels::from_rgba(w, h, blurred.into_raw()))
+        }).as_ref()
     }
 
     /// Its size in pixels.
@@ -368,7 +391,7 @@ impl Media {
                 log::warn!("bundled picture {pic:?} didn't decode: {e}");
                 continue;
             }
-            let shown = Shown { bytes: decoded_bytes(&image), picture: Picture { image, page_ground: None } };
+            let shown = Shown { bytes: decoded_bytes(&image), picture: Picture::new(image) };
             self.bytes += shown.bytes;
             self.bundled.insert(pic.clone());
             self.entries.insert(pic, Entry { slot: Slot::Ready(shown), used: 0 });
@@ -538,7 +561,7 @@ impl Media {
                     {
                         self.worker.run(worker::Job::Page { pic: pic.clone(), image: image.clone() });
                     }
-                    let shown = Shown { bytes: decoded_bytes(&image), picture: Picture { image, page_ground: None } };
+                    let shown = Shown { bytes: decoded_bytes(&image), picture: Picture::new(image) };
                     self.bytes += shown.bytes;
                     if let Some(old) = &stale {
                         self.bytes = self.bytes.saturating_sub(old.bytes);

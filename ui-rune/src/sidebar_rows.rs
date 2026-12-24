@@ -71,7 +71,6 @@ pub fn list(s: &Teams) -> El {
         room: ((s.ui.shell.sidebar_w() - 109.0) / 6.4).max(0.0) as usize,
         now: chrono::Utc::now(),
         drag_mark,
-        known: OnceCell::new(),
         team_labels: OnceCell::new(),
         team_hint: Cell::new(0),
         waiting_by_channel: OnceCell::new(),
@@ -123,7 +122,7 @@ pub fn list(s: &Teams) -> El {
 
 /// Per-frame state shared across all visible sidebar rows so repeated scans
 /// (team tile disambiguation, waiting counts, filter highlight, section
-/// headers, wall clock, streamer known names) run at most once per frame.
+/// headers, wall clock) run at most once per frame.
 struct RowCtx {
     t: Rc<Look>,
     in_chat_view: bool,
@@ -132,7 +131,6 @@ struct RowCtx {
     room: usize,
     now: chrono::DateTime<chrono::Utc>,
     drag_mark: Option<(String, DropMark)>,
-    known: OnceCell<Rc<Vec<String>>>,
     team_labels: OnceCell<Vec<String>>,
     team_hint: Cell<usize>,
     waiting_by_channel: OnceCell<HashMap<String, usize>>,
@@ -142,10 +140,6 @@ struct RowCtx {
 impl RowCtx {
     fn drop_mark(&self, key: &str) -> Option<DropMark> {
         self.drag_mark.as_ref().and_then(|(over, mark)| (over == key).then_some(*mark))
-    }
-
-    fn known_names(&self, s: &Teams) -> &[String] {
-        self.known.get_or_init(|| s.known_names(Pane::Main)).as_slice()
     }
 
     fn team_label(&self, teams: &[TeamVm], id: &str) -> &str {
@@ -401,7 +395,7 @@ fn build_row(s: &Teams, i: usize, ctx: &RowCtx) -> El {
             let live = model.call.chat_is_live(&chat.id);
             let v = ConvVersion {
                 title: &chat.title,
-                preview: &chat.preview,
+                preview: ctx.t.message_preview(&chat.preview),
                 media: chat.preview_icon.map(PreviewMedia::of),
                 face: FaceState::of(chat, &model),
                 person: chat.user_id.as_deref(),
@@ -413,26 +407,13 @@ fn build_row(s: &Teams, i: usize, ctx: &RowCtx) -> El {
                 room: if !chat.titled && chat.title.contains(", ") { ctx.room } else { 0 },
                 live,
                 look: ctx.t.rev,
-                known_key: model.prefs.streamer_mode.then_some((
-                    model.sidebar.rev,
-                    model.panes[Pane::Main.ix()].rev,
-                    model.sidebar.names.len(),
-                    model.me.name.as_str(),
-                )),
                 section: ctx.section_kind_at(&model.sidebar.rows, i),
                 mark: ctx.drop_mark(&key),
             };
             memo(key, &v, || {
                 let t: &Look = &ctx.t;
-                // In streamer mode the names the window knows of are scrambled in
-                // the last message's line.
-                let preview: Cow<'_, str> = if model.prefs.streamer_mode {
-                    Cow::Owned(crate::streamer::scramble_names(v.preview, ctx.known_names(s)))
-                } else {
-                    Cow::Borrowed(v.preview)
-                };
                 let (id, menu_id, unread) = (chat.id.clone(), chat.id.clone(), chat.unread);
-                let mut slot = slot(52.0, marked(conv_row(t, chat, &v, &preview), v.mark, t))
+                let mut slot = slot(52.0, marked(conv_row(t, chat, &v), v.mark, t))
                     .role("button").label(t.shown(&chat.title).into_owned()).focusable(true).keyboard_focus_only().press_on_return()
                     .on_press(move |s: &mut Teams, tx: &mut Tx| s.open_from_sidebar(&id, tx))
                     .on_secondary_press(move |s: &mut Teams, p, tx| row_menu(s, &menu_id, MenuTarget::Chat, unread, p, tx));
@@ -781,8 +762,6 @@ struct ConvVersion<'a> {
     /// A call is known to be running in it.
     live: bool,
     look: u64,
-    /// Matches `Teams::known_names(Pane::Main)`'s cache key in streamer mode.
-    known_key: Option<(u64, u64, usize, &'a str)>,
     /// The section kind it is listed under (its drags and drops), and what a
     /// drag over it draws.
     section: SectionKind,
@@ -809,7 +788,7 @@ impl PreviewMedia {
 
 /// A chat: its avatar, title over its last message, and its age under the
 /// unread dot.
-fn conv_row(t: &Look, chat: &ChatVm, line: &ConvVersion<'_>, preview: &str) -> El {
+fn conv_row(t: &Look, chat: &ChatVm, line: &ConvVersion<'_>) -> El {
     // A chat you have read rests a step greyer, so an unread one is told
     // by its brightness as well as its weight; the open one is as bright
     // (the GPUI app's).
@@ -831,6 +810,7 @@ fn conv_row(t: &Look, chat: &ChatVm, line: &ConvVersion<'_>, preview: &str) -> E
     // The preview well under the title, so the list reads as names; an
     // unread one a step brighter.
     let said = if line.unread { t.sidebar_text } else { t.tertiary };
+    let preview = line.preview;
     let preview = match line.media {
         None => text(preview).font(look::ROW_PREVIEW).color(said).truncate().shrink(),
         Some(kind) => {

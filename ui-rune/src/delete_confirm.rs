@@ -39,7 +39,7 @@ impl Teams {
 pub(crate) fn view(s: &Teams) -> Option<El> {
     let confirmation = s.ui.layers.delete_confirm.as_ref()?;
     let t = Look::current();
-    let preview = if t.streamer { crate::streamer::scramble_names(&confirmation.preview, &s.known_names(confirmation.pane)) } else { confirmation.preview.clone() };
+    let preview = t.message_preview(&confirmation.preview);
     let close = |s: &mut Teams| s.close_layer(Layer::DeleteConfirm);
     let cancel = Button::new("Cancel").tone(ButtonTone::Ghost).on_press(close).build(t.paint()).key("delete-confirm-cancel").press_on_return();
     let delete = Button::new("Delete").tone(ButtonTone::Danger).on_press(Teams::confirm_message_delete)

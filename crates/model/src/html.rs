@@ -185,6 +185,16 @@ fn has_potential_emoji(s: &str) -> bool {
 /// `html` with `f` applied to each run of text between tags, other than
 /// inside `<code>` and `<pre>`; the tags themselves pass through untouched.
 fn map_text_nodes(html: &str, f: impl Fn(&str, &mut String)) -> String {
+    map_text_nodes_except(html, |_| false, f)
+}
+
+/// Transform prose without changing tags, code or structured mentions.
+/// The latter have their own name masking, including single-word aliases.
+pub fn map_message_prose(html: &str, f: impl Fn(&str, &mut String)) -> String {
+    map_text_nodes_except(html, |tag| tag.contains("href=\"mention:") || tag.contains("schema.skype.com/Mention"), f)
+}
+
+fn map_text_nodes_except(html: &str, skip: impl Fn(&str) -> bool, f: impl Fn(&str, &mut String)) -> String {
     let mut out = String::with_capacity(html.len() + 64);
     let mut rest = html;
     let mut verbatim: Option<&str> = None;
@@ -205,7 +215,7 @@ fn map_text_nodes(html: &str, f: impl Fn(&str, &mut String)) -> String {
         let name = tag.trim_start_matches('<').trim_start_matches('/');
         let name = name.split(|c: char| c == '>' || c.is_whitespace()).next().unwrap_or("");
         match verbatim {
-            None if tag.starts_with("<code") || tag.starts_with("<pre") => verbatim = Some(name),
+            None if tag.starts_with("<code") || tag.starts_with("<pre") || skip(tag) => verbatim = Some(name),
             Some(open) if tag.starts_with("</") && name == open => verbatim = None,
             _ => {}
         }

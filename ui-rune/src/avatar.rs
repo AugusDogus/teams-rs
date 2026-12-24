@@ -125,15 +125,15 @@ pub fn person(name: &str, key: &str, picture: Option<&Picture>, size: f32) -> El
         let (bg, fg) = look::avatar(key);
         return col().role("image").label(name.into_owned()).size(size, size).radius(r).fill(bg).center().child(icon(&icons::PHONE, size * 0.45).color(fg));
     }
-    match picture {
-        Some(picture) if t.streamer => el()
+    match picture.and_then(|p| t.picture_pixels(p)) {
+        Some(pixels) if t.streamer => el()
             .role("image")
             .label(name.into_owned())
             .size(size, size)
             .radius(r)
             .clip_rounded(r)
-            .child(el().size(size, size).pixels_fit(picture.pixels(), SurfaceFit::Fill).blur(t.picture_blur())),
-        Some(picture) => el().role("image").label(name.into_owned()).size(size, size).radius(r).pixels_fit(picture.pixels(), SurfaceFit::Fill),
+            .child(el().size(size, size).pixels_fit(pixels, SurfaceFit::Fill).blur(t.picture_blur())),
+        Some(pixels) => el().role("image").label(name.into_owned()).size(size, size).radius(r).pixels_fit(pixels, SurfaceFit::Fill),
         None => {
             let (bg, fg) = look::avatar(key);
             initials(&name, size, bg, fg, r, (size * 0.4).max(9.0))

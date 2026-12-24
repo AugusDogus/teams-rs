@@ -20,7 +20,7 @@ use crate::avatar::{self, Face};
 use crate::icons;
 use crate::look::{self, Look};
 use crate::media::Pic;
-use crate::state::{Pane, Teams};
+use crate::state::Teams;
 
 /// The widest the feed is drawn, down the middle of its view (the view
 /// sets the column: `view.rs`).
@@ -350,9 +350,8 @@ fn activity_row(s: &Teams, ix: usize, key: String, t: &Look) -> El {
     };
     let art = reaction.as_deref().is_some_and(|k| m.media.picture(&crate::reactions::reaction_pic(k)).is_some());
     let time = feed_time(a, today());
-    let known = s.known_names(Pane::Main);
     let unread = !a.read;
-    let version = ((&a.id, a.read, &a.actor, &a.preview), (&line.verb, &line.lead, &line.words), (&reaction, art, m.emoji.rev), &time, (picture.is_some(), &actor_id), (t.rev, known.len()));
+    let version = ((&a.id, a.read, &a.actor, &a.preview), (&line.verb, &line.lead, &line.words), (&reaction, art, m.emoji.rev), &time, (picture.is_some(), &actor_id), t.rev);
     memo(key.clone(), version, || {
         let face = reaction.as_deref().map(|k| crate::reactions::chips::face(k, FACE, &m.emoji, &m.media));
         let actor = t.name(&a.actor).font(if unread { LINE_UNREAD } else { LINE }).color(if line.asks || unread { t.text } else { t.secondary });
@@ -366,7 +365,7 @@ fn activity_row(s: &Teams, ix: usize, key: String, t: &Look) -> El {
         // "image": said as what it was, with its glyph.
         // ListRow's custom title is decorative to assistive technology,
         // so include the same scrubbed preview in its accessible name.
-        let preview = if line.picture { "A picture".to_owned() } else { format!("{}{}", line.lead, t.scrubbed(&known, &line.words)) };
+        let preview = if line.picture { "A picture".to_owned() } else { format!("{}{}", line.lead, t.message_preview(&line.words)) };
         let said = format!("{}{} {}. {preview}", if unread { "Unread. " } else { "" }, t.shown(&a.actor), line.verb);
         let second = if line.picture {
             row().key("activity-words").gap(6.0).items_center().child(icon(&icons::IMAGE, 13.0).color(t.secondary)).child(text(preview).font(WORDS).color(t.secondary))
@@ -412,7 +411,7 @@ fn run_row(s: &Teams, rows: &[usize], key: String, t: &Look) -> El {
     let line = first_line(actor, verb, faces, feed_time(first, today()), unread, t);
     // Where the latest of them was, then its message's words.
     let lead = format!("{} · ", s.said_place(first));
-    let latest = if first.preview.eq_ignore_ascii_case("image") { "A picture".to_owned() } else { t.scrubbed(&s.known_names(Pane::Main), &first.preview).into_owned() };
+    let latest = if first.preview.eq_ignore_ascii_case("image") { "A picture" } else { t.message_preview(&first.preview) };
     let second = text(format!("{lead}{latest}")).key("activity-words").font(WORDS).color(t.secondary).spans(vec![Span::new(0, lead.len()).color(t.tertiary)]).truncate();
     let words = col().grow(1.0).min_w(0.0).gap(1.0).child(line).child(second);
     let picture = el().size(AVATAR_W, AVATAR_W).child(avatar::person(&first.actor, &actor_id, picture.as_ref(), AVATAR_W));

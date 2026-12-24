@@ -19,7 +19,7 @@ use crate::avatar;
 use crate::icons;
 use crate::look::{self, Look};
 use crate::media::Pic;
-use crate::state::{Model, Pane, Teams};
+use crate::state::{Model, Teams};
 
 /// How many of them the sidebar lists before "N more".
 pub const LISTED: usize = 4;
@@ -146,7 +146,6 @@ pub fn section(s: &Teams, t: &Look) -> Option<El> {
         return None;
     }
     let k = &t.kit;
-    let known = s.known_names(Pane::Main);
     let head = row()
         .key("waiting-head")
         .h(28.0)
@@ -169,9 +168,9 @@ pub fn section(s: &Teams, t: &Look) -> Option<El> {
         let title = t.name(&w.title).font(look::LABEL_STRONG).color(t.sidebar_text).truncate().grow(1.0).min_w(0.0);
         let title = if t.streamer { title } else { title.help_when_truncated(w.title.as_str()) };
         // Who said what, its time at the end of its line, as a chat row's is.
-        let preview = t.scrubbed(&known, &w.line);
+        let preview = t.message_preview(&w.line);
         let label = format!("{}: {}, {preview}", w.kind, t.shown(&w.title));
-        let line = text(preview.into_owned()).font(look::ROW_PREVIEW).color(t.sidebar_text).truncate().grow(1.0).min_w(0.0);
+        let line = text(preview).font(look::ROW_PREVIEW).color(t.sidebar_text).truncate().grow(1.0).min_w(0.0);
         let when = w.when.as_ref().map(|when| text(when).font(look::AGE).color(t.tertiary).shrink_by(0.0));
         let words = col()
             .w_full()

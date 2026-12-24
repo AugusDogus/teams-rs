@@ -82,6 +82,8 @@ pub struct Forward {
 /// wide a picture may be, and whether it is a channel's post.
 #[derive(Clone, Copy)]
 pub struct Shape<'a> {
+    /// Names to mask in ordinary message text while streaming.
+    pub known: &'a [String],
     /// Our name: a mention of it is boxed (none where it isn't known).
     pub me: &'a str,
     /// The widest a picture is drawn.
@@ -95,7 +97,7 @@ pub struct Shape<'a> {
 
 impl Default for Shape<'_> {
     fn default() -> Self {
-        Shape { lit: &[], me: "", picture_w: PICTURE_W, post: false }
+        Shape { lit: &[], me: "", known: &[], picture_w: PICTURE_W, post: false }
     }
 }
 
@@ -132,6 +134,7 @@ pub fn body_shaped(pane: Pane, m: &MessageVm, art: Art, look: &Look, color: Colo
             Segment::Html(h) => {
                 let h = super::address::shortened_links(&h).0;
                 let h = if shape.post { super::address::post_title(&h) } else { h };
+                let h = if look.streamer { crate::streamer::masked_prose(&h, shape.known) } else { h };
                 html_view::piece(&h, &mut Ctx::new(look, color, format!("b{n}")).message().me(shape.me).menu_of(pane, &m.id).emoji_art(art).within(Surface::Transcript(pane)))
             }
             Segment::Code { language, code } => Ctx::new(look, color, format!("b{n}")).message().within(Surface::Transcript(pane)).code_block(language.as_deref(), &code),

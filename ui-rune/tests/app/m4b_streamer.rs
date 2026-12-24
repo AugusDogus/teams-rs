@@ -97,6 +97,63 @@ fn the_scenes_do_name_their_people_with_streamer_mode_off() {
 }
 
 #[test]
+fn streamer_mode_hides_short_senders_and_unstructured_previews_even_after_a_toggle() {
+    let mut s = testing::with_activity();
+    let snippet = "Ask Nora about the build";
+    {
+        let sidebar = &mut s.m.write().sidebar;
+        for chat in sidebar.recent.iter_mut().chain(sidebar.folders.iter_mut().flat_map(|folder| &mut folder.chats)) {
+            chat.preview = snippet.into();
+        }
+    }
+    s.refresh_sidebar();
+    let mut rt = testing::runtime_sized(s, (1100.0, 1450.0));
+    let visible = |rt: &Runtime<Teams>, needle: &str| {
+        words(rt).iter().any(|(path, text)| {
+            (path.contains("/waiting-on-you/") || path.contains("/sidebar-rows/")) && text.contains(needle)
+        })
+    };
+    for private in [false, true, false] {
+        rt.update(|s, _| s.m.write().prefs.streamer_mode = private);
+        frames(&mut rt);
+        for needle in ["Clara:", "spacing tokens", snippet] {
+            assert_eq!(visible(&rt, needle), !private, "{needle} with streamer mode {private}");
+        }
+    }
+}
+
+#[test]
+fn participant_first_names_are_masked_in_prose_and_copies() {
+    let mut s = testing::fixtures();
+    s.open(Pane::Main, testing::DESIGN_REVIEW, None);
+    let mut rt = runtime(s);
+    for private in [false, true, false] {
+        rt.update(|s, _| s.m.write().prefs.streamer_mode = private);
+        frames(&mut rt);
+        let drawn = words(&rt);
+        let expected = if private { format!("Thanks {}!", scramble("Clara")) } else { "Thanks Clara!".to_owned() };
+        assert!(drawn.iter().any(|(_, text)| text == &expected), "{expected}");
+        assert_eq!(drawn.iter().any(|(_, text)| text.contains("Thanks Clara!")), !private);
+        let model = rt.state.m.read();
+        let Some(chat) = &model.panes[Pane::Main.ix()].conv else { panic!("missing chat") };
+        let Some(message) = chat.messages().iter().find(|m| m.html.contains("Thanks Clara!")) else { panic!("missing fixture") };
+        assert!(rt.state.message_copy_text(message).contains(&expected));
+    }
+}
+
+#[test]
+fn streamer_mode_omits_activity_snippets_from_text_and_labels() {
+    let mut rt = runtime(testing::activity());
+    for private in [false, true, false] {
+        rt.update(|s, _| s.m.write().prefs.streamer_mode = private);
+        frames(&mut rt);
+        let drawn = words(&rt);
+        assert_eq!(drawn.iter().any(|(_, text)| text.contains("can you check the spacing tokens?")), !private);
+        assert!(drawn.iter().any(|(_, text)| text.contains("mentioned you")));
+    }
+}
+
+#[test]
 fn names_are_blurred_and_pictures_blurred_inside_their_frames() {
     let (_, streamer) = testing::scenes().iter().find(|(n, _)| *n == "streamer").unwrap_or_else(|| panic!("no streamer scene"));
     let mut s = testing::fixtures();
@@ -136,8 +193,7 @@ fn the_calendars_menu_blurs_each_calendars_name_and_its_owners() {
 
 #[test]
 fn the_typing_line_draws_first_names_as_names() {
-    // A first name alone isn't among the known names, so the line draws
-    // each typist apart, scrambled and blurred.
+    // A typist may have sent nothing yet. Mask the name directly.
     let mut s = showcase();
     s.m.write().prefs.streamer_mode = true;
     let mut rt = runtime(s);
