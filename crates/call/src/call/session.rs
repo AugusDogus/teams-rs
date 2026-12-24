@@ -720,17 +720,19 @@ async fn run_call(
             }
         }
     };
-    let Bound { auth, trouter_base, chain_id, from, mut frames_rx, .. } = bound;
+    let Bound { mut auth, trouter_base, chain_id, from, mut frames_rx, .. } = bound;
     let (answer_tx, mut answer_rx) = mpsc::unbounded_channel::<String>();
-    let sig = Signalling { trouter_base: &trouter_base, http: &http, skype_token: &auth.skype_token, chain_id: &chain_id, from: &from };
     // Where an answered call's video is signalled: told in the answer to
     // our acceptance.
     let mut answered_links: Option<MediaLinks> = None;
     // And where an offer of our own goes, in a call between two people.
     let mut renegotiation: Option<Renegotiation> = None;
+    // A camera choice made before an incoming call was accepted.
+    let mut early_camera: Option<(CameraSource, crate::call::background::Background)> = None;
     let (controller, meeting, meeting_preferences) = match &target {
         Target::Live { conversation_url, meeting } => (conversation_url.clone(), Some(meeting.clone()), None),
         Target::Incoming(invite) => {
+            let sig = Signalling { trouter_base: &trouter_base, http: &http, skype_token: &auth.skype_token, chain_id: &chain_id, from: &from };
             // Attach to the call (joining its conversation in the same
             // request), tell the caller we are ringing, and wait for the
             // person to answer or decline; the caller may give up first.
@@ -742,9 +744,10 @@ async fn run_call(
             let _ = state_tx.send(CallState::Ringing);
             let media = answer_media.clone().context("an incoming call keeps its media options")?;
             match ring_until_answered(&sig, invite, &attached, &mut control, &mut frames_rx, media).await? {
-                Some((call, answer, links)) => {
+                Some((call, answer, links, pending_camera)) => {
                     renegotiation = links.renegotiation.map(|url| Renegotiation { url, shaped_as: invite.offer.clone(), media_leg_id: invite.media_leg_id.clone() });
                     answered_links = links.media;
+                    early_camera = pending_camera;
                     early_offer = Some((call, answer.clone(), answer));
                 }
                 None => {
@@ -845,6 +848,7 @@ async fn run_call(
         // other half of why a video slot came back unnamed.
         log::info!("join response: {body}");
         if let Some(recorder) = &media_opts.recorder {
+            let sig = Signalling { trouter_base: &trouter_base, http: &http, skype_token: &auth.skype_token, chain_id: &chain_id, from: &from };
             cloud = cloud::Cloud::new(recorder, &body, &ep_url("add"), &sig);
         }
         if let Some(parts) = serde_json::from_str::<serde_json::Value>(&body)
@@ -891,16 +895,19 @@ async fn run_call(
     // applyChannelParameters (the video signaling).
     let mut media_links: Option<MediaLinks> = answered_links;
     let mut md_request_id: u32 = 1;
-    let mut camera_on = false;
+    let mut camera_on = early_camera.is_some();
     // The camera and mute as last set, carried onto a renegotiated session.
-    let mut camera_device: Option<(CameraSource, crate::call::background::Background)> = None;
+    let mut camera_device: Option<(CameraSource, crate::call::background::Background)> = early_camera;
     let mut muted = start_muted;
     // We told Teams the share slot is live; retracted when capture ends.
     let mut share_signaled = false;
     // Camera/share toggled before media was up: signal once it is. (Doing it
     // at acceptance stalled the controller for 11s with a 504 and, worse,
     // held up applying the answer.)
-    let mut video_signal_pending = false;
+    let mut video_signal_pending = camera_on;
+    if let Some((source, background)) = camera_device.clone() {
+        call.set_camera(true, source, background);
+    }
     let mut state_seq = 1i64;
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     // Subscription watchdog: last seen frame seq per receive slot and when it
@@ -977,7 +984,10 @@ async fn run_call(
             f = frames_rx.recv() => match f {
                 Some(frame) => {
                     log_frame(&frame);
-                    if let Some(c) = &mut cloud { c.frame(&frame, &sig); }
+                    if let Some(c) = &mut cloud {
+                        let sig = Signalling { trouter_base: &trouter_base, http: &http, skype_token: &auth.skype_token, chain_id: &chain_id, from: &from };
+                        c.frame(&frame, &sig);
+                    }
                     match call_event(&frame) {
                         Some(CallEvent::Ringing) if !connected => {
                             let _ = state_tx.send(CallState::Ringing);
@@ -995,7 +1005,7 @@ async fn run_call(
                     if let Some((blob, acknowledge)) = media_answer_from_frame(&frame) {
                         // The answer to an offer of ours (`offer_video`): a
                         // person's client's, read as its offers are.
-                        match call.set_peer_answer(&sdp::from_teams_offer(&blob)) {
+                        match call.set_peer_answer(&sdp::from_teams_offer(&blob), sdp::ssrc_ranges(&blob)) {
                             Ok(()) => log::info!("our offer was answered:\n{blob}"),
                             Err(e) => log::warn!("the answer to our offer was not taken: {e:#}"),
                         }
@@ -1013,8 +1023,15 @@ async fn run_call(
                     if let Some(negotiation) = negotiation_from_frame(&frame) {
                         // A new offer mid-call: see `renegotiate` for which
                         // session answers it.
-                        match renegotiate(&sig, &negotiation, &call, media_opts.clone(), muted).await {
-                            Ok(None) => {}
+                        match renegotiate(&trouter_base, &http, &mut auth.skype_token, &tokens, &chain_id, &from, &negotiation, &call, media_opts.clone(), muted).await {
+                            Ok(None) => {
+                                // Answering a peer offer in place voids any
+                                // colliding re-offer of ours (glare); re-check
+                                // our camera/share direction on the next tick.
+                                if camera_on || share_signaled || call.is_sharing() {
+                                    video_signal_pending = true;
+                                }
+                            }
                             Ok(Some(fresh)) => {
                                 // The old session lets the camera go as it is
                                 // dropped, then the new one opens it.
@@ -1229,7 +1246,7 @@ async fn run_call(
                             // no signaling
                         } else if connected && told.can() {
                             md_request_id += 1;
-                            told.tell(&sig, &call, camera_on, share_signaled || call.is_sharing(), md_request_id).await;
+                            told.tell(&trouter_base, &http, &mut auth.skype_token, &tokens, &chain_id, &from, &call, camera_on, share_signaled || call.is_sharing(), md_request_id).await;
                         } else {
                             video_signal_pending = true;
                         }
@@ -1250,7 +1267,7 @@ async fn run_call(
                             let told = VideoTold { renegotiation: renegotiation.as_ref(), links: media_links.as_ref(), slots, mids: &mids };
                             if connected && told.can() {
                                 md_request_id += 1;
-                                told.tell(&sig, &call, camera_on, sharing_now, md_request_id).await;
+                                told.tell(&trouter_base, &http, &mut auth.skype_token, &tokens, &chain_id, &from, &call, camera_on, sharing_now, md_request_id).await;
                             } else {
                                 video_signal_pending = true;
                             }
@@ -1267,7 +1284,7 @@ async fn run_call(
                     let told = VideoTold { renegotiation: renegotiation.as_ref(), links: media_links.as_ref(), slots, mids: &mids };
                     if connected && told.can() {
                         md_request_id += 1;
-                        told.tell(&sig, &call, camera_on, sharing_now, md_request_id).await;
+                        told.tell(&trouter_base, &http, &mut auth.skype_token, &tokens, &chain_id, &from, &call, camera_on, sharing_now, md_request_id).await;
                     } else {
                         video_signal_pending = true;
                     }
@@ -1287,12 +1304,15 @@ async fn run_call(
                 }
                 let told = VideoTold { renegotiation: renegotiation.as_ref(), links: media_links.as_ref(), slots, mids: &mids };
                 if connected {
-                    if let Some(c) = &mut cloud { c.tick(&sig, &tokens); }
+                    if let Some(c) = &mut cloud {
+                        let sig = Signalling { trouter_base: &trouter_base, http: &http, skype_token: &auth.skype_token, chain_id: &chain_id, from: &from };
+                        c.tick(&sig, &tokens);
+                    }
                 }
                 if connected && video_signal_pending && told.can() {
                     video_signal_pending = false;
                     md_request_id += 1;
-                    told.tell(&sig, &call, camera_on, share_signaled || call.is_sharing(), md_request_id).await;
+                    told.tell(&trouter_base, &http, &mut auth.skype_token, &tokens, &chain_id, &from, &call, camera_on, share_signaled || call.is_sharing(), md_request_id).await;
                 }
                 if connected && subs.mcp {
                     let wanted: Vec<(usize, i64)> = subs
@@ -1325,7 +1345,7 @@ async fn run_call(
                     share_signaled = sharing_now;
                     if connected && told.can() {
                         md_request_id += 1;
-                        told.tell(&sig, &call, camera_on, sharing_now, md_request_id).await;
+                        told.tell(&trouter_base, &http, &mut auth.skype_token, &tokens, &chain_id, &from, &call, camera_on, sharing_now, md_request_id).await;
                     } else {
                         video_signal_pending = true;
                     }
@@ -1342,7 +1362,7 @@ async fn run_call(
             let webrtc_answer = if direct { sdp::with_answered_directions(&webrtc_answer, &answer) } else { webrtc_answer };
             log::info!("teams answer:\n{answer}");
             log::debug!("templated answer:\n{webrtc_answer}");
-            match call.set_answer(&webrtc_answer) {
+            match call.set_answer(&webrtc_answer, sdp::ssrc_ranges(&answer)) {
                 Ok(()) => {
                     answered = true;
                     subs.msids = slots.all().filter_map(|slot| Some((slot, sdp::source_stream_id(&answer, &slots.mid(slot).to_string())?))).collect();
@@ -2367,6 +2387,46 @@ fn negotiation_from_frame(frame: &str) -> Option<Negotiation> {
     })
 }
 
+/// POST JSON to a calling endpoint, refreshing the calling Skype token once
+/// if Teams refuses the warm session's token with 401 (SEAL artifact expiry
+/// mid-call).
+async fn post_calling_json(
+    http: &reqwest::Client,
+    skype_token: &mut String,
+    tokens: &Arc<TokenManager>,
+    chain_id: &str,
+    url: &str,
+    body: &serde_json::Value,
+) -> reqwest::Result<reqwest::Response> {
+    let resp = calling_headers(
+        http.post(url).header("x-skypetoken", skype_token.as_str()).header("Origin", consts::ORIGIN),
+        chain_id,
+    )
+    .json(body)
+    .send()
+    .await?;
+    if resp.status() != reqwest::StatusCode::UNAUTHORIZED {
+        return Ok(resp);
+    }
+    match crate::api::TeamsClient::new(tokens.clone()).authorize_calling().await {
+        Ok(fresh) => {
+            log::warn!("calling endpoint returned 401; refreshed calling token and retrying");
+            *skype_token = fresh.skype_token;
+            calling_headers(
+                http.post(url).header("x-skypetoken", skype_token.as_str()).header("Origin", consts::ORIGIN),
+                chain_id,
+            )
+            .json(body)
+            .send()
+            .await
+        }
+        Err(e) => {
+            log::warn!("calling endpoint returned 401 and token refresh failed: {e:#}");
+            Ok(resp)
+        }
+    }
+}
+
 /// Answer a mid-call offer and post the answer where the offer said. The
 /// peer the call is talking to re-offering (a caller's client settling its
 /// description, adding its data channel, restarting ICE: it sends several
@@ -2377,20 +2437,32 @@ fn negotiation_from_frame(frame: &str) -> Option<Negotiation> {
 /// (the conference server, after someone was added) gets a fresh session,
 /// returned to take the running one's place: str0m can't change its DTLS
 /// peer mid-session.
-async fn renegotiate(sig: &Signalling<'_>, negotiation: &Negotiation, call: &RustMedia, media: MediaOptions, muted: bool) -> Result<Option<RustMedia>> {
-    let Signalling { http, skype_token, chain_id, from, .. } = *sig;
+#[allow(clippy::too_many_arguments)]
+async fn renegotiate(
+    trouter_base: &str,
+    http: &reqwest::Client,
+    skype_token: &mut String,
+    tokens: &Arc<TokenManager>,
+    chain_id: &str,
+    from: &ParticipantFrom,
+    negotiation: &Negotiation,
+    call: &RustMedia,
+    media: MediaOptions,
+    muted: bool,
+) -> Result<Option<RustMedia>> {
     let standard = sdp::from_teams_offer(&negotiation.offer);
+    let ranges = sdp::ssrc_ranges(&negotiation.offer);
     log::info!("renegotiation offer, as received:\n{}\n--- as converted ---\n{standard}", negotiation.offer);
     let mut rejected: Vec<usize> = Vec::new();
     let (fresh, answer) = if call.is_peer_of(&standard) {
-        let (answer, revived) = call.answer_in_place(standard).await?;
+        let (answer, revived) = call.answer_in_place(standard, ranges).await?;
         rejected = revived;
         (None, answer)
     } else {
         let options = MediaOptions {
             remote_offer: Some(standard),
             slots: VideoSlots::from_offer(&negotiation.offer),
-            remote_ranges: sdp::ssrc_ranges(&negotiation.offer),
+            remote_ranges: ranges,
             muted,
             ..media
         };
@@ -2409,7 +2481,7 @@ async fn renegotiate(sig: &Signalling<'_>, negotiation: &Negotiation, call: &Rus
     // (Answered in place, the sections go back under the peer's names.)
     let shaped = if fresh.is_none() { call.on_the_wire(&shaped) } else { shaped };
     log::info!("renegotiation answer, shaped:\n{shaped}");
-    let base = sig.trouter_base.trim_end_matches('/');
+    let base = trouter_base.trim_end_matches('/');
     let call_link = |name: &str| format!("{base}/call/{name}/");
     let body = json!({"mediaAnswer": {
         "callModalities": negotiation.modalities,
@@ -2432,14 +2504,9 @@ async fn renegotiate(sig: &Signalling<'_>, negotiation: &Negotiation, call: &Rus
             "mediaLegId": negotiation.media_leg_id.clone().unwrap_or_else(media_leg_id)
         }
     }});
-    let resp = calling_headers(
-        http.post(&negotiation.answer_url).header("x-skypetoken", skype_token).header("Origin", consts::ORIGIN),
-        chain_id,
-    )
-    .json(&body)
-    .send()
-    .await
-    .context("media answer POST")?;
+    let resp = post_calling_json(http, skype_token, tokens, chain_id, &negotiation.answer_url, &body)
+        .await
+        .context("media answer POST")?;
     let status = resp.status();
     if !status.is_success() {
         let text = resp.text().await.unwrap_or_default();
@@ -2546,12 +2613,14 @@ async fn ring_until_answered(
     control: &mut mpsc::UnboundedReceiver<CallControl>,
     frames_rx: &mut mpsc::UnboundedReceiver<String>,
     media: MediaOptions,
-) -> Result<Option<(RustMedia, String, Acknowledged)>> {
+) -> Result<Option<(RustMedia, String, Acknowledged, Option<(CameraSource, crate::call::background::Background)>)>> {
     let Signalling { http, skype_token, chain_id, from, .. } = *sig;
+    let mut pending_camera = None;
     loop {
         tokio::select! {
             ctl = control.recv() => match ctl {
                 Some(CallControl::Accept) => break,
+                Some(CallControl::SetCamera(device)) => pending_camera = device,
                 Some(CallControl::Reject) | Some(CallControl::Leave) | None => {
                     let end = json!({"callEnd": {
                         "code": 603, "subCode": 0,
@@ -2687,7 +2756,7 @@ async fn ring_until_answered(
         (false, Acknowledged { renegotiation: None, .. }) => log::warn!("the answer to our acceptance names no renegotiation link: a share cannot be offered in this call"),
         _ => {}
     }
-    Ok(Some((call, answer, links)))
+    Ok(Some((call, answer, links, pending_camera)))
 }
 
 /// What the answer to our acceptance of a call says of its media.
@@ -2719,14 +2788,30 @@ impl VideoTold<'_> {
         }
     }
 
-    async fn tell(&self, sig: &Signalling<'_>, call: &RustMedia, camera_on: bool, sharing: bool, request: u32) {
+    #[allow(clippy::too_many_arguments)]
+    async fn tell(
+        &self,
+        trouter_base: &str,
+        http: &reqwest::Client,
+        skype_token: &mut String,
+        tokens: &Arc<TokenManager>,
+        chain_id: &str,
+        from: &ParticipantFrom,
+        call: &RustMedia,
+        camera_on: bool,
+        sharing: bool,
+        request: u32,
+    ) {
         match (self.renegotiation, self.slots.for_meeting()) {
             (Some(to), false) => {
-                if let Err(e) = offer_video(sig, to, call, camera_on, sharing, request).await {
+                if let Err(e) = offer_video(trouter_base, http, skype_token, tokens, chain_id, from, to, call, camera_on, sharing, request).await {
                     log::warn!("our video was not offered to the call (camera {camera_on}, share {sharing}): {e:#}");
                 }
             }
-            _ => signal_video_state(sig, self.links, self.slots, self.mids, camera_on, sharing, request).await,
+            _ => {
+                let sig = Signalling { trouter_base, http, skype_token: skype_token.as_str(), chain_id, from };
+                signal_video_state(&sig, self.links, self.slots, self.mids, camera_on, sharing, request).await;
+            }
         }
     }
 }
@@ -2793,8 +2878,20 @@ fn media_answer_from_frame(frame: &str) -> Option<(String, Option<String>)> {
 ///
 /// The same in a call we placed, whose link comes in the other person's
 /// acceptance ([`accepted_renegotiation`]).
-async fn offer_video(sig: &Signalling<'_>, to: &Renegotiation, call: &RustMedia, camera_on: bool, sharing: bool, request: u32) -> Result<()> {
-    let Signalling { http, skype_token, chain_id, from, trouter_base } = *sig;
+#[allow(clippy::too_many_arguments)]
+async fn offer_video(
+    trouter_base: &str,
+    http: &reqwest::Client,
+    skype_token: &mut String,
+    tokens: &Arc<TokenManager>,
+    chain_id: &str,
+    from: &ParticipantFrom,
+    to: &Renegotiation,
+    call: &RustMedia,
+    camera_on: bool,
+    sharing: bool,
+    request: u32,
+) -> Result<()> {
     let Renegotiation { url, shaped_as, media_leg_id } = to;
     let Some(offer) = call.offer_video(camera_on, sharing).await? else { return Ok(()) };
     let shaped = call.on_the_wire(&sdp::to_teams_answer(&offer, shaped_as));
@@ -2821,7 +2918,7 @@ async fn offer_video(sig: &Signalling<'_>, to: &Renegotiation, call: &RustMedia,
             "mediaLegId": media_leg_id
         }
     }});
-    let answer = calling_headers(http.post(url).header("x-skypetoken", skype_token).header("Origin", consts::ORIGIN), chain_id).json(&body).send().await.context("the renegotiation POST")?;
+    let answer = post_calling_json(http, skype_token, tokens, chain_id, url, &body).await.context("the renegotiation POST")?;
     let status = answer.status();
     if !status.is_success() {
         let text = answer.text().await.unwrap_or_default();

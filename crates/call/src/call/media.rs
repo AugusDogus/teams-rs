@@ -236,10 +236,10 @@ pub fn audio_counts() -> AudioCounts {
 }
 
 enum Cmd {
-    Answer(String),
+    Answer { sdp: String, ranges: Vec<(u32, u32)> },
     /// A new offer from the peer the session is talking to, answered in
     /// place: the transport and its keys stay.
-    Offer(String, tokio::sync::oneshot::Sender<Result<String>>),
+    Offer { sdp: String, ranges: Vec<(u32, u32)>, reply: tokio::sync::oneshot::Sender<Result<String>> },
     /// An offer of our own on the running session, for our camera to be
     /// sent and our share to be sent or not: the offer, or none where
     /// nothing of that would change.
@@ -546,6 +546,9 @@ pub struct RustMedia {
     /// Bumped on every camera start/stop; a capture publishes and cleans up
     /// the preview only while it's the current generation.
     camera_gen: Arc<std::sync::atomic::AtomicU64>,
+    /// Shared 90 kHz RTP clock across camera off/on toggles so the remote
+    /// jitter buffer sees monotonic timestamps on the same SSRC.
+    camera_rtp_ts: Arc<AtomicU32>,
     /// The camera's background effect, read by the capture each frame so
     /// it can change without the camera restarting.
     background: Arc<Mutex<crate::call::background::Background>>,
@@ -604,7 +607,11 @@ const MEETING_H264: [(u8, u8, bool, u32); 6] = [
 /// answers with (107 and 99 for its retransmission); a meeting's sections
 /// offer what the web client's do ([`MEETING_H264`], then AV1).
 fn new_rtc(meeting: bool) -> Rtc {
-    let mut cfg = Rtc::builder().clear_codecs().enable_opus(true).set_ice_lite(false);
+    // Hold back 8 video frames instead of str0m's 30-frame default: with RTX
+    // and NACK active, repairs arrive within a couple frames, while a 30-frame
+    // hold-back stalls a 1-2 fps screen share or slow camera for 15-30 seconds
+    // on a single unrecovered packet.
+    let mut cfg = Rtc::builder().clear_codecs().enable_opus(true).set_ice_lite(false).set_reordering_size_video(8);
     if meeting {
         for (pt, rtx, split, profile) in MEETING_H264 {
             cfg.codec_config().add_h264(Pt::from(pt), Some(Pt::from(rtx)), split, profile);
@@ -778,6 +785,7 @@ impl RustMedia {
         let (video_tx, video_rx) = mpsc::channel::<VideoOut>();
         let camera_stop = Mutex::new(None);
         let camera_gen = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let camera_rtp_ts = Arc::new(AtomicU32::new(rand::random()));
         let background = Arc::new(Mutex::new(Default::default()));
         let camera_caps = Arc::new(Mutex::new(None));
         let screen_stop = Mutex::new(None);
@@ -870,6 +878,7 @@ impl RustMedia {
             video_tx,
             camera_stop,
             camera_gen,
+            camera_rtp_ts,
             background,
             camera_caps,
             screen_stop,
@@ -1075,6 +1084,7 @@ impl RustMedia {
             video_tx: self.video_tx.clone(),
             video: self.video.clone(),
             keyframe_wanted: self.keyframe_wanted.clone(),
+            rtp_ts: self.camera_rtp_ts.clone(),
         };
         let gen = self.camera_gen.clone();
         let stop2 = stop.clone();
@@ -1164,9 +1174,9 @@ impl RustMedia {
 
     /// Apply the peer's answer to an offer of ours made mid-call
     /// ([`Self::offer_video`]): standard SDP, read as its offers are.
-    pub fn set_peer_answer(&self, standard: &str) -> Result<()> {
+    pub fn set_peer_answer(&self, standard: &str, ranges: Vec<(u32, u32)>) -> Result<()> {
         let (answer, _) = crate::call::sdp::revive_rejected(&self.for_engine(standard), &self.section_mids);
-        self.cmd_tx.send(Cmd::Answer(answer)).map_err(|_| anyhow::anyhow!("media engine is gone"))
+        self.cmd_tx.send(Cmd::Answer { sdp: answer, ranges }).map_err(|_| anyhow::anyhow!("media engine is gone"))
     }
 
     /// Apply the (templated) answer. In a call between two people, a video
@@ -1174,7 +1184,7 @@ impl RustMedia {
     /// one (the web client rejects our share's until one is offered), and
     /// where the wire's names are not the engine's the engine is shown no
     /// way to name a packet's section.
-    pub fn set_answer(&self, answer_sdp: &str) -> Result<()> {
+    pub fn set_answer(&self, answer_sdp: &str, ranges: Vec<(u32, u32)>) -> Result<()> {
         let kept;
         let answer_sdp = match self.slots.for_meeting() {
             true => answer_sdp,
@@ -1188,7 +1198,7 @@ impl RustMedia {
             *peer = crate::call::sdp::fingerprint(answer_sdp);
         }
         self.cmd_tx
-            .send(Cmd::Answer(answer_sdp.to_string()))
+            .send(Cmd::Answer { sdp: answer_sdp.to_string(), ranges })
             .map_err(|_| anyhow::anyhow!("media engine is gone"))
     }
 
@@ -1207,10 +1217,10 @@ impl RustMedia {
     /// one (`sdp::revive_rejected`); the answer and those sections' places
     /// are returned, for the answer on the wire to reject them
     /// (`sdp::reject_sections`).
-    pub async fn answer_in_place(&self, offer: String) -> Result<(String, Vec<usize>)> {
+    pub async fn answer_in_place(&self, offer: String, ranges: Vec<(u32, u32)>) -> Result<(String, Vec<usize>)> {
         let (offer, rejected) = crate::call::sdp::revive_rejected(&self.for_engine(&offer), &self.section_mids);
         let (tx, rx) = tokio::sync::oneshot::channel();
-        self.cmd_tx.send(Cmd::Offer(offer, tx)).map_err(|_| anyhow::anyhow!("media engine is gone"))?;
+        self.cmd_tx.send(Cmd::Offer { sdp: offer, ranges, reply: tx }).map_err(|_| anyhow::anyhow!("media engine is gone"))?;
         let answer = rx.await.context("the media engine stopped before answering")??;
         Ok((answer, rejected))
     }
@@ -1428,7 +1438,16 @@ struct AccessUnit {
     /// The Teams slot it came on.
     slot: usize,
     data: Arc<[u8]>,
+    /// Reset the stream's decoder before decoding (active SSRC switched).
+    reset_decoder: bool,
 }
+
+/// Consecutive `Ok(None)` decode returns before asking the sender for a fresh
+/// IDR keyframe (OpenH264 returns `Ok(None)` when P-frames arrive before an
+/// IDR or after reference-frame loss).
+const DECODE_NONE_KEYFRAME_STREAK: u32 = 3;
+/// Minimum interval between PLI keyframe requests on the same video mid.
+const KEYFRAME_PLI_COOLDOWN: Duration = Duration::from_secs(1);
 
 /// Decode received video on a thread of its own, so the network thread
 /// does nothing slower than a packet's work between reads: a screen
@@ -1446,16 +1465,17 @@ fn spawn_video_decoder(
     let (keyframe_tx, keyframe_rx) = mpsc::channel();
     std::thread::Builder::new().name("teams-video-decode".into()).spawn(move || {
         let mut decoders: std::collections::HashMap<Mid, StreamDecoder> = Default::default();
+        let mut none_streak: std::collections::HashMap<Mid, (u32, Option<Instant>)> = Default::default();
         let mut video_seq: u64 = 0;
         // A share that comes as AV1 is recorded as H264 (the recording's
         // file and player are H264's).
         let mut for_recording: Option<crate::call::av1::ForRecording> = None;
-        for AccessUnit { mid, codec, slot, data } in rx {
+        for AccessUnit { mid, codec, slot, data, reset_decoder } in rx {
             let key = slots.frame_key(slot);
-            // A section's stream may change codec (a share taken up by
-            // someone whose client sends the other): a new decoder then.
-            if decoders.get(&mid).is_some_and(|d| d.codec() != codec) {
+            // A section's stream may change codec or SSRC: a new decoder then.
+            if reset_decoder || decoders.get(&mid).is_some_and(|d| d.codec() != codec) {
                 decoders.remove(&mid);
+                none_streak.remove(&mid);
             }
             let dec = match decoders.entry(mid) {
                 std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
@@ -1472,6 +1492,7 @@ fn spawn_video_decoder(
             };
             match dec.decode(&data, video_seq + 1) {
                 Ok(Some(frame)) => {
+                    none_streak.remove(&mid);
                     video_seq += 1;
                     if let Some(r) = recorder.as_ref().filter(|r| key == REMOTE_SHARE && r.writing()) {
                         let (w, h) = (frame.width, frame.height);
@@ -1494,7 +1515,17 @@ fn spawn_video_decoder(
                         v.publish(key, frame);
                     }
                 }
-                Ok(None) => {}
+                Ok(None) => {
+                    let (count, last_req) = none_streak.entry(mid).or_insert((0, None));
+                    *count += 1;
+                    if *count >= DECODE_NONE_KEYFRAME_STREAK
+                        && last_req.is_none_or(|t| t.elapsed() >= KEYFRAME_PLI_COOLDOWN)
+                    {
+                        log::debug!("{codec:?} decode (slot {slot}): {count} units without a picture; requesting keyframe");
+                        *last_req = Some(Instant::now());
+                        let _ = keyframe_tx.send(mid);
+                    }
+                }
                 Err(e) => {
                     log::debug!("{codec:?} decode (slot {slot}): {e:#}; requesting keyframe");
                     let _ = keyframe_tx.send(mid);
@@ -1621,6 +1652,16 @@ fn net_loop(n: NetLoop) {
     // without REMB it stays at a few hundred kbps and drops frames. Tell it
     // once a second what we can take.
     let mut video_rx_ssrcs: std::collections::HashSet<u32> = Default::default();
+    // Most recently observed RTP SSRC per video mid, so PLI targets the live
+    // sender rather than an idle/stale SSRC on the same mid.
+    let active_video_ssrc: std::cell::RefCell<std::collections::HashMap<Mid, u32>> = Default::default();
+    let reset_decoder_mids: std::cell::RefCell<std::collections::HashSet<Mid>> = Default::default();
+    let last_pli: std::cell::RefCell<std::collections::HashMap<Mid, Instant>> = Default::default();
+    // Per-mid packet vs depacketized-unit counts over a short 2s window for
+    // rapid stall detection and PLI recovery.
+    let mut recent_video_pkts: std::collections::HashMap<Mid, u32> = Default::default();
+    let recent_video_units: std::cell::RefCell<std::collections::HashMap<Mid, u32>> = Default::default();
+    let mut stall_checked = Instant::now();
     let mut last_remb = Instant::now();
     // What a frozen picture was (2026-12-02: a camera gave no pictures for
     // three minutes and the log could not say whether its packets had
@@ -1699,6 +1740,30 @@ fn net_loop(n: NetLoop) {
                     Event::Connected => {
                         log::info!("dtls-srtp connected");
                         connected.store(true, Ordering::Relaxed);
+                        // A camera or screen share started before DTLS finished
+                        // had its initial IDR dropped; emit a fresh one now.
+                        keyframe_wanted.store(true, Ordering::Relaxed);
+                        share_keyframe_wanted.store(true, Ordering::Relaxed);
+                    }
+                    Event::StreamPaused(p) => {
+                        if let Some(slot) = slot_of(p.mid) {
+                            let active = active_video_ssrc.borrow().get(&p.mid).copied();
+                            if p.paused {
+                                // An older SSRC went quiet after another SSRC
+                                // took over this mid: str0m just reset the
+                                // depayloader, so drop the stale stream, reset
+                                // our H264 decoder, and request a fresh IDR.
+                                if active.is_some_and(|cur| cur != *p.ssrc) {
+                                    rtc.direct_api().remove_stream_rx(p.ssrc);
+                                    reset_decoder_mids.borrow_mut().insert(p.mid);
+                                    log::info!("video slot {slot}: stale ssrc {:?} paused after switch to {:?}; requesting keyframe", p.ssrc, active);
+                                    request_video_keyframe(rtc, &active_video_ssrc.borrow(), &mut last_pli.borrow_mut(), p.mid);
+                                }
+                            } else {
+                                log::debug!("video slot {slot}: stream {:?} resumed; requesting keyframe", p.ssrc);
+                                request_video_keyframe(rtc, &active_video_ssrc.borrow(), &mut last_pli.borrow_mut(), p.mid);
+                            }
+                        }
                     }
                     Event::KeyframeRequest(k) => {
                         log::info!("keyframe requested by the SFU: {k:?}");
@@ -1724,11 +1789,13 @@ fn net_loop(n: NetLoop) {
                         let Some(slot) = slot_of(d.mid) else { continue };
                         video_rx_units += 1;
                         *video_units.borrow_mut().entry(slot).or_default() += 1;
+                        *recent_video_units.borrow_mut().entry(d.mid).or_default() += 1;
                         if video_rx_units % 60 == 1 {
                             log::info!("video rx: {video_rx_units} access units on slot {slot} ({} B)", d.data.len());
                         }
                         let Some(tx) = &decode_tx else { continue };
-                        match tx.try_send(AccessUnit { mid: d.mid, codec: d.params.spec().codec, slot, data: d.data }) {
+                        let reset_decoder = reset_decoder_mids.borrow_mut().remove(&d.mid);
+                        match tx.try_send(AccessUnit { mid: d.mid, codec: d.params.spec().codec, slot, data: d.data, reset_decoder }) {
                             Ok(()) => {
                                 decode_behind.remove(&d.mid);
                             }
@@ -1737,9 +1804,7 @@ fn net_loop(n: NetLoop) {
                             Err(mpsc::TrySendError::Full(_)) => {
                                 if decode_behind.insert(d.mid) {
                                     log::info!("video decode behind on slot {slot}: dropping access units, keyframe requested");
-                                    if let Some(mut w) = rtc.writer(d.mid) {
-                                        let _ = w.request_keyframe(None, KeyframeRequestKind::Pli);
-                                    }
+                                    request_video_keyframe(rtc, &active_video_ssrc.borrow(), &mut last_pli.borrow_mut(), d.mid);
                                 }
                             }
                             Err(mpsc::TrySendError::Disconnected(_)) => {}
@@ -1850,17 +1915,41 @@ fn net_loop(n: NetLoop) {
                 }
             }
         }
+        if stall_checked.elapsed() >= Duration::from_secs(2) {
+            stall_checked = Instant::now();
+            let units_now = recent_video_units.borrow();
+            let mut stalled_mids = Vec::new();
+            for (&m, &pkts) in &recent_video_pkts {
+                if pkts > 0 && units_now.get(&m).copied().unwrap_or(0) == 0 {
+                    stalled_mids.push(m);
+                }
+            }
+            drop(units_now);
+            for m in stalled_mids {
+                if request_video_keyframe(&mut rtc, &active_video_ssrc.borrow(), &mut last_pli.borrow_mut(), m) {
+                    log::debug!("video packets arrived on {m:?} without a decoded picture in 2s; keyframe requested");
+                }
+            }
+            recent_video_pkts.clear();
+            recent_video_units.borrow_mut().clear();
+            deadline = drain(&mut rtc, &mut decoder, &mut pcm);
+        }
         if video_looked.elapsed() >= Duration::from_secs(10) {
             video_looked = Instant::now();
+            let mut stalled_slots = Vec::new();
             video_units.borrow_mut().retain(|slot, units| {
                 let had = std::mem::take(units);
                 if had > 0 {
                     return true;
                 }
-                // The slot's packets: its ssrcs are in its answered range.
+                let active_ssrc = video_mids.get(slot.saturating_sub(1)).and_then(|m| active_video_ssrc.borrow().get(m).copied());
+                // The slot's packets: its ssrcs are in its answered range or its active SSRC.
                 let came: Vec<String> = video_packets
                     .iter()
-                    .filter(|(ssrc, _)| rx_ranges.get(*slot).is_some_and(|(lo, hi)| (*lo..=*hi).contains(*ssrc)))
+                    .filter(|(ssrc, _)| {
+                        rx_ranges.get(*slot).is_some_and(|(lo, hi)| (*lo..=*hi).contains(*ssrc))
+                            || active_ssrc == Some(**ssrc)
+                    })
                     .map(|(ssrc, (packets, first, last))| format!("{packets} on ssrc {ssrc} (seq {first} to {last})"))
                     .collect();
                 if came.is_empty() {
@@ -1868,10 +1957,16 @@ fn net_loop(n: NetLoop) {
                     log::info!("video stalled on slot {slot}: no pictures in 10s and no packets came for it");
                     false
                 } else {
-                    log::warn!("video stalled on slot {slot}: no pictures in 10s though packets came: {}", came.join(", "));
+                    log::warn!("video stalled on slot {slot}: no pictures in 10s though packets came: {}; requesting keyframe", came.join(", "));
+                    stalled_slots.push(*slot);
                     true
                 }
             });
+            for slot in stalled_slots {
+                if let Some(&m) = video_mids.get(slot.saturating_sub(1)) {
+                    request_video_keyframe(&mut rtc, &active_video_ssrc.borrow(), &mut last_pli.borrow_mut(), m);
+                }
+            }
             video_packets.clear();
         }
         // Commands (answer / stop).
@@ -1892,7 +1987,8 @@ fn net_loop(n: NetLoop) {
                         mcp_queue.borrow_mut().push(bytes);
                     }
                 }
-                Cmd::Offer(text, reply) => {
+                Cmd::Offer { sdp: text, ranges, reply } => {
+                    let was_receiving: Vec<bool> = video_mids.iter().map(|&m| rtc.media(m).is_some_and(|media| media.direction().is_receiving())).collect();
                     let answered = SdpOffer::from_sdp_string(&text)
                         .context("the peer's new offer")
                         .and_then(|offer| rtc.sdp_api().accept_offer(offer).context("answering the peer's new offer"))
@@ -1902,10 +1998,22 @@ fn net_loop(n: NetLoop) {
                         if declared > 0 {
                             log::info!("rx streams: {declared} of the peer's new offer declared");
                         }
+                        merge_rx_ranges(&mut rx_ranges, &ranges, &text);
+                        clear_non_receiving_video(&rtc, &video_mids, slots, &video);
+                        keyframe_wanted.store(true, Ordering::Relaxed);
+                        share_keyframe_wanted.store(true, Ordering::Relaxed);
+                        for (i, &m) in video_mids.iter().enumerate() {
+                            let now_receiving = rtc.media(m).is_some_and(|media| media.direction().is_receiving());
+                            if now_receiving && !was_receiving[i] {
+                                reset_decoder_mids.borrow_mut().insert(m);
+                                request_video_keyframe(&mut rtc, &active_video_ssrc.borrow(), &mut last_pli.borrow_mut(), m);
+                            }
+                        }
                     }
                     // An offer of ours still out is void now.
                     pending = None;
                     let _ = reply.send(answered);
+                    deadline = drain(&mut rtc, &mut decoder, &mut pcm);
                 }
                 Cmd::Reoffer { camera, share, reply } => {
                     let change = video_change(&mut rtc, &video_mids, slots, camera, share);
@@ -1915,7 +2023,7 @@ fn net_loop(n: NetLoop) {
                     });
                     let _ = reply.send(made);
                 }
-                Cmd::Answer(text) => {
+                Cmd::Answer { sdp: text, ranges } => {
                     let answer = match SdpAnswer::from_sdp_string(&text) {
                         Ok(a) => a,
                         Err(e) => {
@@ -1927,61 +2035,29 @@ fn net_loop(n: NetLoop) {
                         log::warn!("answer arrived with no pending offer");
                         continue;
                     };
+                    let was_receiving: Vec<bool> = video_mids.iter().map(|&m| rtc.media(m).is_some_and(|media| media.direction().is_receiving())).collect();
                     match rtc.sdp_api().accept_answer(p, answer) {
                         Ok(()) => log::info!("answer accepted"),
                         Err(e) => log::warn!("accept_answer: {e}"),
                     }
-                    // Teams' SFU sends audio on the SSRC(s) from its
-                    // `x-ssrc-range` (translated to `a=ssrc` lines by
-                    // `sdp::from_teams_answer`) and never sets the `mid` RTP
-                    // header extension, so str0m can't map the stream
-                    // dynamically. Declare each SSRC as an expected rx stream
-                    // explicitly, or every incoming packet is dropped.
-                    // Walk the answer's m-sections in order: section 0 is audio,
-                    // then the video slots; declare each section's ssrcs on its mid.
-                    let mut section: isize = -1;
-                    let mut declared = 0usize;
-                    for l in text.lines() {
-                        if l.starts_with("m=") {
-                            section += 1;
-                            continue;
-                        }
-                        let Some(ssrc) = l
-                            .strip_prefix("a=ssrc:")
-                            .and_then(|x| x.split_whitespace().next()?.parse::<u32>().ok())
-                        else {
-                            continue;
-                        };
-                        let target = if section <= 0 {
-                            Some(mid)
-                        } else {
-                            video_mids.get(section as usize - 1).copied()
-                        };
-                        let Some(target) = target else { continue };
-                        if rtc.direct_api().stream_rx(&ssrc.into()).is_none() {
-                            rtc.direct_api().expect_stream_rx(ssrc.into(), None, target, None);
-                            declared += 1;
+                    // Declare primary + RTX pairs so NACK/RTX stay enabled on
+                    // video streams instead of registering RTX SSRCs as primary.
+                    let declared = expect_peer_streams(&mut rtc, &text, mid, &video_mids);
+                    let known = text.lines().filter(|l| l.starts_with("a=ssrc:") || l.starts_with("a=ssrc-group:FID ")).count();
+                    let sections = text.lines().filter(|l| l.starts_with("m=")).count();
+                    log::info!("rx streams: {known} ssrc/fid lines across {sections} sections, {declared} newly declared");
+                    merge_rx_ranges(&mut rx_ranges, &ranges, &text);
+                    log::info!("rx ssrc ranges by section: {rx_ranges:?}");
+                    clear_non_receiving_video(&rtc, &video_mids, slots, &video);
+                    keyframe_wanted.store(true, Ordering::Relaxed);
+                    share_keyframe_wanted.store(true, Ordering::Relaxed);
+                    for (i, &m) in video_mids.iter().enumerate() {
+                        let now_receiving = rtc.media(m).is_some_and(|media| media.direction().is_receiving());
+                        if now_receiving && !was_receiving[i] {
+                            reset_decoder_mids.borrow_mut().insert(m);
+                            request_video_keyframe(&mut rtc, &active_video_ssrc.borrow(), &mut last_pli.borrow_mut(), m);
                         }
                     }
-                    let known = text.lines().filter(|l| l.starts_with("a=ssrc:")).count();
-                    log::info!("rx streams: {known} ssrc lines across {} sections, {declared} newly declared", section + 1);
-                    // Per-section ssrc ranges, for correlating with packet captures.
-                    let mut sec = -1i32;
-                    let mut lo_hi: Vec<(u32, u32)> = Vec::new();
-                    for l in text.lines() {
-                        if l.starts_with("m=") {
-                            sec += 1;
-                            lo_hi.push((u32::MAX, 0));
-                        } else if let Some(v) = l.strip_prefix("a=ssrc:").and_then(|x| x.split_whitespace().next()?.parse::<u32>().ok()) {
-                            if let Some(r) = lo_hi.last_mut() {
-                                r.0 = r.0.min(v);
-                                r.1 = r.1.max(v);
-                            }
-                        }
-                    }
-                    let _ = sec;
-                    log::info!("rx ssrc ranges by section: {lo_hi:?}");
-                    rx_ranges = lo_hi;
                     // Belt and braces: also feed the relay candidates explicitly.
                     for line in text.lines().filter_map(|l| l.strip_prefix("a=")) {
                         if line.starts_with("candidate:") {
@@ -2056,9 +2132,7 @@ fn net_loop(n: NetLoop) {
         }
         // Streams the decode thread couldn't decode: a keyframe for each.
         while let Some(m) = keyframe_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
-            if let Some(mut w) = rtc.writer(m) {
-                let _ = w.request_keyframe(None, KeyframeRequestKind::Pli);
-            }
+            request_video_keyframe(&mut rtc, &active_video_ssrc.borrow(), &mut last_pli.borrow_mut(), m);
             deadline = drain(&mut rtc, &mut decoder, &mut pcm);
         }
         // Network input or timeout.
@@ -2136,23 +2210,31 @@ fn net_loop(n: NetLoop) {
                     if matches!(codec, Some(Codec::Opus) | Some(Codec::H264) | Some(Codec::Av1)) {
                         let is_video = codec != Some(Codec::Opus);
                         let ssrc = u32::from_be_bytes([buf[8], buf[9], buf[10], buf[11]]);
-                        if is_video {
-                            video_rx_ssrcs.insert(ssrc);
-                            let seq = u16::from_be_bytes([buf[2], buf[3]]);
-                            let counted = video_packets.entry(ssrc).or_insert((0, seq, seq));
-                            counted.0 += 1;
-                            counted.2 = seq;
-                        }
+                        let mut video_mid = is_video
+                            .then(|| rtc.direct_api().stream_rx(&ssrc.into()).map(|rx| rx.mid()))
+                            .flatten();
                         if !known_ssrcs.contains(&ssrc) && rtc.direct_api().stream_rx(&ssrc.into()).is_none() {
                             let target = if !is_video {
                                 Some(mid)
                             } else {
                                 let in_range = rx_ranges.iter().enumerate().skip(1).find(|(_, (lo, hi))| (*lo..=*hi).contains(&ssrc)).map(|(i, _)| i - 1);
                                 let slot = in_range.unwrap_or_else(|| {
-                                    let slot = next_video_slot;
-                                    next_video_slot += 1;
-                                    log::info!("incoming video ssrc {ssrc} is in no answered range; taking slot {}", slot + 1);
-                                    slot
+                                    if !slots.for_meeting() {
+                                        // On a 1:1 call, a peer camera SSRC rotation must stay on the
+                                        // receiving camera mid rather than spilling into REMOTE_SHARE
+                                        // or getting permanently blackholed past video_mids.len().
+                                        let receiving = video_mids
+                                            .iter()
+                                            .position(|&m| rtc.media(m).is_some_and(|media| media.direction().is_receiving()));
+                                        let chosen = receiving.unwrap_or(0);
+                                        log::info!("incoming video ssrc {ssrc} is in no answered range; taking receiving slot {}", chosen + 1);
+                                        chosen
+                                    } else {
+                                        let slot = next_video_slot;
+                                        next_video_slot += 1;
+                                        log::info!("incoming video ssrc {ssrc} is in no answered range; taking slot {}", slot + 1);
+                                        slot
+                                    }
                                 });
                                 video_mids.get(slot).copied()
                             };
@@ -2160,8 +2242,26 @@ fn net_loop(n: NetLoop) {
                                 let rtx = if is_video { Some((ssrc + 50).into()) } else { None };
                                 rtc.direct_api().expect_stream_rx(ssrc.into(), rtx, target, None);
                                 log::info!("mapped incoming ssrc {ssrc} (pt {pt}) to mid {target:?}");
+                                if is_video {
+                                    video_mid = Some(target);
+                                }
                             }
                             known_ssrcs.insert(ssrc);
+                        }
+                        if is_video {
+                            video_rx_ssrcs.insert(ssrc);
+                            let seq = u16::from_be_bytes([buf[2], buf[3]]);
+                            let counted = video_packets.entry(ssrc).or_insert((0, seq, seq));
+                            counted.0 += 1;
+                            counted.2 = seq;
+                            if let Some(target) = video_mid {
+                                *recent_video_pkts.entry(target).or_default() += 1;
+                                let switched = active_video_ssrc.borrow_mut().insert(target, ssrc) != Some(ssrc);
+                                if switched {
+                                    reset_decoder_mids.borrow_mut().insert(target);
+                                    request_video_keyframe(&mut rtc, &active_video_ssrc.borrow(), &mut last_pli.borrow_mut(), target);
+                                }
+                            }
                         }
                     }
                 }
@@ -2429,15 +2529,107 @@ fn open_audio_streams(host: &cpal::Host, mic: MicSource, mic_device: Option<&str
     Ok(AudioStreams { _out: out, _in: input, _tone: tone })
 }
 
+/// Request a PLI keyframe for `mid`, targeting its live incoming video SSRC
+/// directly (so multi-SSRC sections never send PLI to an idle or stale SSRC),
+/// rate-limited per mid. Returns true when a request was queued.
+fn request_video_keyframe(
+    rtc: &mut Rtc,
+    active_video_ssrc: &std::collections::HashMap<Mid, u32>,
+    last_pli: &mut std::collections::HashMap<Mid, Instant>,
+    mid: Mid,
+) -> bool {
+    if !rtc.media(mid).is_some_and(|media| media.direction().is_receiving()) {
+        return false;
+    }
+    if last_pli.get(&mid).is_some_and(|t| t.elapsed() < KEYFRAME_PLI_COOLDOWN) {
+        return false;
+    }
+    let queued = if let Some(&ssrc) = active_video_ssrc.get(&mid) {
+        if let Some(rx) = rtc.direct_api().stream_rx(&ssrc.into()) {
+            rx.request_keyframe(KeyframeRequestKind::Pli);
+            true
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+    let queued = queued || rtc.writer(mid).is_some_and(|mut w| w.request_keyframe(None, KeyframeRequestKind::Pli).is_ok());
+    if queued {
+        last_pli.insert(mid, Instant::now());
+    }
+    queued
+}
+
+/// Drop cached remote frames for any video section whose negotiated direction
+/// stopped receiving (for example when a 1:1 peer turns their camera off via
+/// renegotiation), so the UI switches back to their avatar instead of showing
+/// a frozen last frame.
+fn clear_non_receiving_video(rtc: &Rtc, video_mids: &[Mid], slots: VideoSlots, video: &Arc<Mutex<VideoState>>) {
+    let mut gone = Vec::new();
+    for (i, &m) in video_mids.iter().enumerate() {
+        if rtc.media(m).is_some_and(|media| !media.direction().is_receiving()) {
+            gone.push(slots.frame_key(i + 1));
+        }
+    }
+    if !gone.is_empty() {
+        if let Ok(mut v) = video.lock() {
+            for key in gone {
+                v.remove(key);
+            }
+        }
+    }
+}
+
+/// Merge newly negotiated per-section SSRC ranges (from `a=x-ssrc-range`,
+/// `a=ssrc:`, and `a=ssrc-group:FID`) into `current` without wiping valid
+/// ranges when a peer answer omits SSRC lines.
+fn merge_rx_ranges(current: &mut Vec<(u32, u32)>, incoming: &[(u32, u32)], description: &str) {
+    let mut from_desc: Vec<(u32, u32)> = Vec::new();
+    for line in description.lines() {
+        if line.starts_with("m=") {
+            from_desc.push((u32::MAX, 0));
+            continue;
+        }
+        let Some(range) = from_desc.last_mut() else { continue };
+        if let Some(pair) = line.strip_prefix("a=ssrc-group:FID ") {
+            for ssrc in pair.split_whitespace().filter_map(|n| n.parse::<u32>().ok()) {
+                range.0 = range.0.min(ssrc);
+                range.1 = range.1.max(ssrc);
+            }
+        } else if let Some(ssrc) = line.strip_prefix("a=ssrc:").and_then(|l| l.split_whitespace().next()?.parse::<u32>().ok()) {
+            range.0 = range.0.min(ssrc);
+            range.1 = range.1.max(ssrc);
+        }
+    }
+    let sections = current.len().max(incoming.len()).max(from_desc.len());
+    if current.len() < sections {
+        current.resize(sections, (u32::MAX, 0));
+    }
+    for (i, slot) in current.iter_mut().enumerate().take(sections) {
+        let mut merged = (u32::MAX, 0u32);
+        for candidate in [incoming.get(i).copied(), from_desc.get(i).copied()].into_iter().flatten() {
+            if candidate.0 <= candidate.1 {
+                merged.0 = merged.0.min(candidate.0);
+                merged.1 = merged.1.max(candidate.1);
+            }
+        }
+        if merged.0 <= merged.1 {
+            *slot = merged;
+        }
+    }
+}
+
 /// Tell the engine which section each stream the peer's description names
-/// belongs to (`a=ssrc:` lines, a retransmission's by its
-/// `a=ssrc-group:FID`), by the section's place: the audio's first, then
-/// the video sections in order. The engine places a packet by its ssrc
-/// where it knows it, else by the section the packet names; a peer's
-/// packets name the wire's sections, which in a call we placed are not
-/// the engine's. Returns how many streams were new.
+/// belongs to (`a=ssrc:` lines and `a=ssrc-group:FID` pairs), by the section's
+/// place: the audio's first, then the video sections in order. The engine
+/// places a packet by its ssrc where it knows it, else by the section the
+/// packet names; a peer's packets name the wire's sections, which in a call
+/// we placed are not the engine's. Returns how many streams were new or
+/// upgraded with an RTX pairing.
 fn expect_peer_streams(rtc: &mut Rtc, description: &str, audio: Mid, videos: &[Mid]) -> usize {
-    let mut sections: Vec<(Vec<u32>, Vec<(u32, u32)>)> = Vec::new();
+    type SectionStreams = (Vec<u32>, Vec<(u32, u32)>);
+    let mut sections: Vec<SectionStreams> = Vec::new();
     for line in description.lines() {
         if line.starts_with("m=") {
             sections.push((Vec::new(), Vec::new()));
@@ -2448,6 +2640,9 @@ fn expect_peer_streams(rtc: &mut Rtc, description: &str, audio: Mid, videos: &[M
             let named: Vec<u32> = pair.split_whitespace().filter_map(|n| n.parse().ok()).collect();
             if let [main, resend] = named[..] {
                 pairs.push((main, resend));
+                if !ssrcs.contains(&main) {
+                    ssrcs.push(main);
+                }
             }
         } else if let Some(ssrc) = line.strip_prefix("a=ssrc:").and_then(|l| l.split_whitespace().next()?.parse::<u32>().ok()) {
             if !ssrcs.contains(&ssrc) {
@@ -2459,8 +2654,13 @@ fn expect_peer_streams(rtc: &mut Rtc, description: &str, audio: Mid, videos: &[M
     for (place, (ssrcs, pairs)) in sections.iter().enumerate() {
         let Some(mid) = (if place == 0 { Some(audio) } else { videos.get(place - 1).copied() }) else { continue };
         for ssrc in ssrcs.iter().filter(|ssrc| !pairs.iter().any(|(_, resend)| resend == *ssrc)) {
+            let resend = pairs.iter().find(|(main, _)| main == ssrc).map(|(_, resend)| (*resend).into());
+            let needs_rtx_upgrade = resend.is_some()
+                && rtc.direct_api().stream_rx(&(*ssrc).into()).is_some_and(|rx| rx.rtx().is_none());
+            if needs_rtx_upgrade {
+                rtc.direct_api().remove_stream_rx((*ssrc).into());
+            }
             if rtc.direct_api().stream_rx(&(*ssrc).into()).is_none() {
-                let resend = pairs.iter().find(|(main, _)| main == ssrc).map(|(_, resend)| (*resend).into());
                 rtc.direct_api().expect_stream_rx((*ssrc).into(), resend, mid, None);
                 declared += 1;
             }
@@ -3166,12 +3366,13 @@ struct CameraShared {
     video_tx: mpsc::Sender<VideoOut>,
     video: Arc<Mutex<VideoState>>,
     keyframe_wanted: Arc<AtomicBool>,
+    rtp_ts: Arc<AtomicU32>,
 }
 
 /// Capture `source` until `stop`, or until the camera's generation moves
 /// past `my_gen` (a newer capture has taken over).
 fn camera_loop(source: CameraSource, shared: CameraShared, stop: Arc<AtomicBool>, gen: Arc<std::sync::atomic::AtomicU64>, my_gen: u64) -> Result<()> {
-    let CameraShared { background, caps, video_tx, video, keyframe_wanted } = shared;
+    let CameraShared { background, caps, video_tx, video, keyframe_wanted, rtp_ts: rtp_ts_shared } = shared;
     let current = || gen.load(Ordering::Relaxed) == my_gen;
     use openh264::encoder::{BitRate, Encoder, EncoderConfig, FrameRate, Profile, RateControlMode, UsageType};
     use openh264::formats::{RgbSliceU8, YUVBuffer};
@@ -3198,10 +3399,9 @@ fn camera_loop(source: CameraSource, shared: CameraShared, stop: Arc<AtomicBool>
     let mut scaled: Vec<u8> = Vec::new();
     let mut last_sent_at: Option<Instant> = None;
 
-    // RTP time follows the wall clock at capture, not a frame counter: if
-    // capture/encode falls behind the camera rate, counting frames stamps
-    // them too close together and the far end plays them fast-forward.
-    let ts_base: u32 = rand::random();
+    // RTP time follows the wall clock at capture, continuing monotonically from
+    // the previous camera run so off/on toggles never jump the send timeline.
+    let ts_base: u32 = rtp_ts_shared.load(Ordering::Relaxed).wrapping_add(3_000);
     let started = Instant::now();
     let mut seq: u64 = 0;
     let mut bgra: Vec<u8> = Vec::new();
@@ -3268,6 +3468,7 @@ fn camera_loop(source: CameraSource, shared: CameraShared, stop: Arc<AtomicBool>
         }
         let yuv = YUVBuffer::from_rgb8_source(RgbSliceU8::new(rgb, (w, h)));
         let ts = ts_base.wrapping_add((started.elapsed().as_secs_f64() * 90_000.0) as u32);
+        rtp_ts_shared.store(ts, Ordering::Relaxed);
         match enc.encode(&yuv) {
             Ok(bs) => {
                 let data = bs.to_vec();
@@ -3793,7 +3994,7 @@ mod receive_tests {
             };
             assert_eq!(profile_of(&picture), Some(idc), "{profile}");
             let slot = slot + 1;
-            tx.send(AccessUnit { mid: Mid::from(slot.to_string().as_str()), codec: Codec::H264, slot, data: picture }).expect("queued");
+            tx.send(AccessUnit { mid: Mid::from(slot.to_string().as_str()), codec: Codec::H264, slot, data: picture, reset_decoder: false }).expect("queued");
             seen += 1;
         }
         drop(tx);
@@ -3819,9 +4020,9 @@ mod receive_tests {
         let video: Arc<Mutex<VideoState>> = Default::default();
         let (tx, keyframes) = spawn_video_decoder(video.clone(), None, VideoSlots::MEETING).expect("decode thread");
         let camera = Mid::from("1");
-        tx.send(AccessUnit { mid: camera, codec: Codec::H264, slot: 1, data: keyframe(128) }).expect("queued");
+        tx.send(AccessUnit { mid: camera, codec: Codec::H264, slot: 1, data: keyframe(128), reset_decoder: false }).expect("queued");
         let broken = Mid::from("2");
-        tx.send(AccessUnit { mid: broken, codec: Codec::H264, slot: 2, data: vec![0, 0, 0, 1, 0x65, 0xff, 0xff, 0xff].into() }).expect("queued");
+        tx.send(AccessUnit { mid: broken, codec: Codec::H264, slot: 2, data: vec![0, 0, 0, 1, 0x65, 0xff, 0xff, 0xff].into(), reset_decoder: false }).expect("queued");
         assert_eq!(keyframes.recv_timeout(Duration::from_secs(5)).ok(), Some(broken));
         let frame = video.lock().expect("video").frames[&1].clone();
         assert_eq!((frame.width, frame.height, frame.seq), (64, 48, 1));
@@ -4226,7 +4427,7 @@ mod video_rtp_tests {
         let video: Arc<Mutex<VideoState>> = Default::default();
         let (tx, keyframes) = spawn_video_decoder(video.clone(), None, slots).expect("decode thread");
         for data in received {
-            tx.send(AccessUnit { mid: Mid::from("1"), codec: Codec::H264, slot: CAMERA_SLOT, data }).expect("queued");
+            tx.send(AccessUnit { mid: Mid::from("1"), codec: Codec::H264, slot: CAMERA_SLOT, data, reset_decoder: false }).expect("queued");
         }
         drop(tx);
         assert_eq!(keyframes.recv_timeout(Duration::from_secs(5)), Err(mpsc::RecvTimeoutError::Disconnected));
@@ -4236,6 +4437,103 @@ mod video_rtp_tests {
         assert_eq!(frame.seq, 4);
         let VideoPixels::I420 { y, .. } = &frame.pixels else { panic!("H264 should stay planar") };
         assert!(y[0] > 190, "the final, lightest picture should be visible");
+    }
+
+    #[test]
+    fn fid_only_offer_declares_primary_and_rtx_and_preserves_rx_ranges() {
+        let (addr_a, addr_b): (SocketAddr, SocketAddr) = ("192.168.1.9:40000".parse().expect("a"), "192.168.1.10:40000".parse().expect("b"));
+        let (mut rtc, mut peer) = (new_rtc(false), new_rtc(false));
+        rtc.add_local_candidate(Candidate::host(addr_a, "udp").expect("a"));
+        peer.add_local_candidate(Candidate::host(addr_b, "udp").expect("b"));
+        let mut change = rtc.sdp_api();
+        let audio = change.add_media(MediaKind::Audio, Direction::SendRecv, None, None, None);
+        let video = change.add_media(MediaKind::Video, Direction::SendRecv, None, None, None);
+        let (offer, pending) = change.apply().expect("offer");
+        let answer = peer.sdp_api().accept_offer(offer).expect("answer");
+        rtc.sdp_api().accept_answer(pending, answer).expect("accept");
+
+        // Teams desktop sends FID without a=ssrc: lines.
+        let desc = "v=0\r\nm=audio 3480 UDP/TLS/RTP/SAVPF 102\r\na=ssrc:62780 cname:peer\r\n\
+            m=video 3480 UDP/TLS/RTP/SAVPF 107 99\r\na=ssrc-group:FID 62781 62831\r\n";
+        assert_eq!(expect_peer_streams(&mut rtc, desc, audio, &[video]), 2);
+        assert_eq!(rtc.direct_api().stream_rx(&62781u32.into()).and_then(|rx| rx.rtx()), Some(62831u32.into()), "RTX must be paired so NACK stays enabled");
+        assert!(rtc.direct_api().stream_rx(&62831u32.into()).is_none(), "RTX SSRC must not be registered as primary");
+
+        // Upgrading a stream that previously had rtx=None attaches its RTX SSRC.
+        rtc.direct_api().expect_stream_rx(70001u32.into(), None, video, None);
+        let upgrade = "v=0\r\nm=audio 3480 UDP/TLS/RTP/SAVPF 102\r\nm=video 3480 UDP/TLS/RTP/SAVPF 107 99\r\na=ssrc-group:FID 70001 70051\r\n";
+        assert_eq!(expect_peer_streams(&mut rtc, upgrade, audio, &[video]), 1);
+        assert_eq!(rtc.direct_api().stream_rx(&70001u32.into()).and_then(|s| s.rtx()), Some(70051u32.into()));
+
+        // An answer omitting SSRC lines must never wipe existing ranges.
+        let mut ranges = vec![(62780, 62780), (62781, 62880)];
+        merge_rx_ranges(&mut ranges, &[(u32::MAX, 0), (u32::MAX, 0)], "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 102\r\nm=video 9 UDP/TLS/RTP/SAVPF 107\r\n");
+        assert_eq!(ranges, vec![(62780, 62780), (62781, 62880)]);
+    }
+
+    #[test]
+    fn non_receiving_video_clears_stale_frame_and_ok_none_streak_requests_keyframe() {
+        let slots = VideoSlots::DIRECT;
+        let video: Arc<Mutex<VideoState>> = Default::default();
+        let (tx, keyframes) = spawn_video_decoder(video.clone(), None, slots).expect("decode thread");
+        let mid = Mid::from("1");
+
+        // Feed a real keyframe first, then bare SPS NALs that make OpenH264 return Ok(None) without error.
+        let idr = receive_tests::keyframe(128);
+        tx.send(AccessUnit { mid, codec: Codec::H264, slot: CAMERA_SLOT, data: idr.clone(), reset_decoder: false }).expect("idr");
+        // SPS-only Annex B unit (NAL type 7) decodes to Ok(None) in OpenH264.
+        let sps_only: Arc<[u8]> = Arc::from([0, 0, 0, 1, 0x67, 0x42, 0xe0, 0x1f, 0xda, 0x05, 0x82, 0x51]);
+        for _ in 0..DECODE_NONE_KEYFRAME_STREAK {
+            tx.send(AccessUnit { mid, codec: Codec::H264, slot: CAMERA_SLOT, data: sps_only.clone(), reset_decoder: false }).expect("sps");
+        }
+        assert_eq!(keyframes.recv_timeout(Duration::from_secs(5)), Ok(mid), "Ok(None) streak must request a keyframe");
+
+        // Verify reset_decoder clears decoder state and accepts a fresh IDR.
+        tx.send(AccessUnit { mid, codec: Codec::H264, slot: CAMERA_SLOT, data: idr, reset_decoder: true }).expect("idr after reset");
+        drop(tx);
+        while keyframes.recv_timeout(Duration::from_secs(2)).is_ok() {}
+        assert_eq!(video.lock().expect("video").frames[&CAMERA_SLOT].seq, 2);
+
+        // When a 1:1 peer stops sending video (remote recvonly -> local SendOnly), clear the stale frame.
+        let (addr_a, addr_b): (SocketAddr, SocketAddr) = ("192.168.1.2:40010".parse().expect("a"), "192.168.1.3:40010".parse().expect("b"));
+        let (mut a, mut b) = (new_rtc(false), new_rtc(false));
+        a.add_local_candidate(Candidate::host(addr_a, "udp").expect("a"));
+        b.add_local_candidate(Candidate::host(addr_b, "udp").expect("b"));
+        let mut ch = a.sdp_api();
+        let vmid = ch.add_media(MediaKind::Video, Direction::SendRecv, None, None, None);
+        let (offer, pending) = ch.apply().expect("offer");
+        let answer = b.sdp_api().accept_offer(offer).expect("answer");
+        a.sdp_api().accept_answer(pending, answer).expect("accept");
+        clear_non_receiving_video(&a, &[vmid], slots, &video);
+        assert!(video.lock().expect("video").frames.contains_key(&CAMERA_SLOT), "receiving stream keeps its frame");
+
+        let mut ch_b = b.sdp_api();
+        ch_b.set_direction(vmid, Direction::RecvOnly);
+        let (reoffer, pending_b) = ch_b.apply().expect("reoffer");
+        let reanswer = a.sdp_api().accept_offer(reoffer).expect("reanswer");
+        b.sdp_api().accept_answer(pending_b, reanswer).expect("accept");
+        clear_non_receiving_video(&a, &[vmid], slots, &video);
+        assert!(!video.lock().expect("video").frames.contains_key(&CAMERA_SLOT), "stopped remote camera must clear its frozen frame");
+    }
+
+    #[test]
+    fn keyframe_request_targets_active_ssrc_and_rate_limits() {
+        let (addr_a, addr_b): (SocketAddr, SocketAddr) = ("192.168.1.2:40020".parse().expect("a"), "192.168.1.3:40020".parse().expect("b"));
+        let (mut a, mut b) = (new_rtc(false), new_rtc(false));
+        a.add_local_candidate(Candidate::host(addr_a, "udp").expect("a"));
+        b.add_local_candidate(Candidate::host(addr_b, "udp").expect("b"));
+        let mut ch = a.sdp_api();
+        let vmid = ch.add_media(MediaKind::Video, Direction::SendRecv, None, None, None);
+        let (offer, pending) = ch.apply().expect("offer");
+        let answer = b.sdp_api().accept_offer(offer).expect("answer");
+        a.sdp_api().accept_answer(pending, answer).expect("accept");
+
+        a.direct_api().expect_stream_rx(1001u32.into(), Some(1051u32.into()), vmid, None);
+        a.direct_api().expect_stream_rx(1002u32.into(), Some(1052u32.into()), vmid, None);
+        let active = std::collections::HashMap::from([(vmid, 1002u32)]);
+        let mut last_pli = std::collections::HashMap::new();
+        assert!(request_video_keyframe(&mut a, &active, &mut last_pli, vmid));
+        assert!(!request_video_keyframe(&mut a, &active, &mut last_pli, vmid), "second PLI within cooldown should be rate-limited");
     }
 
     /// AV1 pictures sent by one engine and received by another, over the

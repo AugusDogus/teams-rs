@@ -246,6 +246,10 @@ async fn answer() -> Result<bool> {
         return Ok(report(&checks));
     }
     call.accept();
+    if std::env::var("PROBE_CAMERA_EARLY").is_ok() {
+        println!("[camera] turning camera on at accept (before connected)");
+        call.set_camera(Some((teams_call::call::media::CameraSource::TestPattern, Default::default())));
+    }
     let accepted = tokio::time::Instant::now();
     let connected = loop {
         let now = state.borrow().clone();
@@ -295,6 +299,10 @@ async fn place() -> Result<bool> {
     let before = teams_call::call::media::audio_counts();
     let placed = tokio::time::Instant::now();
     let call = join_call(tokio::runtime::Handle::current(), tokens, my_id, my_name, Target::Mri(format!("8:orgid:{to}")), MediaOptions { mic, ..MediaOptions::default() }, Some(teams_call::call::CallingSession::new()));
+    if std::env::var("PROBE_CAMERA_EARLY").is_ok() {
+        println!("[camera] turning camera on before connect");
+        call.set_camera(Some((teams_call::call::media::CameraSource::TestPattern, Default::default())));
+    }
     let mut state = call.state_watch();
     // It rings at the other end, then is answered there.
     let mut rang = None;
@@ -334,9 +342,24 @@ async fn hold_and_report(call: teams_call::call::CallHandle, state: tokio::sync:
     let at = |name: &str| std::env::var(name).ok().and_then(|s| s.parse::<u64>().ok());
     let (mute_after, share_after) = (at("PROBE_MUTE_AFTER"), at("PROBE_SHARE_AFTER"));
     let camera = std::env::var("PROBE_CAMERA").is_ok();
+    let camera_early = std::env::var("PROBE_CAMERA_EARLY").is_ok();
+    let camera_schedule: Vec<(u64, bool)> = std::env::var("PROBE_CAMERA_SCHEDULE")
+        .unwrap_or_default()
+        .split(',')
+        .filter_map(|item| {
+            let (t, action) = item.trim().split_once(':')?;
+            let sec = t.trim().parse::<u64>().ok()?;
+            match action.trim() {
+                "on" => Some((sec, true)),
+                "off" => Some((sec, false)),
+                _ => None,
+            }
+        })
+        .collect();
+    let video_trace = std::env::var("PROBE_VIDEO_TRACE").is_ok();
     let expect_video = std::env::var("PROBE_EXPECT_VIDEO").is_ok();
     let expect_share = std::env::var("PROBE_EXPECT_SHARE").is_ok();
-    if camera {
+    if camera && !camera_early {
         call.set_camera(Some((CameraSource::TestPattern, Default::default())));
     }
     let held_from = tokio::time::Instant::now();
@@ -344,6 +367,7 @@ async fn hold_and_report(call: teams_call::call::CallHandle, state: tokio::sync:
     let mut dropped = None;
     // Each video slot's first and newest frame numbers.
     let mut frames: std::collections::HashMap<usize, (u64, u64)> = Default::default();
+    let mut prev_seq: std::collections::HashMap<usize, u64> = Default::default();
     let mut shared = false;
     for second in 1..=hold {
         tokio::time::sleep(Duration::from_secs(1)).await;
@@ -352,8 +376,27 @@ async fn hold_and_report(call: teams_call::call::CallHandle, state: tokio::sync:
             dropped = Some(format!("{now:?} after {second}s"));
             break;
         }
-        for (slot, frame) in call.video_frames() {
-            frames.entry(slot).or_insert((frame.seq, frame.seq)).1 = frame.seq;
+        let current_frames = call.video_frames();
+        for (slot, frame) in &current_frames {
+            frames.entry(*slot).or_insert((frame.seq, frame.seq)).1 = frame.seq;
+        }
+        if video_trace {
+            let mut summary: Vec<String> = current_frames
+                .iter()
+                .map(|(slot, frame)| {
+                    let prev = prev_seq.insert(*slot, frame.seq).unwrap_or(frame.seq);
+                    let delta = frame.seq.saturating_sub(prev);
+                    format!("slot{slot}={}x{}#{} (+{delta})", frame.width, frame.height, frame.seq)
+                })
+                .collect();
+            summary.sort();
+            println!("[vtrace t={second}s] {}", if summary.is_empty() { "none".to_string() } else { summary.join(" ") });
+        }
+        for &(sec, on) in &camera_schedule {
+            if sec == second {
+                println!("[camera t={second}s] -> {}", if on { "on" } else { "off" });
+                call.set_camera(on.then(|| (CameraSource::TestPattern, Default::default())));
+            }
         }
         if mute_after == Some(second) {
             at_mute = Some(audio_counts());

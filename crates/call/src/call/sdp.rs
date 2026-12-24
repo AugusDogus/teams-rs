@@ -1319,22 +1319,28 @@ pub fn from_teams_answer(local_offer: &str, teams_sdp: &str) -> String {
     let relay_ip = teams_sdp
         .lines()
         .find_map(|l| l.strip_prefix("c=IN IP4 ").map(|s| s.trim().to_string()));
-    // Per Teams m-section: (port, ssrcs from x-ssrc-range). The data section
-    // gets a pseudo range too; nothing is declared for it.
+    // Per Teams m-section: (port, ssrcs from x-ssrc-range, FID pairs).
+    // The data section gets a pseudo range too; nothing is declared for it.
     struct RemoteSection {
         port: String,
         ssrcs: Vec<u32>,
+        fids: Vec<(u32, u32)>,
     }
     let mut remote: Vec<RemoteSection> = Vec::new();
     for l in teams_sdp.lines() {
         if let Some(rest) = l.strip_prefix("m=") {
             let port = rest.split_whitespace().nth(1).unwrap_or("0").to_string();
-            remote.push(RemoteSection { port, ssrcs: Vec::new() });
+            remote.push(RemoteSection { port, ssrcs: Vec::new(), fids: Vec::new() });
         } else if let Some(r) = l.strip_prefix("a=x-ssrc-range:") {
             if let (Some(cur), Some((lo, hi))) = (remote.last_mut(), r.trim().split_once('-')) {
                 if let (Ok(lo), Ok(hi)) = (lo.parse::<u32>(), hi.parse::<u32>()) {
                     cur.ssrcs.extend(lo..=hi.min(lo + 127));
                 }
+            }
+        } else if let Some(pair) = l.strip_prefix("a=ssrc-group:FID ") {
+            let named: Vec<u32> = pair.split_whitespace().filter_map(|n| n.parse().ok()).collect();
+            if let (Some(cur), [main, resend]) = (remote.last_mut(), named.as_slice()) {
+                cur.fids.push((*main, *resend));
             }
         }
     }
@@ -1365,8 +1371,26 @@ pub fn from_teams_answer(local_offer: &str, teams_sdp: &str) -> String {
             return;
         }
         if let Some(r) = remote.get(idx) {
-            for ssrc in &r.ssrcs {
-                out.push(format!("a=ssrc:{ssrc} cname:teams-sfu"));
+            for &(main, resend) in &r.fids {
+                out.push(format!("a=ssrc-group:FID {main} {resend}"));
+            }
+            if !r.fids.is_empty() {
+                // Keep primary and RTX SSRCs from explicit FID pairs so str0m
+                // pairs RTX/NACK cleanly instead of declaring the RTX half of a
+                // 100-wide SFU range as primary streams.
+                let mut emitted = Vec::new();
+                for &(main, resend) in &r.fids {
+                    for ssrc in [main, resend] {
+                        if !emitted.contains(&ssrc) {
+                            emitted.push(ssrc);
+                            out.push(format!("a=ssrc:{ssrc} cname:teams-sfu"));
+                        }
+                    }
+                }
+            } else {
+                for ssrc in &r.ssrcs {
+                    out.push(format!("a=ssrc:{ssrc} cname:teams-sfu"));
+                }
             }
         }
     };
@@ -1705,6 +1729,24 @@ mod tests {
              a=setup:passive\r\na=ice-ufrag:R\r\na=ice-pwd:RP\r\na=x-ssrc-range:1000-1000\r\n";
         let out = from_teams_answer(offer, teams);
         assert!(out.contains("a=ssrc:1000 cname:teams-sfu"), "{out}");
+    }
+
+    #[test]
+    fn answer_preserves_fid_pairs_without_registering_rtx_as_primary() {
+        let offer = "v=0\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1\r\n\
+             m=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=setup:actpass\r\n\
+             a=ice-ufrag:L\r\na=ice-pwd:P\r\na=mid:0\r\na=sendrecv\r\na=ssrc:1 cname:x\r\n\
+             m=video 9 UDP/TLS/RTP/SAVPF 107 99\r\nc=IN IP4 0.0.0.0\r\na=setup:actpass\r\n\
+             a=ice-ufrag:L\r\na=ice-pwd:P\r\na=mid:1\r\na=sendrecv\r\na=ssrc:2 cname:x\r\n";
+        let teams = "m=audio 3478 RTP/SAVP 111\r\nc=IN IP4 52.1.1.1\r\na=setup:passive\r\n\
+             a=ice-ufrag:R\r\na=ice-pwd:RP\r\na=x-ssrc-range:23001-23001\r\n\
+             m=video 3478 RTP/SAVP 107 99\r\nc=IN IP4 52.1.1.1\r\n\
+             a=ssrc-group:FID 23002 23052\r\na=x-ssrc-range:23002-23101\r\n";
+        let out = from_teams_answer(offer, teams);
+        assert!(out.contains("a=ssrc-group:FID 23002 23052"), "{out}");
+        assert!(out.contains("a=ssrc:23002 cname:teams-sfu"), "{out}");
+        assert!(out.contains("a=ssrc:23052 cname:teams-sfu"), "{out}");
+        assert!(!out.contains("a=ssrc:23053 cname:teams-sfu"), "unpaired RTX range must not flood primary SSRCs: {out}");
     }
 
     #[test]
