@@ -4,7 +4,14 @@ import { resolve, sep } from 'node:path';
 import { chromium } from 'playwright-core@1.63.0';
 
 const site = resolve(import.meta.dir, '../../site');
-const browser = await chromium.launch({ args: ['--disable-webgpu', '--mute-audio'] });
+const webgpu = process.argv.includes('--webgpu');
+const args = ['--mute-audio'];
+if (!webgpu) args.push('--disable-webgpu');
+else if (process.platform === 'linux') {
+  // Headless Chromium needs Vulkan enabled to see the Linux GPU.
+  args.push('--use-angle=vulkan', '--enable-features=Vulkan', '--disable-vulkan-surface', '--ozone-platform=headless');
+}
+const browser = await chromium.launch({ args });
 try {
   for (const mobile of [false, true]) {
     const page = await browser.newPage({
@@ -26,7 +33,12 @@ try {
       return route.fulfill({ path });
     });
     await page.goto('https://demo.test/', { waitUntil: 'domcontentloaded' });
-    await page.locator('#sandbox[aria-busy=false] canvas#demo').waitFor();
+    const canvas = page.locator('#sandbox[aria-busy=false] canvas#demo');
+    await canvas.waitFor();
+    // After presentation the canvas is bound to its context type. A fallback
+    // to 2D must not silently pass a WebGPU run.
+    const renderer = webgpu ? 'webgpu' : '2d';
+    assert(await canvas.evaluate((el, type) => Boolean(el.getContext(type)), renderer), `Expected a ${renderer} demo canvas`);
     const sandbox = page.locator('#sandbox');
     const option = name => sandbox.getByRole('option', { name });
     const button = name => sandbox.getByRole('button', { name, exact: true });
@@ -60,18 +72,23 @@ try {
       await press(page.getByRole('link', { name: 'Try the demo' }));
       const thanks = sandbox.getByRole('article', { name: /\. Thanks \w+!$/ });
       const waiting = sandbox.getByRole('list', { name: 'Waiting on you' });
-      const avatarDetail = () => thanks.getByRole('img').evaluate(face => {
-        const canvas = document.querySelector('canvas#demo');
-        const area = canvas.getBoundingClientRect();
-        const box = face.getBoundingClientRect();
-        const scale = canvas.width / area.width;
-        const x = (box.x - area.x + box.width / 4) * scale;
-        const y = (box.y - area.y + box.height / 2) * scale;
-        const row = canvas.getContext('2d').getImageData(x, y, box.width * scale / 2, 1).data;
-        let contrast = 0;
-        for (let i = 4; i < row.length; i++) contrast = Math.max(contrast, Math.abs(row[i] - row[i - 4]));
-        return contrast;
-      });
+      async function avatarDetail() {
+        // Sample the presented pixels. A WebGPU canvas has no 2D readback.
+        const clip = await thanks.getByRole('img').boundingBox();
+        assert(clip);
+        const png = await page.screenshot({ clip });
+        return page.evaluate(async bytes => {
+          const image = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: 'image/png' }));
+          const { width, height } = image;
+          const ctx = new OffscreenCanvas(width, height).getContext('2d');
+          ctx.drawImage(image, 0, 0);
+          image.close();
+          const row = ctx.getImageData(width / 4, height / 2, width / 2, 1).data;
+          let contrast = 0;
+          for (let i = 4; i < row.length; i++) contrast = Math.max(contrast, Math.abs(row[i] - row[i - 4]));
+          return contrast;
+        }, Array.from(png));
+      }
       const original = await avatarDetail();
       assert(original > 50, 'the fixture avatar has sharp details');
       assert.match(await waiting.ariaSnapshot(), /Clara:/);
@@ -94,7 +111,7 @@ try {
         assert.equal((await waiting.ariaSnapshot()).includes('Clara:'), !enabled);
         assert.equal((await thanks.ariaSnapshot()).includes('Clara'), !enabled);
         const detail = await avatarDetail();
-        if (enabled) assert(detail < original / 4, 'the CPU canvas still shows the original face');
+        if (enabled) assert(detail < original / 4, `the ${renderer} canvas still shows the original face`);
         else assert.equal(detail, original, 'the original avatar returns');
       }
     }

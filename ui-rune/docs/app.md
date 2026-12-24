@@ -98,7 +98,11 @@ runbook. Switch to Builds for its own set of files. In Sample screen share,
 zoom and pan the bundled slide, stop sharing, then share again. None of
 these actions should contact Microsoft or request capture permissions.
 
-Run `bun ui-rune/web/check-workspace.mjs` against the packaged site.
+Run `bun ui-rune/web/check-workspace.mjs` against the packaged site for CPU
+rendering. With a WebGPU adapter, repeat with `--webgpu`. Each run checks
+the actual canvas context and samples avatar pixels before, during and
+after Streamer mode. The demo asks the browser for an adapter at startup
+and uses Rune's CPU renderer when the browser returns none.
 The sample directory, messages, replies, files and calendar use one cast.
 Follow the planning invite from Activity to the chat and play its recap.
 Activity comes from the sample messages, reactions and pending invitations.
