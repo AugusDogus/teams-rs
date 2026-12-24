@@ -194,43 +194,6 @@
 .notebook button::after { content: "↗"; margin-left: auto; color: #61439b; font-size: 1.3em; }
 .elapsed, .transcript time { font-variant-numeric: tabular-nums; }
 
-/* Compare the two versions of the Design review message in place. */
-.edits { grid-template-columns: minmax(0, 635px) minmax(0, 540px); }
-.proof {
-  grid-area: 1 / 1;
-  margin: 0;
-  text-align: center;
-  container-type: inline-size;
-}
-.proof figcaption {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: .55em;
-  color: var(--secondary);
-  font-size: clamp(16px, 3.5cqw, 22px);
-}
-.proof img { width: 2.1em; height: auto; }
-.revision {
-  margin: .6em auto .8em;
-  font-size: 7.15cqw;
-  line-height: 1.26;
-  letter-spacing: -.045em;
-  font-weight: 520;
-  min-height: 4lh;
-  display: grid;
-  align-items: center;
-  text-wrap: balance;
-}
-.revision mark {
-  color: light-dark(#13593c, #a8f6cc);
-  background: light-dark(#b2f1d2, #184134);
-  padding-inline: .09em;
-  box-decoration-break: clone;
-  border-radius: .18em;
-}
-.proof:has([value=original]:checked) mark { display: none; }
-
 /* The waveform is cut from the same sample as the transcript. */
 .recap { padding-bottom: calc(.85 * var(--space)); }
 .recap .story > p { max-width: 25em; }
@@ -323,39 +286,6 @@
 #agents { padding-block: clamp(90px, 10vw, 170px) clamp(46px, 5vw, 85px); }
 #agent-title { font-size: clamp(42px, 5.3vw, 88px); line-height: 1.01; }
 
-/* Each response sits beside the actual frame from the sample meeting. */
-.walkthrough { width: min(100%, 1220px); margin: 12px auto clamp(32px, 4vw, 64px); }
-.answers { display: grid; margin: clamp(32px, 4vw, 60px) auto 24px; }
-.answers figure {
-  grid-area: 1 / 1;
-  margin: 0;
-  visibility: hidden;
-  display: grid;
-  grid-template-columns: 1.3fr 1fr;
-  gap: min(5vw, 80px);
-  align-items: center;
-  text-align: left;
-  font-size: clamp(17px, 1.55vw, 23px);
-}
-.walkthrough:has([value=agenda]:checked) .agenda,
-.walkthrough:has([value=call]:checked) .call,
-.walkthrough:has([value=email]:checked) .email { visibility: visible; }
-.answers img {
-  width: 100%;
-  height: auto;
-  border-radius: min(2vw, 22px);
-  box-shadow: 0 1px 3px #14363c24, 0 1.1em 2em -.8em #216f7852;
-}
-.answers h3 { font-size: 1.55em; font-weight: 560; letter-spacing: -.045em; line-height: 1.12; margin: 0 0 .5em; text-wrap: balance; }
-.answers blockquote {
-  margin: 1.4em 0 0;
-  border-left: 3px solid light-dark(#1c876c, #76dcbc);
-  padding-left: 1em;
-  color: var(--secondary);
-  font-size: .87em;
-}
-.answers cite { display: block; font-size: .9em; margin-top: .45em; font-weight: 600; font-style: normal; }
-
 /* A fan of illustrated prints, one per theme in the window. */
 .prints { text-align: center; }
 .prints .story p { max-width: 25em; }
@@ -397,71 +327,12 @@
 #see-theme::after { display: inline-block; margin-left: 10px; }
 
 /* Metal, copper and a glass inlay. */
-.comparison { grid-template-columns: minmax(0, 560px) minmax(0, 650px); }
-.comparison h3 { font-size: clamp(32px, 3.1vw, 52px); font-weight: 560; letter-spacing: -.05em; line-height: 1.12; margin: 0; }
+.benchmarks { grid-template-columns: minmax(0, 560px) minmax(0, 650px); }
 .benchmarks h2 { font-size: clamp(38px, 4.95vw, 73px); }
-.launch {
-  margin: clamp(42px, 5vw, 84px) auto var(--space);
-  width: min(100%, 1080px);
-  text-align: center;
-}
-.launch figcaption {
-  font-size: clamp(17px, 1.5vw, 21px);
-  max-width: 28em;
-  text-wrap: balance;
-  margin-inline: auto;
-}
-.clocks {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 4%;
-  margin: clamp(24px, 3vw, 52px) auto;
-  font-size: clamp(14px, 1.8vw, 25px);
-  font-weight: 550;
-  letter-spacing: -.035em;
-  text-wrap: balance;
-  line-height: 1.1;
-}
-.clocks > div { container-type: inline-size; }
-.dial {
-  --lit: light-dark(#5a6d8f, #afbddb);
-  display: grid;
-  place-items: center;
-  position: relative;
-  width: 100%;
-  aspect-ratio: 1;
-  margin-bottom: -13%;
-  font-size: 17cqw;
-  letter-spacing: -.055em;
-  font-variant-numeric: tabular-nums;
-}
-.clocks > div:first-child .dial { --lit: light-dark(#3850e8, #94aaff); }
-.dial::before {
-  content: "";
-  position: absolute;
-  inset: 1.5%;
-  border-radius: 50%;
-  background: conic-gradient(from 225deg, var(--lit) var(--arc), var(--tint) 0 270deg, transparent 0);
-  mask-image: radial-gradient(closest-side, transparent 83%, black 84%),
-    repeating-conic-gradient(from 225deg, black 0 1.9deg, transparent 1.9deg 3deg);
-  mask-composite: intersect;
-}
-.dial::after {
-  content: "";
-  position: absolute;
-  width: 4%;
-  aspect-ratio: 1;
-  background: var(--lit);
-  border-radius: 50%;
-  transform: rotate(calc(var(--arc) - 135deg)) translateY(-900%);
-}
-.launch button { margin-inline: auto; min-width: 10em; }
-:root[data-paused] .launch button { display: none; }
 .circuit { display: grid; place-items: center; position: relative; }
 .circuit::before {
   content: "";
   position: absolute;
-  pointer-events: none;
   width: 158%;
   aspect-ratio: 1;
   background: radial-gradient(#8176e92b, transparent 63%), radial-gradient(light-dark(#59679d54, #a99fed55) 1px, transparent 1.5px) 50% / 11px 11px;
@@ -474,26 +345,26 @@
   transform: perspective(1300px) rotateX(28deg) rotateZ(-31deg);
   filter: drop-shadow(-5px 12px 1px #0a081d4d) drop-shadow(-22px 36px 22px #0b0d313d);
 }
-.switcher, .workloads, .metrics {
+.workloads, .metrics {
   display: inline-flex;
   align-items: center;
   max-width: 100%;
   font-size: clamp(14px, 1.12vw, 17px);
   font-weight: 550;
 }
-.workloads, .switcher {
+.workloads {
+  margin: 24px 0 10px;
   border-radius: 30px;
   background: var(--tint);
   padding: 4px;
 }
-.workloads { margin: 24px 0 10px; }
 .metrics {
   flex-wrap: wrap;
   display: flex;
   gap: clamp(10px, 1.6vw, 24px);
   margin-bottom: .85em;
 }
-.switcher label, .benchmarks label {
+.benchmarks label {
   display: grid;
   place-items: center;
   position: relative;
@@ -502,9 +373,8 @@
   cursor: pointer;
   border-radius: inherit;
 }
-.switcher label, .workloads label { padding-inline: clamp(10px, 1.5vw, 22px); }
-.workloads label { white-space: nowrap; }
-.switcher input, .benchmarks input {
+.workloads label { padding-inline: clamp(10px, 1.5vw, 22px); white-space: nowrap; }
+.benchmarks input {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -514,7 +384,7 @@
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
-.switcher label:has(:checked), .workloads label:has(:checked) { color: var(--paper); background: var(--ink); }
+.workloads label:has(:checked) { color: var(--paper); background: var(--ink); }
 .metrics label:has(:checked) { color: var(--ink); }
 .metrics label:has(:checked)::after {
   content: "";
@@ -524,7 +394,7 @@
   border-radius: 2px;
   background: var(--ink);
 }
-.switcher label:has(:focus-visible), .benchmarks label:has(:focus-visible) { outline: 2px solid var(--ink); outline-offset: 2px; }
+.benchmarks label:has(:focus-visible) { outline: 2px solid var(--ink); outline-offset: 2px; }
 .readings {
   margin: 0 0 1em;
   font-size: clamp(17px, 1.45vw, 22px);
@@ -558,59 +428,7 @@
 .method { font-size: clamp(16px, 1.25vw, 19px); text-align: left; }
 .method summary { display: inline-flex; gap: .6em; align-items: center; min-height: 44px; font-weight: 540; cursor: pointer; }
 .method p { color: var(--secondary); line-height: 1.5; margin-top: 1em; }
-.method a, .faq a, .inside a { color: var(--ink); text-underline-offset: .18em; }
-
-/* The same chat window, its layout and the services under it. */
-.sources { list-style: none; margin: 2em 0 0; padding: 0; }
-.sources li + li { margin-top: 1em; }
-.sources a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  font-size: clamp(20px, 1.85vw, 28px);
-  font-weight: 590;
-  letter-spacing: -.04em;
-  text-decoration: none;
-}
-.sources a::after { content: "↗"; margin-left: .4em; font-size: .9em; }
-.sources a:hover { text-decoration: underline; }
-.sources p { font-size: clamp(16px, 1.35vw, 20px); color: var(--secondary); max-width: 24em; text-wrap: pretty; }
-.layers {
-  position: relative;
-  aspect-ratio: 1.1;
-  container-type: inline-size;
-  isolation: isolate;
-}
-.layers > div {
-  position: absolute;
-  top: 50%;
-  left: 11%;
-  width: 78%;
-  aspect-ratio: 1.6;
-  border-radius: 3cqw;
-  overflow: hidden;
-  transform: translateY(-50%) rotateX(55deg) rotateZ(-28deg);
-  box-shadow: 0 0 0 .25cqw #a4bbee, -.4cqw .75cqw 0 .2cqw #5765a0, -4cqw 7cqw 9cqw -2cqw #060c4b75;
-}
-.layers svg { width: 100%; height: 100%; }
-.layers .core {
-  translate: 0 20cqw;
-  color: #f5bd7e;
-  background: radial-gradient(#c9a98750 .14cqw, transparent .2cqw) center / 2cqw 2cqw, linear-gradient(110deg, #2b346a, #10142f);
-}
-.layers circle { fill: currentColor; }
-.layers .layout {
-  color: #caeaff;
-  background: linear-gradient(120deg, #2382dcf5, #4442afee);
-}
-.layers .surface { translate: 0 -20cqw; background: var(--card); }
-.layers img { width: 100%; height: auto; }
-.layers img + img, :root[data-mode=dark] .layers img:first-child { display: none; }
-:root[data-mode=dark] .layers img + img { display: block; }
-.inside:has(.sources li:first-child a:is(:hover, :focus-visible)) .surface { translate: 0 -25cqw; }
-.inside:has(.sources li:nth-child(2) a:is(:hover, :focus-visible)) .layout { translate: -8cqw 0; }
-.inside:has(.sources li:last-child a:is(:hover, :focus-visible)) .core { translate: 0 25cqw; }
-
+.method a, .faq a { color: var(--ink); text-underline-offset: .18em; }
 .faq .story { max-width: 830px; }
 .faq h2 { margin-bottom: .8em; }
 .faq details { text-align: left; border-top: 1px solid color-mix(in srgb, var(--ink) 19%, transparent); }
@@ -656,7 +474,6 @@
   .circuit:hover img { transform: perspective(1300px) rotateX(14deg) rotateZ(-19deg); }
 }
 @media (prefers-reduced-motion: no-preference) {
-  :root:not([data-paused]) .layers > div { transition: translate .32s var(--ease); }
   :root:not([data-paused], [data-expanded]) .stationery .letter { transition: transform .48s var(--ease), translate .45s var(--ease); }
   :root:not([data-paused], [data-expanded]) .swatches button { transition: transform .4s var(--ease), translate .32s var(--ease); }
   :root:not([data-paused], [data-expanded]) .circuit img { transition: transform .65s var(--ease); }
@@ -673,11 +490,6 @@
   .spread .story { text-align: center; }
   .spread .story > p { text-wrap: balance; margin-inline: auto; }
   .stationery { width: min(96%, 450px); margin-inline: auto; }
-  .proof { grid-area: auto; width: min(100%, 450px); margin-inline: auto; }
-  .sources p { margin-inline: auto; text-wrap: balance; }
-  .layers { width: min(95%, 440px); margin-inline: auto; }
-  .walkthrough { max-width: 530px; }
-  .answers figure { grid-template-columns: 1fr; grid-template-rows: auto 1fr; align-items: start; gap: 28px; }
   .metrics { justify-content: center; gap: 4vw; }
   .benchmarks .story { align-self: start; min-width: 0; }
   .circuit { width: min(78%, 350px); margin-inline: auto; }
@@ -694,7 +506,6 @@
   .chapter { padding-inline: 6vw; }
   .workloads { margin-block: 20px 8px; }
   .workloads label { padding-inline: clamp(8px, 3vw, 18px); }
-  .switcher label { padding-inline: 2.2vw; text-wrap: balance; line-height: 1.15; }
   .metrics { gap: 0; justify-content: space-between; margin-bottom: .65em; }
   .readings { font-size: clamp(15px, 4.4vw, 17px); }
   .story h2, #agent-title { font-size: clamp(36px, 10.6vw, 52px); }
