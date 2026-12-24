@@ -1,4 +1,8 @@
 {
+  "0.1.56": [
+    "Remote cameras in calls now recover from packet loss, SSRC switches, and mid-call renegotiation, and clear to avatars when turned off.",
+    "Streamer mode now blurs avatars before rendering and masks message previews and participant names."
+  ],
   "0.1.55": [
     "Clicking Tab or Insert on a suggested draft now puts the text into the composer immediately while attachments download and draft state saves in the background.",
     "The clickable inline Tab badge is now exposed to assistive technology, and scrolling reuses cached message media metadata."
