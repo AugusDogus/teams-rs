@@ -281,3 +281,51 @@ fn clearing_text_on_text_only_draft_still_detaches_it() {
     assert!(!teams.m.read().compose.suggested.in_box.contains_key(DESIGN_REVIEW));
     assert_eq!(teams.suggestion_list(MAIN).len(), 1);
 }
+
+#[test]
+fn a_picture_draft_withdrawn_after_a_restart_leaves_no_tokens() {
+    let mut teams = fixtures();
+    teams.open(MAIN, DESIGN_REVIEW, None);
+    let mut pictures = feed();
+    pictures.drafts[0].attachments[0].name = "comparison.png".into();
+    teams.receive_draft_feed(pictures.clone());
+    teams.insert_suggestion_with_files(MAIN, DRAFT, vec![crate::testing::art::emoji(32)]);
+    teams.forget_staged_as_a_restart_does(MAIN);
+    pictures.drafts.clear();
+    teams.receive_draft_feed(pictures);
+    assert_eq!(teams.composer(MAIN).text(), "");
+}
+
+#[test]
+fn a_drafts_late_pictures_never_go_into_an_edit() {
+    let mut teams = fixtures();
+    teams.open(MAIN, DESIGN_REVIEW, None);
+    let mut pictures = feed();
+    pictures.drafts[0].attachments[0].name = "comparison.png".into();
+    let draft = pictures.drafts[0].clone();
+    teams.receive_draft_feed(pictures);
+    teams.insert_suggestion(MAIN, DRAFT);
+    teams.start_edit(MAIN, "1793184720027");
+    let editing = teams.composer(MAIN).edit.text.clone();
+    teams.settle_suggestion_files(MAIN, &draft, vec![(draft.attachments[0].clone(), crate::testing::art::emoji(32))]);
+    assert_eq!(teams.composer(MAIN).edit.text, editing);
+    assert!(teams.composer(MAIN).staged.images.is_empty());
+}
+
+#[test]
+fn a_draft_revised_during_an_edit_updates_the_draft_not_the_edit() {
+    let mut teams = fixtures();
+    teams.open(MAIN, DESIGN_REVIEW, None);
+    let mut words = feed();
+    words.drafts[0].attachments.clear();
+    teams.receive_draft_feed(words.clone());
+    teams.insert_suggestion(MAIN, DRAFT);
+    teams.start_edit(MAIN, "1793184720027");
+    let editing = teams.composer(MAIN).edit.text.clone();
+    words.drafts[0].text = "Revised.".into();
+    teams.receive_draft_feed(words);
+    teams.acknowledge_suggestion_change(MAIN, true);
+    assert_eq!(teams.composer(MAIN).edit.text, editing);
+    teams.cancel_compose_context(MAIN);
+    assert_eq!(teams.composer(MAIN).text(), "Revised.");
+}

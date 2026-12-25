@@ -16,7 +16,6 @@
 use rune::{Key, KeyEvent, Tx};
 use teams_model::AppView;
 use teams_model::composer::{ChipBackspace, Wrap, backspace_into_chip, last_editable, trimmed_mention};
-use teams_core::util::renumber_image_tokens;
 
 use super::Context;
 use crate::state::{Pane, Teams};
@@ -133,13 +132,8 @@ impl Teams {
                 let kept = c.kept_images();
                 if (1..=kept).contains(&n) {
                     // One of the edited message's own pictures: out it goes.
-                    if let Context::Edit(e) = &mut c.context {
-                        e.images.remove(n - 1);
-                    }
-                    let now = renumber_image_tokens(&text, n);
-                    let at = text.bytes().zip(now.bytes()).take_while(|(x, y)| x == y).count().min(range.start).min(now.len());
-                    c.set_text(&now);
-                    c.edit.set_caret(at);
+                    self.remove_kept_image(pane, n);
+                    return true;
                 } else if n > kept && n - kept - 1 < c.staged.images.len() {
                     self.remove_staged_image(pane, n - kept - 1);
                     return true;

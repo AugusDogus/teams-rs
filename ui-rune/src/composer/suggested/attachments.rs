@@ -48,27 +48,40 @@ impl Teams {
     /// Never identify a user's files by name, position or displayed mask.
     pub(super) fn unstage_suggestion(&mut self, conversation: &str, id: &str) {
         let mut model = self.m.write();
-        let compose = &mut model.compose;
-        let inbox = &mut compose.suggested;
+        let inbox = &mut model.compose.suggested;
         inbox.staged_files.remove(conversation);
         inbox.files_refused.remove(conversation);
-        if let Some(stash) = compose.stashed.get_mut(conversation) {
+        let open = Pane::ALL.map(|pane| (pane, model.open_id(pane) == Some(conversation)));
+        let compose = &mut model.compose;
+        // In no box, or set aside in one for an edit: its words are the
+        // saved ones. (They may name pictures with none staged, after a
+        // restart and before the files are fetched again.)
+        let boxed = open.iter().any(|(pane, open)| *open && !self.ui.composer[pane.ix()].editing());
+        if !boxed {
+            let mut boxes = open.iter().filter_map(|(pane, open)| open.then_some(pane.ix()));
+            let aside = boxes.find(|ix| self.ui.composer[*ix].set_aside.is_some()).and_then(|ix| self.ui.composer[ix].set_aside.as_mut());
             let mut text = compose.drafts.get(conversation).unwrap_or_default().to_owned();
-            stash.staged.remove_draft(id, &mut text);
-            compose.drafts.note(conversation, &text);
+            let left = aside.or_else(|| compose.stashed.get_mut(conversation)).map_or(0, |stash| {
+                stash.staged.remove_draft(id, &mut text);
+                stash.staged.images.len()
+            });
+            compose.drafts.note(conversation, &super::super::stage::without_orphan_tokens(&text, left));
         }
         drop(model);
-        for pane in Pane::ALL {
-            if self.open_id(pane).as_deref() != Some(conversation) {
-                continue;
-            }
+        for pane in open.into_iter().filter_map(|(pane, open)| open.then_some(pane)) {
             let composer = self.composer_mut(pane);
             if composer.fetching_suggestion.as_deref() == Some(id) {
                 composer.fetching_suggestion = None;
             }
+            if composer.editing() {
+                // (Its files stay on the strip through an edit.)
+                composer.staged.files.retain(|file| file.draft.as_deref() != Some(id));
+                continue;
+            }
             let pictures = composer.staged.images.len();
             let mut text = composer.edit.text.clone();
             composer.staged.remove_draft(id, &mut text);
+            text = super::super::stage::without_orphan_tokens(&text, composer.staged.images.len());
             if text != composer.edit.text {
                 composer.replace_text(&text);
                 self.m.write().compose.drafts.note(conversation, &text);

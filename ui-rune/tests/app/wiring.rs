@@ -93,7 +93,9 @@ fn the_message_menu_hands_reply_edit_and_delete_to_the_composer() {
     assert!(matches!(context(&rt), Context::Edit(e) if e.id == MINE_IN_REVIEW), "{:?}", context(&rt));
     assert!(!rt.state.composer(Pane::Main).edit.text.trim().is_empty(), "its text in the box");
     escape(&mut rt);
-    assert_eq!(context(&rt), Context::New, "Escape lets the edit go");
+    assert!(matches!(context(&rt), Context::Reply(r) if r.id == MINE_IN_REVIEW), "Escape lets the edit go, and the reply begun before it is back: {:?}", context(&rt));
+    escape(&mut rt);
+    assert_eq!(context(&rt), Context::New, "and then the reply");
 
     // The confirmation still passes through the observer gate.
     menu_on(&mut rt, MINE_IN_REVIEW);

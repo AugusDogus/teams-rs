@@ -65,6 +65,15 @@ impl Staged {
     }
 }
 
+/// `text` without the tokens of pictures past the first `have`.
+pub(super) fn without_orphan_tokens(text: &str, have: usize) -> String {
+    let mut text = text.to_owned();
+    while let Some(orphan) = teams_core::util::image_tokens(&text).into_iter().map(|(_, n)| n).filter(|n| *n > have).max() {
+        text = renumber_image_tokens(&text, orphan);
+    }
+    text
+}
+
 /// A picture staged to send.
 #[derive(Clone, Debug)]
 pub struct StagedImage {

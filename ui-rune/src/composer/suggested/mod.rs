@@ -60,7 +60,7 @@ pub struct Suggested {
     settled: HashSet<String>,
     applying: HashSet<String>,
     hushed: HashSet<String>,
-    in_box: HashMap<String, String>,
+    pub(super) in_box: HashMap<String, String>,
     placed: HashMap<String, String>,
     displaced: HashMap<String, String>,
     changes: HashMap<String, Change>,
@@ -345,7 +345,7 @@ impl Teams {
         }
         let pane = Pane::ALL
             .into_iter()
-            .find(|pane| self.open_id(*pane).as_deref() == Some(conversation));
+            .find(|pane| self.open_id(*pane).as_deref() == Some(conversation) && !self.composer(*pane).editing());
         let (placed, saved, already_listed, reply_to) = {
             let model = self.m.read();
             let inbox = &model.compose.suggested;
@@ -564,6 +564,7 @@ impl Teams {
             return false;
         };
         if self.open_id(pane).as_deref() != Some(&pending.conversation)
+            || self.composer(pane).editing()
             || self.m.read().compose.suggested.find(&pending.draft.id) != Some(&pending.draft)
         {
             self.composer_mut(pane).pending_suggestion = None;
@@ -718,6 +719,11 @@ impl Teams {
     #[doc(hidden)]
     pub fn settle_suggestion_files(&mut self, pane: Pane, draft: &SuggestedDraft, files: Files) {
         let Some(conversation) = self.open_id(pane) else { return };
+        // The box is another message's while it is edited: they stay owed,
+        // and are asked for again once it is the draft's.
+        if self.composer(pane).editing() {
+            return;
+        }
         let (staged, placed) = {
             let model = self.m.read();
             let inbox = &model.compose.suggested;
@@ -871,6 +877,9 @@ impl Teams {
     }
 
     fn acknowledge_suggestion_change(&mut self, pane: Pane, replace: bool) {
+        if self.composer(pane).editing() {
+            return;
+        }
         let Some(conversation) = self.open_id(pane) else { return };
         let change = self.m.write().compose.suggested.changes.remove(&conversation);
         match (change, replace) {
@@ -937,6 +946,7 @@ impl Teams {
         let inbox = &mut model.compose.suggested;
         if empty {
             if let Some(id) = inbox.in_box.remove(conversation) {
+                inbox.changes.remove(conversation);
                 let reply_to = inbox.find(&id).and_then(|draft| draft.reply_to.clone());
                 inbox.displaced.insert(conversation.to_owned(), id.clone());
                 drop(model);

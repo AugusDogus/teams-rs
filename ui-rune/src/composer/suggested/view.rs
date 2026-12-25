@@ -97,7 +97,7 @@ pub fn card(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
     let inbox = &model.compose.suggested;
     let composer = s.composer(pane);
     let drafts = s.suggestion_list(pane);
-    let warning = inbox.changes.get(id).filter(|_| !inbox.in_box.get(id).is_some_and(|held| inbox.applying.contains(held)));
+    let warning = inbox.changes.get(id).filter(|_| !composer.editing() && !inbox.in_box.get(id).is_some_and(|held| inbox.applying.contains(held)));
     let source = inbox.feed.as_ref().filter(|feed| !t.streamer && !feed.source.is_empty()).map_or("Draft feed", |feed| feed.source.as_str());
     let feedback = composer
         .draft_feedback
