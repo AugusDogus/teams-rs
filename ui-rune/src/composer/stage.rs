@@ -306,7 +306,8 @@ impl Teams {
         }
         let copied = self.ui.transcript.copied.borrow().clone();
         let c = self.composer_mut(pane);
-        let text_first = order == crate::clipboard_image::Order::TextFirst && !content.text().is_empty();
+        // (A forward's note takes words alone.)
+        let text_first = (pane == Pane::Forward || order == crate::clipboard_image::Order::TextFirst) && !content.text().is_empty();
         if content.files().is_empty() && (content.image().is_none() || text_first) {
             let selected = c.edit.selected().to_owned();
             if let Some(link) = link_over_selection(&selected, content.text()) {
