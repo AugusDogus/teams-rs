@@ -93,6 +93,16 @@ fn a_call_blocks_update_consent_but_not_an_ordinary_quit() {
 }
 
 #[test]
+fn a_save_to_downloads_blocks_update_consent() {
+    let mut s = fixtures();
+    assert_eq!(restart_hold(&s), None);
+    s.download_started("plan.pdf");
+    assert_eq!(restart_hold(&s), Some("Wait for the download to finish."));
+    s.download_finished(Ok("plan.pdf".into()));
+    assert_eq!(restart_hold(&s), None);
+}
+
+#[test]
 fn a_call_explains_the_hold_only_above_the_hovered_button() {
     let (mut state, _meeting, _call) = crate::call::scenes::call_apart(2);
     ready_scene(&mut state);

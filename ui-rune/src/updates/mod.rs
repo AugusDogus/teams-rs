@@ -157,6 +157,9 @@ fn restart_hold(s: &crate::Teams) -> Option<&'static str> {
     if s.ui.settings.submitting_app() {
         return Some("Wait for the app submission to finish.");
     }
+    if s.ui.menus.downloads_active > 0 {
+        return Some("Wait for the download to finish.");
+    }
     for composer in &s.ui.composer {
         if composer.has_sending() {
             return Some("Wait for your message to finish sending.");
