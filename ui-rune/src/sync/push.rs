@@ -134,12 +134,14 @@ impl Teams {
                 burst.other += 1;
                 burst.rows = true;
                 burst.updates = true;
-                // An open chat's poll is never far off; a channel's is. The
-                // first connection follows the start's own read.
+                // An open chat's poll is never far off; a channel's and the
+                // feed's are. The first connection follows the start's own
+                // reads.
                 for pane in Pane::ALL {
                     burst.reload[pane.ix()] |= again && self.channel_shown(pane);
                 }
                 self.on_push_channel(surl);
+                burst.activity |= again;
                 burst.followed = true;
             }
             PushKind::Typing { sender_mri, sender_name, active } => {

@@ -238,6 +238,8 @@ impl Teams {
             move |s: &mut Teams, result, _| {
                 if result.is_err() {
                     s.set_follow(&back, following);
+                    // (Nothing changed there, which is all a delta would say.)
+                    s.m.write_here().activity.threads_at.read_whole();
                     s.load_followed_threads();
                 }
                 true

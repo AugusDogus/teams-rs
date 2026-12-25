@@ -33,12 +33,11 @@ impl Cursor {
                 self.sync = page.sync_state.clone();
                 self.whole_due = Some(now + WHOLE_EVERY);
             }
-            FeedPage::Changed(page) => {
-                if page.sync_state.is_some() {
-                    self.sync = page.sync_state.clone();
+            FeedPage::Changed(changes) => {
+                if changes.sync_state.is_some() {
+                    self.sync = changes.sync_state.clone();
                 }
-                // As many changes as a page holds may not be all of them.
-                if page.messages.len() >= FEED_PAGE as usize {
+                if page.full_of_changes() {
                     self.read_whole();
                 }
             }
@@ -76,6 +75,12 @@ impl FeedPage {
     /// `messages` as a whole feed, for fixtures.
     pub fn whole(messages: Vec<Message>) -> FeedPage {
         FeedPage::Whole(MessagesPage { messages, sync_state: None, backward_link: None })
+    }
+
+    /// Whether it is as many changes as a page holds, which may not be all
+    /// of them.
+    pub fn full_of_changes(&self) -> bool {
+        matches!(self, FeedPage::Changed(page) if page.messages.len() >= FEED_PAGE as usize)
     }
 
     /// Whether nothing changed since the cursor.

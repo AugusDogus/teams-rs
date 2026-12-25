@@ -83,3 +83,41 @@ async fn a_channel_that_failed_to_load_is_tried_again_as_soon_as_a_chat() {
     }
     assert_eq!(read_at, [0, 5, 10]);
 }
+
+#[tokio::test]
+async fn an_earlier_visits_late_posts_do_not_replace_newer_ones() {
+    let (service, client) = Service::start(Mode::Observer).await;
+    let (mut rt, handle) = headless_online("ChannelLate", testing::channel, client, Role::Observer { live_refused: None });
+    rt.update(|s, _| {
+        s.on_tick();
+    });
+    let mut late = Vec::new();
+    while late.len() < 2 {
+        let (mut stream, _) = timeout(WAIT, service.listener.accept()).await.expect("the first visit's pages").expect("accept");
+        let request = super::super::notes_stub::read_request(&mut stream).await.expect("a request");
+        if is_posts(&service, &request) {
+            late.push(stream);
+        } else {
+            stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.expect("answer");
+        }
+    }
+    rt.update(|s, _| {
+        s.open(Pane::Main, DESIGN_REVIEW, None);
+        s.open(Pane::Main, INCIDENTS, None);
+        s.on_channel_posts(Pane::Main, INCIDENTS, Ok(posts(&["1", "2"])));
+    });
+    let roots = |rt: &rune::Runtime<Teams>| rt.state.m.read().panes[Pane::Main.ix()].conv.as_ref().expect("the channel").messages().len();
+    assert_eq!(roots(&rt), 2);
+    for mut stream in late {
+        let body = json!({"posts": [{"id": "1", "message": stub_message(1, "fx-clara", "Clara Whitmore", "A post")}]}).to_string();
+        let response = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        stream.write_all(response.as_bytes()).await.expect("answer");
+    }
+    service.drive(&mut rt, &handle, |_, _| ("404 Not Found", String::new())).await;
+    assert_eq!(roots(&rt), 2);
+}
+
+fn posts(ids: &[&str]) -> teams_core::api::models::PostsResponse {
+    let posts: Vec<Value> = ids.iter().map(|id| json!({"id": id, "message": stub_message(id.parse().expect("a number"), "fx-clara", "Clara Whitmore", "A post")})).collect();
+    serde_json::from_value(json!({ "posts": posts })).expect("posts")
+}
