@@ -103,12 +103,17 @@ async fn stay_connected(
             log::info!("trouter: dropping expired cached connection parameters");
             resume = None;
         }
-        let mut registered = false;
+        let mut registered = None;
         let outcome = connect_once(&tokens, &epid, &cor_id, &con_num, &tx, &mut commands, reporting, &mut active, &mut resume, &mut registered).await;
         match outcome {
             Ok(Closed::ByServer { reason }) => {
                 if reason == "dup" {
-                    if last_dup.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(10)) {
+                    // (One closed before it registered waits, so a second
+                    // would come too late to be told as one.)
+                    if registered.is_none() {
+                        log::warn!("trouter: closed as a duplicate before registering; making a new allocation");
+                        resume = None;
+                    } else if last_dup.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(10)) {
                         log::warn!("trouter: closed as a duplicate twice in a row; making a new allocation");
                         resume = None;
                     }
@@ -118,7 +123,7 @@ async fn stay_connected(
             Ok(Closed::Dead) => {}
             Err(e) => log::warn!("trouter: {e:#}"),
         }
-        if let Some(wait) = backoff.after(registered) {
+        if let Some(wait) = backoff.after(registered.map(|at| at.elapsed())) {
             tokio::time::sleep(wait).await;
         }
     }
@@ -138,10 +143,11 @@ impl Backoff {
         self.count += 1;
         std::time::Duration::from_millis((base * jitter).round().min(30_000.0) as u64)
     }
-    /// How long to wait after a connection ended: not at all if it had
-    /// `registered` (straight back, resuming the session).
-    fn after(&mut self, registered: bool) -> Option<std::time::Duration> {
-        if registered {
+    /// How long to wait after a connection ended that had been `registered`
+    /// for so long: not at all after a steady one (straight back, resuming
+    /// the session).
+    fn after(&mut self, registered: Option<std::time::Duration>) -> Option<std::time::Duration> {
+        if registered.is_some_and(|lasted| lasted >= STEADY) {
             self.count = 0;
             return None;
         }
@@ -214,7 +220,11 @@ fn now_ms() -> u128 {
 /// The web client's `pingTimeoutMs` and `pongTimeoutMs`.
 const PING_EVERY: std::time::Duration = std::time::Duration::from_secs(40);
 const PONG_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
-/// How long a handshake may take: pings only start after it.
+/// How long a registration must have held for its connection to have been a
+/// good one, made again at once.
+const STEADY: std::time::Duration = std::time::Duration::from_secs(10);
+/// How long a handshake, and then a registration, may take: no ping is
+/// answered or missed meanwhile.
 const CONNECT_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
 /// The registration's TTL, and how long before its end it is renewed.
 const REGISTRATION_TTL_SECS: u64 = 3600;
@@ -231,7 +241,7 @@ async fn connect_once(
     reporting: ActivityReporting,
     active: &mut bool,
     resume: &mut Option<Resume>,
-    registered: &mut bool,
+    registered: &mut Option<std::time::Instant>,
 ) -> Result<Closed> {
     let tc = json!({"cv":"2026.29.01.1","ua":"TeamsCDL","hr":"","v":CLIENT_VERSION}).to_string();
     let (base, ccid) = match resume.as_ref() {
@@ -370,7 +380,7 @@ async fn connect_once(
                             anyhow::bail!("trouter.connected without the fields to resume by: {}", crate::util::excerpt(data, 300));
                         };
                         register(tokens, epid, &r.surl).await?;
-                        *registered = true;
+                        *registered = Some(std::time::Instant::now());
                         log::info!("trouter: registered, receiving push notifications");
                         renew.as_mut().reset(tokio::time::Instant::now() + std::time::Duration::from_secs(REGISTRATION_TTL_SECS) - RENEW_BEFORE_END);
                         let surl = r.surl.clone();
@@ -450,6 +460,12 @@ async fn connect_once(
 
 /// Register the trouter callback URL so the messaging service posts here.
 async fn register(tokens: &Arc<TokenManager>, epid: &str, surl: &str) -> Result<()> {
+    tokio::time::timeout(CONNECT_WITHIN, post_registration(tokens, epid, surl))
+        .await
+        .with_context(|| format!("trouter registration unanswered for {} s", CONNECT_WITHIN.as_secs()))?
+}
+
+async fn post_registration(tokens: &Arc<TokenManager>, epid: &str, surl: &str) -> Result<()> {
     let token = tokens.token(consts::RES_CHATSVC).await?;
     let body = json!({
         "clientDescription": {
@@ -814,10 +830,11 @@ mod reconnect_tests {
     fn a_connection_that_had_registered_is_made_again_at_once() {
         let mut b = Backoff::default();
         for _ in 0..8 {
-            assert!(b.after(false).is_some());
+            assert!(b.after(None).is_some());
         }
-        assert_eq!(b.after(true), None);
-        let next = b.after(false).expect("a wait").as_millis();
+        assert!(b.after(Some(std::time::Duration::from_secs(1))).is_some(), "lost as soon as it registered");
+        assert_eq!(b.after(Some(STEADY)), None);
+        let next = b.after(None).expect("a wait").as_millis();
         assert!((800..=1200).contains(&next), "the count starts over: {next}");
     }
 

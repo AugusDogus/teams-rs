@@ -686,6 +686,12 @@ fn bind_session(warm: crate::call::warm::Warm, incoming: &Option<IncomingCall>, 
     }
 }
 
+/// Whether an answer to a join may be a refusal of the offer itself, which
+/// a simpler one could mend: not one about who joins, what or how often.
+fn may_blame_offer(status: reqwest::StatusCode) -> bool {
+    !matches!(status.as_u16(), 401 | 403 | 404 | 408 | 429)
+}
+
 /// The answer to a join, unless Teams refused it: no acceptance follows a
 /// refusal, so waiting for one would never end. (A gateway's 5xx says
 /// nothing of the join, whose acceptance may still come.)
@@ -910,6 +916,9 @@ async fn run_call(
         .send()
         .await
         .context("join POST")?;
+        if !may_blame_offer(resp.status()) {
+            offered.store(false, std::sync::atomic::Ordering::Relaxed);
+        }
         let body = joined(resp).await?;
         if let Some(recorder) = &media_opts.recorder {
             let sig = Signalling { trouter_base: &trouter_base, http: &http, skype_token: &auth.skype_token, chain_id: &chain_id, from: &from };
@@ -1174,6 +1183,10 @@ async fn run_call(
                         }
                     }
                     extract_answer_sdp(&frame)
+                }
+                None if !answered => {
+                    offered.store(false, std::sync::atomic::Ordering::Relaxed);
+                    bail!("The connection to Teams was lost before the call was answered. Try again.")
                 }
                 None => {
                     // (A closed channel answers at once, every time.)
@@ -2236,7 +2249,11 @@ async fn open_calling_socket(tokens: &Arc<TokenManager>, identity: &TrouterIdent
     );
     let mut req = url.into_client_request().context("trouter ws request")?;
     req.headers_mut().insert("Origin", HeaderValue::from_static(consts::ORIGIN));
-    let (mut ws, _) = tokio_tungstenite::connect_async(req).await.context("calling trouter connect")?;
+    // (Whoever wants the session waits for this, a ring included.)
+    let (mut ws, _) = tokio::time::timeout(Duration::from_secs(30), tokio_tungstenite::connect_async(req))
+        .await
+        .context("calling trouter handshake unanswered for 30 s")?
+        .context("calling trouter connect")?;
 
     let token = tokens.token(consts::RES_CHATSVC).await?;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
@@ -3524,6 +3541,9 @@ mod session_tests {
         assert!(joined(answer(504)).await.is_ok(), "its acceptance may still come");
         let refused = joined(answer(403)).await.expect_err("refused");
         assert_eq!(refused.to_string(), "Teams refused the join (403 Forbidden), so you are not in the meeting.");
+        let blames = |status: u16| may_blame_offer(reqwest::StatusCode::from_u16(status).expect("a status"));
+        assert!(blames(400) && blames(410), "the next join offers less");
+        assert!(!blames(401) && !blames(403) && !blames(404));
     }
 
     #[tokio::test]
@@ -3538,6 +3558,17 @@ mod session_tests {
             tokio::task::yield_now().await;
         }
         assert_eq!(all.receiver_count(), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_calling_handshake_nobody_answers_is_given_up() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a port");
+        let session = crate::auth::Session { refresh_token: "rt".into(), tenant_id: "fx-tenant".into(), user_id: "fx-me".into(), display_name: None };
+        let tokens = Arc::new(TokenManager::fixed(session, "fx-token"));
+        let identity = TrouterIdentity { epid: "e".into(), cor_id: "c".into(), con_num: "1_0".into() };
+        let resume = CallingResume { reconnect_url: format!("ws://{}", listener.local_addr().expect("its address")), ccid: "c".into(), connectparams: None, surl: "s".into() };
+        let opened = tokio::time::timeout(Duration::from_secs(600), open_calling_socket(&tokens, &identity, Some(&resume))).await;
+        assert!(opened.expect("an answer within ten minutes").is_err());
     }
 
     #[tokio::test]
