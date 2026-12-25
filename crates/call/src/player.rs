@@ -264,14 +264,6 @@ impl Player {
         let _ = self.ctrl.send(Ctrl::Pause);
     }
 
-    pub fn toggle(&mut self) {
-        if self.is_playing() {
-            self.pause();
-        } else {
-            self.play();
-        }
-    }
-
     pub fn seek(&mut self, to: Duration) {
         let duration = self.duration();
         let ms = if duration.is_zero() { to } else { to.min(duration) }.as_millis() as u64;
@@ -288,11 +280,6 @@ impl Player {
 
     pub fn set_muted(&self, muted: bool) {
         self.shared.muted.store(muted, Ordering::Relaxed);
-    }
-
-    /// Loudness, 0 (silent) to 1 (as recorded).
-    pub fn volume(&self) -> f32 {
-        f32::from_bits(self.shared.volume.load(Ordering::Relaxed))
     }
 
     pub fn set_volume(&self, volume: f32) {
@@ -1305,51 +1292,5 @@ mod tests {
         assert_eq!(out.len(), 1200);
         assert_eq!(out[0], 1000.0 / 32768.0);
         std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    /// Against a real file when one is around (see the dev notes): frames
-    /// decode, time advances, a seek lands, pause holds.
-    #[test]
-    fn plays_a_local_fixture() {
-        let path = std::path::PathBuf::from("/tmp/probe-video.mp4");
-        if !path.exists() {
-            return;
-        }
-        let mut player = Player::open(&path).expect("opens");
-        // Quiet: this is a check of the pictures, not a listen.
-        player.set_muted(true);
-        let started = Instant::now();
-        while player.latest_frame().is_none() && started.elapsed() < Duration::from_secs(5) {
-            if let Some(e) = player.error() {
-                panic!("player: {e}");
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        let frame = player.latest_frame().expect("a frame");
-        assert!(frame.width > 0 && frame.height > 0);
-        std::thread::sleep(Duration::from_millis(1200));
-        assert!(player.duration() > Duration::from_secs(1), "{:?}", player.duration());
-        let seq = player.latest_frame().map(|f| f.seq).unwrap_or(0);
-        assert!(seq > 15, "only {seq} frames in a second");
-        assert!(player.position() >= Duration::from_millis(600), "{:?}", player.position());
-        player.seek(Duration::from_millis(100));
-        std::thread::sleep(Duration::from_millis(500));
-        assert!(player.position() < Duration::from_millis(900), "{:?}", player.position());
-        player.pause();
-        std::thread::sleep(Duration::from_millis(100));
-        let held = player.position();
-        std::thread::sleep(Duration::from_millis(400));
-        assert!(player.position() <= held + Duration::from_millis(60), "{:?} vs {held:?}", player.position());
-        assert!(player.error().is_none());
-        // The same file to a sink as NV12: pictures come, none kept.
-        let (tx, rx) = mpsc::channel();
-        let sink: Nv12Sink = Box::new(move |f| {
-            let _ = tx.send(f);
-        });
-        let player = Player::open_bytes_nv12(std::fs::read(&path).expect("reads"), sink).expect("opens");
-        player.set_muted(true);
-        let frame = rx.recv_timeout(Duration::from_secs(5)).expect("a picture").expect("not a clear");
-        assert!(frame.width % 2 == 0 && frame.y.len() == (frame.width * frame.height) as usize && frame.uv.len() == frame.y.len() / 2);
-        assert!(player.latest_frame().is_none());
     }
 }

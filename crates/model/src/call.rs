@@ -450,7 +450,7 @@ mod tests {
         let image = Background::Image("/pics/beach.jpg".into());
         assert_eq!(serde_json::to_string(&image).ok().as_deref(), Some(r#"{"kind":"image","path":"/pics/beach.jpg"}"#));
         assert_eq!(serde_json::from_str::<Background>(r#"{"kind":"off"}"#).ok(), Some(Background::Off));
-        assert_eq!(image.label(), "beach.jpg");
+        assert_eq!((Background::Blur.label(), image.label()), ("Blur".into(), "beach.jpg".into()));
         assert_eq!(Background::from_entry(image.entry_id().as_deref()), Some(image));
         assert_eq!(Background::from_entry(Some("pick")), None);
     }

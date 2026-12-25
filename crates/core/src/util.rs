@@ -1602,28 +1602,8 @@ fn pair_ranges(s: &str, consumed: &mut [bool], delim: &str, word_bound: bool) ->
     out
 }
 
-/// Every `href="…"` in a snippet of message HTML, in order (entity-decoded
-/// enough for a URL: `&amp;` back to `&`). A mention is drawn as a link
-/// but isn't one, so its `mention:` address is left out.
-pub fn hrefs(html: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut rest = html;
-    while let Some(i) = rest.find("href=\"") {
-        let after = &rest[i + 6..];
-        let Some(end) = after.find('"') else { break };
-        let url = &after[..end];
-        if !url.is_empty() && !url.starts_with("mention:") {
-            out.push(url.replace("&amp;", "&"));
-        }
-        rest = &after[end..];
-    }
-    out
-}
-
 #[cfg(test)]
 mod href_tests {
-    use super::hrefs;
-
     #[test]
     fn link_previews_come_from_the_links_property() {
         // As captured: a YouTube link with the service's proxied thumbnail,
@@ -1787,12 +1767,6 @@ mod href_tests {
         let found: Vec<&str> = super::term_spans(t, "straße theo").into_iter().map(|r| &t[r]).collect();
         assert_eq!(found, vec!["STRAẞE", "Theo"]);
         assert!(super::term_spans("nothing", "").is_empty());
-    }
-
-    #[test]
-    fn mentions_are_not_links() {
-        let html = "<p><a href=\"mention:0\">Julian</a> see <a href=\"https://x.io/a?b=1&amp;c=2\">this</a></p>";
-        assert_eq!(hrefs(html), vec!["https://x.io/a?b=1&c=2".to_string()]);
     }
 }
 

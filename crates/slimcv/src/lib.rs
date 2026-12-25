@@ -24,7 +24,7 @@ use std::time::Instant;
 use anyhow::{bail, ensure, Context as _, Result};
 use wasmtime::{Caller, Engine, Extern, ExternType, Func, FuncType, Instance, Linker, Memory, Module, Store, Table, Val, ValType};
 
-pub use glue::{Glue, Import};
+use glue::{Glue, Import};
 
 /// What is done with the room, in the module's own numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

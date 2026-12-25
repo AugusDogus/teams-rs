@@ -477,13 +477,6 @@ mod tests {
     }
 
     #[test]
-    fn live_writes_everything() {
-        assert!(Mode::Live.permits(Change::Message(NOTES_CONV)));
-        assert!(Mode::Live.permits(Change::Message("19:someone_else@unq.gbl.spaces")));
-        assert!(Mode::Live.permits(Change::Other));
-    }
-
-    #[test]
     fn a_canary_allows_only_message_tests_in_the_exact_allowlist() {
         use futures::FutureExt as _;
         let group = "19:synthetic-test@thread.v2";

@@ -63,12 +63,11 @@ fn region(work: (usize, usize), frame: (usize, usize), around: [i32; 4]) -> Regi
 }
 
 /// What a pass found: the caller's box in the frame, how many of the
-/// frame's pixels are the caller's, and how much the outline moved.
+/// frame's pixels are the caller's.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Found {
     at: [i32; 4],
     pixels: i32,
-    moved: f32,
 }
 
 /// How the caller is being looked for.
@@ -463,7 +462,7 @@ impl Segmenter {
         let bytes = post::to_bytes(&working);
         let soft = post::soften(self.steady.mix(&bytes, ww, wh, settle), ww, wh);
         let boxed = post::person_box(&soft, ww, wh).scaled((ww as i32, wh as i32), (size.0 as i32, size.1 as i32));
-        let found = Found { at: [boxed.x, boxed.y, boxed.w, boxed.h], pixels: boxed.pixels, moved: self.steady.moved() };
+        let found = Found { at: [boxed.x, boxed.y, boxed.w, boxed.h], pixels: boxed.pixels };
         self.working = Tensor { h: wh, w: ww, c: 1, data: post::to_floats(&soft) };
         let small = post::resize(&soft, ww, wh, size.0 / 4, size.1 / 4);
         self.spent.cleaning += started.elapsed();

@@ -250,10 +250,6 @@ impl BackgroundEffect {
         }
     }
 
-    pub fn is_on(&self) -> bool {
-        self.background != Background::Off
-    }
-
     /// Whether the model has produced an alpha yet (frames before that go
     /// out as room alone).
     pub fn ready(&self) -> bool {
@@ -464,14 +460,5 @@ mod tests {
         }
         assert_eq!(held.frames.len(), HELD_MAX);
         assert_eq!(held.frames.back().map(|f| f.number), Some(39));
-    }
-
-    #[test]
-    fn backgrounds_have_labels_and_round_trip() {
-        assert_eq!(Background::Blur.label(), "Blur");
-        assert_eq!(Background::Image("/tmp/beach.jpg".into()).label(), "beach.jpg");
-        let json = serde_json::to_string(&Background::Image("/tmp/beach.jpg".into())).unwrap();
-        assert_eq!(serde_json::from_str::<Background>(&json).unwrap(), Background::Image("/tmp/beach.jpg".into()));
-        assert_eq!(serde_json::from_str::<Background>(r#"{"kind":"off"}"#).unwrap(), Background::Off);
     }
 }
