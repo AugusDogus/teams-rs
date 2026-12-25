@@ -384,6 +384,21 @@ fn the_plain_box_draws_no_chips_and_the_rich_one_does() {
 }
 
 #[test]
+fn a_draft_groups_files_and_reply_go_to_the_group_it_becomes() {
+    const MADE: &str = "19:fx_made@thread.v2";
+    let mut s = fixtures();
+    let file = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/threads-19_fx_showcase_thread_v2.json"));
+    s.open(Pane::Main, DESIGN_REVIEW, None);
+    s.stage_files(Pane::Main, std::slice::from_ref(&file));
+    s.start_reply(Pane::Main, MINE_IN_REVIEW);
+    s.open(Pane::Main, MIRA, None);
+    s.draft_became(DESIGN_REVIEW, MADE);
+    s.open(Pane::Main, MADE, None);
+    assert_eq!(s.composer(Pane::Main).staged.files.len(), 1);
+    assert!(matches!(s.composer(Pane::Main).context, Context::Reply(_)));
+}
+
+#[test]
 fn a_pasted_picture_is_staged_with_its_token_at_the_caret() {
     let mut rt = composing(DESIGN_REVIEW);
     typed(&mut rt, "look ");
