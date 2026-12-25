@@ -251,9 +251,9 @@ impl Teams {
         let insert = match item {
             PickerItem::Person { id, name } => {
                 let c = self.composer_mut(pane);
-                if !c.mentions.iter().any(|m| m.name == name) {
-                    c.mentions.push(Mention::person(name.clone(), format!("8:orgid:{id}")));
-                }
+                // (Someone else of that name picked before was not meant.)
+                c.mentions.retain(|m| m.name != name);
+                c.mentions.push(Mention::person(name.clone(), format!("8:orgid:{id}")));
                 format!("@{name} ")
             }
             PickerItem::Emoji { id, .. } => self.composed_emoji(&id),
