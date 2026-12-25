@@ -123,7 +123,8 @@ impl PeopleCard {
             ("Busy", Some(c)) => {
                 let c_theirs = c + Duration::minutes((offset * 60.) as i64);
                 if c_theirs.date() > theirs.date() {
-                    (0..7).map(|n| c_theirs.date() + Duration::days(n)).find(|d| working(*d)).map(on)
+                    let past_work = end.is_some_and(|end| c_theirs.time() >= end);
+                    (i64::from(past_work)..=7).map(|n| c_theirs.date() + Duration::days(n)).find(|d| working(*d)).map(on)
                 } else if end.is_some_and(|end| c_theirs.time() >= end) {
                     next_working.map(on)
                 } else {
@@ -210,6 +211,9 @@ mod availability_tests {
     fn busy_past_midnight_names_the_day_they_are_free() {
         let c = card("Busy", "Free", "2026-10-21T05:00:00");
         assert_eq!(c.next_availability(at(MID_AFTERNOON), chicago()).as_deref(), Some("Free on Oct 21"));
+        // Until 11 PM on Wednesday, past the end of that day's work.
+        let c = card("Busy", "Free", "2026-10-22T04:00:00");
+        assert_eq!(c.next_availability(at(MID_AFTERNOON), chicago()).as_deref(), Some("Free on Oct 22"));
     }
 
     #[test]
