@@ -290,6 +290,22 @@ pub fn build_activity_list(msgs: Vec<Message>) -> Vec<ActivityVm> {
     rows
 }
 
+/// `rows` with what changed on the feed since: a row marked read or
+/// updated takes its old one's place, a deleted one goes, and the `keep`
+/// newest stay.
+pub fn fold_activity(rows: &mut Vec<ActivityVm>, changed: &[Message], keep: usize) {
+    rows.retain(|row| !changed.iter().any(|m| m.id == row.id));
+    rows.extend(changed.iter().filter_map(activity_row));
+    rows.sort_by_key(|a| std::cmp::Reverse(a.when_ms));
+    rows.truncate(keep);
+}
+
+/// The mentions feed's rows with what changed on it since.
+pub fn fold_mention_rows(rows: &mut HashMap<(String, String), MentionRow>, changed: &[Message]) {
+    rows.retain(|_, row| !changed.iter().any(|m| m.id == row.id));
+    rows.extend(build_mention_rows(changed));
+}
+
 fn activity_row(m: &Message) -> Option<ActivityVm> {
     let props = m.properties.as_ref()?;
     if props.get("deletetime").is_some() {
@@ -402,6 +418,13 @@ pub fn followed_threads(msgs: Vec<Message>, title: &dyn Fn(&str) -> Option<Strin
             unread: !a.read,
         })
         .collect()
+}
+
+/// The followed threads with what changed on their stream since.
+pub fn fold_followed(rows: &mut Vec<FollowedThread>, changed: Vec<Message>, title: &dyn Fn(&str) -> Option<String>) {
+    rows.retain(|row| !changed.iter().any(|m| m.id == row.feed_id));
+    rows.extend(followed_threads(changed, title));
+    rows.sort_by_key(|f| std::cmp::Reverse(f.latest_ms));
 }
 
 /// What the launcher's badge counts, and the sidebar's bell dot: the

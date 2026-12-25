@@ -26,13 +26,14 @@ mod view;
 mod waiting;
 
 use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 
 use rune::Tx;
-use teams_core::api::Change;
-use teams_core::api::models::Message;
+use teams_core::api::models::{Message, MessagesPage};
+use teams_core::api::{Change, TeamsClient};
 use teams_model::activity::{
     ActivityVm, FEED_CONV, FollowedThread, MENTIONS_CONV, MentionRow, Opens, THREADS_CONV, build_activity_list, build_mention_rows,
-    followed_threads,
+    fold_activity, fold_followed, fold_mention_rows, followed_threads,
 };
 use teams_model::sidebar::SidebarTree;
 use teams_model::{AppView, ChatVm, SideRow};
@@ -53,6 +54,50 @@ const FEED_PAGE: u32 = 200;
 /// case a push for it was missed.
 pub const FEED_TICKS: u64 = 100;
 
+/// How often the feeds are read whole. In between only what changed is
+/// asked for, as an open chat's page is.
+const FEED_WHOLE_EVERY: Duration = Duration::from_secs(30 * 60);
+
+/// Each feed's `syncState`, once it was read whole.
+#[derive(Clone, Default)]
+struct Cursors {
+    feed: Option<String>,
+    mentions: Option<String>,
+    threads: Option<String>,
+}
+
+/// A feed as the service gave it.
+pub enum FeedPage {
+    /// Its newest page.
+    Whole(MessagesPage),
+    /// What changed since its cursor.
+    Changed(MessagesPage),
+}
+
+impl FeedPage {
+    /// What changed on feed `conv` since `cursor`; all of it without one, or
+    /// with one the service won't take.
+    async fn read(client: &TeamsClient, conv: &str, cursor: Option<String>) -> anyhow::Result<FeedPage> {
+        if let Some(cursor) = cursor {
+            match client.get_messages_delta(&cursor).await {
+                Err(e) if !teams_core::api::client::transient_chat_read(&e) => log::info!("{conv}: its cursor was refused, reading it whole: {e:#}"),
+                page => return page.map(FeedPage::Changed),
+            }
+        }
+        client.get_messages_page(conv, FEED_PAGE).await.map(FeedPage::Whole)
+    }
+
+    fn page(&self) -> &MessagesPage {
+        match self {
+            FeedPage::Whole(page) | FeedPage::Changed(page) => page,
+        }
+    }
+
+    fn unchanged(&self) -> bool {
+        matches!(self, FeedPage::Changed(page) if page.messages.is_empty())
+    }
+}
+
 /// What the window knows of the activity feeds.
 #[derive(Default)]
 pub struct ActivityModel {
@@ -60,6 +105,9 @@ pub struct ActivityModel {
     pub rows: Vec<ActivityVm>,
     /// The feed's load.
     pub fetch: Fetch,
+    cursors: Cursors,
+    /// When the feeds are next read whole.
+    whole_due: Option<Instant>,
     /// Bumped whenever the rows are listed afresh, so the list knows its
     /// keys may have changed.
     pub rev: u64,
@@ -107,67 +155,118 @@ impl Teams {
     /// asks for at its start). One at a time; asked again meanwhile, it
     /// goes again once the one on its way lands.
     pub fn load_activity(&mut self) {
-        if !self.m.write().activity.fetch.ask() {
-            return;
-        }
+        let cursors = {
+            let activity = &mut self.m.write_here().activity;
+            if !activity.fetch.ask() {
+                return;
+            }
+            if activity.whole_due.is_none_or(|due| Instant::now() >= due) {
+                activity.cursors = Cursors::default();
+            }
+            activity.cursors.clone()
+        };
         let sent = self.svc.spawn(
             |client| async move {
-                let (feed, mentions) = futures::join!(client.get_messages(FEED_CONV, FEED_PAGE), client.get_messages(MENTIONS_CONV, FEED_PAGE));
-                let mentions = mentions.unwrap_or_else(|e| {
-                    log::warn!("mentions feed not read (its rows' marks keep what they had): {e:#}");
-                    Vec::new()
-                });
-                feed.map(|feed| (feed, mentions))
+                futures::join!(FeedPage::read(&client, FEED_CONV, cursors.feed), FeedPage::read(&client, MENTIONS_CONV, cursors.mentions))
             },
-            |s: &mut Teams, result, _| s.on_activity(result),
+            |s: &mut Teams, (feed, mentions), _| s.on_feeds(feed, mentions),
         );
         if sent {
-            self.m.write().activity.fetch = Fetch::Busy;
+            self.m.write_here().activity.fetch = Fetch::Busy;
+        }
+    }
+
+    /// Both feeds whole, as fixtures have them.
+    pub fn on_activity(&mut self, result: anyhow::Result<(Vec<Message>, Vec<Message>)>) -> bool {
+        let whole = |messages| FeedPage::Whole(MessagesPage { messages, sync_state: None, backward_link: None });
+        match result {
+            Ok((feed, mentions)) => self.on_feeds(Ok(whole(feed)), Ok(whole(mentions))),
+            Err(e) => self.on_feeds(Err(e), Ok(whole(Vec::new()))),
         }
     }
 
     /// The feed and the mentions feed came (or why not): the feed's rows,
     /// newest first. An activity in a conversation open here was seen
     /// where it happened, and is marked read (where this copy may).
-    pub fn on_activity(&mut self, result: anyhow::Result<(Vec<Message>, Vec<Message>)>) -> bool {
-        let again = self.m.write().activity.fetch.landed();
-        match result {
-            Ok((feed, mentions)) => {
-                if !mentions.is_empty() {
-                    self.m.write().activity.mentions = build_mention_rows(&mentions);
+    /// Returns whether anything drawn changed.
+    pub fn on_feeds(&mut self, feed: anyhow::Result<FeedPage>, mentions: anyhow::Result<FeedPage>) -> bool {
+        let again = self.m.write_here().activity.fetch.landed();
+        let mut mentioned = false;
+        match mentions {
+            Ok(page) => {
+                let sync = page.page().sync_state.clone();
+                mentioned = !page.page().messages.is_empty();
+                if mentioned {
+                    let rows = &mut self.m.write().activity.mentions;
+                    match &page {
+                        FeedPage::Whole(page) => *rows = build_mention_rows(&page.messages),
+                        FeedPage::Changed(page) => fold_mention_rows(rows, &page.messages),
+                    }
                 }
-                let notices = |rows: &[ActivityVm]| -> Vec<String> { rows.iter().filter(|a| a.meeting.is_some()).map(|a| a.id.clone()).collect() };
-                let before = notices(&self.m.read().activity.rows);
-                self.m.write().activity.rows = build_activity_list(feed);
-                self.m.write().activity.rev += 1;
-                log::info!("activity: {} rows, {} unread", self.m.read().activity.rows.len(), self.activity_unread());
-                // A Calendar notice that wasn't there before: what is held
-                // is dropped and the grid fetched again, so the invite it
-                // is about is drawn without a week's walk away and back.
-                if !before.is_empty() && notices(&self.m.read().activity.rows).iter().any(|id| !before.contains(id)) {
-                    self.calendar_changed();
+                if sync.is_some() {
+                    self.m.write_here().activity.cursors.mentions = sync;
+                }
+            }
+            Err(e) => log::warn!("mentions feed not read (its rows' marks keep what they had): {e:#}"),
+        }
+        if let Ok(page) = &feed {
+            let activity = &mut self.m.write_here().activity;
+            if let Some(sync) = page.page().sync_state.clone() {
+                activity.cursors.feed = Some(sync);
+            }
+            if matches!(page, FeedPage::Whole(_)) {
+                activity.whole_due = Some(Instant::now() + FEED_WHOLE_EVERY);
+            }
+        }
+        let mut redraw = mentioned;
+        match feed {
+            Ok(page) => {
+                // Most reads change no row: a push the rows already show, or
+                // the poll.
+                let changed = !page.unchanged();
+                if changed {
+                    let notices = |rows: &[ActivityVm]| -> Vec<String> { rows.iter().filter(|a| a.meeting.is_some()).map(|a| a.id.clone()).collect() };
+                    let before = notices(&self.m.read().activity.rows);
+                    {
+                        let activity = &mut self.m.write().activity;
+                        match page {
+                            FeedPage::Whole(page) => activity.rows = build_activity_list(page.messages),
+                            FeedPage::Changed(page) => fold_activity(&mut activity.rows, &page.messages, FEED_PAGE as usize),
+                        }
+                        activity.rev += 1;
+                    }
+                    log::info!("activity: {} rows, {} unread", self.m.read().activity.rows.len(), self.activity_unread());
+                    // A Calendar notice that wasn't there before: what is held
+                    // is dropped and the grid fetched again, so the invite it
+                    // is about is drawn without a week's walk away and back.
+                    if !before.is_empty() && notices(&self.m.read().activity.rows).iter().any(|id| !before.contains(id)) {
+                        self.calendar_changed();
+                    }
                 }
                 if self.ui.shell.view == AppView::Activity {
                     self.touch_activity_horizon();
                 }
                 let seen: Vec<String> = self.m.read().activity.rows.iter()
                     .filter(|a| !a.read && self.showing_activity_message(a)).map(|a| a.id.clone()).collect();
+                redraw |= changed || !seen.is_empty();
                 for id in seen {
                     self.mark_activity_read(&id, Asked::Implied);
                 }
-                if self.m.read().sidebar.in_activity() {
+                if redraw && self.m.read().sidebar.in_activity() {
                     self.refresh_sidebar();
                 }
-                // The faces of what waits on you; the view's come as its
-                // rows show.
-                self.show_activity_faces(Vec::new());
+                if changed {
+                    // The faces of what waits on you; the view's come as its
+                    // rows show.
+                    self.show_activity_faces(Vec::new());
+                }
             }
             Err(e) => log::warn!("activity feed not read (the view keeps what it showed): {e:#}"),
         }
         if again {
             self.load_activity();
         }
-        true
+        redraw
     }
 
     /// The feed's consumption horizon at its newest row, as the official
@@ -468,26 +567,45 @@ impl Teams {
 
     pub fn load_followed_threads(&mut self) {
         let now = self.ui.clock.now();
-        let sent = self.svc.spawn(|client| async move { client.get_messages(THREADS_CONV, FEED_PAGE).await }, |s: &mut Teams, result, _| s.on_followed(result));
+        let cursor = self.m.read().activity.cursors.threads.clone();
+        let sent = self.svc.spawn(|client| async move { FeedPage::read(&client, THREADS_CONV, cursor).await }, |s: &mut Teams, result, _| s.on_followed_page(result));
         if sent {
             self.m.write().activity.followed_at = Some(now);
         }
     }
 
-    /// The followed threads' stream came (or why not).
+    /// The followed threads' stream whole, as fixtures have it.
     pub fn on_followed(&mut self, result: anyhow::Result<Vec<Message>>) -> bool {
-        match result {
-            Ok(msgs) => {
-                let followed = followed_threads(msgs, &|id| self.m.read().sidebar.title_of(id).map(str::to_owned));
-                self.m.write().activity.followed = followed;
-                self.refresh_sidebar();
-                true
-            }
+        self.on_followed_page(result.map(|messages| FeedPage::Whole(MessagesPage { messages, sync_state: None, backward_link: None })))
+    }
+
+    /// The followed threads' stream came (or why not). Returns whether a
+    /// thread changed.
+    pub fn on_followed_page(&mut self, result: anyhow::Result<FeedPage>) -> bool {
+        let page = match result {
+            Ok(page) => page,
             Err(e) => {
                 log::warn!("followed threads not read (the list keeps what it showed): {e:#}");
-                false
+                return false;
+            }
+        };
+        if let Some(sync) = page.page().sync_state.clone() {
+            self.m.write_here().activity.cursors.threads = Some(sync);
+        }
+        if page.unchanged() {
+            return false;
+        }
+        {
+            let mut g = self.m.write();
+            let m = &mut *g;
+            let title = |id: &str| m.sidebar.title_of(id).map(str::to_owned);
+            match page {
+                FeedPage::Whole(page) => m.activity.followed = followed_threads(page.messages, &title),
+                FeedPage::Changed(page) => fold_followed(&mut m.activity.followed, page.messages, &title),
             }
         }
+        self.refresh_sidebar();
+        true
     }
 
     /// A followed thread opened from the list: its row is read (where this
