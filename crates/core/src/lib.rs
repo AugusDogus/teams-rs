@@ -18,7 +18,6 @@ pub mod notes;
 pub mod openvsx;
 pub mod realtime;
 pub mod recordings;
-pub mod spell;
 pub mod store;
 pub mod util;
 
