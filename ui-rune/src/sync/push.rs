@@ -134,6 +134,10 @@ impl Teams {
                 burst.other += 1;
                 burst.rows = true;
                 burst.updates = true;
+                // An open chat's poll is never far off; a channel's is.
+                for pane in Pane::ALL {
+                    burst.reload[pane.ix()] |= self.channel_open(pane);
+                }
                 self.on_push_channel(surl);
                 burst.followed = true;
             }
