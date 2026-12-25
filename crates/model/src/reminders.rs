@@ -181,6 +181,19 @@ impl Alerts {
         self.dismissed.extend(gone.into_iter().map(|a| (a.event_id, a.start)));
     }
 
+    /// Event `event_id` starts at another time now: its card goes, and
+    /// its reminder is raised anew when that time's comes.
+    pub fn event_moved(&mut self, event_id: &str) {
+        self.alerts.retain(|a| a.event_id != event_id);
+        self.fired.retain(|key| key.rsplit_once('@').is_none_or(|(id, _)| id != event_id));
+    }
+
+    /// A card dismissed for something that then failed.
+    pub fn put_back(&mut self, alert: MeetingAlert) {
+        self.dismissed.remove(&(alert.event_id.clone(), alert.start));
+        self.alerts.push(alert);
+    }
+
     /// A snooze cut short: the card is back now, quietly.
     pub fn unsnooze(&mut self, event_id: &str, now: DateTime<Utc>) {
         if let Some(a) = self.alerts.iter_mut().find(|a| a.event_id == event_id) {
@@ -273,6 +286,19 @@ mod tests {
         assert_eq!(alerts.tick(now() + Duration::minutes(19)), Ticked { rang: false, changed: false });
         assert_eq!(alerts.tick(now() + Duration::minutes(21)), Ticked { rang: false, changed: true });
         assert!(alerts.alerts.is_empty());
+    }
+
+    #[test]
+    fn a_meeting_moved_here_rings_for_its_new_time_alone() {
+        let mut alerts = Alerts::default();
+        let due = alerts.take_due(&[reminder("a", 15, 0)], now());
+        alerts.raise(&due[0], now());
+        alerts.snooze("a", Snooze::BeforeStart(5), now());
+        alerts.event_moved("a");
+        assert!(alerts.alerts.is_empty(), "nothing rings at the old time");
+        // Moved back, it rings again.
+        let due = alerts.take_due(&[reminder("a", 15, 0)], now());
+        assert!(alerts.raise(&due[0], now()));
     }
 
     #[test]

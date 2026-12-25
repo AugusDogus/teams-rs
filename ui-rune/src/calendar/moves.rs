@@ -98,6 +98,9 @@ impl Teams {
             move |s, result, _| {
                 s.ui.cal.moves.pending = false;
                 if result.is_ok() {
+                    if before.0 != after.0 {
+                        s.m.write().reminders.alerts.event_moved(&id);
+                    }
                     let when = after.0.format(if teams_core::clock::is_24_hour() { "%a, %b %-d at %H:%M" } else { "%a, %b %-d at %-I:%M %p" });
                     let notice = format!("Moved “{subject}” to {when}.");
                     s.ui.cal.moves.settled = Some(next);
@@ -107,6 +110,7 @@ impl Teams {
                     s.set_calendar_times(&id, before);
                 }
                 s.calendar_changed();
+                s.load_reminders();
                 true
             },
         );
