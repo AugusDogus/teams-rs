@@ -118,6 +118,8 @@ impl Teams {
             Err(e) => {
                 log::warn!("sidebar not refreshed ({}): {e:#}", if cold { "cold" } else { "delta" });
                 self.m.write().status.failed(&e);
+                // What it was wanted for (a chat hidden, say) no delta tells.
+                self.m.write_here().sync.updates.cold_wanted |= cold;
                 // The live copy has no status bar: the notice says it, a
                 // silent poll's failure too, as the GPUI app's toast does.
                 if self.live_copy() {

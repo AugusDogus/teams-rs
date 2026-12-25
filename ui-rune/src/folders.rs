@@ -203,6 +203,7 @@ impl Teams {
             return;
         }
         let Some(full) = teams_model::folders::with_sections_ordered(&self.m.read().sidebar.folder_order, &new) else {
+            self.sections_changed();
             return self.notify("The sections' order hasn't come from the service yet, so nothing changed; try again in a moment.");
         };
         self.m.write().sidebar.folders.sort_by_key(|f| new.iter().position(|id| *id == f.id));
