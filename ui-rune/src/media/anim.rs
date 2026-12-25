@@ -546,10 +546,14 @@ impl Anims {
     }
 
     /// The window came to rest: the frames out of view go, those used longest
-    /// ago first, until [`AT_REST`] are held in all.
+    /// ago first, down to [`AT_REST`].
     pub fn trim_at_rest(&mut self) {
         let by_age = self.unseen_by_age();
-        self.let_frames_go(&by_age, AT_REST);
+        let unseen: usize = by_age.iter().filter_map(|pic| match &self.entries.get(pic)?.state {
+            State::Ready { play, .. } => Some(play.decoded.bytes()),
+            _ => None,
+        }).sum();
+        self.let_frames_go(&by_age, self.bytes - unseen + AT_REST);
     }
 
     /// The animations not in view, those used longest ago first.
@@ -781,9 +785,10 @@ mod tests {
         // The first is looked at again, so the second is the oldest.
         anims.show(Region::Lightbox, vec![pics[0].clone()], &mut worker);
         anims.trim_at_rest();
-        assert_eq!(anims.bytes(), one, "nothing out of view fits beside the one in view");
+        assert_eq!(anims.bytes(), 2 * one, "the one in view, and as many out of it as the reserve takes");
         assert_eq!(anims.frame(&pics[0]), Some(0), "still playing");
-        anims.show(Region::Lightbox, vec![pics[4].clone()], &mut worker);
-        assert!(anims.decoding(&pics[4]), "decoded again when shown");
+        assert_eq!(anims.frame(&pics[4]), Some(0), "the last one seen");
+        anims.show(Region::Lightbox, vec![pics[1].clone()], &mut worker);
+        assert!(anims.decoding(&pics[1]), "decoded again when shown");
     }
 }
