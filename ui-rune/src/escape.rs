@@ -117,5 +117,6 @@ impl Teams {
 
     fn close_channel_files(&mut self, _pane: Pane) {
         self.ui.files = None;
+        self.ui.autoscroll = None;
     }
 }

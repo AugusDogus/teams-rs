@@ -159,6 +159,7 @@ impl Teams {
         if !self.thread_open() {
             return;
         }
+        self.ui.autoscroll = None;
         let had_keyboard = self.composer(Pane::Thread).edit.focused;
         self.stash_composer(Pane::Thread);
         {

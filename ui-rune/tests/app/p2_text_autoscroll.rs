@@ -192,3 +192,23 @@ fn a_middle_press_beside_a_messages_link_scrolls_and_a_click_on_the_link_opens_i
     assert!(offset(&rt, surface) - before < -40.0, "it scrolled up: {}", offset(&rt, surface) - before);
     assert!(rt.state.autoscrolling().is_none(), "a drag, over on release");
 }
+
+#[test]
+fn closing_the_viewer_ends_its_sticky_autoscroll() {
+    let mut rt = testing::runtime(teams_rune::viewers::scenes::shared());
+    settle(&mut rt);
+    tap(&mut rt, &format!("file-{}-0", teams_rune::viewers::scenes::SHARED_MSG));
+    settle(&mut rt);
+    let [x, y, w, h] = element(&rt, "text-viewer-lines").rect;
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    rt.pointer_move(x, y);
+    rt.button_down(x, y, PointerButton::Middle);
+    rt.frame(FRAME);
+    rt.button_up(x, y, PointerButton::Middle);
+    rt.pointer_move(x, y + 60.0);
+    rt.frame(FRAME);
+    assert!(rt.state.autoscrolling().is_some_and(|a| !a.held()));
+    testing::press(&mut rt, rune::Key::Escape, rune::Mods::default());
+    assert!(rt.state.ui.layers.text_viewer.is_none());
+    assert!(rt.state.autoscrolling().is_none());
+}
