@@ -157,3 +157,27 @@ async fn scrolling_while_a_lookup_is_pending_keeps_the_readers_position() {
     assert!(rt.state.flash_of(Pane::Main, &target).is_none());
     assert!(rt.state.notice_text().is_none());
 }
+
+/// A folder of more than a page is listed whole.
+#[tokio::test]
+async fn a_long_folder_is_listed_to_its_end() {
+    let (service, client) = Service::start(Mode::Live).await;
+    let file = |name: &str| json!({ "id": name, "name": name, "file": {} });
+    let pages = [
+        json!({ "value": [file("a.txt")], "@odata.nextLink": "https://graph.microsoft.com/v1.0/drives/fx/items/root/children?$skiptoken=2" }),
+        json!({ "value": [file("b.txt")] }),
+    ];
+    let serve = async {
+        let mut asked = Vec::new();
+        for page in &pages {
+            let Ok(Ok((mut stream, _))) = timeout(Duration::from_secs(1), service.listener.accept()).await else { break };
+            asked.push(super::super::notes_stub::read_request(&mut stream).await.expect("request").target);
+            let body = page.to_string();
+            stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.expect("reply");
+        }
+        asked
+    };
+    let (listed, asked) = tokio::join!(client.drive_children("fx", "root"), serve);
+    assert_eq!(listed.expect("listed").iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["a.txt", "b.txt"]);
+    assert!(asked[1].ends_with("/v1.0/drives/fx/items/root/children?$skiptoken=2"), "{asked:?}");
+}

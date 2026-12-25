@@ -1477,17 +1477,13 @@ impl TeamsClient {
 
     /// What a folder holds, folders first then files, each by name.
     pub async fn drive_children(&self, drive_id: &str, item_id: &str) -> Result<Vec<crate::api::models::DriveEntry>> {
-        let text = self
-            .graph_get(&format!(
+        let items: Vec<serde_json::Value> = self
+            .graph_list(format!(
                 "drives/{drive_id}/items/{item_id}/children?$top=200&$select=id,name,size,folder,file,lastModifiedDateTime,webUrl,@microsoft.graph.downloadUrl"
             ))
             .await?;
-        let v: serde_json::Value = serde_json::from_str(&text).context("parsing folder children")?;
-        let mut out: Vec<crate::api::models::DriveEntry> = v
-            .get("value")
-            .and_then(|x| x.as_array())
-            .into_iter()
-            .flatten()
+        let mut out: Vec<crate::api::models::DriveEntry> = items
+            .iter()
             .map(|item| {
                 let s = |k: &str| item.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
                 crate::api::models::DriveEntry {
@@ -1517,6 +1513,29 @@ impl TeamsClient {
             return base.to_string();
         }
         format!("https://{host}")
+    }
+
+    /// Everything a Graph list at `path` holds, page after page.
+    async fn graph_list<T: serde::de::DeserializeOwned + Default>(&self, mut path: String) -> Result<Vec<T>> {
+        #[derive(serde::Deserialize)]
+        struct Page<T> {
+            #[serde(default)]
+            value: Vec<T>,
+            #[serde(rename = "@odata.nextLink")]
+            next: Option<String>,
+        }
+        let mut all = Vec::new();
+        for _ in 0..50 {
+            let page: Page<T> = serde_json::from_str(&self.graph_get(&path).await?).context("parsing a page of a list")?;
+            all.extend(page.value);
+            // (The rest of the address is Graph's own, as `graph_get` makes it.)
+            match page.next.as_deref().and_then(|next| next.split_once("/v1.0/")) {
+                Some((_, rest)) => path = rest.to_owned(),
+                None => return Ok(all),
+            }
+        }
+        log::warn!("a list went on past fifty pages: what follows is left out");
+        Ok(all)
     }
 
     async fn graph_get(&self, path_and_query: &str) -> Result<String> {
@@ -1833,10 +1852,7 @@ impl TeamsClient {
             urlencode(start),
             urlencode(end)
         );
-        let text = self.graph_get(&path).await?;
-        let list: crate::api::models::GraphList<crate::api::models::GraphEvent> =
-            serde_json::from_str(&text).context("parsing graph calendar view")?;
-        Ok(list.value)
+        self.graph_list(path).await
     }
 
     /// The default calendar's events between two instants whose subject
