@@ -74,6 +74,9 @@ pub struct Composer {
     pub staged: Staged,
     /// A reply to a message, or an edit of one of ours.
     pub context: Context,
+    /// While the box is an edit's (until it lands or is let go): what the
+    /// chat's own draft had besides its words, which the drafts keep.
+    set_aside: Option<Stash>,
     /// The mention picker over the box while an `@query` is typed.
     pub picker: Option<Picker>,
     /// A send or an edit on its way.
@@ -295,6 +298,31 @@ impl Composer {
         }
     }
 
+    /// Whether the box is an edit's: being written, or on its way.
+    pub(crate) fn editing(&self) -> bool {
+        self.set_aside.is_some()
+    }
+
+    /// Set the draft's pictures and people aside for an edit. Its files
+    /// stay staged, for the next message.
+    fn set_draft_aside(&mut self) {
+        if self.set_aside.is_none() {
+            let images = std::mem::take(&mut self.staged.images);
+            self.set_aside = Some(Stash { staged: Staged { images, files: Vec::new() }, mentions: std::mem::take(&mut self.mentions) });
+        }
+    }
+
+    /// Take the tokens of pictures the box does not have out of its text,
+    /// which would send them as words. Whether there were any.
+    fn drop_orphan_tokens(&mut self) -> bool {
+        let text = stage::without_orphan_tokens(&self.edit.text, self.kept_images() + self.staged.images.len());
+        let orphans = text != self.edit.text;
+        if orphans {
+            self.set_text(&text);
+        }
+        orphans
+    }
+
     /// The edit's pictures, which hold the first `[image N]` numbers.
     pub fn kept_images(&self) -> usize {
         match &self.context {
@@ -398,13 +426,49 @@ impl Teams {
         self.want_box_art(pane);
     }
 
-    /// `pane`'s conversation is being left: its text goes to the drafts
-    /// (an edit's doesn't: the chat's draft from before it is kept), an
-    /// reply stays with its draft, an edit ends with it, and what it
-    /// staged and picked is kept for it (the GPUI app's
-    /// `note_draft`, `stash_staged`).
+    /// The edit in `pane`'s box is over: the chat's draft comes back to
+    /// it, pictures, people and reply too. What was put in the box while
+    /// the edit was on its way (a picture dropped on it) stays, after it.
+    pub(crate) fn end_edit(&mut self, pane: Pane) {
+        let Some(aside) = self.composer_mut(pane).set_aside.take() else { return };
+        let (draft, reply, suggested) = match self.open_id(pane) {
+            Some(conv) => {
+                let model = self.m.read();
+                let compose = &model.compose;
+                (compose.drafts.get(&conv).unwrap_or_default().to_owned(), compose.draft_replies.get(&conv).cloned(), compose.suggested.in_box.contains_key(&conv))
+            }
+            None => Default::default(),
+        };
+        let c = self.composer_mut(pane);
+        let edited = matches!(c.context, Context::Edit(_));
+        let since = if edited { String::new() } else { c.edit.text.clone() };
+        let pictures = std::mem::replace(&mut c.staged.images, aside.staged.images);
+        let people = std::mem::replace(&mut c.mentions, aside.mentions);
+        c.context = reply.map_or(Context::New, Context::Reply);
+        c.set_text(&draft);
+        // (As in `restore_composer`.)
+        if !suggested {
+            c.drop_orphan_tokens();
+        }
+        if since.trim().is_empty() {
+            self.restyle_composer(pane);
+        } else {
+            let text = teams_model::stash::Stash::restored_text(&c.edit.text, &since, c.staged.images.len());
+            c.staged.images.extend(pictures);
+            c.mentions.extend(people);
+            c.set_text(&text);
+            self.composer_changed(pane);
+        }
+        self.show_staged(pane);
+    }
+
+    /// `pane`'s conversation is being left: its text goes to the drafts,
+    /// a reply stays with its draft, an edit ends, and what it staged and
+    /// picked is kept for it (the GPUI app's `note_draft`,
+    /// `stash_staged`).
     pub(crate) fn stash_composer(&mut self, pane: Pane) {
         let Some(conv) = self.open_id(pane) else { return };
+        self.end_edit(pane);
         let pending_rows: Vec<teams_model::MessageVm> = self.m.read().panes[pane.ix()]
             .conv
             .as_ref()
@@ -412,20 +476,14 @@ impl Teams {
             .map(|c| c.messages().iter().filter(|m| m.pending).cloned().collect())
             .unwrap_or_default();
         let c = &mut self.ui.composer[pane.ix()];
-        let editing = matches!(c.context, Context::Edit(_));
-        if !editing {
+        let reply = match std::mem::take(&mut c.context) {
+            Context::Reply(reply) => Some(reply),
+            _ => None,
+        };
+        {
             let mut model = self.m.write();
             model.compose.drafts.note(&conv, &c.edit.text);
-            let reply = match &c.context {
-                Context::Reply(reply) => Some(reply.clone()),
-                _ => None,
-            };
             model.compose.note_reply(&conv, reply);
-        }
-        c.context = Context::New;
-        if editing {
-            c.staged = Staged::default();
-            c.mentions.clear();
         }
         let sending = c.sending.take();
         let refocus = std::mem::take(&mut c.refocus);
@@ -453,10 +511,10 @@ impl Teams {
     /// or unsettled pending rows for this conversation are restored too.
     pub(crate) fn restore_composer(&mut self, pane: Pane) {
         let Some(conv) = self.open_id(pane) else { return };
-        let (draft, reply) = {
+        let (draft, reply, suggested) = {
             let model = self.m.read();
             let compose = &model.compose;
-            (compose.drafts.get(&conv).unwrap_or_default().to_owned(), compose.draft_replies.get(&conv).cloned())
+            (compose.drafts.get(&conv).unwrap_or_default().to_owned(), compose.draft_replies.get(&conv).cloned(), compose.suggested.in_box.contains_key(&conv))
         };
         let stash = self.m.write().compose.stashed.remove(&conv).unwrap_or_default();
         let flight = self.ui.composer[pane.ix()].in_flight.remove(&conv).unwrap_or_default();
@@ -465,6 +523,11 @@ impl Teams {
         c.context = reply.map_or(Context::New, Context::Reply);
         c.staged = stash.staged;
         c.mentions = stash.mentions;
+        // After a restart the words are here and the pictures staged with
+        // them are not. (A suggested draft's are fetched again.)
+        if !suggested {
+            c.drop_orphan_tokens();
+        }
         c.sending = flight.sending;
         c.refocus = flight.refocus;
         c.failed = flight.failed;
@@ -570,7 +633,7 @@ impl Teams {
         let Some(conv) = self.open_id(pane) else { return };
         self.suggestion_words_changed(pane, &conv);
         let c = &self.ui.composer[pane.ix()];
-        if !matches!(c.context, Context::Edit(_)) {
+        if !c.editing() {
             let reply = match &c.context {
                 Context::Reply(reply) => Some(reply),
                 _ => None,

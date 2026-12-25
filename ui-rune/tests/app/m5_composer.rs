@@ -612,3 +612,159 @@ fn an_edit_leaves_staged_files_for_the_next_message_and_comes_back_when_it_fails
     press(&mut rt, Key::Enter, Mods::default());
     assert!(matches!(rt.state.composer(Pane::Main).sending, Some(teams_rune::Sending::Edit { .. })), "not refused for the file: {}", hint(&rt));
 }
+
+#[test]
+fn a_draft_survives_the_edit_of_another_message() {
+    let mut rt = composing(DESIGN_REVIEW);
+    typed(&mut rt, "half a thought");
+    rt.update(|s, _| {
+        s.start_edit(Pane::Main, MINE_IN_REVIEW);
+        s.composer_mut(Pane::Main).set_text("reworded");
+        assert!(!s.send_now(Pane::Main));
+    });
+    rt.update_if(|s, _| s.on_edited(Pane::Main, MINE_IN_REVIEW, Ok(())));
+    assert_eq!(text(&rt), "half a thought");
+    rt.update(|s, _| s.open(Pane::Main, MIRA, None));
+    rt.update(|s, _| s.open(Pane::Main, DESIGN_REVIEW, None));
+    assert_eq!(text(&rt), "half a thought");
+}
+
+#[test]
+fn cancelling_an_edit_restores_the_whole_draft() {
+    let mut rt = composing(DESIGN_REVIEW);
+    rt.paste_content(ClipboardContent::new("@Sloane Avery look "));
+    rt.paste_content(ClipboardContent::new("").with_image(ClipboardImage::from_png(art::portrait("fx-paste", 32)).expect("png")));
+    settle(&mut rt);
+    let before = text(&rt);
+    rt.update(|s, _| s.start_edit(Pane::Main, MINE_IN_REVIEW));
+    press(&mut rt, Key::Escape, Mods::default());
+    let c = rt.state.composer(Pane::Main);
+    assert_eq!(c.edit.text, before);
+    assert_eq!(c.staged.images.len(), 1);
+    assert!(c.mentions.iter().any(|m| m.mri == "8:orgid:fx-mira"));
+}
+
+#[test]
+fn an_edit_that_fails_in_the_background_is_not_lost() {
+    let mut rt = composing(DESIGN_REVIEW);
+    rt.update(|s, _| {
+        s.start_edit(Pane::Main, MINE_IN_REVIEW);
+        s.composer_mut(Pane::Main).set_text("reworded");
+        s.send_now(Pane::Main);
+        s.open(Pane::Main, MIRA, None);
+    });
+    rt.update_if(|s, _| s.on_edited(Pane::Main, MINE_IN_REVIEW, Err(anyhow::anyhow!("503"))));
+    let model = rt.state.m.read();
+    assert!(model.compose.message_stash.entries.entries().iter().any(|e| e.text == "reworded"));
+}
+
+#[test]
+fn escape_takes_a_staged_pictures_token_with_it() {
+    let mut rt = composing(DESIGN_REVIEW);
+    typed(&mut rt, "look ");
+    rt.paste_content(ClipboardContent::new("").with_image(ClipboardImage::from_png(art::portrait("fx-paste", 32)).expect("png")));
+    settle(&mut rt);
+    press(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.state.composer(Pane::Main).staged.is_empty());
+    assert_eq!(text(&rt).trim(), "look");
+}
+
+#[test]
+fn a_restored_draft_never_sends_a_token_with_no_picture() {
+    let mut s = fixtures();
+    s.svc.offline_mode = Mode::Live;
+    s.m.write().compose.drafts = teams_model::drafts::Drafts::new([(MIRA.to_owned(), "look [image 1]".to_owned())].into());
+    s.open(Pane::Main, MIRA, None);
+    assert!(s.send_now(Pane::Main));
+    let m = s.m.read();
+    let row = m.panes[Pane::Main.ix()].conv.as_ref().unwrap().messages().iter().find(|m| m.pending).unwrap();
+    assert!(!row.html.contains("[image"), "{}", row.html);
+}
+
+#[test]
+fn a_reply_begun_from_an_edit_keeps_the_draft() {
+    let mut rt = composing(DESIGN_REVIEW);
+    typed(&mut rt, "half a thought");
+    rt.update(|s, _| {
+        s.start_edit(Pane::Main, MINE_IN_REVIEW);
+        s.start_reply(Pane::Main, MINE_IN_REVIEW);
+    });
+    assert!(matches!(rt.state.composer(Pane::Main).context, Context::Reply(_)));
+    assert_eq!(text(&rt), "half a thought");
+}
+
+#[test]
+fn leaving_while_an_edit_is_on_its_way_keeps_the_draft_and_its_files() {
+    let mut rt = composing(DESIGN_REVIEW);
+    typed(&mut rt, "half a thought");
+    let file = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/threads-19_fx_showcase_thread_v2.json"));
+    rt.update(move |s, _| s.stage_files(Pane::Main, std::slice::from_ref(&file)));
+    settle(&mut rt);
+    rt.update(|s, _| {
+        s.start_edit(Pane::Main, MINE_IN_REVIEW);
+        s.composer_mut(Pane::Main).set_text("reworded");
+        s.send_now(Pane::Main);
+        s.open(Pane::Main, MIRA, None);
+        s.open(Pane::Main, DESIGN_REVIEW, None);
+    });
+    rt.update_if(|s, _| s.on_edited(Pane::Main, MINE_IN_REVIEW, Ok(())));
+    assert_eq!(text(&rt), "half a thought");
+    assert_eq!(rt.state.composer(Pane::Main).staged.files.len(), 1);
+}
+
+#[test]
+fn another_edit_begun_while_one_is_on_its_way_is_left_alone() {
+    let mut rt = composing(DESIGN_REVIEW);
+    typed(&mut rt, "half a thought");
+    rt.update(|s, _| {
+        s.start_edit(Pane::Main, MINE_IN_REVIEW);
+        s.composer_mut(Pane::Main).set_text("reworded");
+        s.send_now(Pane::Main);
+        s.start_edit(Pane::Main, MINE_IN_REVIEW);
+        s.composer_mut(Pane::Main).set_text("reworded again");
+    });
+    rt.update_if(|s, _| s.on_edited(Pane::Main, MINE_IN_REVIEW, Ok(())));
+    assert_eq!(text(&rt), "reworded again");
+    press(&mut rt, Key::Escape, Mods::default());
+    assert_eq!(text(&rt), "half a thought");
+}
+
+/// A picture dropped on the box while an edit is on its way stays there,
+/// after the draft, however the edit ends.
+#[test]
+fn a_picture_dropped_while_an_edit_is_on_its_way_joins_the_draft() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let picture = dir.path().join("dropped.png");
+    std::fs::write(&picture, art::portrait("fx-paste", 32)).expect("a picture");
+    for failed in [false, true] {
+        let mut rt = composing(DESIGN_REVIEW);
+        typed(&mut rt, "half a thought");
+        rt.update(|s, _| {
+            s.start_edit(Pane::Main, MINE_IN_REVIEW);
+            s.composer_mut(Pane::Main).set_text("reworded");
+            s.send_now(Pane::Main);
+            assert!(matches!(s.composer(Pane::Main).sending, Some(teams_rune::Sending::Edit { .. })));
+        });
+        // (The box takes no paste meanwhile.)
+        rt.update(|s, _| s.stage_files(Pane::Main, std::slice::from_ref(&picture)));
+        settle(&mut rt);
+        let answer = if failed { Err(anyhow::anyhow!("503")) } else { Ok(()) };
+        rt.update_if(|s, _| s.on_edited(Pane::Main, MINE_IN_REVIEW, answer));
+        assert_eq!(text(&rt).trim_end(), "half a thought\n\n[image 1]", "failed: {failed}");
+        assert_eq!(rt.state.composer(Pane::Main).staged.images.len(), 1);
+        // The box is the draft's: what is typed is kept.
+        rt.update(|s, _| s.open(Pane::Main, MIRA, None));
+        assert!(rt.state.m.read().compose.drafts.get(DESIGN_REVIEW).is_some_and(|draft| draft.starts_with("half a thought")));
+        assert_eq!(rt.state.m.read().compose.message_stash.entries.entries().iter().any(|e| e.text == "reworded"), failed);
+    }
+}
+
+#[test]
+fn an_edit_let_go_brings_back_no_token_without_its_picture() {
+    let mut s = fixtures();
+    s.m.write().compose.drafts = teams_model::drafts::Drafts::new([(DESIGN_REVIEW.to_owned(), "look [image 1]".to_owned())].into());
+    s.open(Pane::Main, DESIGN_REVIEW, None);
+    s.start_edit(Pane::Main, MINE_IN_REVIEW);
+    s.cancel_compose_context(Pane::Main);
+    assert_eq!(s.composer(Pane::Main).edit.text.trim(), "look");
+}

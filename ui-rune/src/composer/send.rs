@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use rune::Tx;
 use teams_core::api::{Change, Refused};
-use teams_core::util::{compose_html_mentions, message_markdown};
+use teams_core::util::{compose_html_mentions, message_markdown, renumber_image_tokens};
 use teams_model::composer::{ReplyTo, image_tokens_to_slots, pictures_in_their_own_paragraphs};
 use teams_model::html::{custom_emoji_to_teams_markup, mark_emoticons, emoji_to_teams_markup, lift_pictures};
 use teams_model::send::{Delivered, Outgoing, OutgoingImage, deliver, deliver_edit, draft_members, pending_id, pending_image_id, pending_message};
@@ -629,13 +629,17 @@ impl Teams {
     /// What the box held before a send the client refused, or an edit
     /// that failed, back in it (when the box is still on that conversation
     /// and holds nothing new), and in the drafts. What was staged since
-    /// stays, after what comes back.
-    fn put_back(&mut self, pane: Pane, conv: &str, unsent: Unsent) {
+    /// stays, after what comes back. Whether the box has it.
+    fn put_back(&mut self, pane: Pane, conv: &str, unsent: Unsent) -> bool {
         self.restore_draft(conv, &unsent);
-        if self.open_id(pane).as_deref() != Some(conv) || !self.composer(pane).edit.text.trim().is_empty() {
-            return;
+        let c = self.composer(pane);
+        if self.open_id(pane).as_deref() != Some(conv) || !c.edit.text.trim().is_empty() || matches!(c.context, Context::Edit(_)) {
+            return false;
         }
         let c = self.composer_mut(pane);
+        if matches!(unsent.context, Context::Edit(_)) {
+            c.set_draft_aside();
+        }
         c.set_text(&unsent.text);
         c.mentions = unsent.mentions;
         let Staged { mut images, mut files } = unsent.staged;
@@ -645,6 +649,35 @@ impl Teams {
         c.context = unsent.context;
         self.restyle_composer(pane);
         self.show_staged(pane);
+        true
+    }
+
+    /// An edit that failed, for the box to send again or, where the box
+    /// has gone on to something else, for the stash. Whether the box has
+    /// it, and what to say of it.
+    fn keep_failed_edit(&mut self, pane: Pane, conv: &str, unsent: Unsent) -> (bool, String) {
+        if self.put_back(pane, conv, unsent.clone()) {
+            return (true, "Your edit is back in the box.".to_owned());
+        }
+        // The message's own pictures are still in it, not in the stash.
+        let kept = if let Context::Edit(edit) = &unsent.context { edit.images.len() } else { 0 };
+        let text = (1..=kept).rev().fold(unsent.text.clone(), |text, n| renumber_image_tokens(&text, n));
+        let said = match self.stash_unsent(&Unsent { text: text.clone(), ..unsent }, super::stash::StashRequest::Recovery) {
+            Ok(_) => "Your edit is in the stash.".to_owned(),
+            Err(error) => {
+                log::warn!("a failed edit could not be stashed: {error}");
+                format!("Your edit was: {text}")
+            }
+        };
+        (false, said)
+    }
+
+    /// The edit on its way from `pane`'s box was answered: the box is the
+    /// draft's again, unless it has that edit back or another begun since.
+    fn edit_over(&mut self, pane: Pane) {
+        if !matches!(self.composer(pane).context, Context::Edit(_)) {
+            self.end_edit(pane);
+        }
     }
 
     /// The client's answer to the edit of our message `id`: refused or
@@ -681,22 +714,26 @@ impl Teams {
                     self.sent_draft_edited(pane, &conv, id);
                 }
                 if is_active {
+                    self.edit_over(pane);
                     self.load_messages(pane, true);
                 }
             }
             Err(e) => {
-                self.put_back(pane, &conv, unsent);
+                let (back, kept) = self.keep_failed_edit(pane, &conv, unsent);
+                if is_active {
+                    self.edit_over(pane);
+                }
                 match e.downcast_ref::<Refused>().cloned() {
-                    Some(refused) if is_active => self.say_refused(pane, &refused),
+                    Some(refused) if back => self.say_refused(pane, &refused),
                     Some(refused) => {
                         let note = if refused.canary { refused.to_string() } else { read_only_note() };
-                        self.notify(note);
+                        self.notify_private(format!("{note} {kept}"), note);
                     }
                     None => {
                         log::warn!("edit of {id} failed: {e:#}");
-                        let text = format!("Edit failed: {}\nYour edit is back in the box.", crate::status::whole(&e));
+                        let text = format!("Edit failed: {}\n{kept}", crate::status::whole(&e));
                         if is_active {
-                            self.show_toast(pane, text, Some("Edit failed. Your edit is back in the box."));
+                            self.show_toast(pane, text, Some("Edit failed. Your edit was kept."));
                         } else {
                             self.notify_private(text, "Edit failed.");
                         }
@@ -723,6 +760,7 @@ impl Teams {
         // (Tag for picture, in order: `lift_pictures` makes one of each.)
         let shown = m.images.iter().take(images.len()).map(crate::media::Pic::of_image).collect();
         let c = self.composer_mut(pane);
+        c.set_draft_aside();
         c.context = Context::Edit(Editing { id: id.to_owned(), original: Arc::from(text.as_str()), images, shown });
         c.mentions = mentions;
         c.staged.images.clear();
@@ -747,10 +785,8 @@ impl Teams {
             return;
         }
         let reply = ReplyTo::to(&m, (&me.0, &me.1));
+        self.end_edit(pane);
         let c = self.composer_mut(pane);
-        if matches!(c.context, Context::Edit(_)) {
-            c.set_text("");
-        }
         c.context = Context::Reply(reply);
         c.edit.focused = true;
         if let Some(conv) = self.open_id(pane) {
@@ -770,19 +806,23 @@ impl Teams {
     }
 
     /// The edit, reply or staged attachments let go (the GPUI app's
-    /// `cancel_compose_context`): an edit's text leaves the box, the chat's
-    /// draft from before it coming back.
+    /// `cancel_compose_context`): an edit leaves the box, the chat's draft
+    /// from before it coming back; a draft keeps its words.
     pub fn cancel_compose_context(&mut self, pane: Pane) {
-        let conversation = self.open_id(pane);
-        let draft = conversation.as_deref().and_then(|conv| self.m.read().compose.drafts.get(conv).map(str::to_owned)).unwrap_or_default();
-        let c = self.composer_mut(pane);
-        if matches!(std::mem::take(&mut c.context), Context::Edit(_)) {
-            c.set_text(&draft);
+        if self.composer(pane).editing() {
+            return self.end_edit(pane);
         }
+        let c = self.composer_mut(pane);
+        c.context = Context::New;
         c.staged = Staged::default();
-        self.restyle_composer(pane);
+        // (Taking a picture's token out is a change of the draft's words.)
+        if c.drop_orphan_tokens() {
+            self.composer_changed(pane);
+        } else {
+            self.restyle_composer(pane);
+        }
         self.show_staged(pane);
-        if let Some(conversation) = conversation {
+        if let Some(conversation) = self.open_id(pane) {
             self.m.write().compose.note_reply(&conversation, None);
         }
     }
