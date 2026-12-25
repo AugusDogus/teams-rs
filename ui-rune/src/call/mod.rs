@@ -594,6 +594,9 @@ impl Teams {
             return;
         }
         let Some(ring) = self.m.write().call.incoming.take() else { return };
+        // A meeting about to be joined isn't: its screen, hidden under the
+        // call, would still take Enter and the devices.
+        self.m.write().call.prejoin = None;
         ring.link.accept();
         // The call title also names the attachment target while its chat
         // is absent from the sidebar. Never name a group as just its caller.
