@@ -237,13 +237,6 @@ pub fn clock(secs: u64) -> String {
     }
 }
 
-/// A running meeting's clock beside its chat's title: "04:05", "1:02:03".
-pub fn meeting_clock(secs: i64) -> String {
-    let secs = secs.max(0);
-    let (h, m, s) = (secs / 3600, (secs % 3600) / 60, secs % 60);
-    if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m:02}:{s:02}") }
-}
-
 /// The object ids a 1:1 thread's pair names (`<a>_<b>`, sorted).
 pub fn pair_ids(pair: &str) -> Vec<String> {
     pair.split('_').map(String::from).collect()
@@ -433,9 +426,6 @@ mod tests {
         assert_eq!(clock(0), "0:00");
         assert_eq!(clock(245), "4:05");
         assert_eq!(clock(3723), "1:02:03");
-        assert_eq!(meeting_clock(245), "04:05");
-        assert_eq!(meeting_clock(3723), "1:02:03");
-        assert_eq!(meeting_clock(-5), "00:00");
     }
 
     #[test]

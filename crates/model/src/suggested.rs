@@ -115,19 +115,6 @@ impl SuggestedDraft {
 }
 
 impl SuggestedDraft {
-    /// The box this draft's words are already in, going by the words each
-    /// box was left holding (`left`: a chat's or a thread's id to its
-    /// unsent text): its chat's, or the thread's of the post it answers.
-    /// For a draft put in a box before the app last closed, which is
-    /// otherwise suggested a second time over its own words.
-    pub fn box_holding<'a>(&self, left: &'a std::collections::HashMap<String, String>) -> Option<&'a str> {
-        let words = self.text.trim();
-        let thread = self.reply_to.as_ref().map(|post| format!("{}{THREAD_MARK}{post}", self.conversation));
-        [Some(self.conversation.clone()), thread].into_iter().flatten().find_map(|id| left.get_key_value(&id).filter(|(_, text)| !words.is_empty() && text.contains(words)).map(|(id, _)| id.as_str()))
-    }
-}
-
-impl SuggestedDraft {
     /// A box's `words` with this draft's words in place of the ones it was
     /// put there with (`placed`), for a draft its feed has since changed:
     /// what else the box holds stays. `None` where the box no longer has
@@ -490,34 +477,6 @@ mod tests {
         assert_eq!(marked("one two three", "one three"), Vec::<String>::new());
         // Ranges are of the new text's bytes, whatever its characters.
         assert_eq!(marked("café ouvert", "café très ouvert"), ["très"]);
-    }
-
-    #[test]
-    fn a_draft_left_in_a_box_is_found_there() {
-        let draft = |conversation: &str, reply_to: Option<&str>, text: &str| SuggestedDraft {
-            id: "d".into(),
-            conversation: conversation.into(),
-            new_chat: None,
-            reply_to: reply_to.map(str::to_string),
-            text: text.into(),
-            title: None,
-            link: None,
-            attachments: vec![],
-        };
-        let left: std::collections::HashMap<String, String> = [
-            ("19:chat@thread.v2", "Earlier words.\n\nThe test link has been updated."),
-            ("19:chan@thread.tacv2;messageid=42", "In the thread: done."),
-            ("19:other@thread.v2", ""),
-        ]
-        .into_iter()
-        .map(|(id, text)| (id.to_string(), text.to_string()))
-        .collect();
-        assert_eq!(draft("19:chat@thread.v2", None, " The test link has been updated.\n").box_holding(&left), Some("19:chat@thread.v2"));
-        assert_eq!(draft("19:chan@thread.tacv2", Some("42"), "In the thread: done.").box_holding(&left), Some("19:chan@thread.tacv2;messageid=42"));
-        // Other words, another chat, or a box with nothing in it.
-        assert_eq!(draft("19:chat@thread.v2", None, "Something else.").box_holding(&left), None);
-        assert_eq!(draft("19:nobody@thread.v2", None, "The test link has been updated.").box_holding(&left), None);
-        assert_eq!(draft("19:other@thread.v2", None, "  ").box_holding(&left), None);
     }
 
     #[test]

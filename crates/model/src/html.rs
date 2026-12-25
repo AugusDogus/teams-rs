@@ -10,8 +10,6 @@ use std::ops::Range;
 use crate::types::MsgImage;
 use crate::util::html_to_text;
 
-/// Render reaction badges (Fluent emoji image + count) as a small row.
-/// Clicking a badge toggles your own reaction of that kind; yours is tinted.
 /// The emoji Teams knows. Filled from the catalogue once it is loaded;
 /// process-wide, as message HTML is made in many places.
 static EMOJI: std::sync::RwLock<EmojiTable> = std::sync::RwLock::new(EmojiTable {
@@ -85,15 +83,6 @@ pub fn marked_glyph(glyph: &str, nth: usize) -> String {
         Some(mark) => format!("{glyph}{mark}"),
         None => glyph.to_string(),
     }
-}
-
-/// What a catalog emoticon is in a composer's text: its glyph, marked
-/// where the glyph alone is another emoticon.
-pub fn emoticon_text(key: &str) -> Option<String> {
-    let table = EMOJI.read().unwrap_or_else(|e| e.into_inner());
-    let (glyph, _, _) = table.glyphs.iter().find(|(_, k, _)| k == key)?;
-    let nth = table.shared.get(&bare_glyph(glyph)).and_then(|keys| keys.iter().position(|k| k == key)).unwrap_or(0);
-    Some(marked_glyph(glyph, nth))
 }
 
 /// The emoticon a glyph means where several share it, by key: the official
@@ -254,7 +243,7 @@ fn emoticon_at<'a>(table: &'a EmojiTable, text: &str) -> Option<(usize, &'a str,
 
 /// Visit each known emoji in plain `text`, in order, with its byte range in
 /// `text`, its Unicode glyph and its emoticon key (matching
-/// [`emoji_to_fluent`] on plain text without building HTML).
+/// [`emoji_to_fluent_if_changed`] on plain text without building HTML).
 pub fn scan_text_emoji(text: &str, mut f: impl FnMut(Range<usize>, &str, &str)) {
     if !has_potential_emoji(text) {
         return;
@@ -337,12 +326,6 @@ fn emoji_to_fluent_if_changed(html: &str) -> Option<String> {
     let mut buf = out?;
     buf.push_str(&html[copied_until..]);
     Some(buf)
-}
-
-/// Bare Unicode emoji in the text (ours, and other clients' plain text)
-/// drawn as the Fluent pictures the markup ones get.
-pub fn emoji_to_fluent(html: &str) -> String {
-    emoji_to_fluent_if_changed(html).unwrap_or_else(|| html.to_string())
 }
 
 /// Outgoing: each `:name:` of a custom emoji in the text as the markup the
@@ -611,10 +594,7 @@ fn trim_trailing_blank_lines(s: Cow<'_, str>) -> Cow<'_, str> {
 /// render as the real Teams artwork instead of relying on an emoji font. The
 /// span's `type` key doubles as the CDN asset id; the Unicode inner text is
 /// kept as `alt`, which is also the fallback when the key can't be parsed.
-pub fn rewrite_emoticon_spans(html: &str) -> String {
-    if !html.contains("animated-emoticon") {
-        return html.to_string();
-    }
+fn rewrite_emoticon_spans(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut rest = html;
     while let Some(start) = rest.find("<span") {
@@ -663,10 +643,7 @@ pub fn rewrite_emoticon_spans(html: &str) -> String {
 /// `<span itemtype="http://schema.skype.com/Mention" itemid="N">Name</span>`
 /// becomes `<a href="mention:N">Name</a>`: the renderer colours links, and
 /// the href is intercepted so it never opens.
-pub fn mentions_to_links(html: &str) -> String {
-    if !html.contains("schema.skype.com/Mention") {
-        return html.to_string();
-    }
+fn mentions_to_links(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut rest = html;
     while let Some(start) = rest.find("<span") {
@@ -694,10 +671,7 @@ const SPACING_SPAN_OPEN: &str = r#"<span style="font-size:inherit">"#;
 
 /// Unwrap `<span style="font-size:inherit">…</span>` (the composer's
 /// wrapper around plain runs), when it holds no further span.
-pub fn unwrap_spacing_spans(html: &str) -> String {
-    if !html.contains(SPACING_SPAN_OPEN) {
-        return html.to_string();
-    }
+fn unwrap_spacing_spans(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut rest = html;
     while let Some(start) = rest.find(SPACING_SPAN_OPEN) {
@@ -750,15 +724,12 @@ fn normalize_nbsp(html: &str) -> Option<String> {
 /// Where a picture was pulled out of the text, until its padding is dealt with.
 pub const PICTURE_MARK: &str = "<!--picture-->";
 /// The composer's blank line.
-pub const BLANK_LINE: &str = "<p>&nbsp;</p>";
+const BLANK_LINE: &str = "<p>&nbsp;</p>";
 
 /// Remove the blank paragraphs directly before and after each picture
 /// mark; the marks stay, for the transcript to draw each picture where it
 /// was (`split_pictures`).
-pub fn strip_picture_padding(html: &str) -> String {
-    if !html.contains(PICTURE_MARK) {
-        return html.to_string();
-    }
+fn strip_picture_padding(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut rest = html;
     while let Some(at) = rest.find(PICTURE_MARK) {
@@ -990,21 +961,6 @@ fn push_fluent_emoji_img(out: &mut String, key: &str, unicode: &str) {
     push_fluent_emoji_img_with_span(out, "<span>", key, unicode);
 }
 
-/// An inline Fluent emoji picture for the HTML renderer, wrapped so it flows
-/// with the text around it; `alt` is the Unicode fallback.
-pub fn fluent_emoji_img(key: &str, unicode: &str) -> String {
-    let mut out = String::with_capacity(140 + key.len() + unicode.len());
-    push_fluent_emoji_img(&mut out, key, unicode);
-    out
-}
-
-/// The addresses of the emoji pictures in processed message `html`, as
-/// its `<img>`s name them (the CDN's still art, small or large).
-pub fn emoticon_picture_urls(html: &str) -> Vec<&str> {
-    const START: &str = "src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/";
-    html.match_indices(START).filter_map(|(at, _)| html[at + "src=\"".len()..].split('"').next()).collect()
-}
-
 /// The address of the sprite sheet an emoji's still picture at `still`
 /// is one frame of (`20_f.png` is `20_anim_f.png`'s, a tone's suffix
 /// kept). `None` for an address that is not such a picture's.
@@ -1167,8 +1123,6 @@ pub fn attr(tag: &str, name: &str) -> Option<String> {
     attr_str(tag, name).map(str::to_string)
 }
 
-/// Unicode fallback for a reaction key (used if the bundled image is missing).
-/// An invisible layer that notes its (its parent's) painted bounds.
 /// Escape text embedded into message HTML (a reply quote's author/preview).
 pub fn escape_text(s: &str) -> String {
     if !s.as_bytes().iter().any(|&b| matches!(b, b'&' | b'<' | b'>')) {
@@ -1301,7 +1255,11 @@ mod message_html_tests {
             ("👍".into(), "like".into(), "Yes".into()),
             ("👍".into(), "yes".into(), "Thumbs up".into()),
         ]);
-        let pic = |key: &str, u: &str| fluent_emoji_img(key, u);
+        let pic = |key: &str, u: &str| {
+            let mut out = String::new();
+            push_fluent_emoji_img(&mut out, key, u);
+            out
+        };
         // Another client's markup: the key names the picture.
         let (html, _) = process_message_html(
             r#"<p>hi <img itemscope="" itemtype="http://schema.skype.com/Emoji" itemid="smile" src="https://x/smile.png" title="Smile" alt="🙂" style="width:20px; height:20px"> there</p>"#,
@@ -1337,8 +1295,7 @@ mod message_html_tests {
         // pictures come back marked.
         let hand = r#"<span contenteditable="false" title="Crossed fingers" type="(crossedfingers)" class="animated-emoticon-20-crossedfingers" itemscope><img itemscope itemtype="http://schema.skype.com/Emoji" itemid="crossedfingers" src="https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/crossedfingers/default/20_f.png" title="Crossed fingers" alt="🤞" style="width:20px;height:20px;"></span>"#;
         assert!(emoji_to_teams_markup("<p>🤞</p>").contains(r#"itemid="fingerscrossed""#));
-        assert_eq!(emoticon_text("fingerscrossed").as_deref(), Some("🤞"));
-        let marked = emoticon_text("crossedfingers").expect("in the table");
+        let marked = marked_glyph("🤞", 1);
         assert_eq!(marked, "🤞\u{E0100}");
         assert_eq!(emoji_to_teams_markup(&format!("<p>{marked}</p>")), format!("<p>{hand}</p>"));
         let both = emoji_to_teams_markup(&format!("<p>{marked}🤞 ok</p>"));
@@ -1347,12 +1304,8 @@ mod message_html_tests {
         // Where the official table overrides catalog order (facepalm before
         // 1f926_personfacepalming, like before yes), bare glyphs send the
         // official default and the first alternate mark sends the classic one.
-        assert_eq!(emoticon_text("1f926_personfacepalming").as_deref(), Some("🤦"));
-        assert_eq!(emoticon_text("facepalm").as_deref(), Some("🤦\u{E0100}"));
         assert!(emoji_to_teams_markup("<p>🤦</p>").contains(r#"itemid="1f926_personfacepalming""#));
         assert!(emoji_to_teams_markup("<p>🤦\u{E0100}</p>").contains(r#"itemid="facepalm""#));
-        assert_eq!(emoticon_text("yes").as_deref(), Some("👍"));
-        assert_eq!(emoticon_text("like").as_deref(), Some("👍\u{E0100}"));
         assert!(emoji_to_teams_markup("<p>👍\u{E0100}</p>").contains(r#"itemid="like""#));
         assert!(emoji_to_teams_markup("<p>👍</p>").contains(r#"itemid="yes""#));
         let (html, _) = process_message_html(&format!("<p>luck {hand} {}</p>", emoji_to_teams_markup("🤞")));
@@ -1372,9 +1325,9 @@ mod message_html_tests {
         assert!(emoji_run(&process_message_html("<p>ok 😁</p>").0).is_empty());
         // Each emoji picture's address, and the sprite sheet it is a frame of.
         let (toned, _) = process_message_html("<p>ok 😁</p>");
-        let urls = emoticon_picture_urls(&toned);
-        assert_eq!(urls, [emoticon_asset_url("grinningface", "20_f").as_str()]);
-        assert_eq!(emoticon_anim_url(urls[0]), Some(emoticon_asset_url("grinningface", "20_anim_f")));
+        let still = emoticon_asset_url("grinningface", "20_f");
+        assert!(toned.contains(&format!("src=\"{still}\"")), "{toned}");
+        assert_eq!(emoticon_anim_url(&still), Some(emoticon_asset_url("grinningface", "20_anim_f")));
         assert_eq!(emoticon_anim_url(&emoticon_asset_url("yes-tone3", "40_f")), Some(emoticon_asset_url("yes-tone3", "40_anim_f")));
         assert_eq!(emoticon_anim_url(&emoticon_asset_url("yes", "40_anim_f")), None);
         assert_eq!(emoticon_anim_url("https://x/objects/0-a/views/imgo"), None);
@@ -1402,7 +1355,7 @@ mod message_html_tests {
         // emoji-only, and left at its size.
         let (html, _) = process_message_html(r#"<p><img itemscope="" itemtype="http://schema.skype.com/Emoji" itemid="crossedfingers" src="https://x/20_f.png" title="Crossed fingers" alt="🤞" style="width:20px; height:20px"></p>"#);
         assert!(!emoji_only(&html) && html.contains(r#"width="20""#), "{html}");
-        // Direct plain-text emoji scanning matches `emoji_to_fluent`, skips
+        // Direct plain-text emoji scanning matches the HTML pass, skips
         // non-emoji symbols >= U+2000 (smart quotes, dashes, ellipsis), and
         // preserves longest-sequence and marked-glyph resolution.
         let sample = format!("Don’t wait — ready… 😁 🇺🇸 {marked} 🤞");
@@ -1421,7 +1374,7 @@ mod message_html_tests {
         );
         // Smart punctuation alone triggers no replacements.
         let prose = "<p>Clara’s note — “ship soon”…</p>";
-        assert_eq!(emoji_to_fluent(prose), prose);
+        assert_eq!(emoji_to_fluent_if_changed(prose), None);
         let mut none = Vec::new();
         scan_text_emoji("Clara’s note — “ship soon”…", |r, _, k| none.push((r, k.to_string())));
         assert!(none.is_empty());

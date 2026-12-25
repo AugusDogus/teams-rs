@@ -50,16 +50,3 @@ pub struct ImportedTheme {
     pub dark: bool,
     pub colors: PaletteColors,
 }
-
-static IMPORTED: std::sync::RwLock<Vec<ImportedTheme>> = std::sync::RwLock::new(Vec::new());
-
-/// The imported themes the app knows (set from the saved preferences).
-pub fn set_imported_themes(themes: Vec<ImportedTheme>) {
-    if let Ok(mut list) = IMPORTED.write() {
-        *list = themes;
-    }
-}
-
-pub fn imported_theme(id: &str, dark: bool) -> Option<ImportedTheme> {
-    IMPORTED.read().ok()?.iter().find(|t| t.id == id && t.dark == dark).cloned()
-}

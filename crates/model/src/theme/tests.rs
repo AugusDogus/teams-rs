@@ -112,8 +112,7 @@ fn every_token_of_every_palette_is_the_colour_it_was() {
             }
         }
     }
-    let cases = golden.keys().filter(|k| !k.starts_with("vscode:")).count();
-    assert_eq!(checked, cases, "every golden line outside the VS Code cases is checked");
+    assert_eq!(checked, golden.len(), "every golden line is checked");
 }
 
 #[test]
@@ -127,15 +126,14 @@ fn hex_and_hsl_read_as_gpui_reads_them() {
 
 #[test]
 fn imported_themes_resolve_by_id_and_appearance() {
-    set_imported_themes(vec![ImportedTheme {
+    let imported = [ImportedTheme {
         id: "imported:1".into(),
         name: "N".into(),
         dark: true,
         colors: [("background".to_string(), "#101010".to_string()), ("primary".to_string(), "#ff0000".to_string())].into_iter().collect(),
-    }]);
-    assert_eq!(Some(theme_for(Some("imported:1"), true).canvas), Rgba::parse_hex("#101010"));
-    assert!(!theme_for(Some("imported:1"), false).is_dark);
-    set_imported_themes(Vec::new());
+    }];
+    assert_eq!(Some(theme_among(Some("imported:1"), true, &imported).canvas), Rgba::parse_hex("#101010"));
+    assert!(!theme_among(Some("imported:1"), false, &imported).is_dark);
 }
 
 #[test]
@@ -185,7 +183,6 @@ fn opencode_names_no_palette_here_and_draws_the_apps_own() {
         let own = if dark { Theme::dark() } else { Theme::light() };
         assert_eq!(theme_among(Some(OPENCODE), dark, &imported), own);
         assert_eq!(theme_among(Some(OPENCODE), dark, &imported), theme_among(None, dark, &imported));
-        assert_eq!(theme_for(Some(OPENCODE), dark), own);
     }
 }
 
