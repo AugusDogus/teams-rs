@@ -66,8 +66,9 @@ impl ActivityReporting {
 /// did not get that far after an exponential backoff (1 s doubling to
 /// 30 s); the reconnect goes to the host the service assigned, resuming
 /// the session with the parameters it gave (fresh allocation through
-/// `go.trouter` when those are within an hour of expiring, or after two "dup" closes
-/// inside 10 s); the registration is made after every connect and
+/// `go.trouter` when those are within an hour of expiring, or after a
+/// "dup" close before registering or two in a row soon after); the
+/// registration is made after every connect and
 /// renewed 30 s before its TTL ends. Emits a [`TrouterEvent`] for every
 /// new message. `epid` is a stable client endpoint GUID. Each connection
 /// reports the user's activity as `reporting` allows: as last commanded,
@@ -97,7 +98,7 @@ async fn stay_connected(
     let cor_id = uuid::Uuid::new_v4().to_string();
     let con_num = format!("{}_0", now_ms());
     let mut backoff = Backoff::default();
-    let mut last_dup: Option<std::time::Instant> = None;
+    let mut dup_before = false;
     loop {
         if resume.as_ref().is_some_and(|r| r.expires_within(std::time::Duration::from_secs(3600))) {
             log::info!("trouter: dropping expired cached connection parameters");
@@ -105,28 +106,31 @@ async fn stay_connected(
         }
         let mut registered = None;
         let outcome = connect_once(&tokens, &epid, &cor_id, &con_num, &tx, &mut commands, reporting, &mut active, &mut resume, &mut registered).await;
+        let lasted = registered.map(|at: std::time::Instant| at.elapsed());
         match outcome {
-            Ok(Closed::ByServer { reason }) => {
-                if reason == "dup" {
-                    // (One closed before it registered waits, so a second
-                    // would come too late to be told as one.)
-                    if registered.is_none() {
-                        log::warn!("trouter: closed as a duplicate before registering; making a new allocation");
-                        resume = None;
-                    } else if last_dup.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(10)) {
-                        log::warn!("trouter: closed as a duplicate twice in a row; making a new allocation");
-                        resume = None;
-                    }
-                    last_dup = Some(std::time::Instant::now());
+            Ok(Closed::ByServer { reason }) if reason == "dup" => {
+                if hopeless_duplicate(dup_before, lasted) {
+                    log::warn!("trouter: closed as a duplicate {}; making a new allocation", if dup_before { "again" } else { "before registering" });
+                    resume = None;
                 }
+                dup_before = true;
             }
-            Ok(Closed::Dead) => {}
+            Ok(_) => {}
             Err(e) => log::warn!("trouter: {e:#}"),
         }
-        if let Some(wait) = backoff.after(registered.map(|at| at.elapsed())) {
+        dup_before &= lasted.is_none_or(|lasted| lasted < STEADY);
+        if let Some(wait) = backoff.after(lasted) {
             tokio::time::sleep(wait).await;
         }
     }
+}
+
+/// Whether a session closed as a duplicate, after being registered for
+/// `lasted`, is to be given up: before it registered, or soon after when the
+/// last one ended so too (`dup_before`). Not told by the time between the
+/// two, which grows with the backoff.
+fn hopeless_duplicate(dup_before: bool, lasted: Option<std::time::Duration>) -> bool {
+    lasted.is_none_or(|lasted| dup_before && lasted < STEADY)
 }
 
 /// The web client's reconnect backoff: doubling from a second, capped at
@@ -343,7 +347,9 @@ async fn connect_once(
             "1" => {
                 // Connected: authenticate with the ic3 bearer token, resuming
                 // the session with the parameters the service gave last time.
-                let token = tokens.token(consts::RES_CHATSVC).await?;
+                let token = tokio::time::timeout(CONNECT_WITHIN, tokens.token(consts::RES_CHATSVC))
+                    .await
+                    .with_context(|| format!("no token for the push channel in {} s", CONNECT_WITHIN.as_secs()))??;
                 let mut args = json!({"headers": {
                     "Authorization": format!("Bearer {token}"),
                     "X-Ms-Test-User": "False",
@@ -824,6 +830,15 @@ mod reconnect_tests {
             b.next();
         }
         assert_eq!(b.next().as_millis(), 30_000);
+    }
+
+    #[test]
+    fn a_session_closed_as_a_duplicate_twice_is_given_up_however_long_the_wait_between() {
+        let secs = std::time::Duration::from_secs;
+        assert!(hopeless_duplicate(false, None), "before it registered");
+        assert!(!hopeless_duplicate(false, Some(secs(2))), "once, it is resumed");
+        assert!(hopeless_duplicate(true, Some(secs(2))));
+        assert!(!hopeless_duplicate(true, Some(secs(3600))), "after an hour that is a first one");
     }
 
     #[test]
