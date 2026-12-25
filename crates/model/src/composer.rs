@@ -7,7 +7,6 @@
 //! `@name` and each staged picture's `[image N]` in it; these work on that
 //! text.
 
-use std::collections::HashMap;
 use std::ops::Range;
 
 use crate::types::MessageVm;
@@ -63,25 +62,6 @@ fn sort_by_name<T>(items: &mut [T], name: impl Fn(&T) -> &str) {
     }
 }
 
-/// Who of `candidates` (`(object id, name)`) the picker offers for
-/// `query`, the text after the `@`: those whose name, or a word of it,
-/// starts with it (everyone for an empty one), at most
-/// [`MENTION_PICKS`]. None when nobody matches, or when the query is a
-/// name just picked (it sits complete after its `@`).
-pub fn mention_matches(candidates: Vec<(String, String)>, query: &str, picked: &[Mention]) -> Option<Vec<(String, String)>> {
-    let query = query.trim_end();
-    if picked.iter().any(|m| m.name == query) {
-        return None;
-    }
-    let query_lower = if query.is_empty() { String::new() } else { query.to_lowercase() };
-    let items: Vec<(String, String)> = candidates
-        .into_iter()
-        .filter(|(_, name)| mention_name_matches(name, &query_lower))
-        .take(MENTION_PICKS)
-        .collect();
-    (!items.is_empty()).then_some(items)
-}
-
 /// Name resolution for both pasted mentions (the full roster) and a
 /// live picker (only matching names, capped at `MENTION_PICKS`). Filter
 /// and sort borrowed names before copying the ones the caller will use.
@@ -95,21 +75,6 @@ pub fn mention_people<'a>(
     sort_by_name(&mut matched, |(_, name)| name);
     matched.dedup_by(|a, b| a.0 == b.0);
     matched.into_iter().take(limit).map(|(id, name)| (id.to_owned(), name.to_owned())).collect()
-}
-
-/// Who can be @mentioned among `ids`: those `names` knows (me by
-/// `me.1` when my id is among them), by name, each once.
-pub fn named_people(ids: impl IntoIterator<Item = String>, names: &HashMap<String, String>, me: (&str, &str)) -> Vec<(String, String)> {
-    let mut people: Vec<(String, String)> = ids
-        .into_iter()
-        .filter_map(|id| {
-            let name = names.get(&id).cloned().or_else(|| (id == me.0).then(|| me.1.to_string()))?;
-            Some((id, name))
-        })
-        .collect();
-    sort_by_name(&mut people, |(_, name)| name.as_str());
-    people.dedup_by(|a, b| a.0 == b.0);
-    people
 }
 
 /// What Backspace does with the caret right after a chip.
@@ -533,17 +498,6 @@ mod tests {
     }
 
     #[test]
-    fn matches_are_by_name_or_a_word_of_it_and_a_name_just_picked_closes_the_picker() {
-        let all = vec![("a".to_string(), "Lila Fixture".to_string()), ("b".to_string(), "Ben Lindgren".to_string()), ("c".to_string(), "Cy".to_string())];
-        let ids = |m: Option<Vec<(String, String)>>| m.map(|m| m.into_iter().map(|(id, _)| id).collect::<Vec<_>>());
-        assert_eq!(ids(mention_matches(all.clone(), "li", &[])), Some(vec!["a".to_string(), "b".to_string()]));
-        assert_eq!(ids(mention_matches(all.clone(), "", &[])), Some(vec!["a".to_string(), "b".to_string(), "c".to_string()]));
-        assert_eq!(mention_matches(all.clone(), "zz", &[]), None);
-        let picked = [Mention::person("Cy", "8:orgid:c")];
-        assert_eq!(mention_matches(all, "Cy ", &picked), None);
-    }
-
-    #[test]
     fn a_wrap_keeps_the_text_selected_inside_its_markers() {
         assert_eq!(Wrap::Bold.apply("say hi now", 4..6), ("say **hi** now".to_string(), 6..8));
         let backwards = Range { start: 6, end: 4 };
@@ -552,14 +506,7 @@ mod tests {
     }
 
     #[test]
-    fn people_are_named_by_name_each_once() {
-        let names: HashMap<String, String> = [("b".to_string(), "Ben".to_string()), ("a".to_string(), "ana".to_string())].into();
-        let people = named_people(["b".to_string(), "a".to_string(), "me".to_string(), "x".to_string(), "a".to_string()], &names, ("me", "Me Myself"));
-        assert_eq!(people, vec![("a".into(), "ana".into()), ("b".into(), "Ben".into()), ("me".into(), "Me Myself".into())]);
-    }
-
-    #[test]
-    fn mention_people_matches_named_people_across_ascii_unicode_and_caps() {
+    fn people_are_found_by_name_or_a_word_of_it_each_once() {
         let roster: Vec<(String, String)> = [
             ("1", "Sloane Avery"),
             ("2", "Clara Whitmore"),
@@ -581,10 +528,20 @@ mod tests {
         sorted.dedup_by(|a, b| a.0 == b.0);
         let candidates = || roster.iter().map(|(id, name)| (id.as_str(), name.as_str()));
         assert_eq!(mention_people(candidates(), None), sorted);
-        for query in ["", "cl", "av", "él", "ÉL", "mo", "i", "Clara Whitmore ", "Clara Whitmore, and a long sentence after it", "zz"] {
-            let expected = mention_matches(sorted.clone(), query, &[]).unwrap_or_default();
-            let actual = mention_people(candidates(), Some(query));
-            assert_eq!(actual, expected, "query {query:?}");
+        for (query, expected) in [
+            ("", &["9", "2", "4", "6", "10", "5", "7", "1"][..]),
+            ("i", &["10"]),
+            ("cl", &["2"]),
+            ("av", &["9", "1"]),
+            ("él", &["3"]),
+            ("ÉL", &["3"]),
+            ("mo", &[]),
+            ("Clara Whitmore ", &["2"]),
+            ("Clara Whitmore, and a long sentence after it", &[]),
+            ("zz", &[]),
+        ] {
+            let found: Vec<String> = mention_people(candidates(), Some(query)).into_iter().map(|(id, _)| id).collect();
+            assert_eq!(found, expected, "query {query:?}");
         }
     }
 

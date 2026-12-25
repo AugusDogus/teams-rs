@@ -8,7 +8,6 @@
 use std::collections::HashMap;
 
 use crate::api::models::Message;
-use crate::reactions::{reaction_fallback, reaction_key};
 
 /// The conversation the feed lives in.
 pub const FEED_CONV: &str = "48:notifications";
@@ -69,18 +68,6 @@ pub enum ActivityKind {
     Other(String),
 }
 
-/// The Activity view's tabs.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ActivityTab {
-    /// The feed: mentions, reactions, replies, apps.
-    #[default]
-    Feed,
-    /// The unread chats and followed threads the bell's dot counts.
-    Unread,
-    /// The meeting reminders: the ones ringing, and the snoozed ones.
-    Alerts,
-}
-
 /// One row of the feed.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActivityVm {
@@ -116,27 +103,14 @@ pub struct ActivityVm {
     pub horizon_ref: String,
 }
 
-/// An unread activity as the sidebar's notification stack shows it.
+/// A meeting about to start, as the sidebar's notification stack shows it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActivityCard {
     pub id: String,
-    pub actor: String,
-    /// The actor's object id, for their avatar.
-    pub actor_id: String,
-    /// "Clara Whitmore mentioned you in Design Review".
+    /// The meeting's subject.
     pub line: String,
+    /// When it starts.
     pub preview: String,
-    /// When it happened, ISO-8601.
-    pub when: String,
-    pub kind: CardKind,
-}
-
-/// What a stack card is: an activity (someone did something), or a meeting
-/// about to start, with Join and Snooze beside its Dismiss.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CardKind {
-    Activity,
-    Meeting,
 }
 
 /// Where opening an activity goes.
@@ -197,25 +171,6 @@ impl ActivityVm {
                 None,
             ),
             ActivityKind::Other(kind) => (kind.clone(), None),
-        }
-    }
-
-    /// The row as a card of the sidebar's stack, worded by [`Self::verb`]
-    /// (a reaction's emoji after it).
-    pub fn card(&self, one_on_one: bool, place: &str) -> ActivityCard {
-        let (verb, reaction) = self.verb(one_on_one, place);
-        let line = match reaction {
-            Some(key) => format!("{} {verb} {}", self.actor, reaction_fallback(&reaction_key(&key))),
-            None => format!("{} {verb}", self.actor),
-        };
-        ActivityCard {
-            id: self.id.clone(),
-            actor: self.actor.clone(),
-            actor_id: self.actor_id.clone().unwrap_or_default(),
-            line,
-            preview: self.preview.clone(),
-            when: self.when.clone(),
-            kind: CardKind::Activity,
         }
     }
 
@@ -551,9 +506,7 @@ mod tests {
         let channel = row(ActivityKind::Mention { subtype: "channel".into() }, "19:fx-builds@thread.tacv2", Some("5"), Some("5"));
         assert_eq!(channel.verb(false, "Builds").0, "mentioned Builds");
         let reaction = row(ActivityKind::Reaction { key: "like".into() }, "19:fx-review@thread.v2", Some("5"), None);
-        let card = reaction.card(false, "Design Review");
-        assert!(card.line.starts_with("Clara Whitmore reacted to your message in Design Review "), "{}", card.line);
-        assert_eq!(card.kind, CardKind::Activity);
+        assert_eq!(reaction.verb(false, "Design Review"), ("reacted to your message in Design Review".to_owned(), Some("like".to_owned())));
     }
 
     #[test]

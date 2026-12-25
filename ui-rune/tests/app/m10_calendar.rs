@@ -8,7 +8,7 @@
 use chrono::{NaiveDate, NaiveDateTime, Timelike};
 use rune::{Key, Mods, Runtime};
 use teams_model::AppView;
-use teams_model::calendar::{CalView, HOUR_H, Placement, lay_out_lanes, timed_hours};
+use teams_model::calendar::{CalView, HOUR_H, lay_out_lanes, timed_hours};
 use teams_rune::testing::{self, calendar as fx, keys, settle, tap, tap_label};
 use teams_rune::{Layer, Teams};
 
@@ -126,13 +126,12 @@ fn overlapping_events_share_their_column_as_lay_out_lanes_places_them() {
     let on_day: Vec<&teams_model::EventVm> = on_day.iter().collect();
     let placed = lay_out_lanes(&timed_hours(&on_day, wed));
     let customer = ["fx-ev-customer", "fx-ev-office", "fx-ev-interview"];
-    for (lane, lanes, (sf, ef, e)) in &placed {
-        let at = Placement::of(*sf, *ef, *lane, *lanes, 1);
+    for (lane, lanes, (sf, _, e)) in &placed {
+        let (lane_left, lane_w) = (*lane as f32 / *lanes as f32, 1.0 / *lanes as f32);
         let r = rect(&rt, &format!("evb-{}", e.id));
-        let (lane_left, lane_w) = at.lane_frac();
         assert!((r[0] - (cols[0] + colw * lane_left + 3.0)).abs() < 1.0, "{} left {r:?}", e.id);
         assert!((r[2] - (colw * lane_w - 6.0)).abs() < 1.0, "{} width {r:?}", e.id);
-        assert!((r[1] - (cols[1] + at.top + 1.5)).abs() < 1.0, "{} top {r:?}", e.id);
+        assert!((r[1] - (cols[1] + sf * HOUR_H + 1.5)).abs() < 1.0, "{} top {r:?}", e.id);
         if customer.contains(&e.id.as_str()) {
             assert_eq!(*lanes, 3, "{} is one of three side by side", e.id);
         } else {

@@ -15,7 +15,7 @@ mod tests;
 pub mod vscode;
 
 pub use glass::{BACKDROP_BLUR, Glass, Shadow};
-pub use palettes::{ImportedTheme, Palette, PaletteColors, built_in_palettes, imported_theme, palette_for, set_imported_themes};
+pub use palettes::{ImportedTheme, Palette, PaletteColors, built_in_palettes, palette_for};
 pub use rgba::Rgba;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
@@ -59,18 +59,12 @@ pub fn t3_borders(dark: bool) -> (Rgba, Rgba) {
     }
 }
 
-/// The theme an appearance resolves to under the saved choices, among the
-/// imported themes set with [`set_imported_themes`].
-pub fn theme_for(choice: Option<&str>, dark: bool) -> Theme {
-    let imported: Vec<ImportedTheme> = choice.and_then(|id| imported_theme(id, dark)).into_iter().collect();
-    theme_among(choice, dark, &imported)
-}
-
 /// Rune supplies the OpenCode theme and saves its default as `None`.
 /// An explicit OpenCode id also selects no palette here.
 pub const OPENCODE: &str = "opencode";
 
-/// [`theme_for`] among `imported`, for a reader that keeps its own list.
+/// The theme an appearance resolves to under the saved choices, among the
+/// themes `imported`.
 pub fn theme_among(choice: Option<&str>, dark: bool, imported: &[ImportedTheme]) -> Theme {
     if let Some(p) = palette_for(choice, dark) {
         return Theme::from_palette(p.colors(dark), dark);

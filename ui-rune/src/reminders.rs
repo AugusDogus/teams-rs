@@ -19,7 +19,7 @@ use anomaly_rune_ui::{Button, ButtonSize, ButtonTone};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, ListRow};
 use teams_core::api::client::GraphReminder;
 use teams_core::api::models::GraphEvent;
-use teams_model::activity::{ActivityCard, CardKind};
+use teams_model::activity::ActivityCard;
 use teams_model::reminders::{self as rm, Alerts, MeetingAlert, Snooze};
 
 use crate::icons;
@@ -183,12 +183,8 @@ impl Teams {
             .into_iter()
             .map(|a| ActivityCard {
                 id: format!("meeting:{}", a.event_id),
-                actor: String::new(),
-                actor_id: String::new(),
                 line: a.title().to_owned(),
                 preview: rm::ringing_line(a, now),
-                when: a.start.to_rfc3339(),
-                kind: CardKind::Meeting,
             })
             .collect()
     }

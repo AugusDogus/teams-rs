@@ -11,7 +11,7 @@
 
 use rune::{El, TextStyle, Tx, col, el, icon, row, text};
 use anomaly_rune_ui::{Button, ButtonSize, ButtonTone};
-use teams_model::activity::{ActivityCard, CardKind};
+use teams_model::activity::ActivityCard;
 
 use crate::icons;
 use crate::look::{self, Look};
@@ -104,7 +104,6 @@ pub fn stack(s: &Teams, t: &Look) -> Option<El> {
 /// starts; on hover in the open stack, Snooze, Join and its dismiss.
 fn card_el(s: &Teams, card: &ActivityCard, open: bool, t: &Look) -> El {
     let hovered = s.ui.activity.hovered_card.as_deref() == Some(card.id.as_str());
-    debug_assert!(card.kind == CardKind::Meeting, "the stack holds meetings only");
     let face = col().size(20.0, 20.0).radius(10.0).fill(t.accent.alpha(0.18)).center().child(icon(&icons::CALENDAR, 12.0).color(t.accent));
     // A meeting's subject is a name in streamer mode.
     let line = t.name(&card.line);

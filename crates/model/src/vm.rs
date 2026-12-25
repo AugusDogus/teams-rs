@@ -753,21 +753,6 @@ pub fn message_link(conversation_id: &str, message_id: &str, channel: Option<&Ch
     }
 }
 
-/// The channel id inside a `/l/channel/<id>/<name>` link, from either of
-/// Teams' hosts.
-pub fn channel_from_link(url: &str) -> Option<String> {
-    let u = url::Url::parse(url).ok()?;
-    if !matches!(u.host_str(), Some("teams.cloud.microsoft" | "teams.microsoft.com")) {
-        return None;
-    }
-    let mut path = u.path_segments()?;
-    let (Some("l"), Some("channel"), Some(id)) = (path.next(), path.next(), path.next()) else {
-        return None;
-    };
-    let id = id.replace("%3a", ":").replace("%3A", ":").replace("%40", "@");
-    id.starts_with("19:").then_some(id)
-}
-
 /// How Graph words an RSVP, for grouping attendees.
 pub fn response_group(response: &str) -> &'static str {
     match response {
@@ -775,17 +760,6 @@ pub fn response_group(response: &str) -> &'static str {
         "tentativelyAccepted" => "Tentative",
         "declined" => "Declined",
         _ => "Didn't respond",
-    }
-}
-
-/// How an RSVP reads in the UI.
-pub fn response_label(response: Option<&str>) -> (&'static str, bool) {
-    match response {
-        Some("Accepted") => ("Accepted", true),
-        Some("TentativelyAccepted") => ("Tentative", true),
-        Some("Declined") => ("Declined", false),
-        Some("Organizer") => ("Organizer", true),
-        _ => ("Not responded", false),
     }
 }
 
@@ -987,12 +961,8 @@ mod link_tests {
             link,
             "https://teams.cloud.microsoft/l/channel/19%3AYE4GrjM66xPsydTCdEEQH4g6Mc1dZXOxn4BFvFdM9EvB%40thread.tacv2/Previews?groupId=bba6bfe7-34a7-45f6-b262-6b7861e15d3f&tenantId=260954b1-221d-4084-8d22-48012f167824&ngc=true"
         );
-        assert_eq!(channel_from_link(&link).as_deref(), Some(id));
+        assert_eq!(crate::link::TeamsLink::parse(&link), Some(crate::link::TeamsLink::Conversation { id: id.into(), message: None }));
         assert_eq!(channel_link(id, "Q&A 2", "g", "t").split('/').nth(6), Some("Q%26A%202?groupId=g&tenantId=t&ngc=true"));
-        let classic = "https://teams.microsoft.com/l/channel/19%3aabc%40thread.skype/General?groupId=g&tenantId=t&ngc=true";
-        assert_eq!(channel_from_link(classic).as_deref(), Some("19:abc@thread.skype"));
-        assert_eq!(channel_from_link("https://example.com/l/channel/19%3Aabc%40thread.tacv2/x"), None);
-        assert_eq!(channel_from_link("https://teams.cloud.microsoft/l/meetup-join/19%3Aabc%40thread.v2/0"), None);
     }
 
     #[test]

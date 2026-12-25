@@ -9,9 +9,8 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
-use teams_core::api::models::{GraphCalendar, GraphEvent, WorkingHours};
+use teams_core::api::models::{GraphCalendar, WorkingHours};
 
-use crate::vm::response_group;
 use crate::EventVm;
 
 pub mod find;
@@ -29,10 +28,6 @@ pub const ALLDAY_ROW_H: f32 = 22.0;
 /// Past this many lanes the all-day band would eat the day: the rest fold
 /// into a "+N" per day until it is expanded, as the official client does.
 pub const ALLDAY_MAX_LANES: usize = 6;
-/// The hour the time grid opens on, near its top.
-pub const MORNING_HOUR: f32 = 7.0;
-/// How many events a month cell lists before "+N more".
-pub const MONTH_CELL_EVENTS: usize = 3;
 /// The days of a week, as the month grid heads its columns.
 pub const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 /// The same, one letter each, over a small month.
@@ -205,12 +200,6 @@ pub fn minutes_into(day: NaiveDate, at: NaiveDateTime) -> i64 {
     (at - day.and_time(NaiveTime::MIN)).num_minutes().clamp(0, 24 * 60)
 }
 
-/// The minute of the day `y` points down a day column, to the quarter
-/// hour.
-pub fn minute_at(y: f32) -> i64 {
-    minute_at_h(y, HOUR_H)
-}
-
 /// [`minute_at`] on a grid whose hours are `hour_h` points tall.
 pub fn minute_at_h(y: f32, hour_h: f32) -> i64 {
     minute_at_step(y, hour_h, DRAG_STEP)
@@ -321,31 +310,6 @@ pub fn event_is_ours(e: &EventVm, calendars: &[GraphCalendar], my_name: &str) ->
     }
 }
 
-/// "Accepted 3, Didn't respond 3", from an event's attendees.
-pub fn response_summary(detail: &GraphEvent) -> Option<String> {
-    let counts: Vec<String> = ["Accepted", "Tentative", "Declined", "Didn't respond"]
-        .iter()
-        .filter_map(|g| {
-            let n = detail.attendees.iter().filter(|a| response_group(&a.status.response) == *g).count();
-            (n > 0).then(|| format!("{g} {n}"))
-        })
-        .collect();
-    (!counts.is_empty()).then(|| counts.join(", "))
-}
-
-/// When an event is, in a line: "Wed 10/28/2026 9:00 AM – 9:30 AM", or
-/// its day and "all day".
-pub fn event_when(e: &EventVm) -> String {
-    if e.all_day {
-        return e.start.map(|s| format!("{} · all day", s.format("%a %-m/%-d/%Y"))).unwrap_or_default();
-    }
-    match (e.start, e.end) {
-        (Some(s), Some(en)) => format!("{} – {}", s.format(teams_core::clock::event()), en.format(teams_core::clock::time())),
-        (Some(s), None) => s.format(teams_core::clock::event()).to_string(),
-        _ => String::new(),
-    }
-}
-
 /// The invitation's lines as the event's dialog lists them while its body
 /// hasn't come: without its rules and the two lines the Join button stands
 /// for, each with whether it heads a part ("Dial in by phone", "For
@@ -363,27 +327,6 @@ pub fn body_lines(preview: &str) -> Vec<(String, bool)> {
         .collect()
 }
 
-/// The mark before an event's title.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum RsvpMark {
-    /// Settled: ours, or accepted (a filled tick).
-    Settled,
-    /// Tentative (a hollow tick).
-    Tentative,
-    /// Waiting on our answer (a ring).
-    Waiting,
-}
-
-impl RsvpMark {
-    pub fn of(e: &EventVm) -> RsvpMark {
-        match e.response.as_deref() {
-            Some("Accepted") | Some("Organizer") => RsvpMark::Settled,
-            Some("TentativelyAccepted") => RsvpMark::Tentative,
-            _ => RsvpMark::Waiting,
-        }
-    }
-}
-
 /// The RSVP answers the event's dialog offers: what is sent, its label,
 /// and the response the event then reads.
 pub const ANSWERS: [(&str, &str, &str); 3] = [("Accept", "Accept", "Accepted"), ("Tentative", "Tentative", "TentativelyAccepted"), ("Decline", "Decline", "Declined")];
@@ -394,16 +337,6 @@ pub fn response_after(answer: &str) -> &'static str {
         "Accept" => "Accepted",
         "Tentative" => "TentativelyAccepted",
         _ => "Declined",
-    }
-}
-
-/// The "Attendees" line under the organizer in the event's dialog.
-pub fn my_response_line(response: Option<&str>) -> String {
-    let (label, _) = crate::vm::response_label(response);
-    match response {
-        Some("Organizer") => "You're the organizer".to_string(),
-        Some("Accepted") | Some("TentativelyAccepted") | Some("Declined") => format!("You responded \"{label}\""),
-        _ => "You haven't responded".to_string(),
     }
 }
 
@@ -538,18 +471,6 @@ pub fn timed_hours<'a>(on_day: &[&'a EventVm], day: NaiveDate) -> Vec<(f32, f32,
     timed
 }
 
-/// Where an event's card sits in its day column: its top and height in
-/// points, its lane among the `lanes` of events overlapping it, and how
-/// much width it has across.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Placement {
-    pub top: f32,
-    pub height: f32,
-    pub lane: usize,
-    pub lanes: usize,
-    pub room: Room,
-}
-
 /// The least height an event has in its column, however short it is: a
 /// line of its name.
 pub const CARD_MIN_H: f32 = 23.0;
@@ -564,79 +485,6 @@ pub enum Room {
     /// Events side by side: the time is the start alone, and the
     /// organizer's picture is left to the flyout.
     Cramped,
-}
-
-impl Placement {
-    /// An event from hour `sf` to `ef` in lane `lane` of `lanes`, in a
-    /// grid of `days` columns.
-    pub fn of(sf: f32, ef: f32, lane: usize, lanes: usize, days: i64) -> Placement {
-        Placement::at(sf, ef, lane, lanes, days, HOUR_H)
-    }
-
-    /// [`Placement::of`] on a grid whose hours are `hour_h` points tall.
-    pub fn at(sf: f32, ef: f32, lane: usize, lanes: usize, days: i64, hour_h: f32) -> Placement {
-        let room = match (days >= 7, lanes) {
-            (_, 2..) => Room::Cramped,
-            (true, _) => Room::Narrow,
-            _ => Room::Wide,
-        };
-        Placement { top: sf * hour_h, height: ((ef - sf) * hour_h).max(CARD_MIN_H), lane, lanes, room }
-    }
-
-    /// The lane's left edge and width as fractions of the column.
-    pub fn lane_frac(&self) -> (f32, f32) {
-        let lanes = self.lanes.max(1) as f32;
-        (self.lane as f32 / lanes, 1.0 / lanes)
-    }
-
-    /// The card's rows as its height has room, read top down as the
-    /// official client and Google's do: the title alone (its start beside
-    /// it in a wide column), then the time under it, then the place.
-    pub fn rows(&self, has_place: bool) -> CardRows {
-        let one_row = self.height < 40.0;
-        CardRows { one_row, start_beside: one_row && self.room == Room::Wide, time: !one_row, place: self.height >= 58.0 && has_place }
-    }
-
-    /// Whether the card shows the organizer's picture beside its time: not
-    /// side by side, and not for an event a shared calendar organizes
-    /// itself (the department's PTO), whose picture says nothing.
-    pub fn shows_organizer(&self, e: &EventVm) -> bool {
-        self.room != Room::Cramped && !e.organizer.is_empty() && e.calendar.as_deref() != Some(e.organizer.as_str())
-    }
-}
-
-/// What an event's card has room to show, top down.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CardRows {
-    /// The title alone.
-    pub one_row: bool,
-    /// The start beside the title (a one-row card in a wide column).
-    pub start_beside: bool,
-    /// The time under the title (`card_range`).
-    pub time: bool,
-    /// The place under that (`card_place`).
-    pub place: bool,
-}
-
-/// The time under an event card's title: the start alone with events side
-/// by side, else the range ("9:00 – 9:30 AM", the first half-day mark left
-/// out when both ends share it).
-pub fn card_range(e: &EventVm, room: Room) -> String {
-    match (e.start, e.end) {
-        (Some(s), _) if room == Room::Cramped => s.format(teams_core::clock::time()).to_string(),
-        (Some(s), Some(en)) => {
-            let same_half = s.format("%p").to_string() == en.format("%p").to_string();
-            format!("{} – {}", s.format(if same_half { teams_core::clock::compact() } else { teams_core::clock::time() }), en.format(teams_core::clock::time()))
-        }
-        (Some(s), None) => s.format(teams_core::clock::time()).to_string(),
-        _ => String::new(),
-    }
-}
-
-/// An event card's place: its location, or "Microsoft Teams" for an
-/// online meeting with none.
-pub fn card_place(e: &EventVm) -> String {
-    if e.online && e.location.is_empty() { "Microsoft Teams".to_string() } else { e.location.clone() }
 }
 
 /// How strongly an event is drawn in its calendar's colour, as opacities
@@ -859,15 +707,6 @@ impl CalDrag {
         Some(CalDrag::Move { event_id: e.id.clone(), grab_min, start, end, original: (start, end), moved: false })
     }
 
-    /// The column a gesture keeps to (a carry follows the pointer across
-    /// days instead).
-    pub fn column(&self) -> Option<usize> {
-        match self {
-            CalDrag::Create { col, .. } | CalDrag::Resize { col, .. } => Some(*col),
-            CalDrag::Move { .. } => None,
-        }
-    }
-
     /// The pointer is over minute `minute` of column `col` (the grid
     /// starting on `start_day`): the gesture follows. Whether anything
     /// changed.
@@ -947,22 +786,6 @@ impl CalDrag {
     }
 }
 
-/// Whether a press `y` points down `day`'s column lands on one of its
-/// timed events as drawn (a short one is drawn at least a line tall, and
-/// a press in that extra height is on it).
-pub fn covered(on_day: &[&EventVm], day: NaiveDate, y: f32) -> bool {
-    on_day.iter().any(|e| {
-        let (Some(s), Some(en)) = (e.start, e.end) else { return false };
-        if e.all_day {
-            return false;
-        }
-        let (s, en) = (s.naive_local(), en.naive_local());
-        let top = minutes_into(day, s) as f32 / 60.0 * HOUR_H;
-        let height = ((en - s).num_minutes().max(15) as f32 / 60.0 * HOUR_H).max(CARD_MIN_H);
-        y >= top && y < top + height
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1015,7 +838,7 @@ mod tests {
         assert_eq!(format_hour(13), "1 PM");
         assert_eq!(format_minute(9 * 60 + 15), "9:15 AM");
         assert_eq!(format_minute(24 * 60), "12:00 AM");
-        assert_eq!(minute_at(HOUR_H * 9.0 + 10.0), 9 * 60 + 15, "rounds to the nearest quarter");
+        assert_eq!(minute_at_h(HOUR_H * 9.0 + 10.0, HOUR_H), 9 * 60 + 15, "rounds to the nearest quarter");
         assert_eq!(minute_at_h(52.0 * 9.0 + 10.0, 52.0), 9 * 60 + 15, "on a shorter hour too");
         assert_eq!(minute_at_step(HOUR_H * 9.0 + 10.0, HOUR_H, DRAG_STEP_FINE), 9 * 60 + 10, "by fives with Alt held");
         // The hours step between five heights and stop at the ends.
@@ -1095,40 +918,6 @@ mod tests {
         let on: Vec<&EventVm> = vec![&late, &blip];
         let hours: Vec<(f32, f32, &str)> = timed_hours(&on, day).into_iter().map(|(s, e, ev)| (s, e, ev.id.as_str())).collect();
         assert_eq!(hours, vec![(9.0, 9.25, "blip"), (23.0, 24.0, "late")]);
-        let p = Placement::of(9.0, 9.25, 0, 1, 5);
-        assert_eq!((p.top, p.height, p.room), (9.0 * HOUR_H, CARD_MIN_H, Room::Wide));
-        assert_eq!(p.rows(true), CardRows { one_row: true, start_beside: true, time: false, place: false });
-        let p = Placement::of(9.0, 10.0, 1, 2, 5);
-        assert_eq!(p.room, Room::Cramped, "side by side");
-        assert_eq!(p.lane_frac(), (0.5, 0.5));
-        assert_eq!(p.rows(true), CardRows { one_row: false, start_beside: false, time: true, place: true });
-        assert_eq!(Placement::of(9.0, 9.25, 0, 1, 7).rows(false), CardRows { one_row: true, start_beside: false, time: false, place: false }, "a week's column has no room for the start");
-    }
-
-    #[test]
-    fn cards_read_top_down_and_side_by_side_give_the_start_alone() {
-        let day = d(2026, 10, 28);
-        let mut e = event("standup", at(day, 9, 0), at(day, 9, 30), false);
-        e.organizer = "Theo Fixture".into();
-        // A week's column has the room for the range, only events side by
-        // side give the start alone.
-        let week = Placement::of(9.0, 10.0, 0, 1, 7);
-        assert_eq!(week.room, Room::Narrow);
-        assert_eq!(card_range(&e, week.room), "9:00 – 9:30 AM");
-        assert_eq!(card_range(&e, Room::Cramped), "9:00 AM");
-        // Place under the time once the card is a little under an hour.
-        assert!(!Placement::of(9.0, 9.75, 0, 1, 5).rows(true).place);
-        assert!(Placement::of(9.0, 9.78, 0, 1, 5).rows(true).place);
-        assert!(!Placement::of(9.0, 11.0, 0, 1, 5).rows(false).place, "no place, no row for it");
-        // The organizer's picture: not side by side, not a shared
-        // calendar's own event.
-        assert!(week.shows_organizer(&e));
-        assert!(!Placement::of(9.0, 10.0, 0, 2, 5).shows_organizer(&e));
-        let mut pto = e.clone();
-        pto.calendar = Some("Theo Fixture".into());
-        assert!(!week.shows_organizer(&pto));
-        e.organizer.clear();
-        assert!(!week.shows_organizer(&e));
     }
 
     #[test]

@@ -180,17 +180,3 @@ fn play_blocking(samples: Arc<Vec<f32>>, rate: u32, channels: u16, duration: Dur
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::Sound;
-
-    #[test]
-    fn decodes_the_cached_teams_sound_if_present() {
-        // The sound is fetched at runtime; the test only runs against a copy
-        // dropped next to the build (see README's dev notes).
-        let Ok(bytes) = std::fs::read("/tmp/teams-notification.mp3") else { return };
-        let s = Sound::from_mp3(bytes).expect("decodes");
-        assert!(s.duration().as_millis() > 200, "{:?}", s.duration());
-    }
-}
