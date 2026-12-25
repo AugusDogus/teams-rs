@@ -263,7 +263,7 @@ impl BackgroundEffect {
         if w == 0 || h == 0 || rgb.len() < w * h * 3 {
             return;
         }
-        if let Some(official) = self.official.as_mut() {
+        if let Some(official) = self.official.as_mut().filter(|official| !official.failed()) {
             if let Some(kept) = self.keeper.follow(rgb, w, h) {
                 official.keep(kept);
             }
@@ -278,9 +278,9 @@ impl BackgroundEffect {
                 // Still loading: all room, as before any engine's first alpha.
                 Ok(false) => return Self::lay(&self.background, self.picture.as_mut(), &mut self.blur, &mut self.refiner, rgb, w, h, None),
                 Err(e) => {
-                    self.official = None;
                     let plan = Plan::tracker();
                     if plan.ready() {
+                        self.official = None;
                         log::warn!("background: the official segmentation module can't be used ({e:#}); matting with the tracker instead");
                         self.track(plan);
                     } else {
@@ -371,6 +371,20 @@ impl BackgroundEffect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// (`Official` says the camera's background is off when it is dropped,
+    /// which hid that it had failed.)
+    #[test]
+    fn a_segmenter_that_cant_be_run_goes_on_saying_so() {
+        let mut effect = BackgroundEffect::new(Background::Off);
+        effect.background = Background::Blur;
+        effect.official = Some(official::Official::start(teams_matting::pack::Pack { id: "no-such-pack", title: "", licence: "", licence_url: "", sources: &[] }));
+        for _ in 0..100 {
+            effect.apply(&mut vec![90; 64 * 64 * 3], 64, 64);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(effect.official.is_some() || effect.matting.is_some(), "nothing says why the room alone goes out");
+    }
 
     /// A model that takes its time: the person is wherever the frame is
     /// bright.
