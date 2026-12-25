@@ -532,3 +532,15 @@ fn signing_out_is_the_live_copys_and_deletes_before_it_quits() {
     });
     assert_eq!(order.into_inner().unwrap_or_default(), ["lock let go"]);
 }
+
+#[test]
+fn a_channels_unmute_works_when_its_team_is_muted() {
+    let mut rt = shown(chat(DESIGN_REVIEW));
+    rt.update(|s, _| {
+        s.mute_for(ENG_TEAM, MenuTarget::Team, None);
+        s.open_sidebar_menu(BUILDS, MenuTarget::Channel, false, (200.0, 200.0));
+    });
+    settle(&mut rt);
+    tap(&mut rt, "sidebar-menu-unmute");
+    assert!(!rt.state.is_muted(BUILDS));
+}
