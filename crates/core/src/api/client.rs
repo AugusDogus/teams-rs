@@ -891,7 +891,8 @@ impl TeamsClient {
             let value = held.and_then(|held| held.get(key)).cloned().unwrap_or_else(|| serde_json::Value::String("[]".into()));
             properties.insert(key.into(), value);
         }
-        self.edit_message(conv_id, message_id, &cleaned, serde_json::Value::Object(properties), &[]).await?;
+        let properties = crate::util::with_quoted_messages(serde_json::Value::Object(properties), &cleaned);
+        self.edit_message(conv_id, message_id, &cleaned, properties, &[]).await?;
         Ok(true)
     }
 
