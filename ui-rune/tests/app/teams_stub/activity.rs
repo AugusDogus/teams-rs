@@ -159,3 +159,87 @@ async fn an_empty_activity_view_is_drawn_again_when_its_read_ends() {
     assert!(rt.update_if(move |s, _| s.on_feeds(Ok(empty()), Ok(empty()))), "no longer loading");
     assert!(rt.update_if(move |s, _| s.on_feeds(Err(anyhow::anyhow!("offline")), Ok(empty()))), "nor after a failure");
 }
+
+#[tokio::test]
+async fn a_row_mark_all_could_not_mark_shows_unread_again() {
+    let (service, client) = Service::start(Mode::Live).await;
+    let (mut rt, handle) = headless_online("MarkAll", testing::no_cache, client, Role::Live);
+    let feeds = |path: &str| match path {
+        FEED => page(&service, FEED_DELTA, "1", vec![row(T, false), row(T - 9, false)]),
+        MENTIONS => page(&service, MENTIONS_DELTA, "1", Vec::new()),
+        _ => ("404 Not Found", String::new()),
+    };
+    rt.update(|s, _| s.load_activity());
+    service.drive(&mut rt, &handle, |path, _| feeds(path)).await;
+
+    rt.update(|s, _| s.mark_all_activity_read());
+    assert!(rows(&rt).iter().all(|(_, read)| *read), "at once");
+    let refused = T.to_string();
+    service.drive(&mut rt, &handle, |path, _| if path.contains(&refused) { ("500 Internal Server Error", String::new()) } else { ("200 OK", "{}".into()) }).await;
+    let unread = [(T.to_string(), false), ((T - 9).to_string(), true)];
+    assert_eq!(rows(&rt), unread);
+
+    rt.update(|s, _| s.load_activity());
+    service.drive(&mut rt, &handle, |path, _| match path {
+        FEED => page(&service, FEED_DELTA, "2", vec![row(T, false), row(T - 9, true)]),
+        other => feeds(other),
+    }).await;
+    assert_eq!(rows(&rt), unread, "nor does the next read hide it");
+}
+
+#[tokio::test]
+async fn an_unfollow_the_service_refuses_brings_the_thread_back() {
+    use teams_rune::testing::{INCIDENTS, INCIDENT_POST};
+    let (service, client) = Service::start(Mode::Live).await;
+    let (mut rt, handle) = headless_online("Unfollow", testing::thread, client, Role::Live);
+    let mut followed = row(T, false);
+    followed["properties"]["activity"]["sourceThreadId"] = json!(INCIDENTS);
+    followed["properties"]["activity"]["sourceReplyChainId"] = json!(INCIDENT_POST);
+    let whole = |path: &str| path.starts_with("/api/chatsvc/amer/v1/users/ME/conversations/48%3Athreads/messages?");
+    let threads = |path: &str| match path {
+        "/threads?syncState=1" => page(&service, "/threads?syncState=", "2", Vec::new()),
+        path if whole(path) => page(&service, "/threads?syncState=", "1", vec![followed.clone()]),
+        _ => ("500 Internal Server Error", String::new()),
+    };
+    rt.update(|s, _| s.load_followed_threads());
+    service.drive(&mut rt, &handle, |path, _| threads(path)).await;
+    let listed = |rt: &rune::Runtime<Teams>| rt.state.m.read().activity.followed.iter().filter(|f| f.root_id == INCIDENT_POST).count();
+    assert_eq!(listed(&rt), 1, "{:?}", rt.state.m.read().activity.followed);
+
+    rt.update(|s, _| s.toggle_thread_follow());
+    assert_eq!(listed(&rt), 0, "gone at once");
+    service.drive(&mut rt, &handle, |path, _| threads(path)).await;
+    assert!(rt.state.thread_followed());
+    assert_eq!(listed(&rt), 1);
+}
+
+#[tokio::test]
+async fn as_many_changes_as_a_page_holds_are_followed_by_the_whole_feed() {
+    let (service, client) = Service::start(Mode::Observer).await;
+    let (mut rt, handle) = headless_online("ActivityFull", testing::no_cache, client, Role::Observer { live_refused: None });
+    let feeds = |path: &str| match path {
+        FEED => page(&service, FEED_DELTA, "1", vec![row(T, false)]),
+        "/feed?syncState=1" => page(&service, FEED_DELTA, "2", (0..200).map(|i| row(T + 1 + i, false)).rev().collect()),
+        MENTIONS => page(&service, MENTIONS_DELTA, "1", Vec::new()),
+        "/mentions?syncState=1" => page(&service, MENTIONS_DELTA, "1", Vec::new()),
+        _ => ("404 Not Found", String::new()),
+    };
+    for _ in 0..2 {
+        rt.update(|s, _| s.load_activity());
+        let seen = service.drive(&mut rt, &handle, |path, _| feeds(path)).await;
+        assert!(asked(&service, &seen).contains(&FEED), "{:?}", asked(&service, &seen));
+    }
+}
+
+#[tokio::test]
+async fn the_feed_is_read_again_when_pushes_come_back() {
+    let (service, client) = Service::start(Mode::Observer).await;
+    let (mut rt, handle) = headless_online("ActivityReconnect", testing::no_cache, client, Role::Observer { live_refused: None });
+    // The start reads the feed itself, so only a later connection does.
+    for reads in [0, 1] {
+        let connected = TrouterEvent { conversation_id: String::new(), kind: PushKind::Connected { surl: "https://fx.example/callback".to_owned() } };
+        rt.update_if(|s, _| s.on_pushes(vec![connected]));
+        let seen = service.drive(&mut rt, &handle, |path, _| if path == FEED { page(&service, FEED_DELTA, "1", Vec::new()) } else { ("404 Not Found", String::new()) }).await;
+        assert_eq!(asked(&service, &seen).iter().filter(|p| **p == FEED).count(), reads);
+    }
+}

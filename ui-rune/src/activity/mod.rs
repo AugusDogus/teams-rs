@@ -148,7 +148,8 @@ impl Teams {
     /// Returns whether anything drawn changed.
     pub fn on_feeds(&mut self, feed: anyhow::Result<FeedPage>, mentions: anyhow::Result<FeedPage>) -> bool {
         let now = self.ui.clock.now();
-        let again = self.m.write_here().activity.fetch.landed();
+        let mut again = self.m.write_here().activity.fetch.landed();
+        again |= [&feed, &mentions].into_iter().flatten().any(FeedPage::full_of_changes);
         let mut mentioned = false;
         match mentions {
             Ok(page) => {
@@ -393,6 +394,7 @@ impl Teams {
         let unread: Vec<String> = self.m.read().activity.rows.iter().filter(|a| !a.read).map(|a| a.id.clone()).collect();
         let unread_mentions: Vec<String> = self.m.read().activity.mentions.values().filter(|r| !r.read).map(|r| r.id.clone()).collect();
         let newest = teams_model::activity::newest(&self.m.read().activity.rows).map(|a| (a.id.clone(), a.horizon_ref.clone()));
+        let (unmarked, not_marked) = std::sync::mpsc::channel();
         let went = (cfg!(target_arch = "wasm32") && !self.svc.online()) || self.write(
             "Marking all activity read",
             Change::Other,
@@ -400,6 +402,9 @@ impl Teams {
                 for id in unread {
                     if let Err(e) = client.mark_activity_read(&id).await {
                         log::warn!("marking activity {id} read: {e:#}");
+                        if unmarked.send(id).is_err() {
+                            log::debug!("the window that asked has gone");
+                        }
                     }
                 }
                 for id in unread_mentions {
@@ -415,10 +420,21 @@ impl Teams {
                     None => Ok(()),
                 }
             },
-            |s: &mut Teams, _, _| {
-                // Any of so many may have failed: the next read says which.
-                s.m.write_here().activity.feed_at.read_whole();
-                s.m.write_here().activity.mentions_at.read_whole();
+            move |s: &mut Teams, _, _| {
+                {
+                    let activity = &mut s.m.write().activity;
+                    activity.feed_at.read_whole();
+                    activity.mentions_at.read_whole();
+                    for id in not_marked.try_iter() {
+                        activity.read_here.remove(&id);
+                        if let Some(a) = activity.rows.iter_mut().find(|a| a.id == id) {
+                            a.read = false;
+                        }
+                    }
+                }
+                if s.m.read().sidebar.in_activity() {
+                    s.refresh_sidebar();
+                }
                 true
             },
         );
@@ -568,7 +584,7 @@ impl Teams {
     /// thread changed.
     pub fn on_followed_page(&mut self, result: anyhow::Result<FeedPage>) -> bool {
         let now = self.ui.clock.now();
-        let again = self.m.write_here().activity.followed_fetch.landed();
+        let again = self.m.write_here().activity.followed_fetch.landed() | result.as_ref().is_ok_and(FeedPage::full_of_changes);
         let changed = match result {
             Ok(page) => {
                 let mut g = self.m.write_here();
