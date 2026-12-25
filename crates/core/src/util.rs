@@ -4,6 +4,12 @@ pub mod cards;
 
 use serde::{Deserialize, Serialize};
 
+/// The start of what a service answered, for a log line or an error: at
+/// most `max` bytes, ending between two characters.
+pub fn excerpt(text: &str, max: usize) -> &str {
+    &text[..text.floor_char_boundary(max)]
+}
+
 /// What a text-less message carries, drawn as an icon in the sidebar so it
 /// lines up with the text (colour emoji sit off the baseline).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2412,6 +2418,14 @@ fn code_text(inner: &str) -> String {
 #[cfg(test)]
 mod code_block_tests {
     use super::*;
+
+    #[test]
+    fn an_excerpt_ends_between_two_characters() {
+        // Byte 300 is inside an accent, as in a localized error page.
+        let page = format!("a{}", "é".repeat(200));
+        assert_eq!(excerpt(&page, 300).len(), 299);
+        assert_eq!(excerpt("short", 300), "short");
+    }
 
     const MESSAGE: &str = "<p>Adding <code>await</code> for tests.&nbsp;</p>\r\n<p>&nbsp;</p>\r\n<p></p>\r\n<p itemtype=\"http://schema.skype.com/CodeBlockEditor\" id=\"x_codeBlockEditor-1\">\r\n&nbsp;</p>\r\n<pre class=\"language-plaintext\" itemid=\"codeBlockEditor-1\"><code>reviews:<br>  path_instructions:<br> &nbsp;&nbsp; - path: &quot;**/*.test.{ts,tsx}&quot;<br><br> &nbsp;&nbsp;&nbsp;&nbsp; run on `bun:test`</code></pre>\r\n<p></p>\r\n<p>&nbsp;</p>\r\n<p>It does not block me</p>";
 

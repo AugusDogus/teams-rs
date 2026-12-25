@@ -187,7 +187,7 @@ async fn run_peek(
         return Ok(());
     }
     if !status.is_success() {
-        bail!("roster attach returned {status}: {}", &text[..text.len().min(300)]);
+        bail!("roster attach returned {status}: {}", crate::util::excerpt(&text, 300));
     }
     let parsed: serde_json::Value = serde_json::from_str(&text).context("parsing roster attach response")?;
     let _ = meeting_tx.send(MeetingContext::from_response(&parsed, Some(&target.thread_id)));

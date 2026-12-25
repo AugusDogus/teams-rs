@@ -225,7 +225,7 @@ impl Target {
 }
 
 /// Decode `%XX` escapes (enough for a thread id in a URL path).
-use crate::util::percent_decode;
+use crate::util::{excerpt, percent_decode};
 
 #[cfg(test)]
 mod target_tests {
@@ -1110,7 +1110,7 @@ async fn run_call(
                                     Ok(answer) => {
                                         let status = answer.status();
                                         let text = answer.text().await.unwrap_or_default();
-                                        log::warn!("the acceptance's acknowledgement was refused, {status}: {}", &text[..text.len().min(300)]);
+                                        log::warn!("the acceptance's acknowledgement was refused, {status}: {}", excerpt(&text, 300));
                                     }
                                     Err(e) => log::warn!("the acceptance's acknowledgement was not sent: {e:#}"),
                                 }
@@ -2510,7 +2510,7 @@ async fn renegotiate(
     let status = resp.status();
     if !status.is_success() {
         let text = resp.text().await.unwrap_or_default();
-        bail!("media answer returned {status}: {}", &text[..text.len().min(300)]);
+        bail!("media answer returned {status}: {}", excerpt(&text, 300));
     }
     match fresh {
         Some(_) => log::info!("renegotiated: a new peer, answered by a new media session"),
@@ -2581,7 +2581,7 @@ async fn attach_incoming(sig: &Signalling<'_>, invite: &IncomingCall, trouter_ba
     let status = resp.status();
     let text = resp.text().await.unwrap_or_default();
     if !status.is_success() {
-        bail!("attach returned {status}: {}", &text[..text.len().min(500)]);
+        bail!("attach returned {status}: {}", excerpt(&text, 500));
     }
     let parsed: serde_json::Value = serde_json::from_str(&text).context("parsing the attach response")?;
     let link = |name: &str| parsed.pointer(&format!("/callInvitation/links/{name}")).and_then(|v| v.as_str()).map(String::from);
@@ -2747,9 +2747,9 @@ async fn ring_until_answered(
     let status = resp.status();
     let text = resp.text().await.unwrap_or_default();
     if !status.is_success() {
-        bail!("accept returned {status}: {}", &text[..text.len().min(500)]);
+        bail!("accept returned {status}: {}", excerpt(&text, 500));
     }
-    log::debug!("acceptance acknowledged: {}", &text[..text.len().min(300)]);
+    log::debug!("acceptance acknowledged: {}", excerpt(&text, 300));
     let links = Acknowledged { media: acknowledged_media_links(&text), renegotiation: acknowledged_link(&text, "mediaRenegotiation") };
     match (slots.for_meeting(), &links) {
         (true, Acknowledged { media: None, .. }) => log::warn!("the answer to our acceptance names no media links: a camera or a share cannot be told to this call"),
@@ -2922,7 +2922,7 @@ async fn offer_video(
     let status = answer.status();
     if !status.is_success() {
         let text = answer.text().await.unwrap_or_default();
-        bail!("our offer was refused, {status}: {}", &text[..text.len().min(300)]);
+        bail!("our offer was refused, {status}: {}", excerpt(&text, 300));
     }
     log::info!("our offer was posted ({status}); its answer comes on the mediaAnswer link");
     Ok(())
@@ -3125,7 +3125,7 @@ async fn epconv(sig: &Signalling<'_>, flightproxy: &str, trouter_base: &str, tar
     let status = resp.status();
     let text = resp.text().await.unwrap_or_default();
     if !status.is_success() {
-        bail!("epconv returned {status}: {}", &text[..text.len().min(500)]);
+        bail!("epconv returned {status}: {}", excerpt(&text, 500));
     }
     let parsed: serde_json::Value =
         serde_json::from_str(&text).context("parsing epconv response")?;

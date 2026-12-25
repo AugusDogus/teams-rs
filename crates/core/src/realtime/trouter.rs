@@ -346,7 +346,7 @@ async fn connect_once(
                     Some("trouter.connected") => {
                         let Some(info) = ev.get("args").and_then(|a| a.get(0)) else { continue };
                         let Some(r) = Resume::from_connected(info) else {
-                            anyhow::bail!("trouter.connected without the fields to resume by: {}", &data[..data.len().min(300)]);
+                            anyhow::bail!("trouter.connected without the fields to resume by: {}", crate::util::excerpt(data, 300));
                         };
                         register(tokens, epid, &r.surl).await?;
                         log::info!("trouter: registered, receiving push notifications");
@@ -418,7 +418,7 @@ async fn connect_once(
                         }
                         let _ = tx.unbounded_send(ev);
                     }
-                    None => log::debug!("trouter: push ignored: {}", &data[..data.len().min(160)]),
+                    None => log::debug!("trouter: push ignored: {}", crate::util::excerpt(data, 160)),
                 }
             }
             _ => {}
