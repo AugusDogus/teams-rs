@@ -81,6 +81,9 @@ fn the_transcript_read_lists_its_lines_and_the_search_finds_words_or_a_speaker()
     press(&mut rt, Key::Escape, Mods::default());
     tap(&mut rt, &format!("rec-recap-{RECORDING_MSG}"));
     assert_eq!(rt.state.ui.layers.recap.as_ref().map(|r| r.transcript.clone()), Some(Load::Loaded));
+    // And the search for one recording's words is not the next one's.
+    settle(&mut rt);
+    assert_eq!(keys(&rt, "recap-cue-").len(), 3);
 }
 
 #[test]
