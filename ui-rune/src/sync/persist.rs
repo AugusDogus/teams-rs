@@ -8,7 +8,7 @@
 //! the GPUI app beside it, which would find its own copies overwritten.
 //! Each is written whole or not at all (`Cache::save`).
 
-use teams_model::{MessageVm, SidebarSnapshot};
+use teams_model::{MessageVm, SidebarSnapshot, SidebarSync};
 
 use crate::services::{Cache, SaveError, Snapshot};
 use crate::state::{Pane, Teams};
@@ -58,6 +58,12 @@ impl Teams {
             let m = self.m.read();
             let sidebar = &m.sidebar;
             let main = m.panes[Pane::Main.ix()].conv.as_ref();
+            let updates = &m.sync.updates;
+            let sync = updates.token.clone().filter(|_| !updates.cold_wanted).map(|token| SidebarSync {
+                user: m.me.id.clone(),
+                token,
+                folder_order: sidebar.folder_order.clone(),
+            });
             SidebarSnapshot {
                 folders: sidebar.folders.clone(),
                 recent: sidebar.recent.clone(),
@@ -66,6 +72,7 @@ impl Teams {
                 expanded: sidebar.expanded.clone(),
                 selected: main.map(|c| c.id.clone()),
                 selected_title: main.map(|c| c.title.clone()).unwrap_or_default(),
+                sync,
             }
         };
         self.save_cache("sidebar.json", Snapshot::Sidebar(snapshot));

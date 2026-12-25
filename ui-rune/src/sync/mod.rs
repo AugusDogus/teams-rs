@@ -71,8 +71,15 @@ pub struct SyncState {
 pub struct UpdatesSync {
     /// The last response's `metadata.syncToken`: the next one is a delta.
     pub token: Option<String>,
-    /// When the last cold refresh landed; one is due every 30 minutes.
-    pub cold_at: Option<Instant>,
+    /// When the next cold refresh is due: 30 minutes after the last landed,
+    /// sooner when this start resumed the last run's list. `None` until
+    /// there is a list to refresh.
+    pub cold_due: Option<Instant>,
+    /// The cached list's cursor, until the first request takes it.
+    pub saved: Option<teams_model::SidebarSync>,
+    /// The first request resumed from the cached list's cursor and hasn't
+    /// landed.
+    pub resuming: bool,
     /// A cold refresh was asked for (a push named a conversation the
     /// sidebar lacks) and hasn't gone yet: kept apart from the token,
     /// which a response landing meanwhile puts back.
@@ -85,11 +92,11 @@ pub struct UpdatesSync {
 }
 
 impl UpdatesSync {
-    /// Whether the next `/updates` is cold: when it isn't `silent`, when
-    /// one was asked for, when there is no sync token yet or the last cold
-    /// one is 30 minutes old.
+    /// Whether the next `/updates` is cold: when it isn't `silent` (but for
+    /// a start that resumes the cached list), when one was asked for, when
+    /// there is no sync token yet or the time for one has come.
     pub fn next_is_cold(&self, silent: bool) -> bool {
-        !silent || self.cold_wanted || self.token.is_none() || self.cold_at.is_none_or(|t| t.elapsed() > updates::COLD_EVERY)
+        !(silent || self.resuming) || self.cold_wanted || self.token.is_none() || self.cold_due.is_none_or(|due| Instant::now() >= due)
     }
 }
 

@@ -301,7 +301,7 @@ fn a_partial_updates_payload_never_empties_a_populated_sidebar() {
     assert!(rt.state.m.read().sidebar.rows == before, "the sidebar is as it was");
     assert!(rt.find(&format!("c-{MIRA}")).is_some());
     // Not a real cold refresh: the next is cold again.
-    assert!(rt.state.m.read().sync.updates.token.is_none() && rt.state.m.read().sync.updates.cold_at.is_none());
+    assert!(rt.state.m.read().sync.updates.token.is_none() && rt.state.m.read().sync.updates.cold_due.is_none());
     let line = element(&rt, "status-text").text.unwrap_or_default();
     assert!(line.contains("online") && line.contains("partial list at") && !line.contains("refreshed"), "{line}");
 
