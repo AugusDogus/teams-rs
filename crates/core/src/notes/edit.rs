@@ -31,60 +31,27 @@ impl Attribution {
     }
 }
 
-/// The op for taking the text from `old` to `new`, applied to `doc` as it
-/// is made (so positions are the tree's at each step); `None` when they
-/// are the same. A single op, or a group of them.
-pub fn edit_op(doc: &mut Doc, old: &str, new: &str, who: &Attribution) -> Option<Value> {
-    let (o, n): (Vec<char>, Vec<char>) = (old.chars().collect(), new.chars().collect());
-    let prefix = o.iter().zip(&n).take_while(|(a, b)| a == b).count();
-    let max_suffix = o.len().min(n.len()) - prefix;
-    let suffix = o.iter().rev().zip(n.iter().rev()).take(max_suffix).take_while(|(a, b)| a == b).count();
-    let removed = o.len() - prefix - suffix;
-    let inserted: String = n[prefix..n.len() - suffix].iter().collect();
-    if removed == 0 && inserted.is_empty() {
-        return None;
-    }
-    let mut ops = Vec::new();
-    let mut push = |doc: &mut Doc, op: Value| {
-        doc.apply(&op);
-        ops.push(op);
-    };
-    if removed > 0 {
-        push(doc, json!({"pos1": prefix, "pos2": prefix + removed, "type": 1}));
-    }
-    let mut pos = prefix;
-    for (i, line) in inserted.split('\n').enumerate() {
-        if i > 0 {
-            // A paragraph break: the new marker takes the paragraph's list
-            // and style, as the web client's Enter carries them on.
-            let inherited = doc.paragraph_props_at(pos);
-            let mut props = serde_json::Map::new();
-            props.insert("markerId".into(), Value::String(uuid::Uuid::new_v4().to_string()));
-            props.insert("attribution".into(), who.value());
-            props.insert("nodeType".into(), Value::String("Paragraph".into()));
-            for key in ["list!reference", "style!reference"] {
-                if let Some(v) = inherited.get(key) {
-                    props.insert(key.into(), v.clone());
-                }
-            }
-            push(doc, json!({"pos1": pos, "seg": {"marker": {"refType": 1}, "props": props}, "type": 0}));
-            pos += 1;
-        }
-        if !line.is_empty() {
-            push(doc, json!({"pos1": pos, "seg": {"text": line, "props": {"attribution": who.value()}}, "type": 0}));
-            pos += line.chars().count();
-        }
-    }
-    Some(if ops.len() == 1 { ops.remove(0) } else { json!({"type": 3, "ops": ops}) })
-}
-
 /// A paragraph's line in the display form: where it starts, how long its
 /// lead is (the bullet or heading marks, not in the tree), and its span.
 #[derive(Debug, Clone)]
 pub struct Line {
     pub display_start: usize,
     pub lead: usize,
+    /// Its words. The tree counts them in UTF-16 units, the display in
+    /// characters.
+    pub text: String,
     pub span: Span,
+}
+
+impl Line {
+    fn chars(&self) -> usize {
+        self.text.chars().count()
+    }
+
+    /// The tree's length of its first `chars` characters.
+    fn units(&self, chars: usize) -> usize {
+        self.text.chars().take(chars).map(char::len_utf16).sum()
+    }
 }
 
 fn lead_for(span: &Span) -> String {
@@ -99,17 +66,17 @@ fn lead_for(span: &Span) -> String {
 /// ended by a line break where the paragraph has a marker.
 pub fn display(doc: &Doc) -> (String, Vec<Line>) {
     let text = doc.plain_text();
-    let chars: Vec<char> = text.chars().collect();
+    let units: Vec<u16> = text.encode_utf16().collect();
     let mut out = String::new();
     let mut lines = Vec::new();
     let mut display_at = 0;
     for span in doc.spans() {
         let lead = lead_for(&span);
-        let body: String = chars[span.doc_start..span.doc_start + span.text_len].iter().collect();
-        let len = lead.chars().count() + span.text_len + usize::from(span.marker);
-        lines.push(Line { display_start: display_at, lead: lead.chars().count(), span: span.clone() });
+        let body = String::from_utf16_lossy(&units[span.doc_start..span.doc_start + span.text_len]);
+        let len = lead.chars().count() + body.chars().count() + usize::from(span.marker);
         out.push_str(&lead);
         out.push_str(&body);
+        lines.push(Line { display_start: display_at, lead: lead.chars().count(), text: body, span: span.clone() });
         if span.marker {
             out.push('\n');
         }
@@ -123,9 +90,9 @@ pub fn display(doc: &Doc) -> (String, Vec<Line>) {
 pub fn display_to_doc(lines: &[Line], d: usize) -> usize {
     let mut last_end = 0;
     for line in lines {
-        let end = line.display_start + line.lead + line.span.text_len;
+        let end = line.display_start + line.lead + line.chars();
         if d <= end {
-            return line.span.doc_start + d.saturating_sub(line.display_start + line.lead).min(line.span.text_len);
+            return line.span.doc_start + line.units(d.saturating_sub(line.display_start + line.lead));
         }
         last_end = line.span.doc_start + line.span.text_len + usize::from(line.span.marker);
         if d == end + 1 && line.span.marker {
@@ -141,11 +108,12 @@ pub fn doc_to_display(lines: &[Line], pos: usize) -> usize {
     for line in lines {
         let end = line.span.doc_start + line.span.text_len;
         if pos <= end {
-            return line.display_start + line.lead + (pos - line.span.doc_start);
+            let before = (0..=line.chars()).find(|chars| line.units(*chars) >= pos - line.span.doc_start);
+            return line.display_start + line.lead + before.unwrap_or_default();
         }
         // Past the marker: the next line, past its lead.
     }
-    lines.last().map(|l| l.display_start + l.lead + l.span.text_len + usize::from(l.span.marker)).unwrap_or(0)
+    lines.last().map(|l| l.display_start + l.lead + l.chars() + usize::from(l.span.marker)).unwrap_or(0)
 }
 
 /// A lead typed at a line's start: what it makes the paragraph.
@@ -267,7 +235,7 @@ pub fn display_edit_at(doc: &mut Doc, shown: &str, new: &str, caret: Option<usiz
         }
         if !part.is_empty() {
             push(doc, json!({"pos1": pos, "seg": {"text": part, "props": {"attribution": who.value()}}, "type": 0}));
-            pos += part.chars().count();
+            pos += part.encode_utf16().count();
         }
     }
     if let Some((start, props)) = make {
@@ -293,65 +261,6 @@ pub fn display_edit_at(doc: &mut Doc, shown: &str, new: &str, caret: Option<usiz
 /// its `text` channel.
 pub fn wrap_op(store: &str, op: Value) -> Value {
     json!({"type": "component", "contents": {"address": store, "contents": {"content": {"address": "text", "contents": op}, "type": "op"}}})
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn who() -> Attribution {
-        Attribution { id: "a@x".into(), name: "A".into(), email: "a@x".into(), oid: "o".into() }
-    }
-
-    fn doc() -> Doc {
-        Doc::from_chunk(&json!({"segmentTexts": [
-            "Agenda",
-            {"marker": {"refType": 1}, "props": {"nodeType": "Paragraph", "style!reference": "Heading 1"}},
-            "APEX",
-            {"marker": {"refType": 1}, "props": {"nodeType": "Paragraph", "list!reference": "0;list!a;0"}}
-        ]}))
-        .unwrap()
-    }
-
-    #[test]
-    fn typing_in_a_paragraph_is_one_insert_with_attribution() {
-        let mut d = doc();
-        let old = d.plain_text();
-        let op = edit_op(&mut d, &old, "Agenda\nAPEX 2\n", &who()).unwrap();
-        assert_eq!(op["type"], 0);
-        assert_eq!(op["pos1"], 11);
-        assert_eq!(op["seg"]["text"], " 2");
-        assert_eq!(op["seg"]["props"]["attribution"]["name"], "A");
-        assert_eq!(d.plain_text(), "Agenda\nAPEX 2\n");
-    }
-
-    #[test]
-    fn a_line_break_splits_the_paragraph_and_keeps_its_list() {
-        let mut d = doc();
-        let old = d.plain_text();
-        let op = edit_op(&mut d, &old, "Agenda\nAP\nEX\n", &who()).unwrap();
-        assert_eq!(op["type"], 0);
-        assert_eq!(op["seg"]["marker"]["refType"], 1);
-        assert_eq!(op["seg"]["props"]["list!reference"], "0;list!a;0");
-        assert_eq!(op["seg"]["props"]["nodeType"], "Paragraph");
-        let p = d.paragraphs();
-        assert_eq!(p.len(), 3);
-        assert_eq!((p[1].text.as_str(), p[1].list_level), ("AP", Some(0)));
-        assert_eq!((p[2].text.as_str(), p[2].list_level), ("EX", Some(0)));
-    }
-
-    #[test]
-    fn a_deletion_across_paragraphs_is_one_remove_then_the_insert() {
-        let mut d = doc();
-        let old = d.plain_text();
-        let op = edit_op(&mut d, &old, "AgEX\n", &who()).unwrap();
-        assert_eq!(op["type"], 1);
-        assert_eq!((op["pos1"].as_u64(), op["pos2"].as_u64()), (Some(2), Some(9)));
-        assert_eq!(d.plain_text(), "AgEX\n");
-        let op = edit_op(&mut d, "AgEX\n", "AgenEX\n", &who()).unwrap();
-        assert_eq!(op["seg"]["text"], "en");
-        assert!(edit_op(&mut d, "AgenEX\n", "AgenEX\n", &who()).is_none());
-    }
 }
 
 #[cfg(test)]
@@ -518,5 +427,42 @@ mod display_tests {
         display_edit(&mut d, &shown, &new, &who()).unwrap();
         let (shown, _) = display(&d);
         assert!(shown.contains("• AP\n• EX\n"), "{shown}");
+    }
+
+    #[test]
+    fn an_edit_after_an_emoji_is_sent_where_the_web_client_has_it() {
+        let mut d = Doc::from_chunk(&json!({"segmentTexts": [
+            "😀 Agenda",
+            {"marker": {"refType": 1}, "props": {"nodeType": "Paragraph", "style!reference": "Heading 1"}},
+            "a 👍 b",
+            {"marker": {"refType": 1}, "props": {"nodeType": "Paragraph"}}
+        ]}))
+        .unwrap();
+        let (shown, lines) = display(&d);
+        assert_eq!(shown, "# 😀 Agenda\na 👍 b\n");
+        // "a 👍 b" starts at 10 in the tree, its b at 15; in the display,
+        // where a caret counts characters, at 11 and 15.
+        assert_eq!((display_to_doc(&lines, 11), display_to_doc(&lines, 15)), (10, 15));
+        assert_eq!((doc_to_display(&lines, 10), doc_to_display(&lines, 15)), (11, 15));
+        let op = display_edit(&mut d, &shown, "# 😀 Agenda\na 👍 🎉cb\n", &who()).unwrap();
+        assert_eq!((op["pos1"].as_u64(), op["seg"]["text"].as_str()), (Some(15), Some("🎉c")));
+        // And a line break typed after more emoji.
+        let (shown, _) = display(&d);
+        let op = display_edit(&mut d, &shown, "# 😀 Agenda\na 👍 🎉x\nycb\n", &who()).unwrap();
+        let at: Vec<Option<u64>> = op["ops"].as_array().unwrap().iter().map(|op| op["pos1"].as_u64()).collect();
+        assert_eq!(at, [Some(17), Some(18), Some(19)]);
+        assert_eq!(d.plain_text(), "😀 Agenda\na 👍 🎉x\nycb\n");
+    }
+
+    #[test]
+    fn a_deletion_across_paragraphs_is_one_remove() {
+        let mut d = doc();
+        let (shown, _) = display(&d);
+        let op = display_edit(&mut d, &shown, &shown.replacen("enda\n• AP", "", 1), &who()).unwrap();
+        assert_eq!(op["type"], 1);
+        assert_eq!((op["pos1"].as_u64(), op["pos2"].as_u64()), (Some(2), Some(9)));
+        assert!(d.plain_text().starts_with("AgEX\n"));
+        let (shown, _) = display(&d);
+        assert!(display_edit(&mut d, &shown, &shown, &who()).is_none());
     }
 }
