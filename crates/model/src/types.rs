@@ -386,9 +386,6 @@ pub struct SidebarSync {
     /// from it.
     pub user: String,
     pub token: String,
-    /// The service's whole order of folders, which only a cold refresh
-    /// gives.
-    pub folder_order: Vec<String>,
 }
 
 pub fn initials(title: &str) -> String {

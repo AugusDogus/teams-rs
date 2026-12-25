@@ -13,7 +13,7 @@ const SAVED: &str = "fx-saved";
 fn last_run(user: &str) -> Teams {
     let Cache::Fixtures(mut files) = testing::fixtures().svc.cache else { panic!("fixtures on disk") };
     let mut sidebar: Value = serde_json::from_str(&files["sidebar.json"]).expect("the fixture sidebar");
-    sidebar["sync"] = json!({"user": user, "token": SAVED, "folder_order": ["fx-pinned"]});
+    sidebar["sync"] = json!({"user": user, "token": SAVED});
     files.insert("sidebar.json".to_owned(), sidebar.to_string());
     Teams::from_cache(Cache::Fixtures(files), None)
 }
@@ -75,16 +75,34 @@ async fn a_start_asks_only_for_what_changed_since_the_cached_sidebar() {
     let row = m.sidebar.find(MIRA).expect("still listed");
     assert_eq!((row.preview.as_str(), row.unread), ("While you were out", true));
     assert_eq!(m.sidebar.recent.len(), listed, "the rest as cached");
-    assert_eq!(m.sidebar.folder_order, ["fx-pinned"], "sections can be reordered before the cold refresh");
+    assert!(m.sidebar.folder_order.is_empty(), "sections aren't reordered over an order that may be old");
     // As after a cold list, a poll can tell a missed message in any chat.
     let known = |c: &teams_model::ChatVm| c.last_id.as_ref().is_none_or(|id| id.parse::<i64>().is_err() || m.sync.newest_seen.contains_key(&c.id));
     assert!(m.sidebar.recent.iter().all(known));
     // The next poll is a delta; the whole list is still due, not at once.
-    assert!(!m.sync.updates.next_is_cold(true));
+    assert!(!m.sync.updates.next_is_cold());
     assert!(m.sync.updates.cold_due.is_some_and(|due| due <= std::time::Instant::now() + Duration::from_secs(60)));
     drop(m);
     let sync = saved(&rt).sync.expect("the next start's cursor");
     assert_eq!((sync.user.as_str(), sync.token.as_str()), ("fx-me", "fx-now"));
+
+    // Its time come, the whole list is read.
+    rt.update(|s, _| s.m.write().sync.updates.cold_due = Some(std::time::Instant::now()));
+    let cursors = start(&service, &mut rt, |_| ("200 OK", json!({"chats": [chat("All of it")], "metadata": {"syncToken": "fx-cold"}}).to_string())).await;
+    assert_eq!(cursors, [cold_cursor()]);
+}
+
+#[tokio::test]
+async fn sections_changed_meanwhile_wait_for_the_whole_list() {
+    let (service, client) = Service::start(Mode::Observer).await;
+    let mut rt = testing::online_runtime(last_run("fx-me"), client, Role::Live);
+    let (folders, recent) = { let m = rt.state.m.read(); (m.sidebar.folders.len(), m.sidebar.recent.len()) };
+    let tree = json!({"conversationFolders": [{"id": "fx-new", "name": "New", "folderType": "UserCreated", "conversationFolderItems": []}], "conversationFolderOrder": ["fx-new"]});
+    let cursors = start(&service, &mut rt, |_| ("200 OK", json!({"chats": [chat("One changed")], "conversationFolders": tree, "metadata": {"syncToken": "fx-now"}}).to_string())).await;
+    assert_eq!(cursors, [SAVED]);
+    let m = rt.state.m.read();
+    assert_eq!((m.sidebar.folders.len(), m.sidebar.recent.len()), (folders, recent), "every chat kept");
+    assert!(m.sync.updates.next_is_cold(), "and the whole list next");
 }
 
 #[tokio::test]
@@ -120,6 +138,13 @@ async fn an_outage_keeps_the_cursor_for_the_next_poll() {
     let cursors = start(&service, &mut rt, |_| ("503 Service Unavailable", String::new())).await;
     assert_eq!(cursors, [SAVED; 3], "retried, and never swapped for the whole list");
     assert!(rt.state.notice_text().is_some(), "said, as any failed list is");
+    rt.update(|s, _| s.persist_sidebar());
+    assert_eq!(saved(&rt).sync.map(|s| s.token).as_deref(), Some(SAVED), "a quit now loses nothing");
+
+    // Nor does a whole list that fails too.
+    rt.update(|s, _| s.m.write().sync.updates.cold_wanted = true);
+    let cursors = start(&service, &mut rt, |_| ("503 Service Unavailable", String::new())).await;
+    assert!(cursors.iter().all(|c| *c == cold_cursor()));
 
     let cursors = start(&service, &mut rt, |_| ("200 OK", json!({"chats": [chat("Back online")], "metadata": {"syncToken": "fx-now"}}).to_string())).await;
     assert_eq!(cursors, [SAVED]);

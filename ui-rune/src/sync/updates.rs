@@ -39,14 +39,9 @@ impl Teams {
             if !u.fetch.ask() {
                 return;
             }
-            if let Some(saved) = u.saved.take().filter(|saved| u.token.is_none() && saved.user == m.me.id) {
-                u.token = Some(saved.token);
-                u.cold_due = Some(Instant::now() + COLD_AFTER_RESUME);
-                u.resuming = true;
-                m.sidebar.folder_order = saved.folder_order;
-            }
-            let cold = u.next_is_cold(silent);
-            (cold, if cold { None } else { u.token.clone() })
+            u.saved.take_if(|saved| saved.user != m.me.id);
+            let cold = u.next_is_cold();
+            (cold, if cold { None } else { u.cursor().cloned() })
         };
         log::debug!("updates: {}", if cold { "cold refresh" } else { "delta" });
         let sent = self.svc.spawn(
@@ -71,23 +66,30 @@ impl Teams {
     pub fn on_updates(&mut self, cold: bool, result: anyhow::Result<UpdatesResponse>) -> bool {
         let again = self.m.write_here().sync.updates.fetch.landed();
         let waited = self.m.write_here().sync.updates.loading_since.take().is_some();
-        let resumed = std::mem::take(&mut self.m.write_here().sync.updates.resuming) && !cold;
-        if resumed && let Err(e) = &result {
-            if teams_core::api::client::transient_chat_read(e) {
-                // The cursor was never judged: the next poll tries it again.
-                self.m.write_here().sync.updates.resuming = true;
-            } else {
-                // Too old for the service, say: the whole list, as a start
-                // without a cursor asks for.
-                log::warn!("sidebar not resumed from the last run's list, asking for all of it: {e:#}");
-                self.m.write_here().sync.updates.token = None;
-                self.load_updates(false);
-                return waited;
-            }
+        let resumed = !cold && self.m.read().sync.updates.saved.is_some();
+        if resumed && let Err(e) = &result && !teams_core::api::client::transient_chat_read(e) {
+            // Too old for the service, say: the whole list, as a start
+            // without a cursor asks for.
+            log::warn!("sidebar not resumed from the last run's list, asking for all of it: {e:#}");
+            self.m.write_here().sync.updates.saved = None;
+            self.load_updates(false);
+            return waited;
         }
         let changed = match result {
-            Ok(updates) => {
+            Ok(mut updates) => {
                 let cleared = self.clear_updates_failed_notice();
+                {
+                    let u = &mut self.m.write_here().sync.updates;
+                    u.saved = None;
+                    if resumed {
+                        u.cold_due = Some(Instant::now() + COLD_AFTER_RESUME);
+                        // Sections changed while the app was closed: this
+                        // names only the chats that did, so the tree waits
+                        // for the whole list.
+                        u.cold_wanted |= !updates.conversation_folders.conversation_folders.is_empty();
+                        updates.conversation_folders = Default::default();
+                    }
+                }
                 // A start's first list has its follow-ups (profiles, faces,
                 // pages fetched ahead) even when nothing changed.
                 let empty_delta = !cold && !resumed
