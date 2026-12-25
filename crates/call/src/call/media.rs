@@ -1100,6 +1100,19 @@ impl RustMedia {
         }
     }
 
+    /// Tell the camera to stop, without waiting for it to (a stalled one
+    /// may not for long): nothing more of it is sent or shown, and the
+    /// session's end waits for the device.
+    pub fn let_camera_go(&self) {
+        self.camera_gen.fetch_add(1, Ordering::Relaxed);
+        if let Some((stop, _)) = self.camera_stop.lock().ok().as_deref().and_then(|slot| slot.as_ref()) {
+            stop.store(true, Ordering::Relaxed);
+        }
+        if let Ok(mut v) = self.video.lock() {
+            v.remove(LOCAL_PREVIEW);
+        }
+    }
+
     /// Shared "remote audio arriving" flag (for a UI handle).
     pub fn remote_speaking_flag(&self) -> Arc<AtomicBool> {
         self.remote_speaking.clone()

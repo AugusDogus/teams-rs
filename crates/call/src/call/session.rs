@@ -309,15 +309,27 @@ struct MicSwitch {
     muted: std::sync::atomic::AtomicBool,
     /// Its activity, published by the media plane once it's up.
     local: std::sync::Mutex<Option<LocalMic>>,
+    /// The user has left: a camera or a share asked for before that, and
+    /// still in the queue, is not to start.
+    left: std::sync::atomic::AtomicBool,
 }
 
 impl MicSwitch {
     fn new(muted: bool) -> Self {
-        Self { muted: std::sync::atomic::AtomicBool::new(muted), local: std::sync::Mutex::new(None) }
+        Self { muted: std::sync::atomic::AtomicBool::new(muted), local: std::sync::Mutex::new(None), left: Default::default() }
     }
 
     fn muted(&self) -> bool {
         self.muted.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn leave(&self) {
+        self.left.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.set_muted(true);
+    }
+
+    fn left(&self) -> bool {
+        self.left.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     fn set_muted(&self, muted: bool) {
@@ -507,7 +519,7 @@ impl CallHandle {
     }
 
     pub fn leave(&self) {
-        self.mic.set_muted(true);
+        self.mic.leave();
         let _ = self.control.send(CallControl::Leave);
     }
 
@@ -686,6 +698,28 @@ fn bind_session(warm: crate::call::warm::Warm, incoming: &Option<IncomingCall>, 
     }
 }
 
+/// What a media session that takes the running one's place is made with (the
+/// mixer's offer is answered by a fresh one): what the user has chosen last,
+/// not what the call began with.
+struct Carried {
+    media: MediaOptions,
+    /// The camera that is on, and what is drawn behind the user.
+    camera: Option<(CameraSource, crate::call::background::Background)>,
+}
+
+impl Carried {
+    fn choose_background(&mut self, background: &crate::call::background::Background) {
+        if let Some((_, kept)) = &mut self.camera {
+            *kept = background.clone();
+        }
+    }
+
+    fn choose_devices(&mut self, mic: &Option<String>, speaker: &Option<String>) {
+        self.media.mic_device = mic.clone();
+        self.media.speaker_device = speaker.clone();
+    }
+}
+
 /// Whether an answer to a join may be a refusal of the offer itself, which
 /// a simpler one could mend: not one about who joins, what or how often.
 fn may_blame_offer(status: reqwest::StatusCode) -> bool {
@@ -719,7 +753,9 @@ async fn run_call(
 ) -> Result<()> {
     let CallFeeds { state: state_tx, roster: roster_tx, thread: thread_tx, mut control, mic, offered } = feeds;
     let started = std::time::Instant::now();
-    let http = reqwest::Client::new();
+    // (The call's loop waits for its requests one at a time, a Leave behind
+    // them, with the camera and the share going on until it is read.)
+    let http = reqwest::Client::builder().timeout(Duration::from_secs(30)).build().context("building the call's HTTP client")?;
 
     // Build the media offer in parallel with all the signaling setup below — it
     // takes ~0.5s (settle + ICE gather) and depends on nothing else, so it should
@@ -737,9 +773,7 @@ async fn run_call(
         peer: if matches!(target, Target::Mri(_) | Target::Incoming(_)) { Peer::Person } else { Peer::Server },
         ..media
     };
-    // Kept for a renegotiation: the mixer's offer is answered by a fresh
-    // media session made with the same devices.
-    let media_opts = media.clone();
+    let mut carried = Carried { media: media.clone(), camera: None };
     // An incoming call's media answers the caller's offer, once accepted.
     let incoming = match &target {
         Target::Incoming(invite) => Some(invite.as_ref().clone()),
@@ -905,22 +939,20 @@ async fn run_call(
     };
     let mut cloud = None;
     if !direct && incoming.is_none() {
-        offered.store(slots.for_meeting(), std::sync::atomic::Ordering::Relaxed);
-        let resp = calling_headers(
-            http.post(&controller)
-                .header("x-skypetoken", &auth.skype_token)
-                .header("Origin", consts::ORIGIN),
-            &chain_id,
-        )
-        .json(&join)
-        .send()
-        .await
-        .context("join POST")?;
-        if !may_blame_offer(resp.status()) {
-            offered.store(false, std::sync::atomic::Ordering::Relaxed);
-        }
-        let body = joined(resp).await?;
-        if let Some(recorder) = &media_opts.recorder {
+        let body = match post_calling_json(&http, &mut auth.skype_token, &tokens, &chain_id, &controller, &join).await {
+            Ok(resp) => {
+                offered.store(slots.for_meeting() && may_blame_offer(resp.status()), std::sync::atomic::Ordering::Relaxed);
+                joined(resp).await?
+            }
+            // Taken perhaps, and only its answer slow: as after a gateway's
+            // 5xx, the acceptance may still come.
+            Err(e) if e.is_timeout() => {
+                log::warn!("the join was not answered in time: {e:#}");
+                String::new()
+            }
+            Err(e) => return Err(e).context("Teams could not be reached, so you are not in the meeting. Check the connection and join again."),
+        };
+        if let Some(recorder) = &carried.media.recorder {
             let sig = Signalling { trouter_base: &trouter_base, http: &http, skype_token: &auth.skype_token, chain_id: &chain_id, from: &from };
             cloud = cloud::Cloud::new(recorder, &body, &ep_url("add"), &sig);
         }
@@ -940,7 +972,8 @@ async fn run_call(
 
     // Activate event delivery (broker long-poll pushes roster/answer to Trouter).
     if let Some(sub) = subscribe {
-        let http2 = http.clone();
+        // (A long poll, which is answered when there is something to say.)
+        let http2 = reqwest::Client::new();
         let token = auth.skype_token.clone();
         let answer_tx2 = answer_tx.clone();
         tokio::spawn(async move { broker_subscribe_loop(http2, token, sub, answer_tx2).await });
@@ -970,15 +1003,14 @@ async fn run_call(
     let mut media_links: Option<MediaLinks> = answered_links;
     let mut md_request_id: u32 = 1;
     let mut camera_on = early_camera.is_some();
-    // The camera and mute as last set, carried onto a renegotiated session.
-    let mut camera_device: Option<(CameraSource, crate::call::background::Background)> = early_camera;
+    carried.camera = early_camera;
     // We told Teams the share slot is live; retracted when capture ends.
     let mut share_signaled = false;
     // Camera/share toggled before media was up: signal once it is. (Doing it
     // at acceptance stalled the controller for 11s with a 504 and, worse,
     // held up applying the answer.)
     let mut video_signal_pending = camera_on;
-    if let Some((source, background)) = camera_device.clone() {
+    if let Some((source, background)) = carried.camera.clone() {
         call.set_camera(true, source, background);
     }
     let mut state_seq = 1i64;
@@ -999,7 +1031,7 @@ async fn run_call(
                 }
             } => {
                 // A fallback may have attached after the initial roster.
-                record_participants(&roster, media_opts.recorder.as_ref());
+                record_participants(&roster, carried.media.recorder.as_ref());
                 None
             }
             ev = async {
@@ -1039,7 +1071,7 @@ async fn run_call(
                                     let top = m.pointer("/history/0").and_then(|v| v.as_i64());
                                     if top != subs.dominant {
                                         subs.dominant = top;
-                                        if let (Some(r), Some(source)) = (&media_opts.recorder, top) {
+                                        if let (Some(r), Some(source)) = (&carried.media.recorder, top) {
                                             let name = roster.values().find(|p| p.audio_source == Some(source)).map(|p| p.name.as_str()).unwrap_or("");
                                             r.speaker(source, name);
                                         }
@@ -1096,7 +1128,7 @@ async fn run_call(
                     if let Some(negotiation) = negotiation_from_frame(&frame) {
                         // A new offer mid-call: see `renegotiate` for which
                         // session answers it.
-                        match renegotiate(&trouter_base, &http, &mut auth.skype_token, &tokens, &chain_id, &from, &negotiation, &call, media_opts.clone()).await {
+                        match renegotiate(&trouter_base, &http, &mut auth.skype_token, &tokens, &chain_id, &from, &negotiation, &call, carried.media.clone()).await {
                             Ok(None) => {
                                 // Answering a peer offer in place voids any
                                 // colliding re-offer of ours (glare); re-check
@@ -1109,7 +1141,7 @@ async fn run_call(
                                 // The old session lets the camera go as it is
                                 // dropped, then the new one opens it.
                                 call = fresh;
-                                if let Some((source, background)) = camera_device.clone() {
+                                if let Some((source, background)) = carried.camera.clone().filter(|_| !mic.left()) {
                                     call.set_camera(true, source, background);
                                 }
                                 slots = call.slots();
@@ -1128,7 +1160,7 @@ async fn run_call(
                     }
                     if let Some(parts) = roster_from_frame(&frame, &from.endpoint_id) {
                         merge_roster(&mut roster, parts, &roster_tx, &subs);
-                        record_participants(&roster, media_opts.recorder.as_ref());
+                        record_participants(&roster, carried.media.recorder.as_ref());
                         roster_dirty = true;
                     }
                     if let Some(controls) = video_controls_from_frame(&frame) {
@@ -1259,6 +1291,10 @@ async fn run_call(
                         None
                     }
                     Some(CallControl::Leave) | None => {
+                        // The camera and the screen are the user's again at
+                        // once, whatever the request below takes.
+                        let _ = call.set_screen_share(false);
+                        call.let_camera_go();
                         // The full leave envelope the web client sends; a bare
                         // `from` is rejected and the participant lingers as a
                         // ghost until the server times the endpoint out (~60s).
@@ -1279,7 +1315,6 @@ async fn run_call(
                                 "resultCategories": ["Success"]
                             }
                         }))
-                        // (The camera and the share go on until this returns.)
                         .timeout(Duration::from_secs(10))
                         .send().await;
                         let _ = state_tx.send(CallState::Ended);
@@ -1295,10 +1330,13 @@ async fn run_call(
                         None
                     }
                     Some(CallControl::SetDevices { mic, speaker }) => {
+                        carried.choose_devices(&mic, &speaker);
                         call.set_devices(mic, speaker);
                         None
                     }
+                    Some(CallControl::SetCamera(Some(_)) | CallControl::SetScreenShare(true)) if mic.left() => None,
                     Some(CallControl::SetBackground(background)) => {
+                        carried.choose_background(&background);
                         call.set_background(background);
                         None
                     }
@@ -1308,7 +1346,7 @@ async fn run_call(
                         // does: declare our camera slot sendrecv and cap the
                         // send capabilities.
                         let (source, background) = device.clone().unwrap_or((CameraSource::Device(0), Default::default()));
-                        camera_device = device.clone();
+                        carried.camera = device.clone();
                         call.set_camera(device.is_some(), source, background);
                         // TEAMS_DEBUG_SIGNAL_VIDEO_ONCE: after the first camera-on,
                         // toggle the capture without telling Teams (mimics the web
@@ -1372,7 +1410,7 @@ async fn run_call(
                 if answered && !connected && call.is_connected() {
                     connected = true;
                     log::info!("call connected in {:.1}s", started.elapsed().as_secs_f32());
-                    if let Some(recorder) = &media_opts.recorder {
+                    if let Some(recorder) = &carried.media.recorder {
                         recorder.connected();
                     }
                     let _ = state_tx.send(CallState::Connected);
@@ -1521,7 +1559,20 @@ fn endpoint_notes(http: reqwest::Client, skype_token: String, chain_id: String, 
         let sig = Signalling { trouter_base: "", http: &http, skype_token: &skype_token, chain_id: &chain_id, from: &from };
         while let Some(note) = rx.recv().await {
             match note {
-                EndpointNote::State { seq, muted } => update_endpoint_state(&sig, &state_url, seq, muted, entered).await,
+                EndpointNote::State { seq, muted } => {
+                    for wait in [0, 1, 3] {
+                        tokio::time::sleep(Duration::from_secs(wait)).await;
+                        // (Not again for a call that was left meanwhile.)
+                        if wait > 0 && rx.is_closed() {
+                            break;
+                        }
+                        // A meeting joined is silent both ways until one is
+                        // taken; the other calls carry sound without.
+                        if update_endpoint_state(&sig, &state_url, seq, muted, entered).await || entered == Entered::Answering {
+                            break;
+                        }
+                    }
+                }
                 EndpointNote::Metadata => {
                     let asked = Instant::now();
                     let answer = calling_headers(http.put(&metadata_url).header("x-skypetoken", &skype_token).header("Origin", consts::ORIGIN), &chain_id)
@@ -1536,7 +1587,8 @@ fn endpoint_notes(http: reqwest::Client, skype_token: String, chain_id: String, 
     tx
 }
 
-async fn update_endpoint_state(sig: &Signalling<'_>, url: &str, seq: i64, muted: Option<bool>, entered: Entered) {
+/// Whether the state was taken.
+async fn update_endpoint_state(sig: &Signalling<'_>, url: &str, seq: i64, muted: Option<bool>, entered: Entered) -> bool {
     let Signalling { http, skype_token, chain_id, from, .. } = *sig;
     let endpoint_state = endpoint_state(seq, muted, entered);
     let asked = Instant::now();
@@ -1545,9 +1597,12 @@ async fn update_endpoint_state(sig: &Signalling<'_>, url: &str, seq: i64, muted:
         chain_id,
     )
     .json(&json!({"from": from, "endpointState": endpoint_state}))
+    .timeout(Duration::from_secs(15))
     .send()
     .await;
+    let taken = answer.as_ref().is_ok_and(|r| r.status().is_success());
     said_of_endpoint("state", seq, url, asked, answer.map(|r| r.status()));
+    taken
 }
 
 /// Our endpoint's state as the conversation is told it.
@@ -2495,7 +2550,7 @@ async fn post_calling_json(
     tokens: &Arc<TokenManager>,
     chain_id: &str,
     url: &str,
-    body: &serde_json::Value,
+    body: &impl serde::Serialize,
 ) -> reqwest::Result<reqwest::Response> {
     let resp = calling_headers(
         http.post(url).header("x-skypetoken", skype_token.as_str()).header("Origin", consts::ORIGIN),
@@ -2507,7 +2562,9 @@ async fn post_calling_json(
     if resp.status() != reqwest::StatusCode::UNAUTHORIZED {
         return Ok(resp);
     }
-    match crate::api::TeamsClient::new(tokens.clone()).authorize_calling().await {
+    let client = crate::api::TeamsClient::new(tokens.clone());
+    let fresh = tokio::time::timeout(Duration::from_secs(30), client.authorize_calling()).await;
+    match fresh.unwrap_or_else(|_| Err(anyhow::anyhow!("unanswered for 30 s"))) {
         Ok(fresh) => {
             log::warn!("calling endpoint returned 401; refreshed calling token and retrying");
             *skype_token = fresh.skype_token;
@@ -3403,6 +3460,7 @@ mod mute_tests {
         assert!(!second.load(Ordering::Relaxed));
         handle.leave();
         assert!(second.load(Ordering::Relaxed), "nothing is sent once the user has left");
+        assert!(mic.left(), "nor is a camera still in the queue turned on");
     }
 }
 
@@ -3544,6 +3602,44 @@ mod session_tests {
         let blames = |status: u16| may_blame_offer(reqwest::StatusCode::from_u16(status).expect("a status"));
         assert!(blames(400) && blames(410), "the next join offers less");
         assert!(!blames(401) && !blames(403) && !blames(404));
+    }
+
+    #[test]
+    fn a_session_that_takes_over_has_what_was_chosen_during_the_call() {
+        use crate::call::background::Background;
+        let mut carried = Carried { media: MediaOptions::default(), camera: Some((CameraSource::Device(0), Background::Off)) };
+        carried.choose_background(&Background::Blur);
+        carried.choose_devices(&Some("headset".into()), &None);
+        assert!(matches!(carried.camera, Some((CameraSource::Device(0), Background::Blur))), "the room stays hidden");
+        assert_eq!(carried.media.mic_device.as_deref(), Some("headset"));
+        carried.camera = None;
+        carried.choose_background(&Background::Blur);
+        assert!(carried.camera.is_none(), "a camera that is off stays off");
+    }
+
+    #[tokio::test]
+    async fn a_joined_meetings_state_is_sent_until_it_is_taken() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a port");
+        let url = format!("http://{}/state", listener.local_addr().expect("its address"));
+        let from = ParticipantFrom { id: "8:orgid:fx-me".into(), display_name: "Theo Hartley".into(), endpoint_id: "e".into(), participant_id: "p".into(), language_id: "en-us".into() };
+        let notes = endpoint_notes(reqwest::Client::new(), "fx".into(), "c".into(), from, url.clone(), url, Entered::Preheated);
+        notes.send(EndpointNote::State { seq: 1, muted: Some(false) }).expect("queued");
+        for answer in ["503 Service Unavailable", "200 OK"] {
+            let (mut stream, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept()).await.expect("sent").expect("a connection");
+            let mut request = Vec::new();
+            while !String::from_utf8_lossy(&request).contains("preheatProperties\":0") {
+                assert!(stream.read_buf(&mut request).await.expect("read") > 0, "the state takes us out of preheat");
+            }
+            stream.write_all(format!("HTTP/1.1 {answer}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await.expect("answered");
+        }
+        assert!(tokio::time::timeout(Duration::from_secs(4), listener.accept()).await.is_err(), "taken once is enough");
+
+        // Refused as the user leaves: a call that is over says no more.
+        notes.send(EndpointNote::State { seq: 2, muted: Some(false) }).expect("queued");
+        let (stream, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept()).await.expect("sent").expect("a connection");
+        drop((notes, stream));
+        assert!(tokio::time::timeout(Duration::from_secs(4), listener.accept()).await.is_err(), "sent after leaving");
     }
 
     #[tokio::test]
