@@ -52,3 +52,13 @@ async fn an_open_channel_is_polled_every_minute() {
     }
     assert_eq!(read_at, [0, 20, 40], "ticks are 3 s");
 }
+
+#[tokio::test]
+async fn an_open_channel_is_read_again_when_pushes_come_back() {
+    let (service, client) = Service::start(Mode::Observer).await;
+    let (mut rt, handle) = headless_online("ChannelReconnect", testing::channel, client, Role::Observer { live_refused: None });
+    let connected = TrouterEvent { conversation_id: String::new(), kind: PushKind::Connected { surl: "https://fx.example/callback".to_owned() } };
+    rt.update_if(|s, _| s.on_pushes(vec![connected]));
+    let seen = service.drive(&mut rt, &handle, |path, _| if path.starts_with(POSTS) { ("200 OK", r#"{"posts":[]}"#.to_owned()) } else { ("404 Not Found", String::new()) }).await;
+    assert_eq!(seen.iter().filter(|r| is_posts(&service, r)).count(), 2, "both pages");
+}

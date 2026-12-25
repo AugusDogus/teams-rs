@@ -231,6 +231,12 @@ impl Teams {
         m.sync.updates.loading_since.is_some() || m.panes.iter().any(|p| p.conv.as_ref().is_some_and(|c| c.net.loading_since.is_some()))
     }
 
+    /// Whether `pane` shows a channel's posts.
+    fn channel_open(&self, pane: Pane) -> bool {
+        let m = self.m.read();
+        m.open_id(pane).is_some_and(|id| m.sidebar.team_of(id).is_some())
+    }
+
     /// The poll that backs the push channel up, every [`TICK`] as the GPUI
     /// app's: the open chats every 15 s, a channel every minute, the sidebar every 30 s,
     /// the presence of the people in view every 60 s, with a subscription
@@ -241,8 +247,7 @@ impl Teams {
         self.m.write_here().sync.ticks += 1;
         if n.is_multiple_of(5) {
             for pane in Pane::ALL {
-                let channel = self.open_id(pane).is_some_and(|id| self.m.read().sidebar.team_of(&id).is_some());
-                if !channel || n.is_multiple_of(CHANNEL_TICKS) {
+                if !self.channel_open(pane) || n.is_multiple_of(CHANNEL_TICKS) {
                     self.load_messages(pane, true);
                 }
             }
