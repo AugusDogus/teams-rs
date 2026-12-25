@@ -281,9 +281,9 @@ struct RawFeed {
     #[serde(default)]
     source: Option<String>,
     #[serde(default)]
-    drafts: Vec<RawDraft>,
+    drafts: Vec<serde_json::Value>,
     #[serde(default)]
-    edits: Vec<RawEdit>,
+    edits: Vec<serde_json::Value>,
     #[serde(default)]
     reactions: Vec<serde_json::Value>,
 }
@@ -360,6 +360,7 @@ impl Feed {
             .drafts
             .into_iter()
             .filter_map(|draft| {
+                let draft: RawDraft = serde_json::from_value(draft).ok()?;
                 // where_link is also present for existing chats. In those
                 // entries an absent reply_to deliberately means a new post.
                 let explicit = draft.conversation.as_deref().map(str::trim).filter(|s| !s.is_empty() && *s != "0");
@@ -398,6 +399,7 @@ impl Feed {
             .edits
             .into_iter()
             .filter_map(|edit| {
+                let edit: RawEdit = serde_json::from_value(edit).ok()?;
                 Some(SuggestedEdit {
                     id: filled(edit.id)?,
                     conversation: filled(edit.conversation)?,
@@ -583,5 +585,15 @@ mod tests {
         assert!(FeedError::Version(2).to_string().contains("version 2"));
         assert!(matches!(Feed::parse("<html>Sign in</html>"), Err(FeedError::Malformed(_))));
         assert!(matches!(Feed::parse(r#"{"drafts":[]}"#), Err(FeedError::Malformed(why)) if why.contains("no version")));
+    }
+
+    #[test]
+    fn an_entry_of_the_wrong_shape_hides_only_itself() {
+        let feed = Feed::parse(
+            r#"{"version":1,"source":"x","drafts":[{"id":"a","conversation":"19:a@thread.v2","text":"hi"},{"id":"b","conversation":"19:b@thread.v2","text":"hi","attachments":null},7],
+                "edits":[{"id":"e","conversation":"19:a@thread.v2","message_id":12,"text":"x"}]}"#,
+        )
+        .unwrap();
+        assert_eq!((feed.drafts.len(), feed.drafts[0].id.as_str(), feed.edits.len(), feed.left_out), (1, "a", 0, 3));
     }
 }
