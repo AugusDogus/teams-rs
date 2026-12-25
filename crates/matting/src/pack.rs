@@ -187,8 +187,9 @@ impl Pack {
                 Source::Wheel { url, sha256, members, .. } => {
                     let part = dir.join(format!("wheel.{attempt}.part"));
                     download(&client, url, sha256, &part, &mut |got| progress(done + got, total))?;
-                    extract(&part, members, &dir)?;
+                    let extracted = extract(&part, members, &dir);
                     let _ = std::fs::remove_file(&part);
+                    extracted?;
                 }
             }
             done += source.bytes();
@@ -207,10 +208,18 @@ impl Pack {
     }
 }
 
-/// `url` to `path`, its SHA-256 checked against `sha256` (the file is
-/// removed when it doesn't match). `progress` hears the bytes so far and
-/// returns whether to go on.
+/// `url` to `path`, its SHA-256 checked against `sha256`. `progress`
+/// hears the bytes so far and returns whether to go on. Short of the
+/// whole file nothing is left at `path`.
 fn download(client: &reqwest::blocking::Client, url: &str, sha256: &str, path: &Path, progress: &mut dyn FnMut(u64) -> bool) -> Result<()> {
+    let fetched = download_to(client, url, sha256, path, progress);
+    if fetched.is_err() {
+        let _ = std::fs::remove_file(path);
+    }
+    fetched
+}
+
+fn download_to(client: &reqwest::blocking::Client, url: &str, sha256: &str, path: &Path, progress: &mut dyn FnMut(u64) -> bool) -> Result<()> {
     let mut response = client.get(url).send().with_context(|| format!("fetching {url}"))?;
     anyhow::ensure!(response.status().is_success(), "fetching {url}: HTTP {}", response.status());
     let mut file = std::fs::File::create(path).with_context(|| format!("creating {}", path.display()))?;
@@ -229,8 +238,6 @@ fn download(client: &reqwest::blocking::Client, url: &str, sha256: &str, path: &
         if since_report >= 1 << 20 {
             since_report = 0;
             if !progress(got) {
-                drop(file);
-                let _ = std::fs::remove_file(path);
                 anyhow::bail!("cancelled");
             }
         }
@@ -239,7 +246,6 @@ fn download(client: &reqwest::blocking::Client, url: &str, sha256: &str, path: &
     drop(file);
     let digest = hex(&hasher.finalize());
     if digest != sha256 {
-        let _ = std::fs::remove_file(path);
         anyhow::bail!("{url} doesn't match its published hash (got {digest}); the download was discarded");
     }
     Ok(())
@@ -267,6 +273,22 @@ fn extract(path: &Path, members: &[(&str, &str)], dir: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_download_cut_off_leaves_no_part_file() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/f", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let _ = s.read(&mut [0u8; 1024]);
+            s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\nshort").unwrap();
+        });
+        let path = std::env::temp_dir().join(format!("teams-cut-off-{}.part", std::process::id()));
+        let client = reqwest::blocking::Client::builder().no_proxy().build().unwrap();
+        assert!(download(&client, &url, "", &path, &mut |_| true).is_err());
+        server.join().unwrap();
+        assert!(!path.exists());
+    }
 
     #[test]
     fn a_pack_is_ready_when_its_kept_files_exist() {
