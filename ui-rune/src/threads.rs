@@ -207,7 +207,11 @@ impl Teams {
     pub fn thread_followed(&self) -> bool {
         self.thread_root().is_some_and(|root| {
             let model = self.m.read();
-            model.follows.get(&root).is_some_and(|f| f.following()) || model.activity.followed.iter().any(|thread| thread.root_id == root)
+            // (The list may be from before an Unfollow here.)
+            match model.follows.get(&root).filter(|f| !f.state.is_empty()) {
+                Some(follow) => follow.following(),
+                None => model.activity.followed.iter().any(|thread| thread.root_id == root),
+            }
         })
     }
 
@@ -233,6 +237,7 @@ impl Teams {
             move |s: &mut Teams, result, _| {
                 if result.is_err() {
                     s.set_follow(&back, following);
+                    s.load_followed_threads();
                 }
                 true
             },
@@ -243,7 +248,14 @@ impl Teams {
     }
 
     fn set_follow(&mut self, root: &str, following: bool) {
-        self.m.write().follows.entry(root.to_owned()).or_default().state = if following { "explicitFollow".into() } else { "none".into() };
+        let mut model = self.m.write();
+        model.follows.entry(root.to_owned()).or_default().state = if following { "explicitFollow".into() } else { "none".into() };
+        // The list of followed threads, read now and then, says so too.
+        if !following {
+            model.activity.followed.retain(|thread| thread.root_id != root);
+            drop(model);
+            self.refresh_sidebar();
+        }
     }
 
     /// Opening a thread we follow marks its replies read, as the official
