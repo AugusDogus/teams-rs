@@ -63,12 +63,13 @@ pub struct Ticked {
 }
 
 /// The stack: the meetings it reminds about, the reminders already
-/// raised, and the meetings dismissed (not raised again this run).
+/// raised, and the meetings dismissed (not raised again this run for the
+/// time they were at).
 #[derive(Clone, Debug, Default)]
 pub struct Alerts {
     pub alerts: Vec<MeetingAlert>,
     pub fired: HashSet<String>,
-    pub dismissed: HashSet<String>,
+    pub dismissed: HashSet<(String, DateTime<Utc>)>,
 }
 
 impl Alerts {
@@ -83,11 +84,14 @@ impl Alerts {
     }
 
     /// `r`'s meeting joins the stack, unless it is there or was
-    /// dismissed: whether it did.
+    /// dismissed: whether it did. One moved since rings for its new time.
     pub fn raise(&mut self, r: &GraphReminder, now: DateTime<Utc>) -> bool {
-        if self.alerts.iter().any(|a| a.event_id == r.event_id) || self.dismissed.contains(&r.event_id) {
+        // (Meetings start on a minute: seconds apart is the same start.)
+        let moved = |start: DateTime<Utc>| (start - r.start).num_minutes() != 0;
+        if self.alerts.iter().any(|a| a.event_id == r.event_id && !moved(a.start)) || self.dismissed.iter().any(|(id, start)| *id == r.event_id && !moved(*start)) {
             return false;
         }
+        self.alerts.retain(|a| a.event_id != r.event_id);
         self.alerts.push(MeetingAlert {
             event_id: r.event_id.clone(),
             subject: r.subject.clone(),
@@ -172,8 +176,9 @@ impl Alerts {
 
     /// Dismiss: the card goes, and this reminder stays gone.
     pub fn dismiss(&mut self, event_id: &str) {
-        self.alerts.retain(|a| a.event_id != event_id);
-        self.dismissed.insert(event_id.to_string());
+        let (gone, kept) = std::mem::take(&mut self.alerts).into_iter().partition(|a| a.event_id == event_id);
+        self.alerts = kept;
+        self.dismissed.extend(gone.into_iter().map(|a| (a.event_id, a.start)));
     }
 
     /// A snooze cut short: the card is back now, quietly.
@@ -307,5 +312,26 @@ mod tests {
         a.snoozed_until = Some(now() + Duration::minutes(5));
         assert!(snoozed_line(&a, now()).starts_with("Back at "));
         assert_eq!(debug_starts("5, x,30", now()), vec![now() + Duration::minutes(5), now() + Duration::minutes(30)]);
+    }
+
+    #[test]
+    fn a_dismissed_meeting_that_is_moved_rings_for_its_new_time() {
+        let mut alerts = Alerts::default();
+        alerts.raise(&reminder("a", 15, 0), now());
+        alerts.dismiss("a");
+        assert!(!alerts.raise(&reminder("a", 15, 0), now()), "not again for the time dismissed");
+        let later = now() + Duration::minutes(240);
+        let due = alerts.take_due(&[reminder("a", 255, 240)], later);
+        assert!(alerts.raise(&due[0], later));
+    }
+
+    #[test]
+    fn a_card_in_the_stack_takes_its_meetings_new_time() {
+        let mut alerts = Alerts::default();
+        alerts.raise(&reminder("a", 15, 0), now());
+        alerts.snooze("a", Snooze::For(120), now());
+        assert!(alerts.raise(&reminder("a", 60, 45), now() + Duration::minutes(45)));
+        let card = alerts.get("a").expect("one card");
+        assert_eq!((card.start, card.snoozed_until, alerts.alerts.len()), (now() + Duration::minutes(60), None, 1));
     }
 }
