@@ -50,7 +50,7 @@ def archive(root: Path, output: Path, *, include_root: bool = True) -> None:
         entry.mode = 0o755 if entry.isdir() or entry.mode & 0o111 else 0o644
         return entry
 
-    command = ["zstd", "-q", "-7", "--single-thread", "--zstd=wlog=23", "-c"]
+    command = ["zstd", "-q", "-19", "-T0", "--zstd=wlog=23", "-c"]
     with output.open("xb") as dest, subprocess.Popen(command, stdin=subprocess.PIPE, stdout=dest) as zstd:
         with zstd.stdin, tarfile.open(fileobj=zstd.stdin, mode="w|", format=tarfile.GNU_FORMAT) as tar:
             for path in [root] if include_root else sorted(root.iterdir()):
