@@ -155,31 +155,37 @@ impl TokenManager {
             inner.session.clone()
         };
         let scope = format!("{resource} openid profile offline_access");
-        let mut body = self.redeem(&session, &scope).await?;
-
-        // The SPA refresh token has a fixed 24h lifetime. When it expires, do
-        // the silent `authorize?prompt=none` renewal the web client does, using
-        // the long-lived login cookies captured at sign-in — no interactive
-        // login. Falls through to the original error if silent auth can't run
-        // (no cookies yet, or the session cookie itself lapsed).
-        let refused = |body: &TokenResponse| body.error.as_deref() == Some("invalid_grant");
-        let _renewing;
-        if refused(&body) {
-            // Until the renewed session is stored below, so another exchange
-            // refused with this one finds it there.
-            _renewing = self.renewing.lock().await;
+        // Held until a renewed session is stored below, so an exchange refused
+        // with the old one finds it there.
+        let mut _renewing = None;
+        let body = loop {
+            let body = self.redeem(&session, &scope).await?;
+            if body.error.as_deref() != Some("invalid_grant") {
+                break body;
+            }
+            // The SPA refresh token has a fixed 24h lifetime. When it expires, do
+            // the silent `authorize?prompt=none` renewal the web client does, using
+            // the long-lived login cookies captured at sign-in — no interactive
+            // login. Falls through to the original error if silent auth can't run
+            // (no cookies yet, or the session cookie itself lapsed).
+            let renewing = self.renewing.lock().await;
             let current = self.inner.lock().await.session.clone();
             if current.refresh_token != session.refresh_token {
+                // Renewed meanwhile: with that one, side by side again.
                 session = current;
-                body = self.redeem(&session, &scope).await?;
+                continue;
             }
-            if refused(&body) {
-                match self.silent_reauth(&session, &scope).await {
-                    Ok(fresh) => body = fresh,
-                    Err(e) => log::warn!("silent re-auth unavailable, need interactive login: {e:#}"),
+            match self.silent_reauth(&session, &scope).await {
+                Ok(fresh) => {
+                    _renewing = Some(renewing);
+                    break fresh;
+                }
+                Err(e) => {
+                    log::warn!("silent re-auth unavailable, need interactive login: {e:#}");
+                    break body;
                 }
             }
-        }
+        };
 
         if let Some(err) = body.error {
             let desc = body.error_description.unwrap_or_default();
@@ -529,11 +535,17 @@ mod tests {
     #[tokio::test]
     async fn resources_are_minted_side_by_side_and_the_session_rotates_once() {
         let (tokens, asked) = sign_in_service(3, granted).await;
-        let (a, b, c) = within(async { tokio::join!(tokens.token("a"), tokens.token("b"), tokens.token("c")) }).await;
-        assert_eq!([a, b, c].map(|t| t.expect("minted")), ["a from rt", "b from rt", "c from rt"]);
+        // Each stores what it was given and returns without waiting between.
+        let landed = std::sync::Mutex::new(Vec::new());
+        let mint = async |scope: &'static str| {
+            assert_eq!(tokens.token(scope).await.expect("minted"), format!("{scope} from rt"));
+            landed.lock().expect("log").push(scope);
+        };
+        within(async { tokio::join!(mint("a"), mint("b"), mint("c")) })
+        .await;
         assert_eq!(asked.lock().expect("log").len(), 3);
         let rotated = tokens.inner.lock().await.session.refresh_token.clone();
-        assert!(["rt+a", "rt+b", "rt+c"].contains(&rotated.as_str()), "the first to land: {rotated}");
+        assert_eq!(rotated, format!("rt+{}", landed.lock().expect("log")[0]), "the first to land, not the last");
         // Held now, each is given at once.
         assert_eq!(within(tokens.token("a")).await.expect("held"), "a from rt");
         assert_eq!(asked.lock().expect("log").len(), 3);
@@ -561,7 +573,8 @@ mod tests {
 
     #[tokio::test]
     async fn exchanges_refused_together_all_use_the_session_renewed_meanwhile() {
-        let (tokens, asked) = sign_in_service(1, |scope, refresh| match refresh {
+        // Two at a time: both refused, then both minted side by side again.
+        let (tokens, asked) = sign_in_service(2, |scope, refresh| match refresh {
             "rt" => serde_json::json!({ "error": "invalid_grant" }),
             _ => granted(scope, refresh),
         })
