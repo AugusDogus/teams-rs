@@ -111,15 +111,28 @@ impl Teams {
         let Some(History::Known(messages)) = p.conv.as_mut().map(|c| &mut c.history) else { return };
         let Some(msg) = messages.iter_mut().find(|m| m.id == msg_id) else { return };
         let Some(updated) = msg.links_raw.as_deref().and_then(|raw| without_preview(raw, url)) else { return };
+        let before = (msg.links.clone(), msg.links_raw.clone());
         msg.links.retain(|l| l.url != url);
         msg.links_raw = Some(updated.clone());
         p.rev += 1;
-        let id = msg_id.to_owned();
+        let (id, written) = (msg_id.to_owned(), updated.clone());
+        let removed_from = id.clone();
         self.svc.spawn(
             move |client| async move { client.set_message_property(&conv, &id, "links", serde_json::Value::String(updated)).await },
-            |s: &mut Teams, result, _| match result {
+            move |s: &mut Teams, result, _| match result {
                 Ok(()) => false,
                 Err(e) => {
+                    // It is still there for everyone else: the card comes
+                    // back, to try again on.
+                    {
+                        let p = &mut s.m.write().panes[pane.ix()];
+                        if let Some(History::Known(messages)) = p.conv.as_mut().map(|c| &mut c.history)
+                            && let Some(msg) = messages.iter_mut().find(|m| m.id == removed_from && m.links_raw.as_deref() == Some(&written))
+                        {
+                            (msg.links, msg.links_raw) = before;
+                            p.rev += 1;
+                        }
+                    }
                     log::warn!("link preview not removed: {e:#}");
                     s.notify_private(format!("Couldn't remove the preview: {e}"), "Could not remove the link preview. Try again.");
                     true

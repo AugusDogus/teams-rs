@@ -266,7 +266,8 @@ impl Teams {
     /// React to message `msg_id` of `pane`'s conversation with `key`, or
     /// take the reaction back (`on` false), as the GPUI app's
     /// `toggle_reaction`: drawn at once, sent, then the conversation read
-    /// again, which puts right whatever the service didn't take. Where this
+    /// again. One the service didn't take is undone here: what is read
+    /// again is what changed there, which this message did not. Where this
     /// copy may not write, nothing changes and the toast says so.
     pub fn toggle_reaction(&mut self, pane: Pane, msg_id: &str, key: &str, on: bool) {
         let Some(conv_id) = self.open_id(pane) else { return };
@@ -293,10 +294,17 @@ impl Teams {
         self.persist_sample(pane, msg_id);
         let (msg, key) = (msg_id.to_owned(), key.to_owned());
         self.svc.spawn(
-            move |client| async move { client.set_reaction(&conv_id, &msg, &key, on).await },
+            {
+                let (conv_id, msg, key) = (conv_id.clone(), msg.clone(), key.clone());
+                move |client| async move { client.set_reaction(&conv_id, &msg, &key, on).await }
+            },
             move |s: &mut Teams, result, _| {
                 if let Err(e) = result {
                     log::warn!("reaction not saved: {e:#}");
+                    if s.open_id(pane).as_deref() == Some(&conv_id) {
+                        s.set_local_reaction(pane, &msg, &key, !on);
+                    }
+                    s.notify_private(format!("Reaction not saved: {}", crate::status::whole(&e)), "Reaction not saved. Try again.");
                 }
                 s.load_messages(pane, true);
                 true

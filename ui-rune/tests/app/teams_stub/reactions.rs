@@ -154,3 +154,31 @@ async fn a_revised_proposal_cannot_be_completed_by_the_original_request() {
     quiet(&inbox.listener).await;
     assert_eq!(element(&rt, APPROVE).label.as_deref(), Some("Approve suggested heart reaction"));
 }
+
+#[tokio::test]
+async fn a_refused_reaction_change_is_undone_and_says_so() {
+    let (mut rt, service, _inbox, _source) = super::draft_feed::chat("/unused").await;
+    let delta = format!("{MESSAGES}?syncState=fx-c1");
+    let react = format!("{MESSAGES}/{MESSAGE}/properties?name=emotions");
+    let next = format!("{}{delta}", service.base);
+    rt.update(|s, _| {
+        let mut model = s.m.write();
+        let pane = &mut model.panes[0];
+        let conv = pane.conv.as_mut().unwrap();
+        conv.net.sync = Some(next.clone());
+        let teams_rune::History::Known(messages) = &mut conv.history else { panic!("fixture history") };
+        messages.iter_mut().find(|m| m.id == MESSAGE).unwrap().reactions = vec![("like".into(), 1, true)];
+        pane.rev += 1;
+    });
+    settle(&mut rt);
+    rt.update(|s, _| s.toggle_reaction(Pane::Main, MESSAGE, "like", false));
+    let handle = tokio::runtime::Handle::current();
+    let asked = service.drive(&mut rt, &handle, |path, req| match (req.method.as_str(), path) {
+        ("DELETE", p) if p == react => ("403 Forbidden", "{}".into()),
+        ("GET", p) if p == delta => ("200 OK", json!({"messages": [], "_metadata": {"syncState": next}}).to_string()),
+        _ => ("200 OK", "{}".into()),
+    }).await;
+    assert_eq!(count_requests(&service, &asked, "DELETE", &react), 1);
+    assert!(mine(&rt), "the service still has it, so the chip does too");
+    assert!(rt.state.notice_text().is_some_and(|t| t.starts_with("Reaction not saved")));
+}

@@ -180,6 +180,9 @@ pub fn redacted_message(m: &MessageVm, known: &[String]) -> MessageVm {
     if let Some(subject) = m.subject.as_mut() {
         *subject = scramble_names(subject, known);
     }
+    if let Some(card) = m.recording.as_mut() {
+        card.title = scramble_names(&card.title, known);
+    }
     m
 }
 
@@ -222,6 +225,16 @@ impl Teams {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copied_recordings_title_is_scrambled() {
+        let m: MessageVm = serde_json::from_value(serde_json::json!({
+            "id": "1", "sender": "Clara Whitmore", "html": "", "time": "10:00 AM", "from_me": false, "reactions": [], "images": [],
+            "recording": { "title": "Sync with Sloane Avery", "href": "https://larkspur.example/r" }
+        })).expect("fixture message");
+        let title = redacted_message(&m, &["Sloane Avery".into()]).recording.map(|r| r.title).unwrap_or_default();
+        assert_eq!(title, format!("Sync with {}", scramble("Sloane Avery")));
+    }
 
     #[test]
     fn mentions_are_scrambled_in_both_forms_and_nothing_else_is() {

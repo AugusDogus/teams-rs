@@ -333,8 +333,12 @@ impl Teams {
     }
 
     /// The file for `source` came (or didn't): it goes to the player. A
-    /// video closed or replaced meanwhile drops it.
+    /// video closed or replaced meanwhile drops it, and so does one that
+    /// plays already (pressed again, it was asked for twice).
     pub fn on_video_fetched(&mut self, source: &Source, result: anyhow::Result<Vec<u8>>) -> bool {
+        if self.ui.layers.video_player.as_ref().is_some_and(|v| v.source == *source && matches!(v.phase, Phase::Ready(_))) {
+            return false;
+        }
         match result {
             Ok(bytes) => {
                 let Some(v) = self.ui.layers.video_player.as_ref().filter(|v| v.source == *source) else { return false };
@@ -343,7 +347,7 @@ impl Teams {
             }
             Err(e) => {
                 log::warn!("video {source:?}: {e:#}");
-                self.video_failed(source, format!("Couldn't fetch the video: {}. Nothing changed; press the tile to try again.", crate::status::short(&e)))
+                self.video_failed(source, format!("Couldn't fetch the video: {}. Nothing changed; press the tile to try again.", crate::status::whole(&e)))
             }
         }
     }
