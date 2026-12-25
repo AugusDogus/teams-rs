@@ -205,6 +205,9 @@ pub struct CalUi {
     pub now: NaiveDateTime,
     /// When the minute's tick is due on the poll clock, when armed.
     pub next_tick: Option<f64>,
+    /// The day it was when the calendar was last shown: with that day in
+    /// view it comes back on today. None once a day was asked for.
+    seen_on: Option<NaiveDate>,
 }
 
 impl Default for CalUi {
@@ -230,6 +233,7 @@ impl Default for CalUi {
             wall,
             now,
             next_tick: None,
+            seen_on: Some(now.date()),
         }
     }
 }
@@ -239,7 +243,7 @@ impl CalUi {
     pub fn system() -> CalUi {
         let wall = Wall::System;
         let now = wall.now(0.0);
-        CalUi { wall, now, anchor: now.date(), ..CalUi::default() }
+        CalUi { wall, now, anchor: now.date(), seen_on: Some(now.date()), ..CalUi::default() }
     }
 
     pub fn today(&self) -> NaiveDate {
@@ -254,12 +258,21 @@ impl CalUi {
 
 impl Teams {
     /// The calendar was just shown: it opens on the morning, its now line
-    /// set and kept moving.
+    /// set and kept moving, on today where it was left on what was today
+    /// then, and what is drawn is asked for again (nothing says what
+    /// changed in Outlook meanwhile).
     pub(crate) fn calendar_shown(&mut self) {
         if self.ui.cal.view != CalView::Month {
             self.ui.cal.to_morning = true;
         }
         self.set_calendar_clock();
+        let today = self.ui.cal.today();
+        let (first, until) = self.ui.cal.range();
+        if self.ui.cal.seen_on.is_some_and(|day| day != today && (first..until).contains(&day)) {
+            self.ui.cal.anchor = today;
+        }
+        self.ui.cal.seen_on = Some(today);
+        self.load_calendar();
     }
 
     /// The poll's part: scroll a time grid just shown to its working day.
@@ -337,13 +350,19 @@ impl Teams {
     }
 
     /// The now line to the clock, and the next tick armed at the next
-    /// minute while the calendar shows. Whether the time moved.
+    /// minute while something drawn goes by it: the calendar, or the chat
+    /// of a meeting, whose header says when it is and offers its Join.
+    /// Whether the time moved.
     pub(crate) fn set_calendar_clock(&mut self) -> bool {
         let clock = self.ui.clock.now();
         let now = self.ui.cal.wall.now(clock);
         let changed = now != self.ui.cal.now;
         self.ui.cal.now = now;
-        if self.ui.shell.view == teams_model::AppView::Calendar && self.ui.cal.next_tick.is_none() {
+        let shown = self.ui.shell.view == teams_model::AppView::Calendar || {
+            let m = self.m.read();
+            m.open_id(crate::state::Pane::Main).and_then(|id| m.sidebar.find(id)).is_some_and(|chat| chat.is_meeting())
+        };
+        if shown && self.ui.cal.next_tick.is_none() {
             let into_minute = f64::from(chrono::Timelike::second(&now)) + f64::from(chrono::Timelike::nanosecond(&now)) / 1e9;
             let at = clock + (60.0 - into_minute).max(0.5);
             self.ui.cal.next_tick = Some(at);
@@ -381,7 +400,9 @@ impl Teams {
         self.ui.cal.anchor = day;
         self.ui.cal.mini_month = None;
         if self.ui.shell.view != teams_model::AppView::Calendar {
-            self.show_view(teams_model::AppView::Calendar);
+            // (Showing it loads the day.)
+            self.ui.cal.seen_on = None;
+            return self.show_view(teams_model::AppView::Calendar);
         }
         self.load_calendar();
     }
@@ -484,9 +505,10 @@ impl Teams {
         cal::event_is_ours(e, &self.m.read().calendar.calendars, &self.m.read().me.name)
     }
 
-    /// Fetch an event's attendees and full body from Graph, once.
+    /// Fetch an event's attendees and full body from Graph, one request
+    /// at a time; what was read before is drawn until it is in.
     pub fn ensure_event_detail(&mut self, id: &str) {
-        if self.m.read().calendar.details.contains_key(id) || !self.m.write().calendar.details_asked.insert(id.to_owned()) {
+        if !self.m.write().calendar.details_asked.insert(id.to_owned()) {
             return;
         }
         let key = id.to_owned();

@@ -730,7 +730,7 @@ fn invitations_keep_one_response_group_while_sending_and_after_confirmation() {
     assert!(filled(&rt, "ev-dlg-rsvp-Accept"));
     // Within a quarter of an hour of its start: Join leads.
     let mut s = fx::shown(CalView::WorkWeek);
-    s.ui.cal.now = fx::today().and_hms_opt(12, 50, 0).unwrap_or_default();
+    s.ui.cal.wall = teams_rune::Wall::Fixed { at: fx::today().and_hms_opt(12, 50, 0).unwrap_or_default(), from: s.ui.clock.now() };
     if let Some(e) = s.m.write().calendar.own.iter_mut().find(|e| e.id == "fx-ev-customer") {
         e.response = None;
     }
