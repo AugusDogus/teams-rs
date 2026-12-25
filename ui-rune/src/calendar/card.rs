@@ -24,6 +24,10 @@ use crate::look::Look;
 use crate::media::Pic;
 use crate::state::Teams;
 
+/// How far the pointer goes before an event picked up is carried, as far
+/// as a sidebar row's.
+const CARRY_SLOP: f32 = 4.0;
+
 /// The hue an event is drawn in: shared calendars' in the second hue, so
 /// they read apart from the user's own.
 fn hue(e: &EventVm, t: &Look) -> Color {
@@ -745,6 +749,11 @@ impl Teams {
             }
             Phase::Move => {
                 let Some((x, y)) = self.ui.cal.grab else { return };
+                // (A click's own tremble is no carry.)
+                let picked_up = self.ui.cal.drag.as_ref().is_some_and(|drag| drag.in_flight().is_some());
+                if !picked_up && d.dx.abs().max(d.dy.abs()) < CARRY_SLOP {
+                    return;
+                }
                 let (start, _) = self.ui.cal.range();
                 let Some(col) = layout.at(x + d.dx) else { return };
                 let hour_h = self.hour_h();

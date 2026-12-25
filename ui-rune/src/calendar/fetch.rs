@@ -69,8 +69,13 @@ impl Teams {
     /// calendars shown) or a new invite came: every range held may be
     /// stale, so they are dropped and the days shown fetched.
     pub fn calendar_changed(&mut self) {
-        self.m.write().calendar.cache.clear();
+        self.drop_held_ranges();
         self.load_calendar();
+    }
+
+    pub(super) fn drop_held_ranges(&mut self) {
+        let c = &mut self.m.write().calendar;
+        c.cache.clear(c.load_gen);
     }
 
     /// Fetch `range`'s events (both feeds at once), then the ranges
