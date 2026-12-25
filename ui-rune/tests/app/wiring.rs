@@ -435,10 +435,24 @@ fn a_calendar_notice_in_the_feed_opens_its_day_on_the_calendar_and_then_its_dial
     // Graph's answer for the event the notice names opens its dialog.
     let event = serde_json::from_value(serde_json::json!({ "id": "AAMkFXplanning=", "subject": "Planning" })).unwrap_or_else(|e| panic!("{e}"));
     rt.update(move |s, _| {
-        s.on_meeting_notice_event(Ok(event));
+        s.on_meeting_notice_event("AAMkFXplanning=", Ok(event));
     });
     settle(&mut rt);
     assert_eq!(rt.state.ui.layers.event_modal.as_ref().map(|m| m.event.id.as_str()), Some("AAMkFXplanning="));
+}
+
+#[test]
+fn a_calendar_notices_late_answer_opens_nothing_over_what_came_after_it() {
+    let event = |id: &str| serde_json::from_value(serde_json::json!({ "id": id, "subject": "Planning" })).unwrap_or_else(|e| panic!("{e}"));
+    let notice = |id: &str| Some(teams_model::activity::MeetingRef { event_id: id.into(), start: None });
+    let mut s = testing::activity();
+    s.open_meeting_notice(notice("first"));
+    s.open_meeting_notice(notice("second"));
+    s.on_meeting_notice_event("first", Ok(event("first")));
+    assert!(s.ui.layers.event_modal.is_none(), "another notice was opened since");
+    s.show_view(AppView::Chat);
+    s.on_meeting_notice_event("second", Ok(event("second")));
+    assert!(s.ui.layers.event_modal.is_none(), "the calendar was left");
 }
 
 #[test]
