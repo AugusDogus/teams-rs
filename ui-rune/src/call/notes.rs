@@ -298,10 +298,11 @@ impl Teams {
         }
     }
 
-    /// Read the meeting's notes page, unless already read for this thread.
+    /// Read the meeting's notes page, unless it is read, or being read,
+    /// for this thread (one that failed or had none is looked for again).
     pub fn load_call_notes(&mut self) {
         let Some(thread) = self.call_chat_conv() else { return };
-        if self.m.read().call.ui.notes.as_ref().is_some_and(|n| n.thread == thread) {
+        if self.m.read().call.ui.notes.as_ref().is_some_and(|n| n.thread == thread && matches!(n.state, NotesState::Loading | NotesState::Ready(_))) {
             return;
         }
         let found = self.m.read().sidebar.find(&thread).map(|c| (c.meeting_ical_uid.clone(), c.meeting_organizer_id.clone()));

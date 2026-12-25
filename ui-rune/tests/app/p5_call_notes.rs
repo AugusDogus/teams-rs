@@ -519,3 +519,16 @@ fn notes_offline_or_without_a_page_say_why() {
     assert!(rt.find("call-notes-copy-error").is_none());
     assert_eq!(stub.asked().len(), 1, "only the collab service asked");
 }
+
+#[test]
+fn notes_that_failed_are_looked_up_again_when_opened_again() {
+    let (mut s, _) = calls::call_of(3);
+    let notes = teams_rune::call::controls::CallSide::Notes;
+    let waits = |s: &Teams| s.m.read().call.ui.notes.as_ref().is_some_and(|n| matches!(&n.state, NotesState::Failed(e) if e.contains("calendar id")));
+    s.toggle_call_side(notes);
+    assert!(waits(&s));
+    s.m.write().sidebar.recent.push(meeting_chat());
+    s.toggle_call_side(notes);
+    s.toggle_call_side(notes);
+    assert!(!waits(&s), "the chat sync came, and it still waits for it");
+}
