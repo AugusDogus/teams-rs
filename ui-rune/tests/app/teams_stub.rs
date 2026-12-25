@@ -11,6 +11,7 @@ mod reactions;
 #[cfg(feature = "calls")]
 mod recordings;
 mod resume;
+mod transfers;
 
 use std::time::Duration;
 

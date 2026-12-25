@@ -654,10 +654,24 @@ async fn fetch(client: &TeamsClient, url: &str, name: &str, keep: bool) -> anyho
     let (_, _, info) = client.share_link_item(url).await?;
     if keep {
         let path = teams_core::store::video_path(name);
-        client.download_to_file(&info.download_url, &path).await?;
+        download_whole(client, &info.download_url, &path).await?;
         return Ok(tokio::fs::read(&path).await?);
     }
     client.fetch_download(&info.download_url, &info.name, info.size, u64::MAX).await
+}
+
+/// The video at `url` kept at `path` once all of it is here: what is
+/// there is played as the whole video from then on.
+#[cfg(not(target_arch = "wasm32"))]
+async fn download_whole(client: &TeamsClient, url: &str, path: &std::path::Path) -> anyhow::Result<()> {
+    let part = path.with_added_extension("part");
+    if let Err(e) = client.download_to_file(url, &part).await {
+        if let Err(kept) = tokio::fs::remove_file(&part).await {
+            log::debug!("video: {} was not removed: {kept}", part.display());
+        }
+        return Err(e);
+    }
+    Ok(tokio::fs::rename(&part, path).await?)
 }
 
 /// A player for the file in `bytes`, its pictures going to `surface`
@@ -775,6 +789,8 @@ impl Playback for Fake {
     }
 }
 
+#[cfg(test)]
+mod download_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
