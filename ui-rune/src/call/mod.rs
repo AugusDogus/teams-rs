@@ -349,7 +349,7 @@ impl Teams {
 
     fn open_prejoin(&mut self, target: JoinTarget, title: Option<String>) {
         if self.m.read().call.call.is_some() {
-            return; // already in a call
+            return self.notify("You're already in a call. Leave it before joining another.");
         }
         // The pre-join screen may open the camera: Settings' preview
         // gives it up first.

@@ -7,6 +7,7 @@ fn a_length_is_said_to_the_minute_as_the_gpui_apps() {
     assert_eq!(short_duration(26 * 60 + 4), "26 min");
     assert_eq!(short_duration(26 * 60 + 30), "27 min");
     assert_eq!(short_duration(3600 + 2 * 60 + 59), "1 h 2 min");
+    assert_eq!(short_duration(3599), "1 h 0 min", "no hour of 60 min");
 }
 
 #[test]

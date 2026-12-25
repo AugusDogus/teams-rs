@@ -253,7 +253,10 @@ pub fn short_duration(secs: u64) -> String {
     if h > 0 {
         format!("{h} h {m} min")
     } else if m > 0 {
-        format!("{} min", m + u64::from(s >= 30))
+        match m + u64::from(s >= 30) {
+            60 => "1 h 0 min".to_owned(),
+            m => format!("{m} min"),
+        }
     } else {
         format!("{s} sec")
     }

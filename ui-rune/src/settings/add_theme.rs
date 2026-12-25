@@ -117,7 +117,9 @@ impl Teams {
         if let Some(d) = self.add_theme_dialog() {
             d.message = None;
         }
-        let asked = self.svc.spawn(move |_| async move { teams_core::openvsx::search(&query).await }, |s: &mut Teams, result, _| s.on_theme_search(result));
+        self.ui.settings.vsx_asked.clone_from(&query);
+        let sent = query.clone();
+        let asked = self.svc.spawn(move |_| async move { teams_core::openvsx::search(&sent).await }, move |s: &mut Teams, result, _| s.on_theme_search(&query, result));
         self.ui.settings.vsx = if asked {
             ThemeSearch::Loading
         } else {
@@ -125,8 +127,12 @@ impl Teams {
         };
     }
 
-    /// Open VSX's answer.
-    pub fn on_theme_search(&mut self, result: anyhow::Result<Vec<Extension>>) -> bool {
+    /// Open VSX's answer for `query`.
+    pub fn on_theme_search(&mut self, query: &str, result: anyhow::Result<Vec<Extension>>) -> bool {
+        // (Another was asked for since.)
+        if query != self.ui.settings.vsx_asked {
+            return false;
+        }
         self.ui.settings.vsx = match result {
             Ok(list) => ThemeSearch::Ready(list),
             Err(e) => ThemeSearch::Error(format!("{e:#}")),

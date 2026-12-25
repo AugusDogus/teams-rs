@@ -869,7 +869,7 @@ fn the_add_theme_dialog_imports_a_file_lists_open_vsx_and_closes_on_escape() {
         download_url: "https://open-vsx.example.com/fixture/ember.vsix".into(),
     };
     rt.update(|s, _| {
-        s.on_theme_search(Ok(vec![ext]));
+        s.on_theme_search("ember", Ok(vec![ext]));
     });
     rt.frame(1.0 / 60.0);
     assert!(rt.find("vsx-fixture/ember").is_some() && rt.find("vsx-add-fixture/ember").is_some());
@@ -1075,4 +1075,15 @@ fn missing_settings_results_offer_a_clear_action_at_both_widths() {
         assert!(rt.state.ui.settings.search.query().focused);
         assert!(rt.find("settings-tab-general").is_some());
     }
+}
+
+#[test]
+fn an_earlier_theme_search_does_not_answer_a_later_one() {
+    let mut s = fixtures();
+    s.open_add_theme();
+    s.ui.settings.theme_search = rune::TextEdit::new("grove");
+    s.search_themes();
+    let answered = s.ui.settings.vsx.clone();
+    s.on_theme_search("ember", Err(anyhow::anyhow!("a slower search")));
+    assert_eq!(s.ui.settings.vsx, answered);
 }
