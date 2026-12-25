@@ -2755,7 +2755,9 @@ impl TeamsClient {
                 next_mark += 32 << 20;
             }
         }
-        file.flush().await.ok();
+        // (A write's own failure, a full disk's say, comes with the next
+        // call on the file: the last one's comes here.)
+        file.flush().await.context("writing download")?;
         log::info!("download: done, {written} bytes");
         if let Some(total) = total {
             if written < total {

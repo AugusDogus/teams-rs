@@ -9,6 +9,7 @@ mod local_emoji;
 mod reactions;
 #[cfg(feature = "calls")]
 mod recordings;
+mod transfers;
 
 use std::time::Duration;
 
