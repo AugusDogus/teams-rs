@@ -1341,7 +1341,7 @@ fn stun_mapped_address(mut attrs: &[u8], tx: &[u8; 12]) -> Option<SocketAddr> {
             let _ = tx;
             plain = Some(SocketAddr::from((ip, port)));
         }
-        attrs = &attrs[4 + (len + 3) / 4 * 4..];
+        attrs = attrs.get(4 + (len + 3) / 4 * 4..).unwrap_or_default();
     }
     plain
 }
@@ -1353,6 +1353,14 @@ fn local_ip() -> Result<IpAddr> {
         .connect("52.115.0.1:3478")
         .context("probe connect (no default route?)")?;
     Ok(probe.local_addr().context("probe local addr")?.ip())
+}
+
+/// Whether the media socket goes on after a receive ended this way: its
+/// timeout, a signal, or (Windows) an earlier datagram that found nobody at
+/// one of the other side's addresses, which connectivity checks expect.
+fn passing(error: std::io::ErrorKind) -> bool {
+    use std::io::ErrorKind::{ConnectionReset, Interrupted, TimedOut, WouldBlock};
+    matches!(error, WouldBlock | TimedOut | Interrupted | ConnectionReset)
 }
 
 /// Everything the network thread owns.
@@ -2279,10 +2287,7 @@ fn net_loop(n: NetLoop) {
                 }
                 deadline = drain(&mut rtc, &mut decoder, &mut pcm);
             }
-            Err(e)
-                if e.kind() == std::io::ErrorKind::WouldBlock
-                    || e.kind() == std::io::ErrorKind::TimedOut =>
-            {
+            Err(e) if passing(e.kind()) => {
                 if Instant::now() >= deadline {
                     if let Err(e) = rtc.handle_input(Input::Timeout(Instant::now())) {
                         log::debug!("timeout input: {e}");
@@ -2462,6 +2467,24 @@ struct AudioShared {
     recorder: Option<crate::call::record::Recorder>,
 }
 
+/// Capture on `mic_device`, feeding a fresh encode thread.
+fn open_microphone(host: &cpal::Host, mic_device: Option<&str>, shared: &AudioShared, apm: Option<Capture>) -> Result<cpal::Stream> {
+    let dev = find_device(host, true, mic_device).context("no input device")?;
+    let (raw_tx, raw_rx) = mpsc::channel::<Vec<f32>>();
+    let (stream, rate, channels) = open_capture(&dev, raw_tx)?;
+    let shared = shared.clone();
+    std::thread::Builder::new()
+        .name("teams-media-encode".into())
+        .spawn(move || {
+            run_real_time("teams-media-encode");
+            if let Err(e) = encode_loop(raw_rx, rate, channels, shared, apm) {
+                log::warn!("encode loop ended: {e:#}");
+            }
+        })
+        .context("spawning encode thread")?;
+    Ok(stream)
+}
+
 /// Open playback on `speaker` and, unless the mic source is silence, capture
 /// on `mic` feeding a fresh encode thread. Dropping the result closes the
 /// capture stream, which ends that encode thread (its channel disconnects).
@@ -2493,21 +2516,15 @@ fn open_audio_streams(host: &cpal::Host, mic: MicSource, mic_device: Option<&str
         }
     };
     let input = if mic == MicSource::Default {
-        let dev = find_device(host, true, mic_device).context("no input device")?;
-        let (raw_tx, raw_rx) = mpsc::channel::<Vec<f32>>();
-        let (stream, rate, channels) = open_capture(&dev, raw_tx)?;
-        let shared = shared.clone();
-        let apm = capture.filter(|_| out.is_some());
-        std::thread::Builder::new()
-            .name("teams-media-encode".into())
-            .spawn(move || {
-                run_real_time("teams-media-encode");
-                if let Err(e) = encode_loop(raw_rx, rate, channels, shared, apm) {
-                    log::warn!("encode loop ended: {e:#}");
-                }
-            })
-            .context("spawning encode thread")?;
-        Some(stream)
+        // Nor does a microphone that will not open take the sound with it,
+        // or the loop that would open the next one picked.
+        match open_microphone(host, mic_device, shared, capture.filter(|_| out.is_some())) {
+            Ok(stream) => Some(stream),
+            Err(e) => {
+                log::warn!("the microphone could not be opened ({e:#}); the call goes on without one");
+                None
+            }
+        }
     } else {
         None
     };
@@ -3562,9 +3579,16 @@ fn screen_encode_loop(
     let mut last_dims = (0usize, 0usize);
     let mut n: u64 = 0;
     let mut bgra: Vec<u8> = Vec::new();
+    // A capture gives a frame only when the screen changes, and whoever
+    // starts watching a still one needs a keyframe all the same.
+    let mut last = None;
     while !stop.load(Ordering::Relaxed) {
         let f = match frames.recv_timeout(Duration::from_millis(200)) {
             Ok(f) => f,
+            Err(mpsc::RecvTimeoutError::Timeout) if keyframe_wanted.load(Ordering::Relaxed) => match last.take() {
+                Some(f) => f,
+                None => continue,
+            },
             Err(mpsc::RecvTimeoutError::Timeout) => continue,
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
@@ -3613,6 +3637,7 @@ fn screen_encode_loop(
             }
             Err(e) => log::debug!("screen h264 encode: {e}"),
         }
+        last = Some(f);
     }
     if let Ok(mut v) = video.lock() {
         v.remove(LOCAL_SHARE);
@@ -4602,5 +4627,84 @@ mod tone_tests {
         // (The first frames are the codec settling.)
         let settled = &loud[10..];
         assert!(settled.iter().all(|level| (0.12..0.24).contains(level)), "{settled:?}");
+    }
+}
+
+#[cfg(test)]
+mod failure_tests {
+    use super::*;
+
+    fn audio_shared() -> AudioShared {
+        AudioShared {
+            frame_tx: mpsc::channel().0,
+            playback: Default::default(),
+            render_hot: Default::default(),
+            muted: Default::default(),
+            speaking: Default::default(),
+            level: Default::default(),
+            stop: Default::default(),
+            rtp_ts: Default::default(),
+            recorder: None,
+        }
+    }
+
+    /// In a process of its own, with an ALSA that knows no device and no
+    /// PipeWire to ask: a build machine's may give a stand-in.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_missing_microphone_leaves_the_call_its_sound() {
+        let nothing = std::env::temp_dir().join(format!("teams-no-sound-{}", std::process::id()));
+        std::fs::create_dir_all(&nothing).unwrap();
+        std::fs::write(nothing.join("alsa.conf"), "# no devices\n").unwrap();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "call::media::failure_tests::audio_opens_with_no_device"])
+            .env("ALSA_CONFIG_PATH", nothing.join("alsa.conf"))
+            .env("XDG_RUNTIME_DIR", &nothing)
+            .env("PIPEWIRE_REMOTE", "none")
+            .output()
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&nothing);
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && said.contains("1 passed"), "{said}");
+    }
+
+    #[test]
+    #[ignore = "run by a_missing_microphone_leaves_the_call_its_sound"]
+    fn audio_opens_with_no_device() {
+        for host in cpal::available_hosts().into_iter().filter_map(|id| cpal::host_from_id(id).ok()) {
+            let opened = open_audio_streams(&host, MicSource::Default, None, None, &audio_shared());
+            assert!(opened.is_ok(), "{:?}: {:#}", host.id(), opened.err().unwrap());
+        }
+    }
+
+    #[test]
+    fn a_still_screen_answers_a_keyframe_request() {
+        let (frames, frames_rx) = mpsc::sync_channel(2);
+        let (out, sent) = mpsc::channel();
+        let (wanted, stop) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let (w, s) = (wanted.clone(), stop.clone());
+        let encoder = std::thread::spawn(move || screen_encode_loop(frames_rx, 2, out, Default::default(), w, s, None));
+        frames.send(crate::call::screen::ScreenFrame { width: 64, height: 48, rgb: vec![9; 64 * 48 * 3] }).unwrap();
+        sent.recv_timeout(Duration::from_secs(5)).expect("the first frame");
+        assert!(sent.recv_timeout(Duration::from_millis(500)).is_err(), "nothing changed and nobody asked");
+        wanted.store(true, Ordering::Relaxed);
+        let again = sent.recv_timeout(Duration::from_secs(5));
+        stop.store(true, Ordering::Relaxed);
+        encoder.join().unwrap().unwrap();
+        let again = again.expect("a keyframe of the screen as it still is");
+        // An IDR slice is NAL type 5.
+        assert!(again.data.windows(4).any(|w| w[..3] == [0, 0, 1] && w[3] & 0x1f == 5), "not a keyframe");
+    }
+
+    #[test]
+    fn an_unreachable_address_does_not_end_the_media_socket() {
+        use std::io::ErrorKind;
+        assert!([ErrorKind::WouldBlock, ErrorKind::TimedOut, ErrorKind::ConnectionReset, ErrorKind::Interrupted].into_iter().all(passing));
+        assert!(!passing(ErrorKind::NotConnected));
+    }
+
+    #[test]
+    fn a_stun_answer_cut_inside_its_padding_is_no_address() {
+        assert_eq!(stun_mapped_address(&[0x80, 0x22, 0, 1, b'x'], &[0; 12]), None);
     }
 }
