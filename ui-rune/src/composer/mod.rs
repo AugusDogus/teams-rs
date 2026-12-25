@@ -238,6 +238,19 @@ impl ComposeModel {
         self.reply_changes.insert(conversation.to_owned(), reply);
     }
 
+    /// The draft of conversation `from`, with its files, people and reply,
+    /// is `to`'s from now on.
+    pub(crate) fn rename(&mut self, from: &str, to: &str) {
+        self.drafts.rename(from, to);
+        if let Some(stash) = self.stashed.remove(from) {
+            self.stashed.insert(to.to_owned(), stash);
+        }
+        if let Some(reply) = self.draft_replies.get(from).cloned() {
+            self.note_reply(from, None);
+            self.note_reply(to, Some(reply));
+        }
+    }
+
     /// What the GPUI app's cache holds for the composers: the drafts and
     /// the custom emoji (read only). A cache on disk also gives the
     /// process its emoji table, which the send makes the official markup

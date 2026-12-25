@@ -153,8 +153,8 @@ impl Teams {
 
     /// The thread made for draft group `draft`'s first message takes the
     /// draft's place (the GPUI app's `draft_became`): its row, the pane
-    /// showing it, and its draft text; then the group is read as after
-    /// any membership change.
+    /// showing it, and its draft, with its files, people and reply; then
+    /// the group is read as after any membership change.
     pub fn draft_became(&mut self, draft: &str, thread: &str) {
         {
             let sidebar = &mut self.m.write().sidebar;
@@ -171,7 +171,7 @@ impl Teams {
                     m.panes[pane.ix()].rev += 1;
                 }
             }
-            m.compose.drafts.rename(draft, thread);
+            m.compose.rename(draft, thread);
         }
         self.after_membership_change();
     }
