@@ -208,6 +208,11 @@ impl BackgroundEffect {
             },
             _ => background,
         };
+        // One that failed is tried again. (Dropped first: letting it go says
+        // the segmenter is off, which a new one's word must come after.)
+        if self.official.as_ref().is_some_and(|official| official.failed()) {
+            self.official = None;
+        }
         if self.matting.is_none() && self.official.is_none() {
             match Plan::for_this_machine() {
                 plan if !plan.ready() => {

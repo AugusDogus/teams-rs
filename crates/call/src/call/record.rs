@@ -260,6 +260,29 @@ pub fn teams(request: Request, fallback: bool, notify: impl Fn(Status) + Send + 
     }
 }
 
+/// The directories recordings are being written to.
+static WRITING: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// A recording being written, until this is dropped.
+pub(crate) struct Writing(PathBuf);
+
+impl Writing {
+    pub(crate) fn begin(dir: &Path) -> Writing {
+        WRITING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(dir.to_owned());
+        Writing(dir.to_owned())
+    }
+
+    pub(crate) fn is_on(dir: &Path) -> bool {
+        WRITING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).iter().any(|at| at == dir)
+    }
+}
+
+impl Drop for Writing {
+    fn drop(&mut self) {
+        WRITING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).retain(|at| *at != self.0);
+    }
+}
+
 fn writer(mut request: Request, notify: Notify) -> Option<Sink> {
     let mut report = Report { notify: notify.clone(), status: None, connected: None, last_audio: None };
     request.dir = report.check("creating recording directory", reserve_dir(&request.dir))?;
@@ -267,6 +290,7 @@ fn writer(mut request: Request, notify: Notify) -> Option<Sink> {
     let started = Instant::now();
     let spawned = std::thread::Builder::new().name("teams-record".into()).spawn(move || {
         let dir = request.dir.clone();
+        let writing = Writing::begin(&dir);
         let mut writer = Writer::open(request, report);
         loop {
             match rx.recv_timeout(Duration::from_secs(1)) {
@@ -276,7 +300,9 @@ fn writer(mut request: Request, notify: Notify) -> Option<Sink> {
             }
             writer.report.check_audio(Instant::now());
         }
-        if writer.finish() {
+        let heard = writer.finish();
+        drop(writing);
+        if heard {
             crate::transcribe::transcribe(dir);
         }
     });

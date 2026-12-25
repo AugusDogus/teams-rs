@@ -354,7 +354,7 @@ fn run(dir: &Path, model: &Path) -> Result<()> {
     let meta: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("meta.json")).context("meta.json")?)?;
     // Its sound so far would be all the transcript ever had: the end of the
     // call asks for one, and finds this one made.
-    if meta.get("ended").is_none() && crate::call::media::in_call() {
+    if crate::call::record::Writing::is_on(dir) {
         anyhow::bail!("This call is still being recorded. Its transcript is made when it ends.");
     }
     let me = meta.get("me").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or("Me").to_string();
@@ -369,6 +369,9 @@ fn run(dir: &Path, model: &Path) -> Result<()> {
         let path = dir.join(name);
         if path.exists() { read_track(&path) } else { Ok(Vec::new()) }
     };
+    if !["others.wav", "me.wav"].iter().any(|name| dir.join(name).exists()) {
+        anyhow::bail!("The recording's sound is no longer there, so it cannot be transcribed. A transcript made before is unchanged.");
+    }
     let (others, mine) = (side("others.wav")?, side("me.wav")?);
     let total_ms = (others.len().max(mine.len()) as u64) * 1000 / 16_000;
 
@@ -716,11 +719,22 @@ mod tests {
             for i in 0..48_000 { w.write_sample(if i % 200 < 100 { 8000i16 } else { -8000 }).unwrap(); }
             w.finalize().unwrap();
         }
-        let _call = crate::call::media::InCall::begin();
+        let _writing = crate::call::record::Writing::begin(&dir);
         let (tx, rx) = std::sync::mpsc::channel();
         let at = dir.clone();
         std::thread::spawn(move || { let _ = tx.send(run(&at, Path::new("/nonexistent")).is_err()); });
         assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(5)), Ok(true));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_transcript_outlives_its_recordings_sound() {
+        let dir = std::env::temp_dir().join(format!("teams-soundless-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("meta.json"), r#"{"me":"Theo Hartley","ended":"2026-12-01T10:00:00Z"}"#).unwrap();
+        std::fs::write(dir.join("transcript.vtt"), "WEBVTT").unwrap();
+        assert!(run(&dir, Path::new("/nonexistent")).is_err());
+        assert_eq!(std::fs::read_to_string(dir.join("transcript.vtt")).unwrap(), "WEBVTT");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
