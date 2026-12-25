@@ -2345,7 +2345,18 @@ fn strip_code_block_placeholders(html: &str) -> String {
 /// `&` itself.
 fn entity(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Option<char> {
     let mut ahead = chars.clone();
-    let name: String = ahead.by_ref().take(10).take_while(|c| *c != ';').collect();
+    let mut name = String::new();
+    let mut terminated = false;
+    for c in ahead.by_ref().take(11) {
+        if c == ';' {
+            terminated = true;
+            break;
+        }
+        name.push(c);
+    }
+    if !terminated {
+        return Some('&');
+    }
     let number = |digits: &str, radix| u32::from_str_radix(digits, radix).ok().and_then(char::from_u32).filter(|c| !c.is_control() || matches!(c, '\t' | '\n' | '\r'));
     let found = match name.as_str() {
         "amp" => Some('&'),
@@ -2368,8 +2379,7 @@ fn entity(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Option<char> 
             None => None,
         },
     };
-    // Its `;` is what ended the name, or it is none.
-    match found.filter(|_| chars.clone().nth(name.chars().count()) == Some(';')) {
+    match found {
         Some(c) => {
             *chars = ahead;
             match c {
@@ -3311,6 +3321,7 @@ mod round_trip_tests {
         assert_eq!(html_to_text("<p>Don&#8217;t&#160;ship &#x2014; &rsquo;til</p>"), "Don\u{2019}t ship \u{2014} \u{2019}til");
         assert_eq!(html_to_text("R&D budget is set; go"), "R&D budget is set; go");
         assert_eq!(html_to_markdown("<p>&amp;lt; &bogus; AT&T</p>"), "&lt; &bogus; AT&T");
+        assert_eq!(html_to_text("&#000000039;"), "'");
     }
 
     #[test]

@@ -202,7 +202,7 @@ impl TokenManager {
         // together the first to land rotates it: a late one never puts an
         // older session back over a renewed one.
         let mut inner = self.inner.lock().await;
-        if let Some(new_rt) = body.refresh_token.filter(|_| inner.session.refresh_token == session.refresh_token) {
+        if let Some(new_rt) = body.refresh_token.filter(|_| _renewing.is_some() || inner.session.refresh_token == session.refresh_token) {
             inner.session.refresh_token = new_rt;
             match self.rotation {
                 Rotation::Persisted => {

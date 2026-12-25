@@ -942,7 +942,6 @@ async fn run_call(
     let mut camera_on = early_camera.is_some();
     // The camera and mute as last set, carried onto a renegotiated session.
     let mut camera_device: Option<(CameraSource, crate::call::background::Background)> = early_camera;
-    let mut muted = mic.muted();
     // We told Teams the share slot is live; retracted when capture ends.
     let mut share_signaled = false;
     // Camera/share toggled before media was up: signal once it is. (Doing it
@@ -1250,7 +1249,7 @@ async fn run_call(
                     Some(CallControl::MuteChanged) => {
                         // The handle has stopped the audio; the roster (mute
                         // icon) is told via endpoint state.
-                        muted = mic.muted();
+                        let muted = mic.muted();
                         log::info!("mic {}", if muted { "muted" } else { "unmuted" });
                         state_seq += 1;
                         let _ = endpoint.send(EndpointNote::State { seq: state_seq, muted: Some(muted) });
@@ -2697,6 +2696,7 @@ async fn ring_until_answered(
         remote_offer: Some(standard.clone()),
         slots: VideoSlots::from_offer(&invite.offer),
         remote_ranges: sdp::ssrc_ranges(&invite.offer),
+        muted: true,
         ..media
     };
     let answered = tokio::task::spawn_blocking(move || {
