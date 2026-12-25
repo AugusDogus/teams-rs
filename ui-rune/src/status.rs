@@ -79,10 +79,9 @@ impl Status {
         }
     }
 
-    pub fn pushes_on(&mut self) {
-        if let Some(link) = self.link_mut() {
-            link.pushes = true;
-        }
+    /// The push channel connected; whether it had before.
+    pub fn pushes_on(&mut self) -> bool {
+        self.link_mut().is_some_and(|link| std::mem::replace(&mut link.pushes, true))
     }
 
     /// Already online with a recorded refresh and no failure or partial

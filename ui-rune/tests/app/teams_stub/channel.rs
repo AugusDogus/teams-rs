@@ -57,8 +57,29 @@ async fn an_open_channel_is_polled_every_minute() {
 async fn an_open_channel_is_read_again_when_pushes_come_back() {
     let (service, client) = Service::start(Mode::Observer).await;
     let (mut rt, handle) = headless_online("ChannelReconnect", testing::channel, client, Role::Observer { live_refused: None });
-    let connected = TrouterEvent { conversation_id: String::new(), kind: PushKind::Connected { surl: "https://fx.example/callback".to_owned() } };
-    rt.update_if(|s, _| s.on_pushes(vec![connected]));
-    let seen = service.drive(&mut rt, &handle, |path, _| if path.starts_with(POSTS) { ("200 OK", r#"{"posts":[]}"#.to_owned()) } else { ("404 Not Found", String::new()) }).await;
-    assert_eq!(seen.iter().filter(|r| is_posts(&service, r)).count(), 2, "both pages");
+    let posts = |path: &str| if path.starts_with(POSTS) { ("200 OK", r#"{"posts":[]}"#.to_owned()) } else { ("404 Not Found", String::new()) };
+    // The start reads the channel itself, so only a later connection does.
+    for pages in [0, 2] {
+        let connected = TrouterEvent { conversation_id: String::new(), kind: PushKind::Connected { surl: "https://fx.example/callback".to_owned() } };
+        rt.update_if(|s, _| s.on_pushes(vec![connected]));
+        let seen = service.drive(&mut rt, &handle, |path, _| posts(path)).await;
+        assert_eq!(seen.iter().filter(|r| is_posts(&service, r)).count(), pages);
+    }
+}
+
+#[tokio::test]
+async fn a_channel_that_failed_to_load_is_tried_again_as_soon_as_a_chat() {
+    let (service, client) = Service::start(Mode::Observer).await;
+    let (mut rt, handle) = headless_online("ChannelFailed", testing::channel, client, Role::Observer { live_refused: None });
+    let mut read_at = Vec::new();
+    for tick in 0..=10 {
+        rt.update(|s, _| {
+            s.on_tick();
+        });
+        let seen = service.drive(&mut rt, &handle, |_, _| ("500 Internal Server Error", String::new())).await;
+        if seen.iter().any(|r| is_posts(&service, r)) {
+            read_at.push(tick);
+        }
+    }
+    assert_eq!(read_at, [0, 5, 10]);
 }

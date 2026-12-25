@@ -130,13 +130,14 @@ impl Teams {
                 // Whatever was sent while the channel was down is only to be
                 // had by asking; presence is subscribed to afresh.
                 log::info!("push channel connected: asking what changed meanwhile");
-                self.m.write().status.pushes_on();
+                let again = self.m.write().status.pushes_on();
                 burst.other += 1;
                 burst.rows = true;
                 burst.updates = true;
-                // An open chat's poll is never far off; a channel's is.
+                // An open chat's poll is never far off; a channel's is. The
+                // first connection follows the start's own read.
                 for pane in Pane::ALL {
-                    burst.reload[pane.ix()] |= self.channel_open(pane);
+                    burst.reload[pane.ix()] |= again && self.channel_shown(pane);
                 }
                 self.on_push_channel(surl);
                 burst.followed = true;
