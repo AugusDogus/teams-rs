@@ -339,8 +339,11 @@ fn a_workflows_card_survives_message_filtering_and_draws_in_the_transcript() {
 /// megabytes, nested as deep as they may go.)
 #[test]
 fn a_message_nested_thousands_deep_is_drawn() {
-    for tag in ["i", "blockquote", "div", "table><tr><td", "span"] {
-        let html = format!("{}deep{}", format!("<{tag}>").repeat(5_000), "</b>");
+    let nested = ["<i>", "<blockquote>", "<div>", "<table><tr><td>", "<span>"].map(|tags| tags.repeat(5_000));
+    // A table opened where few more levels fit keeps its words too.
+    let late_table = (56..66).map(|n| "<div>".repeat(n) + "<table><tbody><tr><td>");
+    for tags in nested.into_iter().chain(late_table) {
+        let html = tags + "deep</b>";
         std::thread::Builder::new()
             .stack_size(2 << 20)
             .spawn(move || {
@@ -356,6 +359,6 @@ fn a_message_nested_thousands_deep_is_drawn() {
             })
             .expect("a thread")
             .join()
-            .expect(tag);
+            .expect("drawn");
     }
 }
