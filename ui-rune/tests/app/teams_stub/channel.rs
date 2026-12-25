@@ -1,0 +1,54 @@
+//! An open channel's posts: both pages asked for at once, and polled less
+//! often than a chat, whose poll is a delta.
+
+use teams_rune::testing::INCIDENTS;
+
+use super::*;
+
+const POSTS: &str = "/api/csa/amer/api/v1/containers/";
+
+fn is_posts(service: &Service, request: &super::super::notes_stub::Asked) -> bool {
+    service.path_of(request).starts_with(POSTS)
+}
+
+#[tokio::test]
+async fn a_channels_two_pages_are_asked_for_together() {
+    let (service, client) = Service::start(Mode::Observer).await;
+    let both = async {
+        let mut open = Vec::new();
+        // Neither is answered until both have come.
+        for _ in 0..2 {
+            let (mut stream, _) = timeout(WAIT, service.listener.accept()).await.expect("both pages due").expect("accept");
+            let request = super::super::notes_stub::read_request(&mut stream).await.expect("a request");
+            assert!(is_posts(&service, &request));
+            open.push((stream, service.path_of(&request).to_owned()));
+        }
+        assert!(open.iter().any(|(_, p)| p.contains("modality=conversational")) && open.iter().any(|(_, p)| p.contains("threadedPostsOnly=true")));
+        for (mut stream, path) in open {
+            let id = if path.contains("threadedPostsOnly") { "2" } else { "1" };
+            let body = json!({"posts": [{"id": id, "message": stub_message(1, "fx-clara", "Clara Whitmore", "A post")}]}).to_string();
+            let response = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            stream.write_all(response.as_bytes()).await.expect("answer");
+        }
+    };
+    let (posts, ()) = tokio::join!(client.get_channel_posts(INCIDENTS, "fx-team"), both);
+    let ids: Vec<String> = posts.expect("both pages").posts.into_iter().map(|p| p.id).collect();
+    assert_eq!(ids, ["1", "2"], "the roots, then the threaded posts");
+}
+
+#[tokio::test]
+async fn an_open_channel_is_polled_every_minute() {
+    let (service, client) = Service::start(Mode::Observer).await;
+    let (mut rt, handle) = headless_online("ChannelPoll", testing::channel, client, Role::Observer { live_refused: None });
+    let mut read_at = Vec::new();
+    for tick in 0..=40 {
+        rt.update(|s, _| {
+            s.on_tick();
+        });
+        let seen = service.drive(&mut rt, &handle, |path, _| if path.starts_with(POSTS) { ("200 OK", r#"{"posts":[]}"#.to_owned()) } else { ("404 Not Found", String::new()) }).await;
+        if seen.iter().any(|r| is_posts(&service, r)) {
+            read_at.push(tick);
+        }
+    }
+    assert_eq!(read_at, [0, 20, 40], "ticks are 3 s");
+}

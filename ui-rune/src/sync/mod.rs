@@ -181,6 +181,11 @@ pub enum Older {
 #[cfg(not(target_arch = "wasm32"))]
 pub const TICK: std::time::Duration = std::time::Duration::from_secs(3);
 
+/// How often the poll reads an open channel, in ticks (a minute): its posts
+/// come whole, two pages of 40 with their replies, where a chat's poll asks
+/// only for what changed. A push reads it at once either way.
+const CHANNEL_TICKS: u64 = 20;
+
 /// How long a load may take before anything shows for it, in seconds.
 const LOADING_DELAY: f64 = teams_model::motion::LOADING_DELAY.as_secs_f64();
 
@@ -227,7 +232,7 @@ impl Teams {
     }
 
     /// The poll that backs the push channel up, every [`TICK`] as the GPUI
-    /// app's: the open conversations every 15 s, the sidebar every 30 s,
+    /// app's: the open chats every 15 s, a channel every minute, the sidebar every 30 s,
     /// the presence of the people in view every 60 s, with a subscription
     /// for whoever is new, and the live copy's heartbeat every five
     /// minutes. Typists time out on the window's own timers.
@@ -236,7 +241,10 @@ impl Teams {
         self.m.write_here().sync.ticks += 1;
         if n.is_multiple_of(5) {
             for pane in Pane::ALL {
-                self.load_messages(pane, true);
+                let channel = self.open_id(pane).is_some_and(|id| self.m.read().sidebar.team_of(&id).is_some());
+                if !channel || n.is_multiple_of(CHANNEL_TICKS) {
+                    self.load_messages(pane, true);
+                }
             }
         }
         if n.is_multiple_of(10) {

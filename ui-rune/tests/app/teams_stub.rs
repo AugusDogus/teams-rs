@@ -3,6 +3,7 @@
 //! Rune drains the result on its own AppHandle queue. Never start Trouter.
 
 mod apps;
+mod channel;
 mod draft_feed;
 mod history;
 mod local_emoji;
@@ -111,6 +112,7 @@ impl Service {
                         // gateway, app catalog and custom emoji use ordinary HTTP.
                         let ordinary = path.starts_with("/api/mt/amer/beta/users/fetchShortProfile?")
                             || (path.ends_with("/threads") && !request.body.contains("fixedRoster"))
+                            || path.starts_with("/api/csa/amer/api/v1/containers/")
                             || path.starts_with("/v1/objects/") || path.ends_with("/customemoji/metadata")
                             || path.starts_with("/v1.0/appCatalogs/") || path.starts_with("/v1.0/me/onlineMeetings") || path.starts_with("/_api/");
                         assert_eq!(request.header("behavioroverride"), (!ordinary && !path.starts_with("/ups/")).then_some("redirectAs404"));
