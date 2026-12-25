@@ -682,6 +682,20 @@ fn a_restored_draft_never_sends_a_token_with_no_picture() {
 }
 
 #[test]
+fn picking_a_namesake_mentions_the_one_picked_last() {
+    let mut rt = composing(DESIGN_REVIEW);
+    rt.update(|s, _| { s.m.write().sidebar.names.insert("fx-sam".into(), "Clara Whitmore".into()); });
+    for id in ["fx-lena", "fx-sam"] {
+        rt.update(|s, _| s.composer_mut(Pane::Main).set_text(""));
+        typed(&mut rt, "@Clara");
+        rt.update(move |s, _| s.pick_mention(Pane::Main, id));
+    }
+    rt.update(|s, _| assert!(s.send_now(Pane::Main)));
+    let Some(teams_rune::Sending::Message { outgoing, .. }) = &rt.state.composer(Pane::Main).sending else { panic!("not sent") };
+    assert!(outgoing.mentions.as_deref().is_some_and(|m| m.contains("fx-sam")));
+}
+
+#[test]
 fn a_reply_begun_from_an_edit_keeps_the_draft() {
     let mut rt = composing(DESIGN_REVIEW);
     typed(&mut rt, "half a thought");
