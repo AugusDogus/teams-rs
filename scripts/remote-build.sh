@@ -86,7 +86,41 @@ fi
 # Cargo's lines without the ones that only say it is busy. (grep fails when
 # nothing is left to print, which is no failure of cargo's.)
 QUIETLY="2>&1 | { grep -v '^\s*Compiling\|^\s*Downloaded\|^\s*Downloading' || true; }"
-INNER="set -o pipefail; $CARGO ${ARGS[*]@Q} $QUIETLY"
+# Prune stale incremental caches and superseded per-crate build hashes (>3 days
+# old beyond the 4 newest per package) so long-lived remote targets stay bounded.
+PRUNE='python3 -c "
+import shutil, time
+from pathlib import Path
+now, age = time.time(), 3 * 86400
+for t in (\"target\", \"ui-rune/target\", \"ui-rune/web/target\"):
+    root = Path(t)
+    if not root.is_dir():
+        continue
+    for prof in root.iterdir():
+        if not prof.is_dir():
+            continue
+        inc = prof / \"incremental\"
+        if inc.is_dir():
+            for d in inc.iterdir():
+                if d.is_dir() and now - d.stat().st_mtime > age:
+                    shutil.rmtree(d, ignore_errors=True)
+        bld = prof / \"build\"
+        if bld.is_dir():
+            for pkg in bld.iterdir():
+                if not pkg.is_dir():
+                    continue
+                hashes = sorted((h for h in pkg.iterdir() if h.is_dir()), key=lambda p: p.stat().st_mtime, reverse=True)
+                for h in hashes[4:]:
+                    if now - h.stat().st_mtime > age:
+                        shutil.rmtree(h, ignore_errors=True)
+linux = Path(\"ui-rune/target/linux\")
+if linux.is_dir():
+    revs = sorted((d for d in linux.iterdir() if d.is_dir() and d.name.startswith(\"rune-\")), key=lambda p: p.stat().st_mtime, reverse=True)
+    for d in revs[2:]:
+        if now - d.stat().st_mtime > age:
+            shutil.rmtree(d, ignore_errors=True)
+" 2>/dev/null || true'
+INNER="set -o pipefail; $CARGO ${ARGS[*]@Q} $QUIETLY; rc=\$?; if [ \$rc -eq 0 ]; then $PRUNE; fi; exit \$rc"
 ssh "$HOST" "docker run --rm -v '$DIR':/work \
   -v teams-cargo-registry:/root/.cargo/registry -v teams-cargo-git:/root/.cargo/git \
   -v teams-build-cache:/root/.cache \

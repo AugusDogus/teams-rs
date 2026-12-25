@@ -49,6 +49,34 @@ class Scripts(unittest.TestCase):
         self.stub("cargo", 'printf "<%s>\\n" "$@"')
         self.assertIn("<two words>", self.run_script("remote-build.sh", "test", "--", "--skip", "two words").stdout)
 
+    def test_remote_build_prunes_stale_target_caches_while_keeping_recent_and_newest_hashes(self):
+        self.stub("cargo", "exit 0")
+        now = int(os.path.getmtime(self.host))
+        old = now - 5 * 86400
+        inc_old = self.host / "ui-rune/target/debug/incremental/old-session"
+        inc_new = self.host / "ui-rune/target/debug/incremental/new-session"
+        for d in (inc_old, inc_new):
+            d.mkdir(parents=True)
+        os.utime(inc_old, (old, old))
+        # Five old hashes for one package: newest 4 stay, oldest 5th is pruned.
+        pkg = self.host / "ui-rune/target/debug/build/teams-rune"
+        hashes = [pkg / f"h{i}" for i in range(5)]
+        for i, h in enumerate(hashes):
+            h.mkdir(parents=True)
+            t = old - (4 - i) * 60
+            os.utime(h, (t, t))
+        # Single old hash for an unchanged dependency is always kept.
+        single = self.host / "ui-rune/target/debug/build/ort-sys/only"
+        single.mkdir(parents=True)
+        os.utime(single, (old, old))
+        self.assertEqual(self.run_script("remote-build.sh", "check").returncode, 0)
+        self.assertFalse(inc_old.exists())
+        self.assertTrue(inc_new.exists())
+        self.assertFalse(hashes[0].exists())
+        for h in hashes[1:]:
+            self.assertTrue(h.exists())
+        self.assertTrue(single.exists())
+
     def test_a_failed_tear_install_does_not_run_the_tear_before_it(self):
         text = (scripts / "tear.sh").read_text().replace("/root/.cache", str(self.host / "cache"))
         shutil.copytree(scripts.parent / "ui-rune", self.root / "ui-rune", dirs_exist_ok=True, ignore=lambda d, names: [n for n in names if n != "Cargo.toml"])
