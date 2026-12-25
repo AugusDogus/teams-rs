@@ -48,6 +48,8 @@ pub struct Suggestions {
     /// For the optional attendees' field.
     pub optional: bool,
     pub people: Vec<Person>,
+    /// The lookup they answer (`NewEventUi::attendee_seq`).
+    asked: u64,
 }
 
 /// The form's fields and lookups, which outlive it.
@@ -200,7 +202,7 @@ impl Teams {
         let Some(draft) = self.new_event_draft() else { return false };
         let picked: Vec<&str> = draft.invited().map(|p| p.object_id.as_str()).collect();
         let people: Vec<Person> = people.into_iter().filter(|p| !picked.contains(&p.object_id.as_str())).take(ne::SUGGESTIONS).collect();
-        self.ui.layers.event_picker = (!people.is_empty()).then_some(Suggestions { optional, people });
+        self.ui.layers.event_picker = (!people.is_empty()).then_some(Suggestions { optional, people, asked: seq });
         true
     }
 
@@ -222,9 +224,13 @@ impl Teams {
         gone
     }
 
-    /// Enter in an attendee field takes the first suggestion.
+    /// Enter in an attendee field takes the first suggestion for what is
+    /// typed. (Those for what was typed before show until it is in.)
     pub fn pick_first_attendee(&mut self) {
-        let Some(Suggestions { optional, people, .. }) = self.ui.layers.event_picker.clone() else { return };
+        let Some(Suggestions { optional, people, asked }) = self.ui.layers.event_picker.clone() else { return };
+        if asked != self.ui.new_event.attendee_seq {
+            return;
+        }
         if let Some(p) = people.into_iter().next() {
             self.add_event_attendee(p, optional);
         }

@@ -358,3 +358,30 @@ fn narrow_event_keeps_controls_in_the_dialog_and_preview_below_the_form() {
         assert_eq!(label, format!("Remove {}", teams_model::streamer::scramble("Clara Whitmore")));
     }
 }
+
+#[test]
+fn enter_does_not_take_a_suggestion_for_other_words() {
+    let mut rt = opened();
+    rt.update(|s, _| {
+        s.ui.new_event.title.focused = false;
+        s.ui.new_event.attendee = TextEdit::new("le");
+        s.ui.new_event.attendee.focused = true;
+        s.attendee_query_changed(false);
+        let seq = s.ui.new_event.attendee_seq;
+        s.on_attendee_results(seq, false, Ok(fx::people()));
+        s.ui.new_event.attendee.replace_text("leo");
+        s.attendee_query_changed(false);
+        s.pick_first_attendee();
+    });
+    assert!(rt.state.new_event_draft().expect("form").required.is_empty());
+}
+
+#[test]
+fn an_evening_meeting_is_not_drawn_on_the_next_morning() {
+    let mut s = fx::shown(CalView::WorkWeek);
+    s.open_new_event_at(Some((at(28, 20, 0), at(28, 21, 0))));
+    s.set_event_view(EventView::Scheduler);
+    let mut rt = testing::runtime(s);
+    settle(&mut rt);
+    assert!(rt.find("ev-sched-window").is_none());
+}
