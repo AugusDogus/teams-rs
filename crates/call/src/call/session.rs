@@ -268,7 +268,8 @@ mod target_tests {
 }
 
 enum CallControl {
-    SetMuted(bool),
+    /// The user muted or unmuted: [`MicSwitch`] has which.
+    MuteChanged,
     /// Turn the camera on (from a source, under a background effect) or off.
     SetCamera(Option<(CameraSource, crate::call::background::Background)>),
     /// Change the running camera's background effect.
@@ -297,17 +298,66 @@ pub struct CallHandle {
     /// running call, learned from the join for a meeting link.
     thread: watch::Receiver<Option<String>>,
     control: mpsc::UnboundedSender<CallControl>,
-    /// Local mic activity, published by the media plane once it's up.
-    local: Arc<std::sync::Mutex<Option<LocalMic>>>,
+    mic: Arc<MicSwitch>,
+}
+
+/// The local mic as the handle and the call's loop share it. Muting goes
+/// straight to the media plane from here: the loop may be some seconds
+/// into a request, and until it came back the mic was still sending.
+struct MicSwitch {
+    /// What the user last asked for; every media session is given it.
+    muted: std::sync::atomic::AtomicBool,
+    /// Its activity, published by the media plane once it's up.
+    local: std::sync::Mutex<Option<LocalMic>>,
+}
+
+impl MicSwitch {
+    fn new(muted: bool) -> Self {
+        Self { muted: std::sync::atomic::AtomicBool::new(muted), local: std::sync::Mutex::new(None) }
+    }
+
+    fn muted(&self) -> bool {
+        self.muted.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn set_muted(&self, muted: bool) {
+        // Under the lock, so a session taking over meanwhile starts with it.
+        let local = self.local.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.muted.store(muted, std::sync::atomic::Ordering::Relaxed);
+        if let Some(mic) = local.as_ref() {
+            mic.muted.store(muted, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    /// `mic` is the call's from now on, muted if the user has muted.
+    fn publish(&self, mic: LocalMic) {
+        let mut local = self.local.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        mic.muted.store(self.muted(), std::sync::atomic::Ordering::Relaxed);
+        *local = Some(mic);
+    }
 }
 
 /// Snapshot handles for the local mic (shared atomics from the media plane).
 struct LocalMic {
+    muted: Arc<std::sync::atomic::AtomicBool>,
     speaking: Arc<std::sync::atomic::AtomicBool>,
     level: Arc<std::sync::atomic::AtomicU32>,
     remote_speaking: Arc<std::sync::atomic::AtomicBool>,
     sharing: Arc<std::sync::atomic::AtomicBool>,
     video: Arc<std::sync::Mutex<VideoState>>,
+}
+
+impl LocalMic {
+    fn of(call: &RustMedia) -> Self {
+        Self {
+            muted: call.muted_flag(),
+            speaking: call.speaking_flag(),
+            level: call.level_word(),
+            remote_speaking: call.remote_speaking_flag(),
+            sharing: call.sharing_flag(),
+            video: call.video_state(),
+        }
+    }
 }
 
 impl CallHandle {
@@ -339,7 +389,8 @@ impl CallHandle {
 
     /// Whether our mic currently hears speech (RNNoise VAD, gated by mute).
     pub fn is_speaking(&self) -> bool {
-        self.local
+        self.mic
+            .local
             .lock()
             .ok()
             .and_then(|l| l.as_ref().map(|m| m.speaking.load(std::sync::atomic::Ordering::Relaxed)))
@@ -349,7 +400,8 @@ impl CallHandle {
     /// Whether audio is currently arriving from the meeting (someone else is
     /// talking). One flag for the whole mix: the SFU doesn't tell us who.
     pub fn remote_speaking(&self) -> bool {
-        self.local
+        self.mic
+            .local
             .lock()
             .ok()
             .and_then(|l| l.as_ref().map(|m| m.remote_speaking.load(std::sync::atomic::Ordering::Relaxed)))
@@ -359,7 +411,8 @@ impl CallHandle {
     /// Whether a screen share is actually running (false again once the
     /// capture ends, including when the source picker was cancelled).
     pub fn is_sharing(&self) -> bool {
-        self.local
+        self.mic
+            .local
             .lock()
             .ok()
             .and_then(|l| l.as_ref().map(|m| m.sharing.load(std::sync::atomic::Ordering::Relaxed)))
@@ -368,7 +421,8 @@ impl CallHandle {
 
     /// Local mic level 0.0..1.0 for a meter.
     pub fn mic_level(&self) -> f32 {
-        self.local
+        self.mic
+            .local
             .lock()
             .ok()
             .and_then(|l| l.as_ref().map(|m| f32::from_bits(m.level.load(std::sync::atomic::Ordering::Relaxed))))
@@ -384,7 +438,8 @@ impl CallHandle {
     /// Register the window's pump before copying the latest slots, so a
     /// frame arriving between the copy and parking cannot be missed.
     pub fn read_video_frames(&self, pump: Option<&Arc<std::thread::Thread>>) -> Vec<(usize, teams_model::call::SlotFrame)> {
-        self.local
+        self.mic
+            .local
             .lock()
             .ok()
             .and_then(|l| {
@@ -418,9 +473,11 @@ impl CallHandle {
         let _ = self.control.send(CallControl::SetScreenShare(on));
     }
 
-    /// Mute or unmute the local mic (updates our endpoint state).
+    /// Mute or unmute the local mic: here and now, and the roster's icon
+    /// (our endpoint state) when the call's loop comes to it.
     pub fn set_muted(&self, muted: bool) {
-        let _ = self.control.send(CallControl::SetMuted(muted));
+        self.mic.set_muted(muted);
+        let _ = self.control.send(CallControl::MuteChanged);
     }
 
     /// Switch the mic and/or speaker mid-call (`None` = system default).
@@ -450,6 +507,7 @@ impl CallHandle {
     }
 
     pub fn leave(&self) {
+        self.mic.set_muted(true);
         let _ = self.control.send(CallControl::Leave);
     }
 
@@ -457,7 +515,7 @@ impl CallHandle {
     /// `Ended`/`Failed`). Use this on app shutdown so the process doesn't exit
     /// before the request goes out, which would leave a ghost participant.
     pub async fn leave_and_wait(&self) {
-        let _ = self.control.send(CallControl::Leave);
+        self.leave();
         let mut state = self.state.clone();
         while !matches!(&*state.borrow(), CallState::Ended | CallState::Failed(_)) {
             if state.changed().await.is_err() {
@@ -469,7 +527,7 @@ impl CallHandle {
 
 impl Drop for CallHandle {
     fn drop(&mut self) {
-        let _ = self.control.send(CallControl::Leave);
+        self.leave();
     }
 }
 
@@ -491,12 +549,12 @@ pub fn join_call(
     let (roster_tx, roster_rx) = watch::channel(Vec::new());
     let (thread_tx, thread_rx) = watch::channel(target.thread_id());
     let (ctl_tx, ctl_rx) = mpsc::unbounded_channel();
-    let local: Arc<std::sync::Mutex<Option<LocalMic>>> = Arc::new(std::sync::Mutex::new(None));
+    let mic = Arc::new(MicSwitch::new(media.muted));
     let state_for_err = state_tx.clone();
-    let local2 = local.clone();
+    let mic2 = mic.clone();
     let offered = Arc::new(std::sync::atomic::AtomicBool::new(false));
     rt.spawn(async move {
-        let feeds = CallFeeds { state: state_tx, roster: roster_tx, thread: thread_tx, control: ctl_rx, local: local2, offered: offered.clone() };
+        let feeds = CallFeeds { state: state_tx, roster: roster_tx, thread: thread_tx, control: ctl_rx, mic: mic2, offered: offered.clone() };
         if let Err(e) = run_call(tokens, my_id, my_name, target, media, feeds, warm).await {
             log::warn!("call failed: {e:#}");
             // A meeting whose offer went to the server and never connected:
@@ -517,7 +575,7 @@ pub fn join_call(
         roster: roster_rx,
         thread: thread_rx,
         control: ctl_tx,
-        local,
+        mic,
     }
 }
 
@@ -532,7 +590,7 @@ pub fn stub_call(thread: Option<String>, roster: Vec<CallParticipant>) -> CallHa
     let (thread_tx, thread) = watch::channel(thread);
     let (control, ctl_rx) = mpsc::unbounded_channel();
     std::mem::forget((state_tx, roster_tx, thread_tx, ctl_rx));
-    CallHandle { state, roster, thread, control, local: Arc::new(std::sync::Mutex::new(None)) }
+    CallHandle { state, roster, thread, control, mic: Arc::new(MicSwitch::new(false)) }
 }
 
 /// Set once a meeting's join with the web client's video sections has
@@ -546,7 +604,7 @@ struct CallFeeds {
     roster: watch::Sender<Vec<CallParticipant>>,
     thread: watch::Sender<Option<String>>,
     control: mpsc::UnboundedReceiver<CallControl>,
-    local: Arc<std::sync::Mutex<Option<LocalMic>>>,
+    mic: Arc<MicSwitch>,
     /// Set when a meeting's offer with the web client's video sections has
     /// gone to the server.
     offered: Arc<std::sync::atomic::AtomicBool>,
@@ -630,7 +688,7 @@ async fn run_call(
     feeds: CallFeeds,
     warm: Option<Arc<CallingSession>>,
 ) -> Result<()> {
-    let CallFeeds { state: state_tx, roster: roster_tx, thread: thread_tx, mut control, local, offered } = feeds;
+    let CallFeeds { state: state_tx, roster: roster_tx, thread: thread_tx, mut control, mic, offered } = feeds;
     let started = std::time::Instant::now();
     let http = reqwest::Client::new();
 
@@ -775,15 +833,7 @@ async fn run_call(
     let mut slots = call.slots();
     // Each slot's mid on the wire (an answered offer's are the offerer's).
     let mut mids = call.wire_mids();
-    if let Ok(mut l) = local.lock() {
-        *l = Some(LocalMic {
-            speaking: call.speaking_flag(),
-            level: call.level_word(),
-            remote_speaking: call.remote_speaking_flag(),
-            sharing: call.sharing_flag(),
-            video: call.video_state(),
-        });
-    }
+    mic.publish(LocalMic::of(&call));
     let shaped = if slots.for_meeting() { sdp::to_meeting_offer(&raw_offer) } else { sdp::to_teams_offer(&raw_offer) };
     // (What a later offer of ours in a call we placed is shaped as.)
     let first_offer = (direct).then(|| shaped.clone());
@@ -1037,15 +1087,7 @@ async fn run_call(
                                 slots = call.slots();
                                 mids = call.wire_mids();
                                 mcp_rx = call.mcp_events();
-                                if let Ok(mut l) = local.lock() {
-                                    *l = Some(LocalMic {
-                                        speaking: call.speaking_flag(),
-                                        level: call.level_word(),
-                                        remote_speaking: call.remote_speaking_flag(),
-                                        sharing: call.sharing_flag(),
-                                        video: call.video_state(),
-                                    });
-                                }
+                                mic.publish(LocalMic::of(&call));
                                 // The slots are re-requested on the new
                                 // transport; their stream ids are the
                                 // sections', which the mixer's offer keeps.
@@ -1203,12 +1245,11 @@ async fn run_call(
                         let _ = state_tx.send(CallState::Ended);
                         return Ok(());
                     }
-                    Some(CallControl::SetMuted(now_muted)) => {
-                        // Both halves: stop the audio at the pipeline, and tell
-                        // the roster (mute icon) via endpoint state.
-                        muted = now_muted;
+                    Some(CallControl::MuteChanged) => {
+                        // The handle has stopped the audio; the roster (mute
+                        // icon) is told via endpoint state.
+                        muted = mic.muted();
                         log::info!("mic {}", if muted { "muted" } else { "unmuted" });
-                        call.set_muted(muted);
                         state_seq += 1;
                         let _ = endpoint.send(EndpointNote::State { seq: state_seq, muted: Some(muted) });
                         None
@@ -3253,6 +3294,50 @@ mod roster_tests {
     fn our_own_endpoint_does_not_count() {
         let parts = roster(json!({ "mine": { "endpointState": { "state": { "isMuted": true } } } }));
         assert!(!participants_from(&parts, "mine")[0].muted);
+    }
+}
+
+#[cfg(test)]
+mod mute_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    fn session(muted: &Arc<AtomicBool>) -> LocalMic {
+        LocalMic {
+            muted: muted.clone(),
+            speaking: Default::default(),
+            level: Default::default(),
+            remote_speaking: Default::default(),
+            sharing: Default::default(),
+            video: Default::default(),
+        }
+    }
+
+    /// Nobody reads `_orders`, as the call's loop does not while it waits
+    /// on a request (one was seen to take eleven seconds).
+    #[test]
+    fn the_mic_is_muted_while_the_calls_loop_is_busy() {
+        let (_state, state) = watch::channel(CallState::Connected);
+        let (_roster, roster) = watch::channel(Vec::new());
+        let (_thread, thread) = watch::channel(None);
+        let (control, _orders) = mpsc::unbounded_channel();
+        let mic = Arc::new(MicSwitch::new(false));
+        let handle = CallHandle { state, roster, thread, control, mic: mic.clone() };
+        let first = Arc::new(AtomicBool::new(false));
+        mic.publish(session(&first));
+
+        handle.set_muted(true);
+        assert!(first.load(Ordering::Relaxed), "the encode threads are told at once");
+
+        // The call moves to another session, made before the mute.
+        let second = Arc::new(AtomicBool::new(false));
+        mic.publish(session(&second));
+        assert!(second.load(Ordering::Relaxed), "a session taking over starts muted");
+
+        handle.set_muted(false);
+        assert!(!second.load(Ordering::Relaxed));
+        handle.leave();
+        assert!(second.load(Ordering::Relaxed), "nothing is sent once the user has left");
     }
 }
 
