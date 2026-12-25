@@ -122,7 +122,9 @@ impl PeopleCard {
         match (self.status_now.as_str(), change) {
             ("Busy", Some(c)) => {
                 let c_theirs = c + Duration::minutes((offset * 60.) as i64);
-                if end.is_some_and(|end| c_theirs.time() >= end) {
+                if c_theirs.date() > theirs.date() {
+                    (0..7).map(|n| c_theirs.date() + Duration::days(n)).find(|d| working(*d)).map(on)
+                } else if end.is_some_and(|end| c_theirs.time() >= end) {
                     next_working.map(on)
                 } else {
                     change_shown.map(|e| format!("Free at {e}"))
@@ -202,6 +204,12 @@ mod availability_tests {
     fn busy_now_names_when_they_are_free() {
         let c = card("Busy", "Free", "2026-10-20T20:30:00");
         assert_eq!(c.next_availability(at(MID_AFTERNOON), chicago()).as_deref(), Some("Free at 3:30 PM"));
+    }
+
+    #[test]
+    fn busy_past_midnight_names_the_day_they_are_free() {
+        let c = card("Busy", "Free", "2026-10-21T05:00:00");
+        assert_eq!(c.next_availability(at(MID_AFTERNOON), chicago()).as_deref(), Some("Free on Oct 21"));
     }
 
     #[test]
