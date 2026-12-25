@@ -945,7 +945,15 @@ pub fn emoji_run(html: &str) -> Vec<String> {
     if !big_emoji(html) || html.contains("<br") || html.matches("<p").count() > 1 {
         return Vec::new();
     }
-    html.match_indices("/emoticons/").filter_map(|(i, pat)| html[i + pat.len()..].split('/').next().map(str::to_string)).collect()
+    html.match_indices("/emoticons/").filter_map(|(i, pat)| emoticon_key_of(html[i + pat.len()..].split('"').next()?)).collect()
+}
+
+/// The key of the emoticon whose picture is at `path` under the CDN's
+/// emoticons, tone and all (what [`emoticon_asset_url`] made it from).
+fn emoticon_key_of(path: &str) -> Option<String> {
+    let (base, file) = path.split_once('/')?;
+    let tone = file.strip_suffix(".png").and_then(|name| name.rsplit_once("_s")).and_then(|(_, tone)| tone.parse::<u8>().ok()).filter(|tone| (2..=6).contains(tone));
+    Some(tone.map_or_else(|| base.to_owned(), |tone| format!("{base}-tone{}", tone - 1)))
 }
 
 /// `html` with its inline Fluent pictures taken out: what text is left.
@@ -1065,7 +1073,8 @@ pub fn lift_pictures(html: &str, images: &[MsgImage]) -> (String, Vec<String>) {
         rest = &rest[at + PICTURE_MARK.len()..];
         let Some(im) = images.get(tags.len()) else { continue };
         let tag = match &im.url {
-            Some(url) => format!("<img src=\"{}\">", url.replace('&', "&amp;")),
+            // (A message cached by an earlier version has it escaped.)
+            Some(url) => format!("<img src=\"{}\">", url.replace("&amp;", "&").replace('&', "&amp;")),
             None => {
                 let size = match (im.w, im.h) {
                     (Some(w), Some(h)) => format!(" width=\"{w}\" height=\"{h}\""),
@@ -1195,6 +1204,10 @@ mod message_html_tests {
         assert!(emoticon_asset_url("yes-tone5", "40_anim_f").ends_with("/emoticons/yes/default/40_anim_f_s6.png"));
         assert!(emoticon_asset_url("like", "20_f").ends_with("/emoticons/like/default/20_f.png"));
         assert_eq!(toned_glyph("👍", 1), "👍🏻");
+        for key in ["yes", "yes-tone1", "yes-tone5"] {
+            let url = emoticon_asset_url(key, "40_f");
+            assert_eq!(url.split_once("/emoticons/").and_then(|(_, path)| emoticon_key_of(path)).as_deref(), Some(key));
+        }
     }
 
     #[test]

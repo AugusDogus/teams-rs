@@ -65,8 +65,10 @@ pub fn cell_text(cell: &Data) -> String {
         Data::Float(f) => format!("{f}"),
         // A length of time ([h]:mm), days and all.
         Data::DateTime(d) if d.is_duration() => {
-            let minutes = (d.as_f64() * 24. * 60.).round() as i64;
-            format!("{}{}:{:02}", if minutes < 0 { "-" } else { "" }, minutes.abs() / 60, minutes.abs() % 60)
+            // (Seconds are left off, as Excel leaves them; a whole minute
+            // can come a hair short of itself.)
+            let minutes = (d.as_f64().abs() * 24. * 60. + 1e-6) as u64;
+            format!("{}{}:{:02}", if d.as_f64() < 0. && minutes > 0 { "-" } else { "" }, minutes / 60, minutes % 60)
         }
         // A time of day is a date of day nought.
         Data::DateTime(d) => match d.as_datetime() {
