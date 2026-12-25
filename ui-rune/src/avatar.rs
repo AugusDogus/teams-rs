@@ -51,25 +51,7 @@ impl Face {
     /// has one and it has come, on its person's hue (the chat's own when
     /// it has no person).
     pub fn of(chat: &ChatVm, model: &Model) -> Face {
-        let media = &model.media;
-        let picture = |id: &str| media.picture(&Pic::Avatar(id.to_owned()));
-        if chat.is_meeting() {
-            return Face::Meeting;
-        }
-        if chat.user_id.is_none() && chat.member_ids.len() >= 2 {
-            let names: Vec<&str> = chat.members_label.split(", ").collect();
-            let members = Face::people(chat)
-                .into_iter()
-                .enumerate()
-                .map(|(i, id)| Disc { name: names.get(i).copied().unwrap_or("?").to_owned(), picture: picture(&id), key: id })
-                .collect();
-            return Face::Group(members);
-        }
-        Face::One(Disc {
-            name: chat.title.clone(),
-            key: chat.user_id.clone().unwrap_or_else(|| chat.id.clone()),
-            picture: chat_picture(chat, model),
-        })
+        FaceState::of(chat, model).to_face(chat)
     }
 
     /// The people whose pictures a chat's face draws: its person, or a
@@ -107,6 +89,62 @@ impl Face {
                 let at = |i: usize| members.get(i).map(|m| m.el(d)).unwrap_or_else(el);
                 el().size(size, size).child(at(1).pin(None, Some(0.0), Some(0.0), None)).child(at(0).pin(Some(0.0), None, None, Some(0.0)))
             }
+        }
+    }
+}
+
+/// Borrowed avatar inputs hashed by `memo`; converted into `Face` only on miss.
+#[derive(Hash)]
+#[cfg_attr(not(target_arch = "wasm32"), expect(clippy::large_enum_variant, reason = "Hash borrowed avatar inputs on the stack without allocating per visible group on every render."))]
+pub(crate) enum FaceState<'a> {
+    Meeting,
+    Group {
+        members_label: &'a str,
+        ids: &'a [String],
+        pics: [Option<Picture>; 3],
+    },
+    One {
+        key: &'a str,
+        pic: Option<Picture>,
+    },
+}
+
+impl<'a> FaceState<'a> {
+    pub(crate) fn of(chat: &'a ChatVm, model: &Model) -> FaceState<'a> {
+        let media = &model.media;
+        if chat.is_meeting() {
+            return FaceState::Meeting;
+        }
+        if chat.user_id.is_none() && chat.member_ids.len() >= 2 {
+            let ids = &chat.member_ids[..chat.member_ids.len().min(3)];
+            let pics = std::array::from_fn(|k| ids.get(k).and_then(|id| media.picture(&Pic::Avatar(id.clone()))));
+            return FaceState::Group { members_label: &chat.members_label, ids, pics };
+        }
+        let pic = chat_picture(chat, model);
+        FaceState::One { key: chat.user_id.as_deref().unwrap_or(chat.id.as_str()), pic }
+    }
+
+    pub(crate) fn to_face(&self, chat: &ChatVm) -> Face {
+        match self {
+            FaceState::Meeting => Face::Meeting,
+            FaceState::Group { members_label, ids, pics } => {
+                let mut names = members_label.split(", ");
+                let members = ids
+                    .iter()
+                    .zip(pics.iter())
+                    .map(|(id, picture)| Disc {
+                        name: names.next().unwrap_or("?").to_owned(),
+                        key: id.clone(),
+                        picture: picture.clone(),
+                    })
+                    .collect();
+                Face::Group(members)
+            }
+            FaceState::One { key, pic } => Face::One(Disc {
+                name: chat.title.clone(),
+                key: (*key).to_owned(),
+                picture: pic.clone(),
+            }),
         }
     }
 }

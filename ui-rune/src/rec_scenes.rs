@@ -132,28 +132,6 @@ pub fn recap() -> Teams {
     s
 }
 
-/// The scenes.
-pub fn scene_video_card(s: &mut Teams) {
-    *s = notes_with_media();
-}
-
-pub fn scene_video_inline(s: &mut Teams) {
-    video_playing(s, true, false);
-}
-
-pub fn scene_video_over(s: &mut Teams) {
-    video_playing(s, false, false);
-}
-
-/// Playing, for a window's run (`--native --trace`).
-pub fn scene_video_playing(s: &mut Teams) {
-    video_playing(s, true, true);
-}
-
-pub fn scene_recap(s: &mut Teams) {
-    *s = recap();
-}
-
 /// The Recordings view over the invented recordings.
 #[cfg(feature = "calls")]
 pub fn recordings() -> Teams {
@@ -168,8 +146,7 @@ pub fn with_recordings(mut s: Teams) -> Teams {
         Err(e) => log::warn!("the fixture recordings weren't written: {e}"),
     }
     s.show_view(AppView::Recordings);
-    s.m.read().media.wait_decoding();
-    s.take_decoded_pictures();
+    crate::scenes::decoded(&mut s);
     s
 }
 

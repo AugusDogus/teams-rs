@@ -169,20 +169,19 @@ impl Teams {
     /// The stills and animations `pane`'s box draws, each once: its
     /// emoji's, and its chips' faces.
     fn box_pictures(&self, pane: Pane) -> (Vec<Pic>, Vec<Pic>) {
-        let (mut stills, mut animations): (Vec<Pic>, Vec<Pic>) = (Vec::new(), Vec::new());
+        let mut stills = Vec::new();
         for face in super::chips::faces(&self.box_chips_cached(pane)) {
             if !stills.contains(&face) {
                 stills.push(face);
             }
         }
         for e in self.box_emoji_cached(pane).iter() {
-            for (pic, list) in [(e.still(), &mut stills), (e.animation(), &mut animations)] {
-                if !list.contains(&pic) {
-                    list.push(pic);
-                }
+            let still = e.still();
+            if !stills.contains(&still) {
+                stills.push(still);
             }
         }
-        (stills, animations)
+        (stills, self.box_animations(pane))
     }
 
     fn box_animations(&self, pane: Pane) -> Vec<Pic> {

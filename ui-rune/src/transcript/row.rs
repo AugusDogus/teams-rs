@@ -16,7 +16,6 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
-use chrono::Datelike;
 use rune::{Color, El, TextStyle, col, el, icon, memo, row, text};
 use anomaly_rune_ui::{Button, ButtonSize, ButtonTone};
 use teams_core::api::models::Emoticon;
@@ -158,20 +157,6 @@ fn is_unread_boundary(messages: &[MessageVm], i: usize, after: i64) -> bool {
             .is_none_or(|earlier| id(earlier) <= after)
 }
 
-/// Format a message's local date identically to [`teams_model::vm::day_label`],
-/// reusing a sampled `today` without re-parsing timestamps or formatting years.
-fn day_label_for(sent: chrono::NaiveDate, today: chrono::NaiveDate) -> Rc<str> {
-    if sent == today {
-        Rc::from("Today")
-    } else if sent == today.pred_opt().unwrap_or(today) {
-        Rc::from("Yesterday")
-    } else if sent.year() == today.year() {
-        Rc::from(sent.format("%a, %b %-d").to_string())
-    } else {
-        Rc::from(sent.format("%b %-d, %Y").to_string())
-    }
-}
-
 fn hash_pics(pics: &[Pic], media: &Media) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     pics.len().hash(&mut h);
@@ -303,7 +288,7 @@ impl PaneCache {
 
     pub(super) fn day_label(&mut self, sent: chrono::NaiveDate, clock_now: f64) -> Rc<str> {
         let today = self.today(clock_now);
-        self.day_labels.entry(sent).or_insert_with(|| day_label_for(sent, today)).clone()
+        self.day_labels.entry(sent).or_insert_with(|| teams_model::vm::day_label_on(sent, today).into()).clone()
     }
 
     fn receipt_index(&mut self, messages: &[MessageVm], until: Option<i64>) -> ReceiptIndex {
@@ -810,8 +795,7 @@ fn emoji_run(m: &MessageVm, media: &Media, t: &Look, lit: bool) -> El {
             None => slot.key("emoji-slot"),
         }
     }));
-    let slot = if m.only_emoji.len() == 1 { "emoji-art" } else { "emoji-run" };
-    super::stand_in::lit(col().key(slot).child(artwork).child(glyph.pin(Some(0.0), Some(0.0), Some(0.0), None)), lit, t)
+    super::stand_in::lit(col().key("emoji-run").child(artwork).child(glyph.pin(Some(0.0), Some(0.0), Some(0.0), None)), lit, t)
 }
 
 fn lone_emoji(m: &MessageVm, key: &str, media: &Media, t: &Look, lit: bool) -> El {
@@ -998,23 +982,6 @@ mod tests {
             "images": [],
         }))
         .expect("fixture message")
-    }
-
-    #[test]
-    fn day_label_for_matches_model_day_label() {
-        let today = chrono::Local::now().date_naive();
-        let yesterday = today.pred_opt().unwrap_or(today);
-        let same_year = if today.month() == 6 && today.day() <= 16 {
-            chrono::NaiveDate::from_ymd_opt(today.year(), 3, 15).expect("valid date")
-        } else {
-            chrono::NaiveDate::from_ymd_opt(today.year(), 6, 15).expect("valid date")
-        };
-        let older_year = chrono::NaiveDate::from_ymd_opt(today.year() - 1, 10, 28).expect("valid date");
-        for date in [today, yesterday, same_year, older_year] {
-            let noon = date.and_hms_opt(12, 0, 0).expect("noon");
-            let iso = chrono::Local.from_local_datetime(&noon).earliest().expect("local").to_rfc3339();
-            assert_eq!(Some(day_label_for(date, today).as_ref()), teams_model::vm::day_label(&iso).as_deref(), "date={date}");
-        }
     }
 
     #[test]

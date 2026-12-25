@@ -20,7 +20,7 @@ use teams_model::MessageVm;
 use teams_model::streamer::{Piece, pieces, scramble};
 
 use crate::look::Look;
-use crate::state::{Pane, Teams};
+use crate::state::{Model, Pane, Teams};
 
 /// A name's blur, in points (CSS `blur(4px)`).
 pub const TEXT_BLUR: f32 = 4.0;
@@ -190,6 +190,15 @@ thread_local! {
     static KNOWN: RefCell<[KnownCache; Pane::COUNT]> = const { RefCell::new([const { None }; Pane::COUNT]) };
 }
 
+/// Every name known where `pane`'s messages are: what their words are
+/// searched for in streamer mode, on screen and in a copy alike.
+pub(crate) fn known_names_in(model: &Model, pane: Pane) -> Vec<String> {
+    let sidebar = &model.sidebar;
+    let chats = sidebar.folders.iter().flat_map(|f| f.chats.iter()).chain(sidebar.recent.iter());
+    let messages = model.panes[pane.ix()].conv.as_ref().map(|c| c.messages()).unwrap_or(&[]);
+    teams_model::streamer::known_names(&model.me.name, messages, sidebar.names.values(), chats)
+}
+
 impl Teams {
     /// The names the window knows of, for a scan of `pane`'s plain text
     /// (`teams_model::streamer::known_names`): ourselves, its senders and
@@ -209,10 +218,7 @@ impl Teams {
             {
                 return names.clone();
             }
-            let sidebar = &self.m.read().sidebar;
-            let chats = sidebar.folders.iter().flat_map(|f| f.chats.iter()).chain(sidebar.recent.iter());
-            let messages = p.conv.as_ref().map(|c| c.messages()).unwrap_or(&[]);
-            let names = Rc::new(teams_model::streamer::known_names(&self.m.read().me.name, messages, sidebar.names.values(), chats));
+            let names = Rc::new(known_names_in(&self.m.read(), pane));
             cache[pane.ix()] = Some((key, names.clone()));
             names
         })

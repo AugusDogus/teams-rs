@@ -224,13 +224,7 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         let analysis = c.cache.text_analysis(&c.edit.text);
         let (mut spans, strikes) = decorations(&c.edit.text, &analysis.markup, t);
         let chips = s.box_chips_cached(pane);
-        let exact = if chips.is_empty() {
-            true
-        } else if c.edit.preedit().is_none() {
-            !analysis.has_strike
-        } else {
-            s.box_chips_exact(pane)
-        };
+        let exact = chips.is_empty() || s.box_chips_exact(pane);
         // Each chip's token at its label's size and weight; the pill drawn
         // clear, its icon's room kept for the picture, and the chip drawn
         // over it (`chips.rs`), its name blurred in streamer mode.

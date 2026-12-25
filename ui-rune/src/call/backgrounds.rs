@@ -216,12 +216,6 @@ fn pack_row(pack: &PackOffer, t: &Look) -> El {
         .build(k)
 }
 
-/// A dialog button, kit Large: `submit` for the one that goes ahead, the
-/// others ghosts as every dialog's Cancel (`menus::dialogs`).
-fn button(label: String, submit: bool) -> Button {
-    Button::new(label).tone(if submit { ButtonTone::Primary } else { ButtonTone::Ghost })
-}
-
 /// Keep the camera picker in the same focus scope while setup is open.
 pub fn view(m: &MattingSetup, camera_overlays: Vec<El>) -> El {
     let t = Look::current();
@@ -231,8 +225,8 @@ pub fn view(m: &MattingSetup, camera_overlays: Vec<El>) -> El {
         list = list.child(pack_row(pack, &t)).child(rune_kit::Divider::horizontal().build(k));
     }
     let dismiss = |s: &mut Teams| s.close_layer(Layer::MattingSetup);
-    let close = |label: &str| button(label.to_owned(), false).on_press(dismiss).build(t.paint()).key("matting-cancel");
-    let ahead = |key: &str, label: String| button(label, true).on_press(|s: &mut Teams| s.start_matting_download()).build(t.paint()).key(key);
+    let close = |label: &str| Button::new(label).tone(ButtonTone::Ghost).on_press(dismiss).build(t.paint()).key("matting-cancel");
+    let ahead = |key: &str, label: String| Button::new(label).tone(ButtonTone::Primary).on_press(|s: &mut Teams| s.start_matting_download()).build(t.paint()).key(key);
     let panel = anomaly_rune_ui::ModalPanel::new("matting-setup-dialog", "Camera backgrounds", anomaly_rune_ui::ModalWidth::Medium)
         .description("Blurring or replacing the room behind you runs a matting model on your GPU. Its weights aren't part of this app and come under their own terms; they're downloaded once and kept with your data.")
         .close_button(dismiss)

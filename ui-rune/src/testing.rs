@@ -191,8 +191,7 @@ pub fn tap_label(rt: &mut Runtime<Teams>, role: &str, label: &str) {
 /// `top` drawn over the opaque `ground` (rune's colours are linear, and
 /// the window blends in sRGB: mixed there, as it is drawn).
 pub fn over(top: rune::Color, ground: rune::Color) -> rune::Color {
-    let srgb = |v: f32| if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
-    let linear = |v: f32| if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+    use rune::color::{srgb_decode as linear, srgb_encode as srgb};
     let mix = |t: f32, g: f32| linear(srgb(t) * top.a + srgb(g) * (1.0 - top.a));
     rune::Color { r: mix(top.r, ground.r), g: mix(top.g, ground.g), b: mix(top.b, ground.b), a: 1.0 }
 }

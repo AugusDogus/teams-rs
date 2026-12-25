@@ -6,12 +6,11 @@
 use std::rc::Rc;
 
 use rune::Live;
-use teams_model::MessageVm;
 use teams_model::sheet::{Sheet, Workbook};
 
 use super::{FilePreview, SheetViewer, TextViewer};
 use crate::media::Pic;
-use crate::state::{History, Pane, Teams};
+use crate::state::{Pane, Teams};
 
 /// The shared text file's link (nothing serves it).
 pub const PLAN_URL: &str = "https://fixture.sharepoint.com/:t:/s/eng/rollout-plan.md";
@@ -73,13 +72,7 @@ pub fn shared() -> Teams {
             {"name": "capacity.xlsx", "ext": "xlsx", "url": SHEET_URL},
         ],
     });
-    if let Ok(m) = serde_json::from_value::<MessageVm>(message)
-        && let Some(conv) = s.m.write().panes[Pane::Main.ix()].conv.as_mut()
-        && let History::Known(messages) = &mut conv.history
-    {
-        messages.push(m);
-    }
-    s.m.write().panes[Pane::Main.ix()].rev += 1;
+    crate::transcript::scenes::add(&mut s, Pane::Main, serde_json::json!([message]));
     let text = plan_text();
     let lines = Rc::new(text.lines().map(str::to_owned).collect());
     s.m.write().previews.insert(PLAN_URL, FilePreview::Text { text: Rc::from(text), lines, truncated: false });
@@ -98,13 +91,7 @@ pub fn picture_and_pdf() -> Teams {
             {"name": "fixture-brief.pdf", "ext": "pdf", "url": BRIEF_URL},
         ],
     });
-    if let Ok(m) = serde_json::from_value::<MessageVm>(message)
-        && let Some(conv) = s.m.write().panes[Pane::Main.ix()].conv.as_mut()
-        && let History::Known(messages) = &mut conv.history
-    {
-        messages.push(m);
-    }
-    s.m.write().panes[Pane::Main.ix()].rev += 1;
+    crate::transcript::scenes::add(&mut s, Pane::Main, serde_json::json!([message]));
     crate::scenes::with_pictures(s, vec![(Pic::SharedFile(PICTURE_URL.to_owned()), crate::fixture_art::landscape("fx-diagram", 960, 540))])
 }
 

@@ -347,10 +347,7 @@ pub fn when_line(e: &EventVm, today: chrono::NaiveDate) -> String {
         return e.start.map(|s| format!("{} · all day", day(&s))).unwrap_or_default();
     }
     match (e.start, e.end) {
-        (Some(s), Some(en)) => {
-            let same_half = s.format("%p").to_string() == en.format("%p").to_string();
-            format!("{} · {} – {}", day(&s), s.format(if same_half { teams_core::clock::compact() } else { teams_core::clock::time() }), en.format(teams_core::clock::time()))
-        }
+        (Some(s), Some(en)) => format!("{} · {}", day(&s), super::card::span_words(s.naive_local(), en.naive_local())),
         (Some(s), None) => format!("{} · {}", day(&s), s.format(teams_core::clock::time())),
         _ => String::new(),
     }

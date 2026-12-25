@@ -172,22 +172,16 @@ pub(super) fn mic_test(_: &Teams, _: &Look) -> Option<El> {
     None
 }
 
-/// A size in megabytes, as the GPUI app says one.
-#[cfg(feature = "calls")]
-fn megabytes(bytes: u64) -> u64 {
-    (bytes + 500_000) / 1_000_000
-}
-
 /// The speech model's row's words: its title and description (the GPUI
 /// app's `render_speech_model_row`); none once the model is here.
 #[cfg(feature = "calls")]
 fn model_says(state: &ModelState) -> Option<(String, String)> {
-    let total = megabytes(transcribe::MODEL_BYTES);
+    let total = crate::recordings::megabytes(transcribe::MODEL_BYTES);
     Some(match state {
         ModelState::Here => return None,
         ModelState::Fetching(got, all) => (
             "Downloading the speech model".to_owned(),
-            format!("{} of {} MB. Calls are recorded meanwhile, and transcribed once it is here.", megabytes(*got), megabytes(*all)),
+            format!("{} of {} MB. Calls are recorded meanwhile, and transcribed once it is here.", crate::recordings::megabytes(*got), crate::recordings::megabytes(*all)),
         ),
         ModelState::Waiting => ("Downloading the speech model".to_owned(), format!("Starting ({total} MB).")),
         ModelState::Failed(why) => ("The speech model did not download".to_owned(), format!("{why}. Calls are still recorded, and are transcribed once the model is here.")),
@@ -247,7 +241,7 @@ pub(super) fn model_status(_: &Teams, _: &Look) -> Option<El> {
 /// Recording card: not a setting.
 #[cfg(feature = "calls")]
 pub(super) fn recording_note() -> String {
-    format!("Recordings stay in ~/.local/share/teams-client/recordings. Transcripts are made on this computer by a speech model ({} MB), downloaded once when recording is turned on.", megabytes(transcribe::MODEL_BYTES))
+    format!("Recordings stay in ~/.local/share/teams-client/recordings. Transcripts are made on this computer by a speech model ({} MB), downloaded once when recording is turned on.", crate::recordings::megabytes(transcribe::MODEL_BYTES))
 }
 
 #[cfg(not(feature = "calls"))]
@@ -288,7 +282,7 @@ mod tests {
 
     #[test]
     fn the_speech_models_row_says_each_state_in_megabytes() {
-        assert_eq!(megabytes(transcribe::MODEL_BYTES), 731);
+        assert_eq!(crate::recordings::megabytes(transcribe::MODEL_BYTES), 731);
         assert_eq!(model_says(&ModelState::Here), None);
         let said = |state| model_says(&state).unwrap_or_default();
         assert_eq!(said(ModelState::Missing), ("The speech model is not downloaded".to_owned(), "Transcripts need it (731 MB). It is fetched when a recording is ready for it, or now.".to_owned()));

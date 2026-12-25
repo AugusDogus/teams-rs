@@ -132,7 +132,7 @@ pub fn progress_label(p: &Progress) -> String {
 }
 
 /// Bytes as megabytes, to the nearest (the GPUI app's `megabytes`).
-fn megabytes(bytes: u64) -> u64 {
+pub(crate) fn megabytes(bytes: u64) -> u64 {
     (bytes + 500_000) / 1_000_000
 }
 

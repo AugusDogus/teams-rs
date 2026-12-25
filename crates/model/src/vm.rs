@@ -412,16 +412,21 @@ pub fn is_meeting_link(url: &str) -> bool {
 /// this one).
 pub fn day_label(iso: &str) -> Option<String> {
     let sent = chrono::DateTime::parse_from_rfc3339(iso).ok()?.with_timezone(&chrono::Local).date_naive();
-    let today = chrono::Local::now().date_naive();
-    Some(if sent == today {
+    Some(day_label_on(sent, chrono::Local::now().date_naive()))
+}
+
+/// [`day_label`] of a message sent on `sent`, as it reads on `today`.
+pub fn day_label_on(sent: chrono::NaiveDate, today: chrono::NaiveDate) -> String {
+    use chrono::Datelike as _;
+    if sent == today {
         "Today".to_string()
     } else if sent == today.pred_opt().unwrap_or(today) {
         "Yesterday".to_string()
-    } else if sent.format("%Y").to_string() == today.format("%Y").to_string() {
+    } else if sent.year() == today.year() {
         sent.format("%a, %b %-d").to_string()
     } else {
         sent.format("%b %-d, %Y").to_string()
-    })
+    }
 }
 
 /// Compact relative age like Waku's sidebar: "now", "5m", "2h", "3d", "4w".

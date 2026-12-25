@@ -310,11 +310,6 @@ impl Dialog {
         self
     }
 
-    pub fn children(mut self, es: impl IntoIterator<Item = El>) -> Dialog {
-        self.body.extend(es);
-        self
-    }
-
     pub fn build(self, t: &Look) -> El {
         let k = &t.kit;
         let close = self.close;

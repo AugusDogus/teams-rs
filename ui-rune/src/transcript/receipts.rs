@@ -123,15 +123,7 @@ impl ReceiptIndex {
 /// and went, moving the transcript twice. Such a message's words are drawn
 /// faint instead (`row`).
 pub fn receipt(messages: &[MessageVm], i: usize, until: Option<i64>) -> Option<Receipt> {
-    let m = messages.get(i)?;
-    if m.pending {
-        return until.map(|_| Receipt::Sending);
-    }
-    if !m.from_me {
-        return None;
-    }
-    let until = until?;
-    ReceiptIndex::new(messages, Some(until)).receipt(messages, i, Some(until))
+    ReceiptIndex::new(messages, until).receipt(messages, i, until)
 }
 
 impl Teams {

@@ -81,17 +81,23 @@ pub fn call_of(n: usize) -> (Teams, Arc<FakeCall>) {
     (s, call)
 }
 
+/// The call last joined through `dialer`, connected, its chat `thread`.
+fn connected(dialer: &FakeDialer, thread: &str) -> Arc<FakeCall> {
+    let call = dialer.calls().pop().unwrap_or_default();
+    call.with(|c| {
+        c.status = Some(CallStatus::Connected);
+        c.thread = Some(thread.to_owned());
+    });
+    call
+}
+
 /// In a call with `n` people, and the stand-in it was joined through
 /// (which opens the camera's previews).
 pub fn joined(n: usize) -> (Teams, Arc<FakeDialer>, Arc<FakeCall>) {
     let (mut s, dialer) = calling(n);
     s.start_call(MEETING_URL, Some("Stand-up".to_owned()));
     s.join_from_prejoin();
-    let call = dialer.calls().pop().unwrap_or_default();
-    call.with(|c| {
-        c.status = Some(CallStatus::Connected);
-        c.thread = Some(MEETING_THREAD.to_owned());
-    });
+    let call = connected(&dialer, MEETING_THREAD);
     s.tick_call();
     (s, dialer, call)
 }
@@ -345,11 +351,7 @@ pub fn call_background(s: &mut Teams) {
     t.m.write().prefs.camera_background = teams_model::call::Background::Blur;
     t.start_call(MEETING_URL, Some("Stand-up".to_owned()));
     t.join_from_prejoin();
-    let call = dialer.calls().pop().unwrap_or_default();
-    call.with(|c| {
-        c.status = Some(CallStatus::Connected);
-        c.thread = Some(MEETING_THREAD.to_owned());
-    });
+    let call = connected(&dialer, MEETING_THREAD);
     if let Ok(mut b) = dialer.background.lock() {
         *b = BackgroundStatus::Loading;
     }
@@ -401,11 +403,7 @@ pub fn call_apart(n: usize) -> (Teams, Teams, Arc<FakeCall>) {
     s.start_call(MEETING_URL, Some("Stand-up".to_owned()));
     let mut meeting = s.meeting_sibling(crate::windows::unattached());
     meeting.join_from_prejoin();
-    let call = dialer.calls().pop().unwrap_or_default();
-    call.with(|c| {
-        c.status = Some(CallStatus::Connected);
-        c.thread = Some(MEETING_THREAD.to_owned());
-    });
+    let call = connected(&dialer, MEETING_THREAD);
     meeting.sync_call_home();
     meeting.tick_call();
     (s, meeting, call)
@@ -458,11 +456,7 @@ pub fn call_elsewhere(s: &mut Teams) {
     t = with_meeting_window(t);
     t.start_call(MEETING_URL, Some("Stand-up".to_owned()));
     t.join_from_prejoin();
-    let call = dialer.calls().pop().unwrap_or_default();
-    call.with(|c| {
-        c.status = Some(CallStatus::Connected);
-        c.thread = Some(crate::scenes::DESIGN_REVIEW.to_owned());
-    });
+    let call = connected(&dialer, crate::scenes::DESIGN_REVIEW);
     t.tick_call();
     synthetic_video(&mut t, &call, (640, 360));
     t.toggle_call_side(CallSide::Chat);
