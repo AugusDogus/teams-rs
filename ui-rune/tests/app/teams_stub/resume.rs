@@ -71,18 +71,19 @@ async fn a_start_asks_only_for_what_changed_since_the_cached_sidebar() {
     let cursors = start(&service, &mut rt, |_| ("200 OK", json!({"chats": [chat("While you were out")], "metadata": {"syncToken": "fx-now"}}).to_string())).await;
     assert_eq!(cursors, [SAVED], "one request, from the saved cursor");
 
-    let m = rt.state.m.read();
-    let row = m.sidebar.find(MIRA).expect("still listed");
-    assert_eq!((row.preview.as_str(), row.unread), ("While you were out", true));
-    assert_eq!(m.sidebar.recent.len(), listed, "the rest as cached");
-    assert!(m.sidebar.folder_order.is_empty(), "sections aren't reordered over an order that may be old");
-    // As after a cold list, a poll can tell a missed message in any chat.
-    let known = |c: &teams_model::ChatVm| c.last_id.as_ref().is_none_or(|id| id.parse::<i64>().is_err() || m.sync.newest_seen.contains_key(&c.id));
-    assert!(m.sidebar.recent.iter().all(known));
-    // The next poll is a delta; the whole list is still due, not at once.
-    assert!(!m.sync.updates.next_is_cold());
-    assert!(m.sync.updates.cold_due.is_some_and(|due| due <= std::time::Instant::now() + Duration::from_secs(60)));
-    drop(m);
+    {
+        let m = rt.state.m.read();
+        let row = m.sidebar.find(MIRA).expect("still listed");
+        assert_eq!((row.preview.as_str(), row.unread), ("While you were out", true));
+        assert_eq!(m.sidebar.recent.len(), listed, "the rest as cached");
+        assert!(m.sidebar.folder_order.is_empty(), "sections aren't reordered over an order that may be old");
+        // As after a cold list, a poll can tell a missed message in any chat.
+        let known = |c: &teams_model::ChatVm| c.last_id.as_ref().is_none_or(|id| id.parse::<i64>().is_err() || m.sync.newest_seen.contains_key(&c.id));
+        assert!(m.sidebar.recent.iter().all(known));
+        // The next poll is a delta; the whole list is still due, not at once.
+        assert!(!m.sync.updates.next_is_cold());
+        assert!(m.sync.updates.cold_due.is_some_and(|due| due <= std::time::Instant::now() + Duration::from_secs(60)));
+    }
     let sync = saved(&rt).sync.expect("the next start's cursor");
     assert_eq!((sync.user.as_str(), sync.token.as_str()), ("fx-me", "fx-now"));
 
@@ -141,14 +142,22 @@ async fn an_outage_keeps_the_cursor_for_the_next_poll() {
     rt.update(|s, _| s.persist_sidebar());
     assert_eq!(saved(&rt).sync.map(|s| s.token).as_deref(), Some(SAVED), "a quit now loses nothing");
 
-    // Nor does a whole list that fails too.
-    rt.update(|s, _| s.m.write().sync.updates.cold_wanted = true);
-    let cursors = start(&service, &mut rt, |_| ("503 Service Unavailable", String::new())).await;
-    assert!(cursors.iter().all(|c| *c == cold_cursor()));
-
     let cursors = start(&service, &mut rt, |_| ("200 OK", json!({"chats": [chat("Back online")], "metadata": {"syncToken": "fx-now"}}).to_string())).await;
     assert_eq!(cursors, [SAVED]);
     assert_eq!(rt.state.m.read().sidebar.find(MIRA).map(|c| c.preview.clone()).as_deref(), Some("Back online"));
+}
+
+#[tokio::test]
+async fn a_whole_list_that_fails_is_asked_for_again() {
+    let (service, client) = Service::start(Mode::Observer).await;
+    let mut rt = testing::online_runtime(last_run("fx-me"), client, Role::Live);
+    // A chat was hidden, which a delta wouldn't tell.
+    rt.update(|s, _| s.m.write().sync.updates.cold_wanted = true);
+    let cursors = start(&service, &mut rt, |_| ("503 Service Unavailable", String::new())).await;
+    assert_eq!(cursors, [cold_cursor(), cold_cursor(), cold_cursor()]);
+    let cursors = start(&service, &mut rt, |_| ("200 OK", json!({"chats": [chat("All of it")], "metadata": {"syncToken": "fx-cold"}}).to_string())).await;
+    assert_eq!(cursors, [cold_cursor()]);
+    assert!(!rt.state.m.read().sync.updates.next_is_cold());
 }
 
 #[tokio::test]
