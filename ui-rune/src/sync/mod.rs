@@ -231,10 +231,10 @@ impl Teams {
         m.sync.updates.loading_since.is_some() || m.panes.iter().any(|p| p.conv.as_ref().is_some_and(|c| c.net.loading_since.is_some()))
     }
 
-    /// Whether `pane` shows a channel's posts.
-    fn channel_open(&self, pane: Pane) -> bool {
+    /// Whether `pane` shows a channel's posts, its last read of them good.
+    fn channel_shown(&self, pane: Pane) -> bool {
         let m = self.m.read();
-        m.open_id(pane).is_some_and(|id| m.sidebar.team_of(id).is_some())
+        m.panes[pane.ix()].conv.as_ref().is_some_and(|c| c.net.failed.is_none() && m.sidebar.team_of(&c.id).is_some())
     }
 
     /// The poll that backs the push channel up, every [`TICK`] as the GPUI
@@ -247,7 +247,7 @@ impl Teams {
         self.m.write_here().sync.ticks += 1;
         if n.is_multiple_of(5) {
             for pane in Pane::ALL {
-                if !self.channel_open(pane) || n.is_multiple_of(CHANNEL_TICKS) {
+                if !self.channel_shown(pane) || n.is_multiple_of(CHANNEL_TICKS) {
                     self.load_messages(pane, true);
                 }
             }
