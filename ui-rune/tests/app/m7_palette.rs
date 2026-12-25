@@ -360,3 +360,20 @@ fn the_palette_keeps_its_keys_and_last_result_in_a_short_window() {
     assert!(top + height <= 480.5, "footer at {top} + {height}");
     assert!(y + h <= top + 0.5, "last result at {y} + {h}, footer at {top}");
 }
+
+#[test]
+fn enter_never_picks_a_person_found_for_another_name() {
+    let (s, _net) = testing::as_observer(fixtures());
+    let mut rt = testing::runtime(s);
+    ctrl(&mut rt, 'n');
+    press(&mut rt, Key::Text("Rowan".into()), Mods::default());
+    let rowan = Person { object_id: "fx-new".into(), display_name: "Rowan Vance".into(), email: None };
+    rt.update_if(|s, _| s.on_people_found("Rowan", Ok(vec![rowan])));
+    rt.update(|s, tx| {
+        s.ui.palette.field = rune::TextEdit::new("Imogen");
+        s.ui.palette.field.focused = true;
+        s.palette_changed(tx);
+    });
+    press(&mut rt, Key::Enter, Mods::default());
+    assert_ne!(rt.state.open_id(Pane::Main).as_deref(), Some("19:fx-me_fx-new@unq.gbl.spaces"));
+}
