@@ -290,13 +290,15 @@ impl Teams {
     /// names (or else the one the cached sidebar had selected) open in the
     /// main pane.
     pub fn from_cache(cache: Cache, open: Option<String>) -> Teams {
-        let (sidebar, selected) = Sidebar::from_cache(&cache);
+        let (sidebar, selected, saved) = Sidebar::from_cache(&cache);
         let (prefs, prefs_file) = crate::prefs::Prefs::read(&cache);
         let ui = WinUi::fresh(&prefs, &cache);
         let media = crate::media::Media::quiet(cache.images_dir(), crate::media::Limits::DEFAULT).with_bundled(crate::reactions::bundled_art());
         let read_horizons = cache.load(crate::sync::READ_HORIZONS).unwrap_or_default();
         let compose = crate::composer::ComposeModel::from_cache(&cache);
         let emoji = crate::reactions::EmojiBook::from_cache(&cache);
+        let mut sync = SyncState::default();
+        sync.updates.saved = saved;
         let mut s = Teams {
             m: crate::host::Shared::new(Model {
                 me: Me::default(),
@@ -304,7 +306,7 @@ impl Teams {
                 prefs_file,
                 sidebar,
                 panes: Default::default(),
-                sync: SyncState::default(),
+                sync,
                 status: Status::Offline,
                 typing: Default::default(),
                 media,
@@ -644,10 +646,10 @@ impl Model {
 }
 
 impl Sidebar {
-    /// The cached sidebar, and the chat it had selected with its title;
-    /// empty when nothing is cached. Mirrors the GPUI app's
-    /// `hydrate_from_cache`.
-    fn from_cache(cache: &Cache) -> (Sidebar, Option<(String, String)>) {
+    /// The cached sidebar, the chat it had selected with its title, and
+    /// where `/updates` stood; empty when nothing is cached. Mirrors the
+    /// GPUI app's `hydrate_from_cache`.
+    fn from_cache(cache: &Cache) -> (Sidebar, Option<(String, String)>, Option<teams_model::SidebarSync>) {
         let snap = cache.load::<teams_model::SidebarSnapshot>("sidebar.json").unwrap_or_default();
         let mut recent = snap.recent;
         let mut folders = snap.folders;
@@ -681,7 +683,8 @@ impl Sidebar {
             list: SidebarList::Normal,
             team_space: None,
         };
-        (sidebar, selected)
+        let sync = snap.sync.filter(|_| !sidebar.is_empty());
+        (sidebar, selected, sync)
     }
 
     /// Rebuild the rows from the tree: only the chats and channels whose

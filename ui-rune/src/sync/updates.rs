@@ -1,8 +1,11 @@
-//! The sidebar from `/updates`: a cold refresh rebuilds it whole (once at
-//! start and every 30 minutes), deltas fold the chats that changed into it,
-//! and a partial payload never replaces it. The GPUI app's `load_updates`,
-//! `merge_sidebar_delta`, `learn_names*`, `retitle_chats` and
-//! `resolve_profiles`.
+//! The sidebar from `/updates`: a cold refresh rebuilds it whole (at a
+//! start with nothing cached, else a minute after one, and every 30
+//! minutes), deltas fold the chats that changed into it, and a partial
+//! payload never replaces it. A start with a cached list asks for what
+//! changed since it was saved: the whole list of 934 chats took 2.5 s to
+//! come, over 36 starts, and the cached one was stale until then. The GPUI
+//! app's `load_updates`, `merge_sidebar_delta`, `learn_names*`,
+//! `retitle_chats` and `resolve_profiles`.
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -15,7 +18,10 @@ use teams_model::vm::{build_chat_vm, build_sidebar, members_label, merge_chat_de
 use crate::state::{Pane, Teams};
 
 /// A cold refresh is due this long after the last.
-pub(super) const COLD_EVERY: Duration = Duration::from_secs(30 * 60);
+const COLD_EVERY: Duration = Duration::from_secs(30 * 60);
+/// And this long after a start that resumed the cached list, once the
+/// start's own requests are out of the way.
+const COLD_AFTER_RESUME: Duration = Duration::from_secs(60);
 
 /// How old a message a poll turns up may be and still count as one no push
 /// announced: past this it was seen elsewhere long since.
@@ -27,9 +33,17 @@ impl Teams {
     /// follows it (cold if one was asked for meanwhile).
     pub fn load_updates(&mut self, silent: bool) {
         let (cold, token) = {
-            let u = &mut self.m.write().sync.updates;
+            let mut g = self.m.write();
+            let m = &mut *g;
+            let u = &mut m.sync.updates;
             if !u.fetch.ask() {
                 return;
+            }
+            if let Some(saved) = u.saved.take().filter(|saved| u.token.is_none() && saved.user == m.me.id) {
+                u.token = Some(saved.token);
+                u.cold_due = Some(Instant::now() + COLD_AFTER_RESUME);
+                u.resuming = true;
+                m.sidebar.folder_order = saved.folder_order;
             }
             let cold = u.next_is_cold(silent);
             (cold, if cold { None } else { u.token.clone() })
@@ -57,10 +71,26 @@ impl Teams {
     pub fn on_updates(&mut self, cold: bool, result: anyhow::Result<UpdatesResponse>) -> bool {
         let again = self.m.write_here().sync.updates.fetch.landed();
         let waited = self.m.write_here().sync.updates.loading_since.take().is_some();
+        let resumed = std::mem::take(&mut self.m.write_here().sync.updates.resuming) && !cold;
+        if resumed && let Err(e) = &result {
+            if teams_core::api::client::transient_chat_read(e) {
+                // The cursor was never judged: the next poll tries it again.
+                self.m.write_here().sync.updates.resuming = true;
+            } else {
+                // Too old for the service, say: the whole list, as a start
+                // without a cursor asks for.
+                log::warn!("sidebar not resumed from the last run's list, asking for all of it: {e:#}");
+                self.m.write_here().sync.updates.token = None;
+                self.load_updates(false);
+                return waited;
+            }
+        }
         let changed = match result {
             Ok(updates) => {
                 let cleared = self.clear_updates_failed_notice();
-                let empty_delta = !cold
+                // A start's first list has its follow-ups (profiles, faces,
+                // pages fetched ahead) even when nothing changed.
+                let empty_delta = !cold && !resumed
                     && !updates.metadata.is_partial_data
                     && updates.chats.is_empty()
                     && updates.teams.is_empty()
@@ -72,7 +102,13 @@ impl Teams {
                     }
                     waited || cleared
                 } else {
+                    if resumed {
+                        log::info!("sidebar resumed from the last run's list: {} chats, {} teams changed since", updates.chats.len(), updates.teams.len());
+                    }
                     let kept = self.apply_updates(cold, updates);
+                    if resumed {
+                        self.note_listed();
+                    }
                     self.m.write().status.refreshed(kept);
                     true
                 }
@@ -115,7 +151,7 @@ impl Teams {
                 u.token = Some(token);
             }
             if cold {
-                u.cold_at = Some(Instant::now());
+                u.cold_due = Some(Instant::now() + COLD_EVERY);
             }
         }
         self.note_missed(&updates.chats);
@@ -141,7 +177,7 @@ impl Teams {
             );
             if cold {
                 let u = &mut self.m.write().sync.updates;
-                u.cold_at = None;
+                u.cold_due = None;
                 u.token = None;
             }
             self.merge_sidebar_delta(&updates);
@@ -295,6 +331,19 @@ impl Teams {
                 let mut m = self.m.write();
                 let seen = m.sync.newest_seen.entry(c.id.clone()).or_default();
                 *seen = (*seen).max(id);
+            }
+        }
+    }
+
+    /// The newest message of every chat listed, as a cold list records it: a
+    /// resumed one names only the chats that changed, and a poll tells a
+    /// missed message by what was known before it.
+    fn note_listed(&mut self) {
+        let mut g = self.m.write_here();
+        let m = &mut *g;
+        for c in m.sidebar.folders.iter().flat_map(|f| &f.chats).chain(&m.sidebar.recent) {
+            if let Some(id) = c.last_id.as_deref().and_then(|id| id.parse::<i64>().ok()) {
+                m.sync.newest_seen.entry(c.id.clone()).or_insert(id);
             }
         }
     }

@@ -372,6 +372,23 @@ pub struct SidebarSnapshot {
     pub selected: Option<String>,
     #[serde(default)]
     pub selected_title: String,
+    /// Where `/updates` stood when this was saved; `None` when the list
+    /// owes a cold refresh.
+    #[serde(default)]
+    pub sync: Option<SidebarSync>,
+}
+
+/// The `/updates` cursor of a saved sidebar, so the next start asks for
+/// what changed since instead of the whole list.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SidebarSync {
+    /// Whose list it is (an AAD object id): another account never resumes
+    /// from it.
+    pub user: String,
+    pub token: String,
+    /// The service's whole order of folders, which only a cold refresh
+    /// gives.
+    pub folder_order: Vec<String>,
 }
 
 pub fn initials(title: &str) -> String {

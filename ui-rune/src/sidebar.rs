@@ -49,7 +49,7 @@ pub fn view(s: &Teams, t: &Look) -> El {
     // The calendar's month and agenda are your own space's.
     let agenda = home.then(|| crate::calendar::agenda::view(s, t)).flatten();
     let empty = model.sidebar.is_empty();
-    let first_loading = empty && model.sync.updates.cold_at.is_none();
+    let first_loading = empty && model.sync.updates.cold_due.is_none();
     let body = if let Some(agenda) = agenda {
         agenda
     } else if empty && !s.svc.online() {

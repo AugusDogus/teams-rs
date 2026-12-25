@@ -9,6 +9,7 @@ mod local_emoji;
 mod reactions;
 #[cfg(feature = "calls")]
 mod recordings;
+mod resume;
 
 use std::time::Duration;
 
@@ -277,7 +278,7 @@ async fn transient_updates_5xx_html_retries_cleanly_surfaces_on_exhaustion_and_a
     rt.update(|s, _| {
         let mut m = s.m.write();
         m.sync.updates.token = Some("fx-sync-0".to_owned());
-        m.sync.updates.cold_at = Some(std::time::Instant::now());
+        m.sync.updates.cold_due = Some(std::time::Instant::now() + Duration::from_secs(60));
         m.status.refreshed(false);
     });
 
