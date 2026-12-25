@@ -60,6 +60,9 @@ pub struct ActivityModel {
     pub rows: Vec<ActivityVm>,
     /// The feed's load.
     pub fetch: Fetch,
+    /// The rows read here, by id, and when each happened then: a feed asked
+    /// for before the mark went still has them unread.
+    pub read_here: HashMap<String, i64>,
     /// Bumped whenever the rows are listed afresh, so the list knows its
     /// keys may have changed.
     pub rev: u64,
@@ -138,8 +141,14 @@ impl Teams {
                 }
                 let notices = |rows: &[ActivityVm]| -> Vec<String> { rows.iter().filter(|a| a.meeting.is_some()).map(|a| a.id.clone()).collect() };
                 let before = notices(&self.m.read().activity.rows);
-                self.m.write().activity.rows = build_activity_list(feed);
-                self.m.write().activity.rev += 1;
+                {
+                    let activity = &mut self.m.write().activity;
+                    activity.rows = build_activity_list(feed);
+                    for a in &mut activity.rows {
+                        a.read |= activity.read_here.get(&a.id).is_some_and(|at| *at >= a.when_ms);
+                    }
+                    activity.rev += 1;
+                }
                 log::info!("activity: {} rows, {} unread", self.m.read().activity.rows.len(), self.activity_unread());
                 // A Calendar notice that wasn't there before: what is held
                 // is dropped and the grid fetched again, so the invite it
@@ -218,17 +227,30 @@ impl Teams {
         if !self.may_mark(FEED_CONV, "Marking an activity read", asked) {
             return false;
         }
-        if let Some(a) = self.m.write().activity.rows.iter_mut().find(|a| a.id == id) {
-            a.read = true;
+        {
+            let activity = &mut self.m.write().activity;
+            if let Some(a) = activity.rows.iter_mut().find(|a| a.id == id) {
+                a.read = true;
+                activity.read_here.insert(a.id.clone(), a.when_ms);
+            }
         }
         let row = id.to_owned();
         self.svc.spawn(
             move |client| async move { client.mark_activity_read(&row).await.map_err(|e| (row, e)) },
-            |_: &mut Teams, result, _| {
-                if let Err((id, e)) = result {
-                    log::warn!("marking activity {id} read: {e:#}");
+            |s: &mut Teams, result, _| {
+                let Err((id, e)) = result else { return false };
+                log::warn!("marking activity {id} read: {e:#}");
+                {
+                    let activity = &mut s.m.write().activity;
+                    activity.read_here.remove(&id);
+                    if let Some(a) = activity.rows.iter_mut().find(|a| a.id == id) {
+                        a.read = false;
+                    }
                 }
-                false
+                if s.m.read().sidebar.in_activity() {
+                    s.refresh_sidebar();
+                }
+                true
             },
         );
         if let Some((thread, Some(message))) = mention {
@@ -352,8 +374,12 @@ impl Teams {
             |_: &mut Teams, _, _| true,
         );
         if went {
-            for a in self.m.write().activity.rows.iter_mut() {
-                a.read = true;
+            {
+                let activity = &mut self.m.write().activity;
+                for a in activity.rows.iter_mut() {
+                    a.read = true;
+                    activity.read_here.insert(a.id.clone(), a.when_ms);
+                }
             }
             for r in self.m.write().activity.mentions.values_mut() {
                 r.read = true;

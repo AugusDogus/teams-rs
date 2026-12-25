@@ -317,3 +317,13 @@ fn the_view_opening_asks_for_the_feed_and_offline_says_it_isnt_cached() {
     let line = texts_in(&rt, "activity");
     assert!(line.iter().any(|l| l.contains("isn't cached")), "{line:?}");
 }
+
+#[test]
+fn a_feed_asked_for_before_a_row_was_read_leaves_it_read() {
+    let mut s = activity();
+    s.svc.offline_mode = Mode::Live;
+    let mut rt = shown(s);
+    rt.update(|s, _| assert!(s.mark_activity_read(INVITE, teams_rune::Asked::Implied)));
+    rt.update_if(|s, _| s.on_activity(Ok((testing::fixture_feed(), Vec::new()))));
+    assert!(!unread(&rt, INVITE));
+}
