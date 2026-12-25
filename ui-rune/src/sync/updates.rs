@@ -79,6 +79,7 @@ impl Teams {
             }
             Err(e) => {
                 log::warn!("sidebar not refreshed ({}): {e:#}", if cold { "cold" } else { "delta" });
+                self.m.write_here().sync.updates.cold_wanted |= cold;
                 self.m.write().status.failed(&e);
                 // The live copy has no status bar: the notice says it, a
                 // silent poll's failure too, as the GPUI app's toast does.
@@ -434,7 +435,15 @@ impl Teams {
             return;
         }
         let mris: Vec<String> = ids.iter().map(|id| format!("8:orgid:{id}")).collect();
-        self.svc.spawn(move |client| async move { client.fetch_profile_details(&mris).await }, |s: &mut Teams, result, _| s.on_profiles(result));
+        self.svc.spawn(move |client| async move { client.fetch_profile_details(&mris).await }, move |s: &mut Teams, result, _| s.on_profiles_asked(&ids, result));
+    }
+
+    /// The answer to a lookup of `ids`.
+    pub fn on_profiles_asked(&mut self, ids: &[String], result: anyhow::Result<HashMap<String, Profile>>) -> bool {
+        if result.is_err() {
+            self.m.write_here().sync.names_asked.retain(|asked| !ids.contains(asked));
+        }
+        self.on_profiles(result)
     }
 
     /// Profiles, by MRI: each one's name, its directory profile, and for

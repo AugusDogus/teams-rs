@@ -642,3 +642,42 @@ fn the_sidebar_shows_a_spinner_while_a_load_it_waits_on_takes_long() {
     rt.frame(1.0 / 60.0);
     assert!(rt.find("sidebar-loading").is_none(), "gone once it lands");
 }
+
+#[test]
+fn a_late_push_of_a_message_read_here_leaves_the_chat_read() {
+    let mut rt = window();
+    rt.update(|s, tx| s.select(Pane::Main, TOMAS, tx));
+    rt.update_if(|s, _| s.on_page(Pane::Main, TOMAS, false, Ok(page(vec![message_json(NEW_ID, "fx-tomas", "Hi")]))));
+    rt.update(|s, tx| s.select(Pane::Main, MIRA, tx));
+    assert!(!chat(&rt, TOMAS).unread);
+    rt.update_if(|s, _| s.on_pushes(vec![push(TOMAS, NEW_ID, "fx-tomas", "<p>Hi</p>")]));
+    assert!(!chat(&rt, TOMAS).unread, "it was read here before its push came");
+    rt.update_if(|s, _| s.on_pushes(vec![push(TOMAS, NEW_ID + 1, "fx-tomas", "<p>And another</p>")]));
+    assert!(chat(&rt, TOMAS).unread, "a newer one was not");
+}
+
+#[test]
+fn a_whole_refresh_that_failed_is_still_wanted() {
+    let mut rt = window();
+    rt.update_if(|s, _| {
+        let u = &mut s.m.write().sync.updates;
+        (u.token, u.cold_at) = (Some("fx-token".into()), Some(std::time::Instant::now()));
+        true
+    });
+    assert!(!rt.state.m.read().sync.updates.next_is_cold(true));
+    rt.update_if(|s, _| s.on_updates(true, Err(anyhow::anyhow!("503"))));
+    assert!(rt.state.m.read().sync.updates.next_is_cold(true));
+}
+
+#[test]
+fn people_whose_lookup_failed_are_asked_for_again() {
+    let mut rt = window();
+    let asked = ["fx-tomas".to_owned(), "fx-mira".to_owned()];
+    rt.update_if(|s, _| {
+        s.m.write().sync.names_asked.extend(asked.clone());
+        s.on_profiles_asked(&asked[..1], Err(anyhow::anyhow!("503")))
+    });
+    let model = rt.state.m.read();
+    assert!(!model.sync.names_asked.contains("fx-tomas"), "a failed lookup is no answer");
+    assert!(model.sync.names_asked.contains("fx-mira"));
+}
