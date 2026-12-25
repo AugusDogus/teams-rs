@@ -250,12 +250,14 @@ fn sheet(s: &Teams, draft: &NewEventDraft<String>, label_w: f32, t: &Look) -> El
         if !(0..SCHEDULE_DAYS).contains(&day_ix) {
             return None;
         }
+        // (Held to the hours drawn, or an evening would be the next morning.)
         let minutes = chrono::Timelike::num_seconds_from_midnight(&at.time()) as f32 / 60.0 - (SCHEDULE_FIRST_HOUR * 60) as f32;
+        let minutes = minutes.clamp(0.0, ((SCHEDULE_LAST_HOUR - SCHEDULE_FIRST_HOUR) * 60) as f32);
         Some(day_ix as f32 * day_w + minutes / 30.0 * SLOT_W)
     };
-    let selection = match (window_x(draft.start), draft.all_day) {
-        (Some(x0), false) => {
-            let x1 = window_x(draft.end).unwrap_or(x0 + day_w);
+    let window = window_x(draft.start).map(|x0| (x0, window_x(draft.end).unwrap_or(x0 + day_w))).filter(|(x0, x1)| x1 > x0);
+    let selection = match (window, draft.all_day) {
+        (Some((x0, x1)), false) => {
             Some(
                 row()
                     .key("ev-sched-window")
