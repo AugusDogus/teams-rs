@@ -9,6 +9,7 @@ import re
 import runpy
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -178,6 +179,8 @@ def lab_connection():
     zones = [z.strip() for z in os.environ.get("TEAMS_BENCH_GCP_ZONES", DEFAULT_GCP_ZONES).split(",") if z.strip()]
     user = os.environ.get("TEAMS_BENCH_GCP_USER", os.environ.get("USER", "augie"))
     ssh_key = os.environ.get("TEAMS_BENCH_GCP_SSH_KEY", str(Path.home() / ".ssh/google_compute_engine"))
+    # Stopping the service unwinds the run, which deletes the machine.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     name = f"teams-bench-run-{os.getpid()}-{int(time.time())}"
     chosen_zone = None
     last_err = ""
