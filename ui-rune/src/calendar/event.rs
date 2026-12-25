@@ -79,6 +79,7 @@ impl Teams {
     pub fn open_event(&mut self, e: EventVm) {
         self.ui.layers.event_menu = None;
         self.set_calendar_clock();
+        self.ui.cal.notice = None;
         self.ui.cal.focus = Some(e.id.clone());
         self.ensure_event_detail(&e.id);
         self.ui.layers.event_modal = Some(EventModal { event: e, attendees_open: false, link_copy: Default::default(), pressed: None });

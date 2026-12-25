@@ -106,6 +106,7 @@ impl Teams {
         if self.ui.layers.new_event_form.is_some() {
             return;
         }
+        self.ui.cal.notice = None;
         // The clock as the form opens, as the GPUI app reads it: the
         // calendar's moves only while the calendar shows.
         self.set_calendar_clock();

@@ -445,7 +445,7 @@ fn a_calendar_notice_in_the_feed_opens_its_day_on_the_calendar_and_then_its_dial
 fn a_calendar_notices_late_answer_opens_nothing_over_what_came_after_it() {
     let event = |id: &str| serde_json::from_value(serde_json::json!({ "id": id, "subject": "Planning" })).unwrap_or_else(|e| panic!("{e}"));
     let notice = |id: &str| Some(teams_model::activity::MeetingRef { event_id: id.into(), start: None });
-    let mut s = testing::activity();
+    let mut s = on_calendar(testing::activity());
     s.open_meeting_notice(notice("first"));
     s.open_meeting_notice(notice("second"));
     s.on_meeting_notice_event("first", Ok(event("first")));
@@ -453,6 +453,15 @@ fn a_calendar_notices_late_answer_opens_nothing_over_what_came_after_it() {
     s.show_view(AppView::Chat);
     s.on_meeting_notice_event("second", Ok(event("second")));
     assert!(s.ui.layers.event_modal.is_none(), "the calendar was left");
+    s.show_view(AppView::Calendar);
+    s.on_meeting_notice_event("second", Ok(event("second")));
+    assert!(s.ui.layers.event_modal.is_none(), "left and come back to");
+    s.open_meeting_notice(notice("third"));
+    let other = s.m.read().calendar.events.first().cloned().expect("an event");
+    let id = other.id.clone();
+    s.open_event(other);
+    s.on_meeting_notice_event("third", Ok(event("third")));
+    assert_eq!(s.ui.layers.event_modal.as_ref().map(|m| m.event.id.clone()), Some(id), "another event is being read");
 }
 
 #[test]

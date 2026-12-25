@@ -180,8 +180,9 @@ pub struct CalUi {
     /// notice said a second press would do, which does it only while that
     /// is still what the notice says.
     pub delete_asked: Option<(String, String)>,
-    /// The event of the Calendar notice last opened, until it is read.
-    notice: Option<String>,
+    /// The event of the Calendar notice last opened, until it is read or
+    /// something else is opened.
+    pub(crate) notice: Option<String>,
     /// The day the views are around.
     pub anchor: NaiveDate,
     /// The month the sidebar's small calendar shows when it isn't the one
@@ -445,7 +446,6 @@ impl Teams {
         if self.ui.cal.notice.as_deref() != Some(asked) || self.ui.shell.view != teams_model::AppView::Calendar {
             return false;
         }
-        self.ui.cal.notice = None;
         match result {
             Ok(event) => {
                 self.open_event(build_event_from_graph(event, None));
