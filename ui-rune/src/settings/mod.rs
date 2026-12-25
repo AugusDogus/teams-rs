@@ -215,6 +215,7 @@ impl Teams {
     /// waking the window for frames nobody sees.
     pub fn open_settings_at(&mut self, page: SettingsPage) {
         self.ui.autoscroll = None;
+        self.ui.cal.notice = None;
         self.ui.shell.filter.focused = false;
         for pane in Pane::ALL {
             let c = self.composer_mut(pane);

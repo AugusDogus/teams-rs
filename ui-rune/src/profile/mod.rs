@@ -149,6 +149,7 @@ impl Teams {
     /// The chat view on conversation `id` in the main pane, titled `title`
     /// when the sidebar doesn't list it.
     pub fn show_chat_titled(&mut self, id: &str, title: Option<String>, tx: &mut Tx) {
+        self.ui.cal.notice = None;
         let show_full_sidebar = self.ui.shell.view == teams_model::AppView::Activity;
         self.ui.shell.view = teams_model::AppView::Chat;
         if show_full_sidebar {

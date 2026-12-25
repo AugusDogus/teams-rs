@@ -443,9 +443,10 @@ impl Teams {
     /// The event a Calendar notice names (`asked`), read: its dialog opens,
     /// unless another notice was opened since or the calendar was left.
     pub fn on_meeting_notice_event(&mut self, asked: &str, result: anyhow::Result<GraphEvent>) -> bool {
-        if self.ui.cal.notice.as_deref() != Some(asked) || self.ui.shell.view != teams_model::AppView::Calendar {
+        if self.ui.cal.notice.as_deref() != Some(asked) || self.ui.shell.view != teams_model::AppView::Calendar || self.ui.settings.page.is_some() {
             return false;
         }
+        self.ui.cal.notice = None;
         match result {
             Ok(event) => {
                 self.open_event(build_event_from_graph(event, None));

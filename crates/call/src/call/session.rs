@@ -3568,7 +3568,8 @@ mod session_tests {
         let identity = TrouterIdentity { epid: "e".into(), cor_id: "c".into(), con_num: "1_0".into() };
         let resume = CallingResume { reconnect_url: format!("ws://{}", listener.local_addr().expect("its address")), ccid: "c".into(), connectparams: None, surl: "s".into() };
         let opened = tokio::time::timeout(Duration::from_secs(600), open_calling_socket(&tokens, &identity, Some(&resume))).await;
-        assert!(opened.expect("an answer within ten minutes").is_err());
+        let err = opened.expect("an answer within ten minutes").err().expect("timeout error");
+        assert!(format!("{err:#}").contains("unanswered"), "{err:#}");
     }
 
     #[tokio::test]

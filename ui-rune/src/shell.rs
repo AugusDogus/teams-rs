@@ -148,7 +148,6 @@ impl Teams {
     pub fn show_view(&mut self, view: AppView) {
         self.ui.shell.dismiss_drawer();
         self.leave_settings();
-        self.ui.cal.notice = None;
         self.ui.shell.view = view;
         self.view_shown();
     }
@@ -160,6 +159,7 @@ impl Teams {
     /// for frames nobody sees (its list's rows bring them back on return).
     fn view_shown(&mut self) {
         self.ui.autoscroll = None;
+        self.ui.cal.notice = None;
         let activity = self.ui.shell.view == AppView::Activity && self.ui.shell.filter_text().trim().is_empty();
         if self.m.read().sidebar.in_activity() != activity {
             self.refresh_sidebar();
