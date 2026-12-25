@@ -536,7 +536,7 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
             // A list of who reacted closed a moment ago: its chips' rest.
             !m.reactions.is_empty() && s.people_list_instant(),
             // Its pictures, lone emoji or card a selection lights.
-            s.lit_stand_ins(pane, &m.id),
+            s.lit_stand_ins_hash(pane, &m.id),
             (&proposal, &proposed_reactions, s.ui.reacts.local.version(pane, &conv.id, &m.id)),
             (model.prefs.own_bubbles, model.prefs.message_spacing, run, followed, pane_w.to_bits()),
             (in_channel, &call, repliers, gap, setup),

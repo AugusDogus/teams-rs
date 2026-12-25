@@ -848,6 +848,15 @@ fn a_closed_chats_call_mark_can_arrive_by_poll_and_end_in_a_prefetch() {
 }
 
 #[test]
+fn a_running_meetings_chat_shows_its_clock_and_join_held_offline() {
+    let mut s = fixtures();
+    s.m.write().me = testing::fixture_me();
+    let mut rt = shown(s);
+    rt.update(|s, _| s.start_live_call(MEETING_URL));
+    assert_eq!(rt.state.notice_text(), Some(Held::Offline.notice("Joining a meeting").as_str()));
+}
+
+#[test]
 fn an_observers_running_meeting_shows_its_clock_but_peeks_at_nothing_and_its_join_says_why() {
     // A peek is an attach to the call service: an observer beside the GPUI
     // app makes none, so the header has no faces, and Join holds with the
@@ -1003,7 +1012,7 @@ fn drag(rt: &mut Runtime<Teams>, key: &str, dx: f32) {
 fn answering_a_call_puts_the_prejoin_screen_away() {
     let (mut s, dialer) = calls::prejoin();
     let ring = teams_rune::call::link::FakeCall::new(CallStatus::Ringing, Vec::new(), None);
-    s.on_incoming_call("fx-call".into(), "8:orgid:fx-mira".into(), "Sloane Avery".into(), false, ring.clone());
+    s.on_incoming_call("8:orgid:fx-mira".into(), "Sloane Avery".into(), false, ring.clone());
     let mut rt = shown(s);
     tap(&mut rt, "incoming-accept");
     settle(&mut rt);

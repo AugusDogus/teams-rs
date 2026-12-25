@@ -281,6 +281,7 @@ impl Teams {
     /// button, a shortcut's view), their fields letting the keyboard go
     /// and the camera preview stopping.
     pub fn leave_settings(&mut self) {
+        self.ui.autoscroll = None;
         let ui = &mut self.ui.settings;
         ui.page = None;
         #[cfg(not(target_arch = "wasm32"))]

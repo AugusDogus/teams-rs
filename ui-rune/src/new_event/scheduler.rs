@@ -255,7 +255,7 @@ fn sheet(s: &Teams, draft: &NewEventDraft<String>, label_w: f32, t: &Look) -> El
         let minutes = minutes.clamp(0.0, ((SCHEDULE_LAST_HOUR - SCHEDULE_FIRST_HOUR) * 60) as f32);
         Some(day_ix as f32 * day_w + minutes / 30.0 * SLOT_W)
     };
-    let window = window_x(draft.start).map(|x0| (x0, window_x(draft.end).unwrap_or(x0 + day_w))).filter(|(x0, x1)| x1 > x0);
+    let window = window_x(draft.start).map(|x0| (x0, window_x(draft.end).unwrap_or(grid_w))).filter(|(x0, x1)| x1 > x0);
     let selection = match (window, draft.all_day) {
         (Some((x0, x1)), false) => {
             Some(

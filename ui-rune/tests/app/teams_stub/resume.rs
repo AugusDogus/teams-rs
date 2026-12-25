@@ -110,9 +110,24 @@ async fn sections_changed_meanwhile_wait_for_the_whole_list() {
 async fn a_start_with_nothing_new_still_warms_what_a_list_warms() {
     let (service, client) = Service::start(Mode::Observer).await;
     let mut rt = testing::online_runtime(last_run("fx-me"), client, Role::Live);
-    let cursors = start(&service, &mut rt, |_| ("200 OK", json!({"metadata": {"syncToken": "fx-now"}}).to_string())).await;
+    rt.update(|s, _| s.load_updates(false));
+    let handle = tokio::runtime::Handle::current();
+    let mut cursors = Vec::new();
+    let requests = service
+        .drive(&mut rt, &handle, |path, req| {
+            if path == UPDATES {
+                cursors.push(req.header("x-ms-synctoken").expect("a cursor").to_owned());
+                return ("200 OK", json!({"metadata": {"syncToken": "fx-now"}}).to_string());
+            }
+            if path.starts_with("/api/mt/amer/beta/users/fetch?") {
+                return ("200 OK", r#"{"value":[]}"#.to_owned());
+            }
+            ("404 Not Found", String::new())
+        })
+        .await;
     assert_eq!(cursors, [SAVED]);
-    assert!(!rt.state.m.read().sync.names_asked.is_empty(), "the people listed are looked up");
+    assert!(requests.iter().any(|r| service.path_of(r).starts_with("/api/mt/amer/beta/users/fetch?")), "the people listed are looked up");
+    assert!(!rt.state.m.read().sync.names_asked.is_empty(), "the people listed are remembered once answered");
 }
 
 #[tokio::test]

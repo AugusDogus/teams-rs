@@ -680,11 +680,11 @@ mod tests {
         // snapshot is in flight, then restores writability when it lands.
         let net = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
         let client = teams_core::api::TeamsClient::test_service(9, teams_core::api::Mode::Live).expect("client");
-        s.svc.backend = crate::services::Backend::Online(crate::services::Online { client: std::sync::Arc::new(client), rt: net.handle().clone() });
+        let mut s = crate::testing::online_with(s, client, crate::Role::Live, net.handle().clone());
         assert!(tell.send(super::Heard::Stream(super::NotesEvent::Connected {
+            checkpoint: 0,
             writable: true,
             who: Some(fx::fixture_writer()),
-            client_id: "c1".into(),
         })));
         s.call_notes_poll();
         assert!(!s.m.read().call.ui.notes.as_ref().expect("notes").writable, "locked until refresh lands");

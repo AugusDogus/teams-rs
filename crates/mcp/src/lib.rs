@@ -37,7 +37,7 @@ use tokio::sync::{mpsc, oneshot};
 // The backend's and the model's modules under the names this code has
 // always used (`crate::api`, `crate::sheet`), as the app's crate root
 // names them.
-use teams_core::{api, recordings, store, util};
+use teams_core::{api, recordings, util};
 use teams_model::sheet;
 
 use crate::api::client::TeamsClient;

@@ -694,12 +694,12 @@ fn a_whole_refresh_that_failed_is_still_wanted() {
     let mut rt = window();
     rt.update_if(|s, _| {
         let u = &mut s.m.write().sync.updates;
-        (u.token, u.cold_at) = (Some("fx-token".into()), Some(std::time::Instant::now()));
+        (u.token, u.cold_due) = (Some("fx-token".into()), Some(std::time::Instant::now() + std::time::Duration::from_secs(60)));
         true
     });
-    assert!(!rt.state.m.read().sync.updates.next_is_cold(true));
+    assert!(!rt.state.m.read().sync.updates.next_is_cold());
     rt.update_if(|s, _| s.on_updates(true, Err(anyhow::anyhow!("503"))));
-    assert!(rt.state.m.read().sync.updates.next_is_cold(true));
+    assert!(rt.state.m.read().sync.updates.next_is_cold());
 }
 
 #[test]

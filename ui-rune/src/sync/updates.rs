@@ -39,7 +39,7 @@ impl Teams {
             if !u.fetch.ask() {
                 return;
             }
-            u.saved.take_if(|saved| saved.user != m.me.id);
+            u.saved.take_if(|saved| saved.user.is_empty() || saved.user != m.me.id);
             let cold = u.next_is_cold();
             (cold, if cold { None } else { u.cursor().cloned() })
         };
@@ -183,6 +183,8 @@ impl Teams {
                 let u = &mut self.m.write().sync.updates;
                 u.cold_due = None;
                 u.token = None;
+            } else {
+                self.m.write().sync.updates.cold_wanted = true;
             }
             self.merge_sidebar_delta(&updates);
         } else if !cold && updates.conversation_folders.conversation_folders.is_empty() {

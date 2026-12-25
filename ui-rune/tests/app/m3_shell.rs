@@ -523,6 +523,11 @@ fn the_theme_is_drawn_in_its_own_colours_with_srgb_blending() {
 }
 
 #[test]
+fn the_window_keeps_the_gpui_apps_smallest_size() {
+    assert_eq!(testing::min_size(), Some((720.0, 480.0)));
+}
+
+#[test]
 fn mutes_set_on_this_computer_quiet_their_channels_and_teams() {
     let (engineering, operations) = ("19:fx-eng-general@thread.tacv2", "19:fx-ops-general@thread.tacv2");
     // A team's General channel has the team's own id.

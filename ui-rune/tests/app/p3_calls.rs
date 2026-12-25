@@ -176,6 +176,14 @@ fn someone_who_dialled_in_has_a_phone_for_a_face() {
     assert!(rt.elements().into_iter().filter(|e| e.path.starts_with(&row)).any(|e| e.role == "image" && e.label.as_deref() == Some("+1 800 555 0100")));
 }
 
+#[cfg(feature = "calls")]
+#[test]
+fn the_backgrounds_model_stops_on_the_way_out_with_none_running() {
+    // Nothing was warmed here: it returns at once, twice over.
+    teams_rune::call::live::stop_matting();
+    teams_rune::call::live::stop_matting();
+}
+
 #[test]
 fn the_react_pickers_faces_are_wanted_as_it_opens_and_play_once_their_strips_are_in() {
     use teams_rune::call::faces::{self, FLOAT_FACE, PICKER_FACE};
