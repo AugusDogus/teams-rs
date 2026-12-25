@@ -83,6 +83,10 @@ pub fn text_from_snapshot(bytes: &[u8]) -> Result<LoopText> {
 /// addressed to its canvas store's text channel; the message's `contents`
 /// may be JSON text or an object.
 pub fn apply_message(text: &mut LoopText, message: &serde_json::Value) {
+    let sequence = message.get("sequenceNumber").and_then(|s| s.as_i64());
+    if sequence.is_some_and(|at| at <= text.sequence) {
+        return;
+    }
     let contents = match message.get("contents") {
         Some(serde_json::Value::String(s)) => match serde_json::from_str::<serde_json::Value>(s) {
             Ok(v) => v,
@@ -105,7 +109,7 @@ pub fn apply_message(text: &mut LoopText, message: &serde_json::Value) {
     if let Some(op) = inner.get("contents") {
         text.doc.apply(op);
     }
-    if let Some(seq) = message.get("sequenceNumber").and_then(|s| s.as_i64()) {
+    if let Some(seq) = sequence {
         text.sequence = text.sequence.max(seq);
     }
 }

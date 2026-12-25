@@ -56,7 +56,7 @@ pub async fn run(
             Ok(()) => log::info!("notes socket: closed"),
             Err(e) => {
                 log::warn!("notes socket: {e:#}");
-                if write.is_some() && format!("{e:#}").contains("refused") {
+                if write.is_some() && format!("{e:#}").contains("the service refused the document") {
                     log::info!("notes socket: reconnecting for reading only");
                     write = None;
                 }
@@ -65,12 +65,17 @@ pub async fn run(
         if tx.unbounded_send(NotesEvent::Disconnected).is_err() {
             return;
         }
+        // (Placed on a page that is read again before the next connection.)
+        while outgoing.try_recv().is_ok() {}
         tokio::select! {
             _ = tokio::time::sleep(std::time::Duration::from_secs(3)) => {}
             _ = stop.changed() => return,
         }
     }
 }
+
+/// How long a handshake may take, and the service's first word after it.
+const CONNECT_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
 
 async fn connect_once(
     session: &LoopSession,
@@ -80,7 +85,10 @@ async fn connect_once(
 ) -> Result<()> {
     let mut request = session.socket_url.as_str().into_client_request().context("building the notes socket request")?;
     request.headers_mut().insert("Origin", HeaderValue::from_static("https://teams.cloud.microsoft"));
-    let (mut ws, _) = tokio_tungstenite::connect_async(request).await.context("notes socket connect failed")?;
+    let (mut ws, _) = tokio::time::timeout(CONNECT_WITHIN, tokio_tungstenite::connect_async(request))
+        .await
+        .context("notes socket handshake unanswered")?
+        .context("notes socket connect failed")?;
     log::debug!("notes socket: connected to {}", session.socket_host);
     let container = uuid::Uuid::new_v4().to_string();
     let mode = if write.is_some() { "write" } else { "read" };
@@ -90,12 +98,20 @@ async fn connect_once(
     let mut submit: Option<&LoopWrite> = None;
     let mut last_sequence: i64 = 0;
     let mut client_sequence: i64 = 0;
+    // The service pings, and says how often as the connection opens. Silent
+    // for longer, it is gone, and what is typed would go nowhere.
+    let mut silence = CONNECT_WITHIN;
+    let mut gone = tokio::time::Instant::now() + silence;
     loop {
         let msg = tokio::select! {
             m = ws.next() => match m {
-                Some(m) => m,
+                Some(m) => {
+                    gone = tokio::time::Instant::now() + silence;
+                    m
+                }
                 None => break,
             },
+            _ = tokio::time::sleep_until(gone) => anyhow::bail!("nothing heard for {} s", silence.as_secs()),
             op = outgoing.recv(), if client_id.is_some() => {
                 let Some(op) = op else { break };
                 let (Some(id), Some(leave)) = (client_id.as_deref(), submit) else {
@@ -128,6 +144,10 @@ async fn connect_once(
         }
         if text.starts_with("0{") {
             // Engine.IO open: join the namespace.
+            let opened: serde_json::Value = serde_json::from_str(&text[1..]).unwrap_or_default();
+            let ms = |key: &str, usual: u64| std::time::Duration::from_millis(opened.get(key).and_then(|v| v.as_u64()).unwrap_or(usual));
+            silence = ms("pingInterval", 25_000) + ms("pingTimeout", 20_000);
+            gone = tokio::time::Instant::now() + silence;
             ws.send(Message::Text("40/fluid,".into())).await?;
             continue;
         }
@@ -310,6 +330,19 @@ mod tests {
             Ok(Some(v)) => v,
             _ => panic!("never: {what}"),
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_that_goes_silent_is_ended() {
+        let (port, _heard, _says) = stub(vec!["doc:read"]).await;
+        let (tx, mut events) = futures::channel::mpsc::unbounded();
+        let (_out, out_rx) = mpsc::unbounded_channel();
+        let (_stop, stop_rx) = tokio::sync::watch::channel(false);
+        tokio::spawn(run(session(port, Mode::Live), tx, out_rx, stop_rx));
+        let ended = tokio::time::timeout(Duration::from_secs(600), async {
+            while !matches!(events.next().await, Some(NotesEvent::Disconnected)) {}
+        });
+        assert!(ended.await.is_ok(), "the service pings every 25 s, and has not for ten minutes");
     }
 
     /// The JSON of a frame `42/fluid,[...]`.
