@@ -651,6 +651,10 @@ impl Keep {
         match ask {
             Ask::Close => {
                 *scene = None;
+                // (One closed while it was being made was shown again since.)
+                if let Ok(mut look) = self.look.lock() {
+                    *look = None;
+                }
                 return Ok(());
             }
             Ask::Clear => {
@@ -849,6 +853,34 @@ impl Keeper {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_look_closed_while_it_is_made_is_let_go() {
+        struct Slow(Bright);
+        impl Outliner for Slow {
+            fn look(&mut self, square: &[u8]) -> Result<()> { self.0.look(square) }
+            fn start(&mut self, at: (f32, f32)) -> Result<(Thing, Vec<f32>)> {
+                std::thread::sleep(Duration::from_millis(5));
+                self.0.start(at)
+            }
+            fn next(&mut self, thing: &mut Thing) -> Result<Option<Vec<f32>>> { self.0.next(thing) }
+            fn side(&self) -> usize { self.0.side() }
+        }
+        let make: Make = Box::new(|| Ok(Box::new(Slow(Bright { side: teams_matting::SIDE / 2, bright: Vec::new(), started: Arc::default() })) as Box<dyn Outliner>));
+        let keep = Arc::new(Keep::new(make, Duration::from_secs(5)));
+        let mut keeper = Keeper::of(keep.clone());
+        let rgb = frame(&[MIC]);
+        keep.want_look();
+        until("the look did not begin", || { pass(&mut keeper, &rgb); keep.look.lock().unwrap().is_some().then_some(()) });
+        keep.close();
+        until("the close was not taken", || {
+            // Two statements: the thread takes the inbox while it holds the scene.
+            let taken = keep.inbox.lock().unwrap().asks.is_empty();
+            (taken && keep.scene.lock().unwrap().is_none()).then_some(())
+        });
+        assert!(keep.look.lock().unwrap().is_none(), "the closed look came back");
+        keep.shutdown();
+    }
 
     /// A thing is a patch of the frame that is bright, whole: the one a
     /// point is on, and after that whatever bright patch is where it began.

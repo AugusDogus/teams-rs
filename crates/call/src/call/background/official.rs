@@ -155,6 +155,12 @@ impl Official {
         matches!(self.state, Some(State::Ready(_)))
     }
 
+    /// Whether it can't be run: kept all the same where nothing else can
+    /// do its work, as dropping it says the background is off.
+    pub(super) fn failed(&self) -> bool {
+        self.state.is_none()
+    }
+
     /// The frame with `room` behind the caller, in place. `Ok(false)`
     /// while the module is still loading (the frame is untouched); an
     /// error when it can't be run at all, or failed on this frame.
