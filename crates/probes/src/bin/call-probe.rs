@@ -41,6 +41,15 @@ use teams_core::auth::{Session, TokenManager};
 use teams_call::call::media::{MediaOptions, MicSource};
 use teams_call::call::session::{join_call, CallState, Target};
 
+/// The microphone `answer` and `place` send: a tone, unless PROBE_MIC says.
+fn probe_mic() -> MicSource {
+    match std::env::var("PROBE_MIC").as_deref() {
+        Ok("silence") => MicSource::Silence,
+        Ok("default") => MicSource::Default,
+        _ => MicSource::Tone,
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     env_logger::init();
@@ -210,11 +219,7 @@ async fn answer() -> Result<bool> {
     let (my_id, my_name) = (session.user_id.clone(), session.display_name.clone().unwrap_or_default());
     let tokens = Arc::new(TokenManager::new(session));
     let (ring_wait, answer_after, hold) = (env_secs("PROBE_RING_WAIT", 120), env_secs("PROBE_ANSWER_AFTER", 2), env_secs("PROBE_HOLD", 30));
-    let mic = match std::env::var("PROBE_MIC").as_deref() {
-        Ok("silence") => MicSource::Silence,
-        Ok("default") => MicSource::Default,
-        _ => MicSource::Tone,
-    };
+    let mic = probe_mic();
 
     let calling = teams_call::call::CallingSession::new();
     let mut rings = calling.watch_incoming(&tokio::runtime::Handle::current(), tokens.clone());
@@ -289,11 +294,7 @@ async fn place() -> Result<bool> {
     let (my_id, my_name) = (session.user_id.clone(), session.display_name.clone().unwrap_or_default());
     let tokens = Arc::new(TokenManager::new(session));
     let (answer_wait, hold) = (env_secs("PROBE_RING_WAIT", 60), env_secs("PROBE_HOLD", 30));
-    let mic = match std::env::var("PROBE_MIC").as_deref() {
-        Ok("silence") => MicSource::Silence,
-        Ok("default") => MicSource::Default,
-        _ => MicSource::Tone,
-    };
+    let mic = probe_mic();
     println!("signed in as {my_name}; placing the call");
     let mut checks: Vec<Check> = Vec::new();
     let before = teams_call::call::media::audio_counts();

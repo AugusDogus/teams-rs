@@ -973,31 +973,8 @@ impl TeamsClient {
         if !on {
             return self.delete_reaction(conv_id, message_id, key).await;
         }
-        let token = self.tokens.token(consts::RES_CHATSVC).await?;
-        let url = format!(
-            "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/messages/{}/properties?name=emotions",
-            self.api_base(),
-            consts::REGION,
-            encode_conv_id(conv_id),
-            message_id
-        );
-        let body = serde_json::json!({ "emotions": { "key": key, "value": chrono::Utc::now().timestamp_millis() } });
-        trace_request("PUT", &url);
-        let resp = self
-            .http
-            .put(&url)
-            .bearer_auth(token)
-            .header("behavioroverride", "redirectAs404")
-            .json(&body)
-            .send()
-            .await
-            .context("reaction request failed")?;
-        let status = resp.status();
-        if !status.is_success() {
-            let text = resp.text().await.unwrap_or_default();
-            bail!("reaction request returned {status}: {}", truncate(&text));
-        }
-        Ok(())
+        let emotion = serde_json::json!({ "key": key, "value": chrono::Utc::now().timestamp_millis() });
+        self.set_message_property(conv_id, message_id, "emotions", emotion).await
     }
 
     // ---- Presence (`/ups`) ----
