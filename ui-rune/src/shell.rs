@@ -148,6 +148,7 @@ impl Teams {
     pub fn show_view(&mut self, view: AppView) {
         self.ui.shell.dismiss_drawer();
         self.leave_settings();
+        self.ui.cal.notice = None;
         self.ui.shell.view = view;
         self.view_shown();
     }
