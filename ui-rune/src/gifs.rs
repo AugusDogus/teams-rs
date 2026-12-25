@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 use rune::{Align, El, GrowthSpec, KeyEvent, ScrollSpec, Side, SurfaceFit, TextEdit, Tx, col, row, text};
-use rune_kit::{IconButton, IconButtonVariant, TextInput};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, TextInput};
 use teams_core::api::models::Gif;
 
 use crate::layers::Layer;
@@ -36,6 +36,16 @@ pub struct GifPicker {
     pub anchor: String,
     /// What the last search found.
     pub gifs: Vec<Gif>,
+    /// How that search went, for the line in place of an empty grid.
+    pub asked: Asked,
+}
+
+/// Where the picker's latest search is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asked {
+    Waiting,
+    Answered,
+    Failed,
 }
 
 /// The picker's own state beside its layer slot.
@@ -60,13 +70,16 @@ impl Teams {
         let search = &mut self.ui.gifs.search;
         *search = TextEdit::new("");
         search.focused = true;
-        self.ui.layers.gif_picker = Some(GifPicker { pane, anchor, gifs: Vec::new() });
+        self.ui.layers.gif_picker = Some(GifPicker { pane, anchor, gifs: Vec::new(), asked: Asked::Waiting });
         self.search_gifs_now();
     }
 
     /// The search changed: it goes once typing pauses.
     fn gif_query_changed(&mut self) {
         self.ui.gifs.seq += 1;
+        if let Some(picker) = self.ui.layers.gif_picker.as_mut() {
+            picker.asked = Asked::Waiting;
+        }
         #[cfg(target_arch = "wasm32")]
         if !self.svc.online() {
             return self.search_gifs_now();
@@ -96,6 +109,13 @@ impl Teams {
         self.svc.spawn(move |client| async move { client.search_gifs(&query).await }, move |s: &mut Teams, result, _| s.on_gifs(seq, result));
     }
 
+    fn retry_gifs(&mut self) {
+        if let Some(picker) = self.ui.layers.gif_picker.as_mut() {
+            picker.asked = Asked::Waiting;
+        }
+        self.search_gifs_now();
+    }
+
     /// Search `seq`'s answer: what the grid shows, unless a later search
     /// went or the picker closed. Whether the view changed.
     pub fn on_gifs(&mut self, seq: u64, result: anyhow::Result<Vec<Gif>>) -> bool {
@@ -106,6 +126,7 @@ impl Teams {
         match result {
             Ok(gifs) => {
                 picker.gifs = gifs;
+                picker.asked = Asked::Answered;
                 // The grid says which rows it shows when they change, and
                 // another search's answer is the same rows of other GIFs:
                 // theirs are asked for here (a search over the trending
@@ -115,7 +136,10 @@ impl Teams {
             }
             Err(e) => {
                 log::warn!("gif search: {e:#}");
-                false
+                // (Those shown answer other words.)
+                picker.gifs.clear();
+                picker.asked = Asked::Failed;
+                true
             }
         }
     }
@@ -207,8 +231,16 @@ pub fn view(s: &Teams, _size: [f32; 2]) -> Option<El> {
     let header = row().px(2.0).py(2.0).items_center().child(search);
     let rows = open.gifs.len().div_ceil(3);
     let grid = if open.gifs.is_empty() {
-        let note = if s.ui.gifs.search.text.trim().is_empty() { "Loading GIFs…" } else { "No GIFs for that" };
-        col().key("gif-note").h(80.0).w_full().center().child(text(note).font(k.ty.text_xsmall).color(t.tertiary))
+        let note = |words: &'static str| text(words).font(k.ty.text_xsmall).color(t.tertiary);
+        let note = match open.asked {
+            Asked::Waiting => crate::sidebar::loader(s, "gif-spinner", 14.0, &t).label("Searching for GIFs"),
+            Asked::Answered => note("No GIFs for that"),
+            Asked::Failed => col().items_center().gap(6.0).child(note("The GIFs could not be fetched.")).child(
+                Button::new("Try again").variant(ButtonVariant::Ghost).control_size(ControlSize::Regular)
+                    .on_press(|s: &mut Teams| s.retry_gifs()).build(k).key("gif-retry"),
+            ),
+        };
+        col().key("gif-note").h(80.0).w_full().center().child(note)
     } else {
         let version = (open.gifs.len(), open.gifs.first().map(|g| g.url.clone()));
         let list = col()

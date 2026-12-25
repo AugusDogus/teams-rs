@@ -451,3 +451,10 @@ fn enter_on_the_video_header_plays_in_the_card() {
     assert!(rt.find("inline-video").is_some());
     assert!(rt.state.notice_text().is_none());
 }
+
+#[test]
+fn a_late_answer_leaves_a_playing_video_alone() {
+    let (mut rt, _clock) = playing(video_inline_fake(Duration::from_secs(1), true));
+    assert!(!rt.update_if(|s, _| s.on_video_fetched(&video_source(), Err(anyhow::anyhow!("timed out")))));
+    assert!(matches!(rt.state.ui.layers.video_player.as_ref().map(|v| &v.phase), Some(Phase::Ready(_))));
+}

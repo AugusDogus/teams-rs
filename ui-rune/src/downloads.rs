@@ -68,6 +68,14 @@ fn finish_download(temp: tempfile::TempPath, name: &str) -> anyhow::Result<PathB
     Ok(path)
 }
 
+/// A file name for something named after a meeting: its title, what no
+/// file name may hold as dashes ("Sprint 12: review"), and `ext`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn titled(title: &str, ext: &str) -> String {
+    let safe: String = title.chars().map(|c| if c.is_control() || r#"/\:*?"<>|"#.contains(c) { '-' } else { c }).collect();
+    format!("{safe}.{ext}")
+}
+
 /// `name` in `dir`, or `name (2)`, `name (3)`… when it is taken.
 pub fn unique_path(dir: &Path, name: &str) -> PathBuf {
     // An attachment name is untrusted. Never interpret it as a path, a
@@ -145,7 +153,7 @@ impl Teams {
             Err(e) => {
                 log::warn!("download: {e:#}");
                 self.notify_private(
-                    format!("Download failed: {}. Nothing was saved; try again.", crate::status::short(&e)),
+                    format!("Download failed: {}. Nothing was saved; try again.", crate::status::whole(&e)),
                     "Download failed. Nothing was saved. Try again.",
                 );
             }
@@ -168,6 +176,12 @@ impl Teams {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_meetings_title_keeps_its_words_and_extension() {
+        let dir = std::env::temp_dir().join("teams-rune-download-test");
+        assert_eq!(unique_path(&dir, &titled("Sprint 12: review?", "vtt")), dir.join("Sprint 12- review-.vtt"));
+    }
 
     #[test]
     fn remote_names_stay_inside_downloads() {

@@ -218,21 +218,61 @@ fn piece(book: &CopyBook, run: &Run) -> CopyPiece {
 /// short in it written out whole (`address::shortened_links`): what is
 /// copied is the address itself (the GPUI app's `expand_short_links`).
 fn whole_addresses(text: String, m: &MessageVm) -> String {
-    if !text.contains('…') || !m.html.contains("<a ") {
-        return text;
-    }
-    let mut out = text;
-    for (short, full) in super::address::shortened_links(&m.html).1 {
-        if out.contains(&short) {
-            out = out.replace(&short, &full);
+    let mut pairs = super::address::shortened_links(&m.html).1;
+    pairs.retain(|(short, _)| !short.is_empty());
+    // The longest that starts at a place, and nothing written looked at
+    // again: a short form is part of its own address, and of others'.
+    pairs.sort_by_key(|(short, _)| std::cmp::Reverse(short.len()));
+    let (mut out, mut from, mut at) = (String::with_capacity(text.len()), 0, 0);
+    while let Some((found, (short, full))) = pairs.iter().filter_map(|pair| Some((at + text[at..].find(&pair.0)?, pair))).min_by_key(|(found, _)| *found) {
+        let end = found + short.len();
+        if stands_alone(&text[..found], &text[end..]) {
+            out.push_str(&text[from..found]);
+            out.push_str(full);
+            from = end;
         }
+        at = end;
     }
-    out
+    out + &text[from..]
+}
+
+/// Whether what is between `before` and `after` is an address of its own,
+/// not the end of an e-mail address or part of a longer address.
+fn stands_alone(before: &str, after: &str) -> bool {
+    let part = |c: char| c.is_alphanumeric() || matches!(c, '@' | '/' | '-' | '_');
+    let mut next = after.chars();
+    let goes_on = match next.next() {
+        Some('.' | ':' | '?' | '#') => next.next().is_some_and(char::is_alphanumeric),
+        Some(c) => part(c),
+        None => false,
+    };
+    !goes_on && !before.chars().next_back().is_some_and(|c| part(c) || matches!(c, '.' | ':'))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copied_addresses_are_whole_once_each() {
+        let long = "https://larkspur.example/chat/00000000-0000-4000-8000-0000000e6b66";
+        let m: MessageVm = serde_json::from_value(serde_json::json!({
+            "id": "1", "sender": "Clara Whitmore", "time": "", "from_me": false, "reactions": [], "images": [],
+            "html": format!(r#"<p><a href="https://larkspur.example">https://larkspur.example</a> and <a href="{long}">{long}</a></p>"#)
+        })).expect("fixture message");
+        assert_eq!(whole_addresses("larkspur.example and larkspur.example/chat/…e6b66".into(), &m), format!("https://larkspur.example and {long}"));
+        assert_eq!(whole_addresses("larkspur.example".into(), &m), "https://larkspur.example");
+        // Other text that holds the site's name is left as it reads.
+        for other in ["help@larkspur.example", "curl https://larkspur.example/api", "larkspur.example/api", "docs.larkspur.example"] {
+            assert_eq!(whole_addresses(other.into(), &m), other);
+        }
+        assert_eq!(whole_addresses("(larkspur.example).".into(), &m), "(https://larkspur.example).");
+        let empty: MessageVm = serde_json::from_value(serde_json::json!({
+            "id": "1", "sender": "Clara Whitmore", "time": "", "from_me": false, "reactions": [], "images": [],
+            "html": r#"<p><a href="https://">https://</a> ends</p>"#
+        })).expect("fixture message");
+        assert_eq!(whole_addresses(" ends".into(), &empty), " ends");
+    }
 
     #[test]
     fn keys_name_their_parts() {

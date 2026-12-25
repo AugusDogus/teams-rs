@@ -63,6 +63,8 @@ pub enum Fetched {
 #[derive(Debug, Default)]
 pub struct Previews {
     by_url: HashMap<String, FilePreview>,
+    /// When a fetch failed that may go through later (the poll clock).
+    failed_at: HashMap<String, f64>,
     /// Bumped on every change, for the rows that draw cards.
     pub rev: u64,
 }
@@ -74,8 +76,14 @@ impl Previews {
 
     /// Put `preview` in for `url` (a scene's, or a test's, or what came).
     pub fn insert(&mut self, url: &str, preview: FilePreview) {
+        self.failed_at.remove(url);
         self.by_url.insert(url.to_owned(), preview);
         self.rev += 1;
+    }
+
+    /// Whether `url` is to be asked for: never asked, or failed a while ago.
+    fn wanted(&self, url: &str, now: f64) -> bool {
+        !self.by_url.contains_key(url) || self.failed_at.get(url).is_some_and(|at| now - at >= crate::media::RETRY_AFTER)
     }
 }
 
@@ -124,9 +132,11 @@ pub fn is_picture(file: &FileCard) -> bool {
 
 impl Teams {
     /// Rows `rows` of `pane`'s transcript are in view: what their files'
-    /// cards show is asked for, once per file. Offline nothing is asked:
+    /// cards show is asked for, once per file (again a while after a fetch
+    /// that failed, as a picture is). Offline nothing is asked:
     /// the card says so.
     pub(crate) fn want_file_previews(&mut self, pane: Pane, rows: Range<usize>) {
+        let now = self.ui.clock.now();
         let wanted: Vec<(String, PreviewKind)> = {
             let m = self.m.read();
             let Some(conv) = m.panes[pane.ix()].conv.as_ref() else { return };
@@ -135,7 +145,7 @@ impl Teams {
             messages[shown]
                 .iter()
                 .flat_map(|msg| msg.files.iter())
-                .filter(|f| !f.url.is_empty() && m.previews.get(&f.url).is_none())
+                .filter(|f| !f.url.is_empty() && m.previews.wanted(&f.url, now))
                 .filter_map(|f| Some((f.url.clone(), shown_kind(f)?)))
                 .collect()
         };
@@ -177,6 +187,7 @@ impl Teams {
     /// What a card's file came as (`None`: over the cap). Whether it
     /// changed what is drawn.
     pub fn on_file_preview(&mut self, url: &str, result: anyhow::Result<Option<Fetched>>) -> bool {
+        let failed = result.is_err();
         let preview = match result {
             Ok(Some(Fetched::Text { text, truncated })) => {
                 let lines = Rc::new(text.lines().map(str::to_owned).collect());
@@ -190,7 +201,12 @@ impl Teams {
                 FilePreview::Unavailable(format!("Couldn't fetch: {e:#}"))
             }
         };
-        self.m.write().previews.insert(url, preview);
+        let now = self.ui.clock.now();
+        let previews = &mut self.m.write().previews;
+        previews.insert(url, preview);
+        if failed {
+            previews.failed_at.insert(url.to_owned(), now);
+        }
         true
     }
 
@@ -252,5 +268,21 @@ pub(crate) fn open_in_browser(url: &str, tx: &mut Tx) {
     }
     if let Err(e) = tx.open_url(url) {
         log::info!("a shared file's link wasn't opened: {e}");
+    }
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_preview_is_asked_for_again_later() {
+        let mut rt = crate::testing::runtime(scenes::shared());
+        crate::testing::settle(&mut rt);
+        rt.update_if(|s, _| s.on_file_preview(scenes::PLAN_URL, Err(anyhow::anyhow!("timed out"))));
+        rt.frame(crate::media::RETRY_AFTER + 1.0);
+        rt.update(|s, _| s.want_file_previews(Pane::Main, 0..usize::MAX));
+        // Offline the new request is refused at once, which shows it was made.
+        assert!(matches!(rt.state.m.read().previews.get(scenes::PLAN_URL), Some(FilePreview::Unavailable(why)) if why.contains("offline")));
     }
 }

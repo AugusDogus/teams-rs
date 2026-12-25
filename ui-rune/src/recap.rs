@@ -132,7 +132,7 @@ impl Teams {
     #[cfg(not(target_arch = "wasm32"))]
     fn download_recording(&mut self, card: &RecordingCard) {
         let href = card.href.clone();
-        let name = card.file_name.clone().unwrap_or_else(|| format!("{}.mp4", card.title.replace('/', "-")));
+        let name = card.file_name.clone().unwrap_or_else(|| crate::downloads::titled(&card.title, "mp4"));
         self.save_to_downloads(name, move |client, path| async move {
             let (_, _, info) = client.share_link_item(&href).await?;
             client.download_to_file(&info.download_url, &path).await?;
@@ -144,7 +144,7 @@ impl Teams {
     #[cfg(not(target_arch = "wasm32"))]
     fn download_transcript(&mut self, card: &RecordingCard) {
         let href = card.href.clone();
-        self.save_to_downloads(format!("{}.vtt", card.title.replace('/', "-")), move |client, path| async move {
+        self.save_to_downloads(crate::downloads::titled(&card.title, "vtt"), move |client, path| async move {
             let vtt = client.recording_transcript(&href).await?;
             tokio::fs::write(&path, vtt).await.map_err(|e| anyhow::anyhow!("writing {}: {e}", path.display()))?;
             Ok(path)

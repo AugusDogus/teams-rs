@@ -297,7 +297,7 @@ fn the_gif_picker_searches_once_typing_pauses_and_drops_a_stale_answer() {
     rt.update(|s, _| s.open_gif_picker(Pane::Main, "sidebar-filter".to_owned()));
     settle(&mut rt);
     assert_eq!(rt.state.ui.layers.top(), Some(Layer::GifPicker));
-    assert!(rt.find("gif-note").is_some(), "Loading GIFs… until an answer");
+    assert!(rt.find("gif-note").is_some(), "waiting for an answer");
     let trending = rt.state.ui.gifs.seq;
     typed(&mut rt, "c");
     rt.frame(0.1);
@@ -410,4 +410,15 @@ fn a_smile_reaction_is_the_smiling_face_not_a_heart() {
     let faces: Vec<String> = rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{path}/"))).filter_map(|e| e.text).collect();
     assert!(faces.iter().any(|f| f == "🙂"), "the smiling face until its art comes: {faces:?}");
     assert!(rt.state.m.read().media.holds(&Pic::Reaction("smile".to_owned())), "its own art wanted from Teams' catalog");
+}
+
+#[test]
+fn a_failed_gif_search_says_so() {
+    let mut rt = shown(notes());
+    rt.update(|s, _| s.open_gif_picker(Pane::Main, "sidebar-filter".to_owned()));
+    let seq = rt.state.ui.gifs.seq;
+    rt.update_if(move |s, _| s.on_gifs(seq, Err(anyhow::anyhow!("timed out"))));
+    settle(&mut rt);
+    let words: Vec<String> = rt.elements().into_iter().filter(|e| e.path.contains("gif-")).filter_map(|e| e.text).collect();
+    assert!(!words.iter().any(|w| w.starts_with("Loading")), "{words:?}");
 }
