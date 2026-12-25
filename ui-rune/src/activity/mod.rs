@@ -494,7 +494,8 @@ impl Teams {
             Opens::Meeting(meeting) => self.open_meeting_notice(meeting),
             Opens::Nowhere => {}
             Opens::Message { conv, jump, thread } => {
-                let title = self.activity_place(&a);
+                // (Its own: the header masks it, for as long as that is on.)
+                let title = a.place(self.m.read().sidebar.title_of(&a.thread_id));
                 self.show_chat_titled(&conv, Some(title), tx);
                 // A reply inside a channel post's thread: that thread too,
                 // sliding open.

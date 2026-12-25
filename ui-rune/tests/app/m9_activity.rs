@@ -39,6 +39,24 @@ fn texts_in(rt: &Runtime<Teams>, key: &str) -> Vec<String> {
 }
 
 #[test]
+fn a_row_opened_in_streamer_mode_keeps_the_chats_own_title() {
+    const GONE: &str = "19:fx_unlisted@thread.v2";
+    let mut s = activity();
+    {
+        let mut m = s.m.write();
+        let row = m.activity.rows.iter_mut().find(|a| a.id == LENA_MENTION).expect("the mention");
+        row.thread_id = GONE.into();
+        row.topic = Some("Launch planning".into());
+        m.prefs.streamer_mode = true;
+    }
+    let mut rt = shown(s);
+    rt.update(|s, tx| s.open_activity(LENA_MENTION, tx));
+    let m = rt.state.m.read();
+    let conv = m.panes[Pane::Main.ix()].conv.as_ref().expect("a chat");
+    assert_eq!((conv.id.as_str(), conv.title.as_str()), (GONE, "Launch planning"));
+}
+
+#[test]
 fn the_feed_lists_its_rows_newest_first_worded_by_where_each_happened() {
     let rt = shown(activity());
     let ids: Vec<String> = rt.state.m.read().activity.rows.iter().map(|a| a.id.clone()).collect();
