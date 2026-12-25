@@ -221,6 +221,7 @@ pub fn pending_message(pending_id: &str, me: (&str, &str), now: chrono::DateTime
         id: pending_id.to_string(),
         sender: me.1.to_string(),
         sender_id: Some(me.0.to_string()),
+        sender_mri: Some(format!("8:orgid:{}", me.0)),
         html: body,
         time: short_time(&iso),
         iso,
@@ -317,6 +318,16 @@ mod tests {
         assert_eq!((m.images[1].w, m.images[1].h), (Some(10.), Some(20.)));
         assert_eq!(m.files[0].ext, "txt");
         assert!(!m.html.contains('\u{FFFC}'));
+    }
+
+    #[test]
+    fn a_bots_message_is_not_quoted_as_ours() {
+        let mut m = pending_message("pending-1", ("fx-me", "Theo"), chrono::Utc::now(), "<p>Build passed</p>", &[], &[]);
+        (m.from_me, m.sender_id, m.sender) = (false, None, "Larkspur Studio".into());
+        for named in [Some("28:fx-studio"), None] {
+            m.sender_mri = named.map(str::to_owned);
+            assert_eq!(crate::composer::ReplyTo::to(&m, ("fx-me", "Theo")).mri, named.unwrap_or_default());
+        }
     }
 
     #[test]
