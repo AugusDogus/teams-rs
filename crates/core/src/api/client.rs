@@ -1718,7 +1718,8 @@ impl TeamsClient {
 
     /// `bytes` into a Graph upload session at `upload_url` (pre-authorised:
     /// no token goes with it), in pieces; `progress` follows the bytes
-    /// landed. The last piece's answer, which names what was made.
+    /// landed. The last piece's answer, which names what was made. Its
+    /// errors never carry the URL, which is a credential while it lasts.
     pub(crate) async fn put_upload_session(&self, upload_url: &str, bytes: &[u8], progress: Option<&std::sync::atomic::AtomicU64>) -> Result<String> {
         let total = bytes.len();
         // A multiple of 320 KiB, as OneDrive requires, and under the 4 MB
@@ -1736,6 +1737,7 @@ impl TeamsClient {
                 .body(bytes[start..end].to_vec())
                 .send()
                 .await
+                .map_err(reqwest::Error::without_url)
                 .context("upload piece failed")?;
             let status = resp.status();
             last = resp.text().await.unwrap_or_default();
