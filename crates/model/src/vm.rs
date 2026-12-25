@@ -177,6 +177,9 @@ pub fn merge_chat_delta(folders: &mut [FolderVm], recent: &mut Vec<ChatVm>, fres
         }
         found = true;
         existing.unread = fresh.unread;
+        if fresh.read_until.is_some() {
+            existing.read_until = fresh.read_until;
+        }
         existing.muted = fresh.muted;
         // A delta that names a different last message replaces the preview
         // even with an empty one (the message was deleted: the row is then
@@ -563,6 +566,7 @@ pub fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
                 id: m.id.clone(),
                 sender: m.imdisplayname.clone().unwrap_or_else(|| "Unknown".into()),
                 sender_id: m.from_user_id(),
+                sender_mri: m.from.as_deref().and_then(|from| from.rsplit('/').next()).filter(|mri| !mri.is_empty()).map(str::to_owned),
                 html,
                 time: m.composetime.as_deref().map(short_time).unwrap_or_default(),
                 iso: m.composetime.clone().unwrap_or_default(),
@@ -798,6 +802,20 @@ pub fn one_on_one_thread_id(a: &str, b: &str) -> String {
 #[cfg(test)]
 mod delta_tests {
     use super::*;
+
+    #[test]
+    fn a_delta_moves_the_read_position() {
+        let mut old = chat("19:a@thread.v2", "hi", Some("2026-08-01T00:00:00Z"));
+        old.read_until = Some(100);
+        let mut recent = vec![old];
+        let mut fresh = chat("19:a@thread.v2", "new", Some("2026-08-02T00:00:00Z"));
+        (fresh.unread, fresh.read_until) = (true, Some(200));
+        merge_chat_delta(&mut [], &mut recent, fresh, false);
+        assert_eq!(recent[0].read_until, Some(200));
+        // One that names no read position keeps the one known.
+        merge_chat_delta(&mut [], &mut recent, chat("19:a@thread.v2", "newer", Some("2026-08-03T00:00:00Z")), false);
+        assert_eq!(recent[0].read_until, Some(200));
+    }
 
     fn chat(id: &str, preview: &str, time: Option<&str>) -> ChatVm {
         ChatVm {

@@ -157,8 +157,8 @@ pub fn trimmed_mention(text: &str, range: &Range<usize>, replacement: &str, ment
         return;
     }
     let whole = text.get(range.clone()).and_then(|t| t.strip_prefix('@'));
-    if let Some(mri) = mentions.iter().find(|m| whole == Some(m.name.as_str())).map(|m| m.mri.clone()) {
-        mentions.push(Mention::person(first, mri));
+    if let Some(trimmed) = mentions.iter().find(|m| whole == Some(m.name.as_str())).map(|m| Mention { name: first.to_owned(), ..m.clone() }) {
+        mentions.push(trimmed);
     }
 }
 
@@ -356,7 +356,14 @@ impl ReplyTo {
     /// first 150 characters of text quoted ([`Self::preview_of`]).
     pub fn to(msg: &MessageVm, me: (&str, &str)) -> ReplyTo {
         let author = if msg.from_me { me.1.to_string() } else { msg.sender.clone() };
-        let mri = format!("8:orgid:{}", msg.sender_id.clone().unwrap_or_else(|| me.0.to_string()));
+        // (None known for someone else's: the quote then names no one,
+        // rather than us.)
+        let mri = match (&msg.sender_mri, &msg.sender_id) {
+            (Some(mri), _) => mri.clone(),
+            (None, Some(id)) => format!("8:orgid:{id}"),
+            (None, None) if msg.from_me => format!("8:orgid:{}", me.0),
+            (None, None) => String::new(),
+        };
         ReplyTo { id: msg.id.clone(), author, mri, preview: ReplyTo::preview_of(msg) }
     }
 
@@ -607,5 +614,12 @@ mod tests {
         assert_eq!(backspace_into_chip(&long, long.len(), &people), None);
         let bracket_end = long.find(']').unwrap() + 1;
         assert_eq!(backspace_into_chip(&long, bracket_end, &people), None);
+    }
+
+    #[test]
+    fn a_team_tag_trimmed_to_its_first_word_still_tags_the_team() {
+        let mut picked = vec![Mention { name: "Dev Team".into(), mri: "19:t@thread.tacv2".into(), kind: "team".into() }];
+        trimmed_mention("@Dev Team", &(0..9), "@Dev", &mut picked);
+        assert_eq!((picked[1].name.as_str(), picked[1].kind.as_str()), ("Dev", "team"));
     }
 }

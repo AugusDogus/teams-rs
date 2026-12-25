@@ -213,6 +213,7 @@ mod tests {
             id: id.into(),
             sender: sender.into(),
             sender_id: None,
+            sender_mri: None,
             html: html.into(),
             time: "Oct 28, 9:00 AM".into(),
             from_me: false,

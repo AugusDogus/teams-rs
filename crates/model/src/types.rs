@@ -160,7 +160,12 @@ impl MessageVm {
 pub struct MessageVm {
     pub id: String,
     pub sender: String,
+    /// Their object id: none for a bot, or someone with no work account.
     pub sender_id: Option<String>,
+    /// Whoever sent it as the service names them (`8:orgid:…`, `28:…` for
+    /// a bot).
+    #[serde(default)]
+    pub sender_mri: Option<String>,
     pub html: String,
     pub time: String,
     pub from_me: bool,
