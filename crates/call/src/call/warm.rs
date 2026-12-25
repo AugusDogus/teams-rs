@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use tokio::sync::{broadcast, Mutex};
@@ -17,6 +17,7 @@ use tokio::sync::{broadcast, Mutex};
 use crate::api::models::CallingAuth;
 use crate::api::TeamsClient;
 use crate::auth::TokenManager;
+use teams_core::expiry::Expiry;
 
 /// Re-mint the authz + registration after this long (registration TTL is 1h).
 const MAX_AGE: Duration = Duration::from_secs(45 * 60);
@@ -33,13 +34,13 @@ pub struct Warm {
     /// Every frame pushed over the calling Trouter; calls filter by their
     /// own callAgent guid.
     pub frames: broadcast::Sender<String>,
-    obtained_at: Instant,
+    expires: Expiry,
     trouter_alive: Arc<AtomicBool>,
 }
 
 impl Warm {
     fn is_fresh(&self) -> bool {
-        self.trouter_alive.load(Ordering::Relaxed) && self.obtained_at.elapsed() < MAX_AGE
+        self.trouter_alive.load(Ordering::Relaxed) && self.expires.outlasts(Duration::ZERO)
     }
 }
 
@@ -171,7 +172,7 @@ async fn build(tokens: &Arc<TokenManager>) -> Result<Warm> {
         surl,
         registration_id,
         frames,
-        obtained_at: Instant::now(),
+        expires: Expiry::after(MAX_AGE),
         trouter_alive: alive,
     })
 }
