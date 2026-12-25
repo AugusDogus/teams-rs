@@ -166,7 +166,8 @@ impl Teams {
         let from_me = msg.sender_mri == self.m.read().me.mri();
         let preview = Preview::for_message(Some(&msg.message_type), &msg.content, from_me);
         let time = sent_at(&msg.id);
-        let seen_here = open && self.any_window_focused();
+        // (A poll can bring a message, and have it read, before its push.)
+        let seen_here = (open && self.any_window_focused()) || self.marked_read_through(conv, Some(&msg.id));
         let mut found = false;
         for c in self.m.write().sidebar.rows_of_mut(conv) {
             found = true;

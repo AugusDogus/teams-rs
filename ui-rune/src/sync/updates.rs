@@ -487,7 +487,15 @@ impl Teams {
             return;
         }
         let mris: Vec<String> = ids.iter().map(|id| format!("8:orgid:{id}")).collect();
-        self.svc.spawn(move |client| async move { client.fetch_profile_details(&mris).await }, |s: &mut Teams, result, _| s.on_profiles(result));
+        self.svc.spawn(move |client| async move { client.fetch_profile_details(&mris).await }, move |s: &mut Teams, result, _| s.on_profiles_asked(&ids, result));
+    }
+
+    /// The answer to a lookup of `ids`.
+    pub fn on_profiles_asked(&mut self, ids: &[String], result: anyhow::Result<HashMap<String, Profile>>) -> bool {
+        if result.is_err() {
+            self.m.write_here().sync.names_asked.retain(|asked| !ids.contains(asked));
+        }
+        self.on_profiles(result)
     }
 
     /// Profiles, by MRI: each one's name, its directory profile, and for
