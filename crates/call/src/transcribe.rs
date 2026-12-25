@@ -352,6 +352,11 @@ struct Cue {
 fn run(dir: &Path, model: &Path) -> Result<()> {
     set(dir, Progress::Transcribing(0));
     let meta: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("meta.json")).context("meta.json")?)?;
+    // Its sound so far would be all the transcript ever had: the end of the
+    // call asks for one, and finds this one made.
+    if meta.get("ended").is_none() && crate::call::media::in_call() {
+        anyhow::bail!("This call is still being recorded. Its transcript is made when it ends.");
+    }
     let me = meta.get("me").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or("Me").to_string();
     // The dominant speakers, ourselves left out: they name the others'
     // track, which our own voice is not on.
@@ -359,8 +364,12 @@ fn run(dir: &Path, model: &Path) -> Result<()> {
     let talkers = read_talkers(&dir.join("talkers.jsonl"), &meta);
     let names = names_to_listen_for(&participants_of(&meta));
     let started = std::time::Instant::now();
-    let others = read_track(&dir.join("others.wav"))?;
-    let mine = read_track(&dir.join("me.wav"))?;
+    // (A recording goes on with one side when the other can't be written.)
+    let side = |name: &str| {
+        let path = dir.join(name);
+        if path.exists() { read_track(&path) } else { Ok(Vec::new()) }
+    };
+    let (others, mine) = (side("others.wav")?, side("me.wav")?);
     let total_ms = (others.len().max(mine.len()) as u64) * 1000 / 16_000;
 
     let device = Device::of_this_machine();
@@ -695,6 +704,25 @@ fn vtt(cues: &[Cue]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_recording_still_being_made_is_left_to_its_own_end() {
+        let dir = std::env::temp_dir().join(format!("teams-unfinished-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("meta.json"), r#"{"me":"Theo Hartley"}"#).unwrap();
+        let spec = hound::WavSpec { channels: 1, sample_rate: 48_000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+        for name in ["others.wav", "me.wav"] {
+            let mut w = hound::WavWriter::create(dir.join(name), spec).unwrap();
+            for i in 0..48_000 { w.write_sample(if i % 200 < 100 { 8000i16 } else { -8000 }).unwrap(); }
+            w.finalize().unwrap();
+        }
+        let _call = crate::call::media::InCall::begin();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let at = dir.clone();
+        std::thread::spawn(move || { let _ = tx.send(run(&at, Path::new("/nonexistent")).is_err()); });
+        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(5)), Ok(true));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn voiced_regions_find_sound_and_pad_it() {
