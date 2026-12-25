@@ -82,6 +82,8 @@ pub struct UpdatesSync {
     /// sidebar lacks) and hasn't gone yet: kept apart from the token,
     /// which a response landing meanwhile puts back.
     pub cold_wanted: bool,
+    /// A cold one is on its way: until it lands the whole list is owed.
+    cold_sent: bool,
     pub fetch: Fetch,
     /// When a load the user waits on (not a silent refresh) went, on the
     /// poll clock: the sidebar's header shows a spinner once it has taken
@@ -93,7 +95,12 @@ impl UpdatesSync {
     /// Whether the next `/updates` is cold: when one was asked for, or there
     /// is no cursor to ask from, or the time for one has come.
     pub fn next_is_cold(&self) -> bool {
-        self.cold_wanted || self.saved.is_none() && (self.token.is_none() || self.cold_due.is_none_or(|due| Instant::now() >= due))
+        self.cold_wanted || self.cursor().is_none() || self.cold_due.map_or(self.saved.is_none(), |due| Instant::now() >= due)
+    }
+
+    /// Whether the list held may lack what only a whole one tells.
+    pub(crate) fn owes_whole_list(&self) -> bool {
+        self.cold_wanted || self.cold_sent
     }
 
     /// The cursor of the list held.

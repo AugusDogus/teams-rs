@@ -23,6 +23,12 @@ const COLD_EVERY: Duration = Duration::from_secs(30 * 60);
 /// start's own requests are out of the way.
 const COLD_AFTER_RESUME: Duration = Duration::from_secs(60);
 
+/// Whether `/updates` failed over the cursor it was asked from, as far as its
+/// status says: not for being asked too often, or by whom.
+fn cursor_refused(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<teams_core::api::client::HttpStatusError>().is_some_and(|e| matches!(e.status.as_u16(), 400 | 404 | 410 | 412))
+}
+
 /// How old a message a poll turns up may be and still count as one no push
 /// announced: past this it was seen elsewhere long since.
 const MISSED_WINDOW_MS: i64 = 10 * 60 * 1000;
@@ -52,6 +58,7 @@ impl Teams {
             {
                 let u = &mut self.m.write().sync.updates;
                 u.fetch = super::Fetch::Busy;
+                u.cold_sent = cold;
                 if cold {
                     u.cold_wanted = false;
                 }
@@ -65,6 +72,7 @@ impl Teams {
     /// An `/updates` response (`cold`: asked for without a sync token).
     pub fn on_updates(&mut self, cold: bool, result: anyhow::Result<UpdatesResponse>) -> bool {
         let again = self.m.write_here().sync.updates.fetch.landed();
+        self.m.write_here().sync.updates.cold_sent = false;
         let waited = self.m.write_here().sync.updates.loading_since.take().is_some();
         let resumed = !cold && self.m.read().sync.updates.saved.is_some();
         if resumed && let Err(e) = &result && !teams_core::api::client::transient_chat_read(e) {
@@ -118,8 +126,17 @@ impl Teams {
             Err(e) => {
                 log::warn!("sidebar not refreshed ({}): {e:#}", if cold { "cold" } else { "delta" });
                 self.m.write().status.failed(&e);
-                // What it was wanted for (a chat hidden, say) no delta tells.
-                self.m.write_here().sync.updates.cold_wanted |= cold;
+                {
+                    let u = &mut self.m.write_here().sync.updates;
+                    // What it was wanted for (a chat hidden, say) no delta
+                    // tells; nor will a cursor refused be taken later.
+                    u.cold_wanted |= cold || cursor_refused(&e);
+                    // A service that answers, and not to the last run's
+                    // cursor, may never.
+                    if resumed && !teams_core::api::client::interrupted_chat_read(&e) {
+                        u.cold_due.get_or_insert_with(|| Instant::now() + COLD_AFTER_RESUME);
+                    }
+                }
                 // The live copy has no status bar: the notice says it, a
                 // silent poll's failure too, as the GPUI app's toast does.
                 if self.live_copy() {

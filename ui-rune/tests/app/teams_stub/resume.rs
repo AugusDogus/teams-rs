@@ -189,3 +189,47 @@ async fn another_accounts_cursor_and_a_list_owing_a_cold_refresh_are_not_resumed
     });
     assert!(saved(&rt).sync.is_none());
 }
+
+#[tokio::test]
+async fn a_cursor_the_service_keeps_failing_on_gives_way_to_the_whole_list() {
+    let (service, client) = Service::start(Mode::Observer).await;
+    let mut rt = testing::online_runtime(last_run("fx-me"), client, Role::Live);
+    let answer = |cursor: &str| match cursor {
+        SAVED => ("504 Gateway Timeout", String::new()),
+        _ => ("200 OK", json!({"chats": [chat("All of it")], "metadata": {"syncToken": "fx-cold"}}).to_string()),
+    };
+    assert_eq!(start(&service, &mut rt, answer).await, [SAVED; 3]);
+    // Not at once: an outage is short, mostly.
+    assert!(!rt.state.m.read().sync.updates.next_is_cold());
+    assert!(rt.state.m.read().sync.updates.cold_due.is_some(), "but soon");
+    rt.update(|s, _| s.m.write().sync.updates.cold_due = Some(std::time::Instant::now()));
+    assert_eq!(start(&service, &mut rt, answer).await, [cold_cursor()]);
+}
+
+#[tokio::test]
+async fn a_running_cursor_the_service_refuses_gets_the_whole_list_next() {
+    let (service, client) = Service::start(Mode::Observer).await;
+    let mut rt = testing::online_runtime(last_run("fx-me"), client, Role::Live);
+    let answer = |cursor: &str| match cursor {
+        "fx-now" => ("400 Bad Request", r#"{"message":"sync token expired"}"#.to_owned()),
+        SAVED => ("200 OK", json!({"chats": [chat("One")], "metadata": {"syncToken": "fx-now"}}).to_string()),
+        _ => ("200 OK", json!({"chats": [chat("All of it")], "metadata": {"syncToken": "fx-cold"}}).to_string()),
+    };
+    assert_eq!(start(&service, &mut rt, answer).await, [SAVED]);
+    // Asked too often, which says nothing of the cursor.
+    assert_eq!(start(&service, &mut rt, |_| ("429 Too Many Requests", String::new())).await, ["fx-now"]);
+    assert_eq!(start(&service, &mut rt, answer).await, ["fx-now"]);
+    assert_eq!(start(&service, &mut rt, answer).await, [cold_cursor()]);
+}
+
+#[tokio::test]
+async fn a_quit_while_the_whole_list_is_on_its_way_still_owes_it() {
+    let (_service, client) = Service::start(Mode::Observer).await;
+    let mut rt = testing::online_runtime(last_run("fx-me"), client, Role::Live);
+    rt.update(|s, _| {
+        s.m.write().sync.updates.cold_wanted = true;
+        s.load_updates(true);
+        s.persist_sidebar();
+    });
+    assert!(saved(&rt).sync.is_none());
+}

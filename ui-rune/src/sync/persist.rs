@@ -59,7 +59,7 @@ impl Teams {
             let sidebar = &m.sidebar;
             let main = m.panes[Pane::Main.ix()].conv.as_ref();
             let updates = &m.sync.updates;
-            let sync = updates.cursor().filter(|_| !updates.cold_wanted).map(|token| SidebarSync { user: m.me.id.clone(), token: token.clone() });
+            let sync = updates.cursor().filter(|_| !updates.owes_whole_list()).map(|token| SidebarSync { user: m.me.id.clone(), token: token.clone() });
             SidebarSnapshot {
                 folders: sidebar.folders.clone(),
                 recent: sidebar.recent.clone(),
