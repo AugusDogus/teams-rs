@@ -63,10 +63,16 @@ pub fn cell_text(cell: &Data) -> String {
         Data::Int(i) => i.to_string(),
         Data::Float(f) if f.fract() == 0.0 && f.abs() < 1e15 => format!("{}", *f as i64),
         Data::Float(f) => format!("{f}"),
+        // A length of time ([h]:mm), days and all.
+        Data::DateTime(d) if d.is_duration() => {
+            let minutes = (d.as_f64() * 24. * 60.).round() as i64;
+            format!("{}{}:{:02}", if minutes < 0 { "-" } else { "" }, minutes.abs() / 60, minutes.abs() % 60)
+        }
+        // A time of day is a date of day nought.
         Data::DateTime(d) => match d.as_datetime() {
-            Some(dt) if d.is_datetime() && dt.time() == chrono::NaiveTime::MIN => dt.format("%Y-%m-%d").to_string(),
-            Some(dt) if d.is_datetime() => dt.format("%Y-%m-%d %H:%M").to_string(),
-            Some(dt) => dt.format("%H:%M").to_string(),
+            Some(dt) if (0.0..1.0).contains(&d.as_f64()) => dt.format("%H:%M").to_string(),
+            Some(dt) if dt.time() == chrono::NaiveTime::MIN => dt.format("%Y-%m-%d").to_string(),
+            Some(dt) => dt.format("%Y-%m-%d %H:%M").to_string(),
             None => d.to_string(),
         },
         Data::DateTimeIso(s) | Data::DurationIso(s) => s.clone(),
@@ -280,5 +286,16 @@ mod tests {
         assert_eq!(cell_text(&Data::Float(2.0)), "2");
         assert_eq!(cell_text(&Data::Float(2.5)), "2.5");
         assert_eq!(cell_text(&Data::Bool(true)), "TRUE");
+    }
+
+    #[test]
+    fn a_time_is_a_time_and_a_length_keeps_its_days() {
+        use calamine::{ExcelDateTime, ExcelDateTimeType::{DateTime, TimeDelta}};
+        let cell = |v, kind| cell_text(&Data::DateTime(ExcelDateTime::new(v, kind, false)));
+        assert_eq!(cell(0.375, DateTime), "09:00");
+        assert_eq!(cell(1.25, TimeDelta), "30:00");
+        assert_eq!(cell(-0.0625, TimeDelta), "-1:30");
+        assert_eq!(cell(45943.5, DateTime), "2025-10-13 12:00");
+        assert_eq!(cell(45943., DateTime), "2025-10-13");
     }
 }
