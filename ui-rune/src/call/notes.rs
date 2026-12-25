@@ -82,6 +82,9 @@ pub struct CallNotes {
     /// The socket went down since it last connected.
     #[cfg(not(target_arch = "wasm32"))]
     was_down: bool,
+    /// Writability held back after a reconnect until the fresh snapshot lands.
+    #[cfg(not(target_arch = "wasm32"))]
+    pending_writable: Option<bool>,
 }
 
 pub enum NotesState {
@@ -178,6 +181,8 @@ impl CallNotes {
             unfollowed: None,
             #[cfg(not(target_arch = "wasm32"))]
             was_down: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            pending_writable: None,
         }
     }
 
@@ -368,11 +373,23 @@ impl Teams {
 
     /// A fresh snapshot of the page, for after the op stream was down.
     fn refresh_call_notes(&mut self) {
-        let Some((rt, client)) = self.notes_net() else { return };
+        let Some((rt, client)) = self.notes_net() else {
+            if let Some(notes) = self.m.write().call.ui.notes.as_mut()
+                && let Some(w) = notes.pending_writable.take()
+            {
+                notes.writable = w;
+            }
+            return;
+        };
         let (file, tell) = {
             let mut g = self.m.write();
             let Some(notes) = g.call.ui.notes.as_mut() else { return };
-            let NotesState::Ready(page) = &notes.state else { return };
+            let NotesState::Ready(page) = &notes.state else {
+                if let Some(w) = notes.pending_writable.take() {
+                    notes.writable = w;
+                }
+                return;
+            };
             if notes.busy {
                 return;
             }
@@ -423,6 +440,9 @@ impl Teams {
                         Ok(None) => NotesState::Absent,
                         Err(e) => NotesState::Failed(e),
                     };
+                    if let Some(w) = notes.pending_writable.take() {
+                        notes.writable = w;
+                    }
                 }
                 Heard::Refreshed(read) => {
                     notes.busy = false;
@@ -431,6 +451,9 @@ impl Teams {
                     if let (Ok(text), NotesState::Ready(page)) = (read, &mut notes.state) {
                         page.text = text;
                         notes.rev += 1;
+                    }
+                    if let Some(w) = notes.pending_writable.take() {
+                        notes.writable = w;
                     }
                 }
                 Heard::Joined(Ok(refused)) => notes.refused = refused,
@@ -452,12 +475,18 @@ impl Teams {
                     // What is typed until the page is read again would go
                     // out at places it no longer has.
                     notes.was_down = true;
+                    notes.pending_writable = None;
                     notes.writable = false;
                 }
                 Heard::Stream(NotesEvent::Connected { writable, who, .. }) => {
-                    notes.writable = writable;
                     notes.who = who;
                     refresh = std::mem::take(&mut notes.was_down);
+                    if refresh {
+                        notes.pending_writable = Some(writable);
+                        notes.writable = false;
+                    } else {
+                        notes.writable = writable;
+                    }
                 }
             }
         }
@@ -646,5 +675,21 @@ mod tests {
         assert!(tell.send(super::Heard::Stream(super::NotesEvent::Disconnected)));
         s.call_notes_poll();
         assert!(!s.m.read().call.ui.notes.as_ref().expect("notes").writable);
+
+        // Reconnecting after a drop keeps typing locked while the fresh
+        // snapshot is in flight, then restores writability when it lands.
+        let net = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+        let client = teams_core::api::TeamsClient::test_service(9, teams_core::api::Mode::Live).expect("client");
+        s.svc.backend = crate::services::Backend::Online(crate::services::Online { client: std::sync::Arc::new(client), rt: net.handle().clone() });
+        assert!(tell.send(super::Heard::Stream(super::NotesEvent::Connected {
+            writable: true,
+            who: Some(fx::fixture_writer()),
+            client_id: "c1".into(),
+        })));
+        s.call_notes_poll();
+        assert!(!s.m.read().call.ui.notes.as_ref().expect("notes").writable, "locked until refresh lands");
+        assert!(tell.send(super::Heard::Refreshed(Err("offline".into()))));
+        s.call_notes_poll();
+        assert!(s.m.read().call.ui.notes.as_ref().expect("notes").writable, "restored after refresh finishes");
     }
 }

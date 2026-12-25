@@ -1,38 +1,37 @@
 //! Reading a feed: its newest page whole, then only what changed since, as
 //! an open chat's page is read.
 
-use std::time::{Duration, Instant};
-
 use teams_core::api::TeamsClient;
 use teams_core::api::client::transient_chat_read;
 use teams_core::api::models::{Message, MessagesPage};
 
 /// How many of a feed's rows are asked for, as the official client asks.
 pub const FEED_PAGE: u32 = 200;
-/// How often a feed is read whole.
-const WHOLE_EVERY: Duration = Duration::from_secs(30 * 60);
+/// How often a feed is read whole, in seconds on the poll clock.
+const WHOLE_EVERY: f64 = 30.0 * 60.0;
 
 /// Where a feed's next read starts.
 #[derive(Default)]
 pub struct Cursor {
     /// The last page's `syncState`.
     sync: Option<String>,
-    /// When the feed is next read whole; `None` for the next read.
-    whole_due: Option<Instant>,
+    /// When the feed is next read whole, on the poll clock; `None` for the
+    /// next read.
+    whole_due: Option<f64>,
 }
 
 impl Cursor {
     /// The cursor to read from, or none to read the feed whole.
-    pub fn next(&self) -> Option<String> {
-        self.whole_due.filter(|due| Instant::now() < *due).and(self.sync.clone())
+    pub fn next(&self, now: f64) -> Option<String> {
+        self.whole_due.filter(|due| now < *due).and(self.sync.clone())
     }
 
     /// `page` landed and is about to be applied.
-    pub fn landed(&mut self, page: &FeedPage) {
+    pub fn landed(&mut self, page: &FeedPage, now: f64) {
         match page {
             FeedPage::Whole(page) => {
                 self.sync = page.sync_state.clone();
-                self.whole_due = Some(Instant::now() + WHOLE_EVERY);
+                self.whole_due = Some(now + WHOLE_EVERY);
             }
             FeedPage::Changed(page) => {
                 if page.sync_state.is_some() {
@@ -96,29 +95,28 @@ mod tests {
     #[test]
     fn a_feed_is_read_whole_first_and_again_once_due() {
         let mut cursor = Cursor::default();
-        assert_eq!(cursor.next(), None);
-        cursor.landed(&FeedPage::Whole(page("1", 200)));
-        assert_eq!(cursor.next().as_deref(), Some("1"));
-        cursor.landed(&FeedPage::Changed(page("2", 3)));
-        assert_eq!(cursor.next().as_deref(), Some("2"));
-        cursor.whole_due = Some(Instant::now());
-        assert_eq!(cursor.next(), None, "due");
+        assert_eq!(cursor.next(0.0), None);
+        cursor.landed(&FeedPage::Whole(page("1", 200)), 0.0);
+        assert_eq!(cursor.next(1.0).as_deref(), Some("1"));
+        cursor.landed(&FeedPage::Changed(page("2", 3)), 1.0);
+        assert_eq!(cursor.next(2.0).as_deref(), Some("2"));
+        assert_eq!(cursor.next(WHOLE_EVERY), None, "due");
         // A change that was on its way then doesn't put the whole read off.
-        cursor.landed(&FeedPage::Changed(page("3", 0)));
-        assert_eq!(cursor.next(), None);
-        cursor.landed(&FeedPage::Whole(page("4", 200)));
-        assert_eq!(cursor.next().as_deref(), Some("4"));
+        cursor.landed(&FeedPage::Changed(page("3", 0)), WHOLE_EVERY);
+        assert_eq!(cursor.next(WHOLE_EVERY), None);
+        cursor.landed(&FeedPage::Whole(page("4", 200)), WHOLE_EVERY);
+        assert_eq!(cursor.next(WHOLE_EVERY + 1.0).as_deref(), Some("4"));
     }
 
     #[test]
     fn rows_that_may_be_wrong_or_short_are_read_whole_next() {
         let mut cursor = Cursor::default();
-        cursor.landed(&FeedPage::Whole(page("1", 200)));
+        cursor.landed(&FeedPage::Whole(page("1", 200)), 0.0);
         cursor.read_whole();
-        cursor.landed(&FeedPage::Changed(page("2", 1)));
-        assert_eq!(cursor.next(), None, "a read mark the service didn't take");
-        cursor.landed(&FeedPage::Whole(page("3", 200)));
-        cursor.landed(&FeedPage::Changed(page("4", 200)));
-        assert_eq!(cursor.next(), None, "as many changes as a page holds");
+        cursor.landed(&FeedPage::Changed(page("2", 1)), 1.0);
+        assert_eq!(cursor.next(1.0), None, "a read mark the service didn't take");
+        cursor.landed(&FeedPage::Whole(page("3", 200)), 2.0);
+        cursor.landed(&FeedPage::Changed(page("4", 200)), 3.0);
+        assert_eq!(cursor.next(3.0), None, "as many changes as a page holds");
     }
 }

@@ -115,12 +115,13 @@ impl Teams {
     /// asks for at its start). One at a time; asked again meanwhile, it
     /// goes again once the one on its way lands.
     pub fn load_activity(&mut self) {
+        let now = self.ui.clock.now();
         let (feed, mentions) = {
             let activity = &mut self.m.write_here().activity;
             if !activity.fetch.ask() {
                 return;
             }
-            (activity.feed_at.next(), activity.mentions_at.next())
+            (activity.feed_at.next(now), activity.mentions_at.next(now))
         };
         let sent = self.svc.spawn(
             |client| async move {
@@ -146,11 +147,12 @@ impl Teams {
     /// where it happened, and is marked read (where this copy may).
     /// Returns whether anything drawn changed.
     pub fn on_feeds(&mut self, feed: anyhow::Result<FeedPage>, mentions: anyhow::Result<FeedPage>) -> bool {
+        let now = self.ui.clock.now();
         let again = self.m.write_here().activity.fetch.landed();
         let mut mentioned = false;
         match mentions {
             Ok(page) => {
-                self.m.write_here().activity.mentions_at.landed(&page);
+                self.m.write_here().activity.mentions_at.landed(&page, now);
                 let (FeedPage::Whole(MessagesPage { messages, .. }) | FeedPage::Changed(MessagesPage { messages, .. })) = &page;
                 mentioned = !messages.is_empty();
                 if mentioned {
@@ -166,7 +168,7 @@ impl Teams {
         let mut redraw = mentioned;
         match feed {
             Ok(page) => {
-                self.m.write_here().activity.feed_at.landed(&page);
+                self.m.write_here().activity.feed_at.landed(&page, now);
                 // Most reads change no row: a push the rows already show, or
                 // the poll.
                 let changed = !page.unchanged();
@@ -546,7 +548,7 @@ impl Teams {
             if !activity.followed_fetch.ask() {
                 return;
             }
-            activity.threads_at.next()
+            activity.threads_at.next(now)
         };
         let sent = self.svc.spawn(|client| async move { FeedPage::read(&client, THREADS_CONV, cursor).await }, |s: &mut Teams, result, _| s.on_followed_page(result));
         if sent {
@@ -564,12 +566,13 @@ impl Teams {
     /// The followed threads' stream came (or why not). Returns whether a
     /// thread changed.
     pub fn on_followed_page(&mut self, result: anyhow::Result<FeedPage>) -> bool {
+        let now = self.ui.clock.now();
         let again = self.m.write_here().activity.followed_fetch.landed();
         let changed = match result {
             Ok(page) => {
                 let mut g = self.m.write_here();
                 let m = &mut *g;
-                m.activity.threads_at.landed(&page);
+                m.activity.threads_at.landed(&page, now);
                 let changed = !page.unchanged();
                 let title = |id: &str| m.sidebar.title_of(id).map(str::to_owned);
                 match page {
