@@ -28,10 +28,11 @@ pub struct Request {
 }
 
 /// The directory a call starting now records into: the start stamped,
-/// the title made safe for a path.
+/// the title made safe for a path and short enough for a file system's
+/// names (255 bytes; `meta.json` has it whole).
 pub fn dir_for(title: &str) -> PathBuf {
     let stamp = chrono::Local::now().format("%Y-%m-%d %H.%M");
-    let safe: String = title.chars().map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' || c == '_' { c } else { '_' }).collect();
+    let safe: String = title.chars().take(50).map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' || c == '_' { c } else { '_' }).collect();
     let safe = safe.trim();
     let name = if safe.is_empty() { stamp.to_string() } else { format!("{stamp} {safe}") };
     crate::store::data_dir().join("recordings").join(name)
@@ -611,7 +612,8 @@ pub fn share_frame(dir: &Path, t_ms: u64) -> Option<Vec<u8>> {
 
 /// The blocks of a file this module wrote: (time ms, keyframe, NAL
 /// units). Reads the shape `Mkv` writes (8-byte sizes, unknown-size
-/// segment and clusters), nothing more general.
+/// segment and clusters), nothing more general. A file that ends inside
+/// one (the disk filled, the app was killed) has the blocks before it.
 pub(crate) fn read_blocks(data: &[u8]) -> Vec<(u64, bool, Vec<Vec<u8>>)> {
     fn vint(d: &[u8], at: usize) -> Option<(u64, usize)> {
         let first = *d.get(at)?;
@@ -637,18 +639,21 @@ pub(crate) fn read_blocks(data: &[u8]) -> Vec<(u64, bool, Vec<Vec<u8>>)> {
     let mut cluster_t = 0u64;
     while at < data.len() {
         let Some(id_len) = id_len(data, at) else { break };
-        let id = data[at..at + id_len].iter().fold(0u32, |a, b| (a << 8) | u32::from(*b));
+        let Some(id) = data.get(at..at + id_len) else { break };
+        let id = id.iter().fold(0u32, |a, b| (a << 8) | u32::from(*b));
         let Some((size, size_len)) = vint(data, at + id_len) else { break };
         let body = at + id_len + size_len;
+        let whole = usize::try_from(size).ok().and_then(|size| data.get(body..body.checked_add(size)?));
         match id {
             // Segment and Cluster: step into them.
             0x18538067 | 0x1F43B675 => at = body,
             0xE7 => {
-                cluster_t = data[body..body + size as usize].iter().fold(0u64, |a, b| (a << 8) | u64::from(*b));
-                at = body + size as usize;
+                let Some(b) = whole else { break };
+                cluster_t = b.iter().fold(0u64, |a, b| (a << 8) | u64::from(*b));
+                at = body + b.len();
             }
             0xA3 => {
-                let b = &data[body..body + size as usize];
+                let Some(b) = whole else { break };
                 if b.len() >= 4 {
                     let rel = u16::from_be_bytes([b[1], b[2]]);
                     let key = b[3] & 0x80 != 0;
@@ -665,10 +670,13 @@ pub(crate) fn read_blocks(data: &[u8]) -> Vec<(u64, bool, Vec<Vec<u8>>)> {
                     }
                     out.push((cluster_t + u64::from(rel), key, units));
                 }
-                at = body + size as usize;
+                at = body + b.len();
             }
             _ if size == UNKNOWN => at = body,
-            _ => at = body + size as usize,
+            _ => {
+                let Some(b) = whole else { break };
+                at = body + b.len();
+            }
         }
     }
     out
@@ -832,6 +840,28 @@ mod record_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_share_file_cut_short_keeps_its_whole_blocks() {
+        let block = |rel: u8| element(0xA3, &[0x81, 0, rel, 0x80, 0, 0, 0, 1, 0x65]);
+        let mut data = element(0xE7, &[5]);
+        data.extend(block(0));
+        let whole = data.len();
+        data.extend(block(40));
+        assert_eq!(read_blocks(&data).iter().map(|b| b.0).collect::<Vec<_>>(), [5, 45]);
+        for end in whole..data.len() {
+            assert_eq!(read_blocks(&data[..end]).len(), 1, "cut at {end}");
+        }
+        data.extend([0x1F, 0x43]); // half of a cluster's four-byte id
+        assert_eq!(read_blocks(&data).len(), 2);
+    }
+
+    #[test]
+    fn a_long_title_still_makes_a_directory_name() {
+        let dir = dir_for(&"会".repeat(120));
+        let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.len() + " (99)".len() <= 255, "{} bytes", name.len());
+    }
 
     #[test]
     fn talk_lights_a_side_while_it_sounds_and_names_the_dominant_speaker() {
