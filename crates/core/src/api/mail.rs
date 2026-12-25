@@ -11,6 +11,7 @@ use serde_json::json;
 
 use super::client::{GraphBody, TeamsClient};
 use super::gate::Change;
+use super::models::GraphList;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -113,12 +114,6 @@ pub struct MailAttachment {
     /// Base64, on a file attachment fetched by id.
     #[serde(default)]
     pub content_bytes: Option<String>,
-}
-
-#[derive(Deserialize)]
-pub(crate) struct Page<T> {
-    #[serde(default)]
-    pub(crate) value: Vec<T>,
 }
 
 const LIST_FIELDS: &str = "id,subject,from,toRecipients,receivedDateTime,isRead,isDraft,hasAttachments,bodyPreview,webLink";
@@ -511,7 +506,7 @@ impl TeamsClient {
     /// The mailbox's folders, top level.
     pub async fn mail_folders(&self) -> Result<Vec<MailFolder>> {
         let text = self.graph_get_raw("me/mailFolders?$top=100&$select=id,displayName,unreadItemCount,totalItemCount").await?;
-        let page: Page<MailFolder> = serde_json::from_str(&text).context("parsing mail folders")?;
+        let page: GraphList<MailFolder> = serde_json::from_str(&text).context("parsing mail folders")?;
         Ok(page.value)
     }
 
@@ -521,7 +516,7 @@ impl TeamsClient {
         let filter = if unread_only { "&$filter=isRead%20eq%20false" } else { "" };
         let path = format!("me/mailFolders/{}/messages?$top={top}&$orderby=receivedDateTime%20desc&$select={LIST_FIELDS}{filter}", urlencode(folder));
         let text = self.graph_get_raw(&path).await?;
-        let page: Page<MailMessage> = serde_json::from_str(&text).context("parsing the mail listing")?;
+        let page: GraphList<MailMessage> = serde_json::from_str(&text).context("parsing the mail listing")?;
         Ok(page.value)
     }
 
@@ -530,7 +525,7 @@ impl TeamsClient {
         let quoted = format!("\"{}\"", query.replace('"', ""));
         let path = format!("me/messages?$search={}&$top={top}&$select={LIST_FIELDS}", urlencode(&quoted));
         let text = self.graph_get_raw(&path).await?;
-        let page: Page<MailMessage> = serde_json::from_str(&text).context("parsing the mail search")?;
+        let page: GraphList<MailMessage> = serde_json::from_str(&text).context("parsing the mail search")?;
         Ok(page.value)
     }
 
@@ -548,7 +543,7 @@ impl TeamsClient {
     pub async fn mail_attachments(&self, message_id: &str) -> Result<Vec<MailAttachment>> {
         let path = format!("me/messages/{}/attachments?$select=id,name,contentType,size,isInline,microsoft.graph.fileAttachment/contentId", urlencode(message_id));
         let text = self.graph_get_raw(&path).await?;
-        let page: Page<MailAttachment> = serde_json::from_str(&text).context("parsing the attachments")?;
+        let page: GraphList<MailAttachment> = serde_json::from_str(&text).context("parsing the attachments")?;
         Ok(page.value)
     }
 
@@ -596,7 +591,7 @@ mod tests {
     #[test]
     fn a_graph_message_parses() {
         let text = r#"{"value":[{"id":"AAMk","subject":"Hi","from":{"emailAddress":{"name":"Julian","address":"k@x"}},"toRecipients":[{"emailAddress":{"name":"Augie","address":"a@x"}}],"receivedDateTime":"2026-10-13T15:00:00Z","isRead":false,"isDraft":true,"hasAttachments":true,"bodyPreview":"Hello","webLink":"https://outlook/x"}]}"#;
-        let page: Page<MailMessage> = serde_json::from_str(text).unwrap();
+        let page: GraphList<MailMessage> = serde_json::from_str(text).unwrap();
         let m = &page.value[0];
         assert_eq!(m.subject, "Hi");
         assert_eq!(m.from.as_ref().unwrap().email_address.address, "k@x");
@@ -610,7 +605,7 @@ mod tests {
         // A PDF attached to a sent message (seen 2026-10-27): Graph gives
         // `contentId` as null, not absent, on a file that isn't inline.
         let text = r##"{"value":[{"@odata.type":"#microsoft.graph.fileAttachment","@odata.mediaContentType":"application/pdf","id":"AAMk1","name":"Invoice-ZQZ3Q0LZ-0003.pdf","contentType":"application/pdf","size":32103,"isInline":false,"contentId":null}]}"##;
-        let page: Page<MailAttachment> = serde_json::from_str(text).unwrap();
+        let page: GraphList<MailAttachment> = serde_json::from_str(text).unwrap();
         let a = &page.value[0];
         assert_eq!(a.name, "Invoice-ZQZ3Q0LZ-0003.pdf");
         assert_eq!(a.content_id, "");

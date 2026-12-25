@@ -277,7 +277,7 @@ impl TeamsClient {
     /// The inbox's rules, in the order they run.
     pub async fn mail_rules(&self) -> Result<Vec<MessageRule>> {
         let text = self.graph_get_raw(RULES).await?;
-        let page: super::mail::Page<MessageRule> = serde_json::from_str(&text).context("parsing the inbox rules")?;
+        let page: super::models::GraphList<MessageRule> = serde_json::from_str(&text).context("parsing the inbox rules")?;
         let mut rules = page.value;
         rules.sort_by_key(|r| r.sequence);
         Ok(rules)

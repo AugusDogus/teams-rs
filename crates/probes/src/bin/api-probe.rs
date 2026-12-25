@@ -21,6 +21,31 @@ fn test_chat(named: Option<String>, my_name: &str) -> Result<String> {
     }
 }
 
+/// A private event of ours, `minutes` long, that tells nobody.
+fn test_event(subject: &str, start: chrono::NaiveDateTime, minutes: i64) -> teams_core::api::client::NewEvent {
+    teams_core::api::client::NewEvent {
+        subject: subject.into(),
+        start,
+        end: start + chrono::Duration::minutes(minutes),
+        time_zone: "America/Chicago".into(),
+        all_day: false,
+        required: Vec::new(),
+        optional: Vec::new(),
+        location: String::new(),
+        body_html: String::new(),
+        online: false,
+        show_as: "free".into(),
+        reminder: None,
+        categories: Vec::new(),
+        private: true,
+        recurrence: None,
+        response_requested: false,
+        hide_attendees: false,
+        allow_new_time_proposals: false,
+        calendar_id: None,
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("teams_client=info")).try_init();
@@ -1086,27 +1111,7 @@ async fn main() -> Result<()> {
             // A private hour on our own calendar tomorrow at 3 PM local, to
             // try the calendar's editing on; remove it with event-delete.
             let start = (chrono::Local::now() + chrono::Duration::days(1)).date_naive().and_hms_opt(15, 0, 0).unwrap();
-            let ev = teams_core::api::client::NewEvent {
-                subject: "teams-client test (delete me)".into(),
-                start,
-                end: start + chrono::Duration::hours(1),
-                time_zone: "America/Chicago".into(),
-                all_day: false,
-                required: Vec::new(),
-                optional: Vec::new(),
-                location: String::new(),
-                body_html: String::new(),
-                online: false,
-                show_as: "free".into(),
-                reminder: None,
-                categories: Vec::new(),
-                private: true,
-                recurrence: None,
-                response_requested: false,
-                hide_attendees: false,
-                allow_new_time_proposals: false,
-                calendar_id: None,
-            };
+            let ev = test_event("teams-client test (delete me)", start, 60);
             let id = client.create_event(&ev).await?;
             println!("created {id}");
         }
@@ -1136,25 +1141,8 @@ async fn main() -> Result<()> {
             anyhow::ensure!(std::env::var("PROBE_ACCOUNT").is_ok_and(|account| my_name.to_lowercase().contains(&account.to_lowercase())), "meeting-create is for a test account alone: set PROBE_ACCOUNT to its name (signed in as {my_name:?}); nothing was done");
             let start = chrono::Local::now().naive_local();
             let ev = teams_core::api::client::NewEvent {
-                subject: "call harness meeting (delete me)".into(),
-                start,
-                end: start + chrono::Duration::hours(1),
-                time_zone: "America/Chicago".into(),
-                all_day: false,
-                required: Vec::new(),
-                optional: Vec::new(),
-                location: String::new(),
-                body_html: String::new(),
                 online: true,
-                show_as: "free".into(),
-                reminder: None,
-                categories: Vec::new(),
-                private: true,
-                recurrence: None,
-                response_requested: false,
-                hide_attendees: false,
-                allow_new_time_proposals: false,
-                calendar_id: None,
+                ..test_event("call harness meeting (delete me)", start, 60)
             };
             let id = client.create_event(&ev).await?;
             println!("created {id}");
@@ -1230,25 +1218,9 @@ async fn main() -> Result<()> {
             // one minute before: for watching a reminder fire.
             let start = chrono::Local::now().naive_local() + chrono::Duration::minutes(3);
             let ev = teams_core::api::client::NewEvent {
-                subject: "teams-client reminder test (delete me)".into(),
-                start,
-                end: start + chrono::Duration::minutes(15),
-                time_zone: "America/Chicago".into(),
-                all_day: false,
-                required: Vec::new(),
-                optional: Vec::new(),
                 location: "Nowhere".into(),
-                body_html: String::new(),
-                online: false,
-                show_as: "free".into(),
                 reminder: Some(1),
-                categories: Vec::new(),
-                private: true,
-                recurrence: None,
-                response_requested: false,
-                hide_attendees: false,
-                allow_new_time_proposals: false,
-                calendar_id: None,
+                ..test_event("teams-client reminder test (delete me)", start, 15)
             };
             let id = client.create_event(&ev).await?;
             println!("created {id}");
@@ -1259,25 +1231,14 @@ async fn main() -> Result<()> {
             // trace or inviting anyone.
             let start = (chrono::Local::now() + chrono::Duration::days(3)).date_naive().and_hms_opt(3, 0, 0).unwrap();
             let ev = teams_core::api::client::NewEvent {
-                subject: "teams-client test (delete me)".into(),
-                start,
-                end: start + chrono::Duration::minutes(15),
                 time_zone: "UTC".into(),
-                all_day: false,
-                required: Vec::new(),
-                optional: Vec::new(),
-                location: String::new(),
-                body_html: String::new(),
                 online: true,
                 show_as: "busy".into(),
                 reminder: Some(15),
-                categories: Vec::new(),
                 private: false,
-                recurrence: None,
                 response_requested: true,
-                hide_attendees: false,
                 allow_new_time_proposals: true,
-                calendar_id: None,
+                ..test_event("teams-client test (delete me)", start, 15)
             };
             let id = client.create_event(&ev).await?;
             println!("created {id}");

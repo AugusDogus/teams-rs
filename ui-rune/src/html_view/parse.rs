@@ -153,23 +153,11 @@ pub fn emoji_in(html: &str) -> Vec<EmojiArt> {
                 alt_raw = Some(value);
             }
         });
-        if let (Some(src_raw), Some(alt_raw)) = (src_raw, alt_raw) {
-            let src = decode(src_raw);
-            let alt = decode(alt_raw);
-            let src_str: &str = &src;
-            let alt_str: &str = &alt;
-            if let Some((_, after)) = src_str.split_once("/emoticons/") {
-                if after.split('/').next().is_some_and(|k| !k.is_empty())
-                    && !out.iter().any(|art| matches!(art, EmojiArt::Emoticon(u) if u.as_str() == src_str))
-                {
-                    out.push(EmojiArt::Emoticon(src_str.to_owned()));
-                }
-            } else if let Some(file) = src_str.strip_prefix("file://")
-                && let Some(name) = alt_str.strip_prefix(':').and_then(|s| s.strip_suffix(':')).filter(|n| !n.is_empty())
-                && !out.iter().any(|art| matches!(art, EmojiArt::Custom { name: n, file: f } if n.as_str() == name && f.as_str() == file))
-            {
-                out.push(EmojiArt::Custom { name: name.to_owned(), file: file.to_owned() });
-            }
+        if let (Some(src), Some(alt)) = (src_raw, alt_raw)
+            && let Some(art) = emoji_art_of(&decode(src), &decode(alt))
+            && !out.contains(&art)
+        {
+            out.push(art);
         }
         rest = &tag[end..];
     }
