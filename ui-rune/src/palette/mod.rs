@@ -211,6 +211,7 @@ impl Teams {
     pub fn run_people_search(&mut self) {
         let q = self.ui.palette.field.text.trim().to_owned();
         self.ui.palette.in_flight = 0;
+        self.keep_found_for(&q);
         if q.chars().count() < 2 {
             return;
         }
@@ -247,6 +248,20 @@ impl Teams {
             s.on_messages_found(&asked, result)
         });
         self.ui.palette.in_flight = u8::from(people) + u8::from(messages);
+    }
+
+    /// What was found for the last query and answers `q` too stays until
+    /// its own answer lands; the rest goes, or Enter would take whoever was
+    /// found for the words before.
+    fn keep_found_for(&mut self, q: &str) {
+        let words: Vec<String> = q.split_whitespace().map(str::to_lowercase).collect();
+        let answers = |text: String| {
+            let text = text.to_lowercase();
+            !words.is_empty() && words.iter().all(|word| text.contains(word))
+        };
+        let p = &mut self.ui.palette;
+        p.people.retain(|person| answers(format!("{} {}", person.display_name, person.email.as_deref().unwrap_or_default())));
+        p.hits.retain(|hit| answers(format!("{} {}", hit.sender, hit.preview)));
     }
 
     /// People found for `asked`. Whether the view changed.
