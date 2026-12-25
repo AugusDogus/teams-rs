@@ -25,10 +25,10 @@ use crate::call::video_caps::VideoCaps;
 use crate::call::media::{CameraSource, McpEvent, MediaOptions, Peer, RustMedia, VideoSlots, VideoState, CAMERA_SLOT, REMOTE_SHARE};
 use crate::call::warm::CallingSession;
 use crate::call::join::{
-    GroupChat, JoinRequest, MediaDescription, MeetingContext,
+    GroupChat, JoinParams, JoinRequest, MediaDescription, MeetingContext,
     ParticipantFrom,
 };
-use crate::call::{sdp, JoinParams};
+use crate::call::sdp;
 use crate::consts;
 
 /// The `x-microsoft-skype-client` UA Teams' calling plane expects.
@@ -216,11 +216,6 @@ impl Target {
             Target::Incoming(invite) => invite.group_thread.clone(),
             _ => None,
         }
-    }
-
-    /// Whether this is a call placed to us.
-    pub fn is_incoming(&self) -> bool {
-        matches!(self, Target::Incoming(_))
     }
 }
 

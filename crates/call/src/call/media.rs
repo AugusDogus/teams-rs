@@ -1905,7 +1905,6 @@ fn net_loop(n: NetLoop) {
     };
 
     let mut deadline = drain(&mut rtc, &mut decoder, &mut pcm);
-    let mut last_ts: Option<u32> = None;
     while !stop.load(Ordering::Relaxed) && rtc.is_alive() {
         if last_remb.elapsed() >= Duration::from_secs(1) && !video_rx_ssrcs.is_empty() {
             last_remb = Instant::now();
@@ -2086,7 +2085,6 @@ fn net_loop(n: NetLoop) {
             }
             let Some(p) = pt else { continue };
             let rtp_time = MediaTime::new(u64::from(f.rtp_ts), Frequency::FORTY_EIGHT_KHZ);
-            last_ts = Some(f.rtp_ts);
             match writer.write(p, Instant::now(), rtp_time, f.data) {
                 Ok(()) => {
                     AUDIO_SENT.fetch_add(1, Ordering::Relaxed);
@@ -2296,7 +2294,6 @@ fn net_loop(n: NetLoop) {
             }
         }
     }
-    let _ = last_ts;
     if let Some(relay) = relay.borrow_mut().as_mut() {
         relay.release(&socket);
     }

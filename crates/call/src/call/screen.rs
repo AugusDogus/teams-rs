@@ -81,7 +81,6 @@ pub fn run_capture(frames: mpsc::SyncSender<ScreenFrame>, stop: Arc<AtomicBool>,
     struct State {
         format: spa::param::video::VideoInfoRaw,
         frames: mpsc::SyncSender<ScreenFrame>,
-        stop: Arc<AtomicBool>,
         rgb: Vec<u8>,
     }
     let stream = pw::stream::StreamBox::new(
@@ -97,7 +96,6 @@ pub fn run_capture(frames: mpsc::SyncSender<ScreenFrame>, stop: Arc<AtomicBool>,
     let state = State {
         format: Default::default(),
         frames,
-        stop: stop.clone(),
         rgb: Vec::new(),
     };
     let _listener = stream
@@ -156,9 +154,6 @@ pub fn run_capture(frames: mpsc::SyncSender<ScreenFrame>, stop: Arc<AtomicBool>,
             }
             // Drop the frame if the encoder is behind (bounded channel).
             let _ = st.frames.try_send(ScreenFrame { width: w, height: h, rgb: st.rgb.clone() });
-            if st.stop.load(Ordering::Relaxed) {
-                // Nothing else to do here; the loop is quit from a timer below.
-            }
         })
         .register()
         .context("pw listener")?;
