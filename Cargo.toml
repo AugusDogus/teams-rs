@@ -33,10 +33,6 @@ futures = "0.3"
 futures-util = "0.3"
 url = "2"
 directories = "5"
-# Spelling in the composer: a Hunspell-compatible checker, and the word
-# boundaries it is given words by.
-spellbook = "0.4"
-unicode-segmentation = "1"
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
 log = "0.4"

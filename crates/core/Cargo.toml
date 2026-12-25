@@ -29,8 +29,6 @@ libc = "0.2"
 sha2.workspace = true
 rand.workspace = true
 hound.workspace = true
-spellbook.workspace = true
-unicode-segmentation.workspace = true
 
 # Keep an unverified WebKit login separate from the saved account.
 [target.'cfg(unix)'.dependencies]
