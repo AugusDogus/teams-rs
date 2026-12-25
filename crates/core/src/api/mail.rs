@@ -15,9 +15,9 @@ use super::gate::Change;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MailAddress {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub address: String,
 }
 
@@ -37,13 +37,20 @@ pub struct MailBody {
     pub content: String,
 }
 
+impl MailBody {
+    /// The body as HTML, whichever it is (a plain-text message's is text).
+    fn into_html(self) -> String {
+        if self.content_type.eq_ignore_ascii_case("text") { DraftBody::Text(self.content).html() } else { self.content }
+    }
+}
+
 /// A message as Graph lists or returns it; `body` only when asked for.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MailMessage {
     #[serde(default)]
     pub id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub subject: String,
     #[serde(default)]
     pub from: Option<MailRecipient>,
@@ -61,7 +68,7 @@ pub struct MailMessage {
     pub is_draft: bool,
     #[serde(default)]
     pub has_attachments: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub body_preview: String,
     #[serde(default)]
     pub body: Option<MailBody>,
@@ -84,7 +91,7 @@ pub struct MailFolder {
 
 /// A field Graph may send as `null` as well as leave out, read as its
 /// default either way (`#[serde(default)]` covers only the leaving out).
-fn null_as_default<'de, D, T>(d: D) -> Result<T, D::Error>
+pub(crate) fn null_as_default<'de, D, T>(d: D) -> Result<T, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: Default + Deserialize<'de>,
@@ -415,7 +422,7 @@ impl TeamsClient {
                     .await
                     .with_context(|| format!("making the reply to message {message_id}"))?;
                 let reply: MailMessage = serde_json::from_str(&text).context("parsing the reply draft")?;
-                let quoted = reply.body.map(|b| b.content).unwrap_or_default();
+                let quoted = reply.body.map(MailBody::into_html).unwrap_or_default();
                 let mut changes = json!({ "body": { "contentType": "HTML", "content": above_the_quote(&quoted, &html) } });
                 if !req.to.is_empty() {
                     changes["toRecipients"] = recipients(&req.to);
@@ -603,6 +610,23 @@ mod tests {
         assert_eq!(m.to_recipients[0].email_address.name, "Augie");
         assert!(m.is_draft);
         assert!(m.has_attachments && !m.is_read);
+    }
+
+    #[test]
+    fn a_message_or_event_with_no_subject_does_not_hide_the_rest() {
+        let text = r#"{"value":[{"id":"1","subject":null,"bodyPreview":null,"from":{"emailAddress":{"name":null,"address":"clara@larkspur.example"}}},{"id":"2","subject":"Hi"}]}"#;
+        let page: Page<MailMessage> = serde_json::from_str(text).unwrap();
+        assert_eq!(page.value.iter().map(|m| m.subject.as_str()).collect::<Vec<_>>(), ["", "Hi"]);
+        assert_eq!(page.value[0].from.as_ref().unwrap().email_address.address, "clara@larkspur.example");
+        let event: crate::api::models::GraphEvent = serde_json::from_str(r#"{"id":"1","subject":null,"bodyPreview":null}"#).unwrap();
+        assert_eq!(event.id, "1");
+    }
+
+    #[test]
+    fn a_plain_text_message_is_quoted_with_its_lines_and_addresses() {
+        let body = |content_type: &str| MailBody { content_type: content_type.into(), content: "Hi\r\n<clara@larkspur.example>".into() };
+        assert_eq!(body("text").into_html(), "<div>Hi<br>&lt;clara@larkspur.example&gt;</div>");
+        assert_eq!(body("html").into_html(), "Hi\r\n<clara@larkspur.example>");
     }
 
     #[test]
