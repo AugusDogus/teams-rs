@@ -180,6 +180,8 @@ pub struct CalUi {
     /// notice said a second press would do, which does it only while that
     /// is still what the notice says.
     pub delete_asked: Option<(String, String)>,
+    /// The event of the Calendar notice last opened, until it is read.
+    notice: Option<String>,
     /// The day the views are around.
     pub anchor: NaiveDate,
     /// The month the sidebar's small calendar shows when it isn't the one
@@ -221,6 +223,7 @@ impl Default for CalUi {
             help: false,
             focus: None,
             delete_asked: None,
+            notice: None,
             anchor: now.date(),
             mini_month: None,
             allday_expanded: false,
@@ -431,11 +434,18 @@ impl Teams {
             self.ui.cal.to_morning = true;
         }
         let id = m.event_id;
-        self.svc.spawn(move |client| async move { client.graph_event(&id).await }, |s: &mut Teams, result, _| s.on_meeting_notice_event(result));
+        let asked = id.clone();
+        self.ui.cal.notice = Some(id.clone());
+        self.svc.spawn(move |client| async move { client.graph_event(&id).await }, move |s: &mut Teams, result, _| s.on_meeting_notice_event(&asked, result));
     }
 
-    /// The event a Calendar notice names, read: its dialog opens.
-    pub fn on_meeting_notice_event(&mut self, result: anyhow::Result<GraphEvent>) -> bool {
+    /// The event a Calendar notice names (`asked`), read: its dialog opens,
+    /// unless another notice was opened since or the calendar was left.
+    pub fn on_meeting_notice_event(&mut self, asked: &str, result: anyhow::Result<GraphEvent>) -> bool {
+        if self.ui.cal.notice.as_deref() != Some(asked) || self.ui.shell.view != teams_model::AppView::Calendar {
+            return false;
+        }
+        self.ui.cal.notice = None;
         match result {
             Ok(event) => {
                 self.open_event(build_event_from_graph(event, None));
