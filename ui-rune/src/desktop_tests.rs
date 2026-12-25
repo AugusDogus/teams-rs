@@ -30,3 +30,9 @@ fn a_channels_level_is_its_own_else_its_teams() {
     assert_eq!(channel_level(&prefs, "19:fx-chan@thread.tacv2", Some("fx-team")), Some(Level::All));
     assert_eq!(channel_level(&prefs, "19:other@thread.tacv2", None), None);
 }
+
+#[test]
+fn a_relaunch_keeps_its_flags_and_drops_the_link_it_was_started_with() {
+    let args = ["msteams:/l/meetup-join/19%3ameeting_fx%40thread.v2/0", "--flag"].map(std::ffi::OsString::from);
+    assert_eq!(crate::without_links(args), ["--flag"]);
+}

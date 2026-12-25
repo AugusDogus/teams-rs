@@ -476,11 +476,18 @@ pub fn after_window(signed_out: &AtomicBool, release: impl FnOnce(), relaunch: i
     }
 }
 
+/// The arguments a relaunch passes on: all but the Teams link this copy was
+/// opened by, which it has already followed.
+#[cfg(not(target_arch = "wasm32"))]
+fn without_links(args: impl IntoIterator<Item = std::ffi::OsString>) -> Vec<std::ffi::OsString> {
+    args.into_iter().filter(|arg| arg.to_str().and_then(teams_model::link::TeamsLink::parse).is_none()).collect()
+}
+
 /// Restart with the same arguments to sign in after signing out.
 #[cfg(not(target_arch = "wasm32"))]
 fn relaunch_for_sign_in() {
     rune::release_instance();
-    match std::env::current_exe().and_then(|exe| std::process::Command::new(exe).args(std::env::args_os().skip(1)).spawn()) {
+    match std::env::current_exe().and_then(|exe| std::process::Command::new(exe).args(without_links(std::env::args_os().skip(1))).spawn()) {
         Ok(_) => log::info!("signed out; started again for sign-in"),
         Err(e) => log::warn!("signed out, but couldn't start again for sign-in ({e}); start Teams again to sign in"),
     }
