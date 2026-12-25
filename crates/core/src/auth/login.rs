@@ -114,7 +114,9 @@ pub fn interactive_login() -> Result<Session> {
     }
     log::debug!("login window torn down");
 
-    match attempt.minted {
+    // Cookies being tried as the window closed may have been good.
+    let late = || attempt.verifying.as_ref()?.try_recv().ok()?.ok();
+    match attempt.minted.or_else(late) {
         Some((session, renewal)) => {
             renewal.save()?;
             Ok(session)
