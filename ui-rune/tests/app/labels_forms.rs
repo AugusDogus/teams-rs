@@ -40,11 +40,10 @@ fn the_new_event_forms_controls_say_what_they_do() {
     assert!(has(&rt, "dialog", "New event - Calendar"), "the dialog by its title");
     // The icon-only menu buttons by name; the others by what they show,
     // Send with someone invited (as the fixture's form has), else Save.
-    let primary = if rt.state.new_event_draft().is_some_and(|d| d.invites()) { "Send" } else { "Save" };
     for label in ["Previous day", "Next day", "Close"] {
         assert_eq!(find_label(&rt, "button", label).and_then(|e| e.help).as_deref(), Some(label), "{label}'s tooltip");
     }
-    for label in ["Reminder", "Category", "Sensitivity", "Attendance options", "Previous day", "Next day", "Scheduler", primary, "Close"] {
+    for label in ["Reminder", "Category", "Sensitivity", "Attendance options", "Previous day", "Next day", "Scheduler", "Send", "Close"] {
         assert!(has(&rt, "button", label), "a button saying {label}");
     }
     for kind in ["Event", "Series"] {

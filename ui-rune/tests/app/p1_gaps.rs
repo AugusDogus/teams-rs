@@ -68,6 +68,8 @@ fn the_notice_shows_over_a_call_above_its_controls_and_over_the_pre_join_screen(
     settle(&mut rt);
     let notice = element(&rt, "notice");
     let surface = element(&rt, "call-surface").rect;
+    let drawn = |key: &str| rt.elements().iter().position(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no {key}"));
+    assert!(drawn("notice") > drawn("call-surface"), "drawn over the call");
     assert!(!notice.inert, "it takes the pointer: its close works");
     let foot = surface[1] + surface[3] - teams_rune::call::view::BAR_H;
     assert!(notice.rect[1] + notice.rect[3] <= foot, "above the control bar: {:?} {surface:?}", notice.rect);
@@ -101,6 +103,7 @@ fn a_card_opens_at_once_just_after_another_closed_and_follows_the_pointer_betwee
     assert_eq!(open(&rt), None, "a brush opens nothing");
     wait(&mut rt, 0.3);
     assert_eq!(open(&rt).as_deref(), Some("fx-mira"), "after 550 ms");
+    assert_eq!(rt.state.ui.layers.profile_card.as_ref().map(|c| c.anchor.as_str()), Some(mira));
 
     // Straight onto Oliver's avatar: his card in hers' place, at once.
     let (x, y) = at(&rt, tomas);

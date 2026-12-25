@@ -322,7 +322,7 @@ fn a_channel_or_team_mutes_here_for_a_while_or_for_good_and_comes_back() {
 
     // For a while: it comes off when it runs out, and the row with it.
     rt.update(|s, _| s.mute_for(ENG_TEAM, MenuTarget::Team, Some(0)));
-    assert!(rt.state.m.read().prefs.mutes.contains_key("team:19:fx-eng-general@thread.tacv2") || !rt.state.m.read().prefs.mutes.is_empty());
+    assert!(rt.state.m.read().prefs.mutes.contains_key(&teams_rune::Prefs::team_key(ENG_TEAM)));
     wait(&mut rt, 1.2);
     assert!(rt.state.m.read().prefs.mutes.is_empty(), "pruned once it ran out: {:?}", rt.state.m.read().prefs.mutes);
 
@@ -368,22 +368,6 @@ fn the_mute_submenu_mutes_the_row_it_was_opened_on() {
 }
 
 #[test]
-fn resting_on_a_persons_avatar_in_the_sidebar_opens_their_card() {
-    let mut rt = shown(chat(DESIGN_REVIEW));
-    let avatar = "person-anchor-fx-mira";
-    let (x, y) = rt.find(avatar).unwrap_or_else(|| panic!("Sloane's row's avatar"));
-    rt.pointer_move(x, y);
-    wait(&mut rt, 0.3);
-    assert!(rt.state.ui.layers.profile_card.is_none(), "not before 550 ms");
-    wait(&mut rt, 0.4);
-    let card = rt.state.ui.layers.profile_card.clone().expect("her card");
-    assert_eq!((card.user_id.as_str(), card.anchor.as_str()), ("fx-mira", avatar));
-    rt.pointer_move(5.0, 700.0);
-    wait(&mut rt, 0.6);
-    assert!(rt.state.ui.layers.profile_card.is_none(), "gone once the pointer left");
-}
-
-#[test]
 fn the_download_notice_stays_while_the_download_runs() {
     let mut rt = shown(chat(DESIGN_REVIEW));
     rt.update(|s, _| s.download_started("plan.txt"));
@@ -419,6 +403,7 @@ fn a_new_group_opens_a_draft_chat_and_its_first_message_makes_it() {
     assert_eq!(element(&rt, "chat-title").text.as_deref(), Some("Clara Whitmore, Felix Calder"));
     assert_eq!(rt.state.m.read().sidebar.recent.first().map(|c| c.id.as_str()), Some(DRAFT), "at the top of Recent");
     assert!(rt.find("transcript-note").is_none(), "an empty chat to write in, nothing said to be loading");
+    assert_eq!(rt.state.notice_text(), None, "nothing held yet");
     rt.update(|s, _| s.composer_mut(Pane::Main).set_text("Hello both"));
     rt.update(|s, _| {
         s.send_now(Pane::Main);

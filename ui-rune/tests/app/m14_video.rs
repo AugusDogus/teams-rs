@@ -427,6 +427,7 @@ fn a_video_plays_on_where_it_cant_be_seen_until_stopped() {
     // Its row out of the transcript's view.
     let (mut rt, clock) = playing(video_inline_fake(Duration::from_secs(1), true));
     let at = rt.state.m.read().panes[Pane::Main.ix()].conv.as_ref().and_then(|c| c.messages().iter().position(|m| m.id == VIDEO_MSG)).unwrap_or(0);
+    assert!(at > 0, "rows above it to look at instead");
     rt.update(|s, _| s.ui.transcript.rows[Pane::Main.ix()] = 0..at);
     ticks(&mut rt, 1);
     assert!(clock.state().playing, "and with its row out of view");

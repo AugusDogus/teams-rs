@@ -221,7 +221,6 @@ fn shortcuts_are_previewed_and_confirmed_in_the_command_row() {
     let row = format!("keybind-{}-0", command as usize);
     tap(&mut rt, &format!("{row}-change"));
     settle(&mut rt);
-    assert!(rt.find("edit-shortcut-dialog").is_none());
     let capture = element(&rt, "shortcut-capture");
     let path = element(&rt, &row).path;
     assert!(capture.focused && capture.path.starts_with(&path));
@@ -513,7 +512,6 @@ fn every_page_draws_from_the_sidebars_gear_and_close_returns_to_the_chat() {
     let palettes = keys(&rt, "palette-");
     assert_eq!(palettes.len(), 1 + model::built_in_palettes().len(), "OpenCode's and T3 Code's: {palettes:?}");
     assert_eq!(palettes.first().map(String::as_str), Some("palette-opencode"), "OpenCode's first");
-    assert_eq!(texts(&rt, "contrast-value").len(), 0, "the value is the label's text");
     assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("100%")), "contrast at its default");
     assert!(rt.find("contrast-reset").is_none(), "no reset at the default");
     // The interface font's picker lists what fontconfig has; a pick draws

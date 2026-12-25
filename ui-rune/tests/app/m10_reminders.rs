@@ -166,6 +166,7 @@ fn the_stack_fans_out_under_the_pointer_with_the_meetings_buttons() {
     assert!(rt.find("meeting-join-meeting:fx-ev-pairing").is_some());
     assert!(rt.find("meeting-snooze-meeting:fx-ev-pairing").is_some());
     // The soonest is in front: the pairing starts first.
-    let cards = testing::keys(&rt, "activity-card-meeting:");
-    assert_eq!(cards.len(), 2, "two due; the third not yet");
+    let cards: Vec<_> = rt.state.activity_cards(9).into_iter().map(|c| c.id).collect();
+    assert_eq!(cards, ["meeting:fx-ev-pairing", "meeting:fx-ev-customer"], "two due; the third not yet");
+    assert_eq!(testing::keys(&rt, "activity-card-meeting:").len(), 2);
 }

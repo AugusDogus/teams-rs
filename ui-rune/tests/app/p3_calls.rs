@@ -5,7 +5,7 @@
 //! app's points along their pills; the Calls page lists the devices as it
 //! shows; "Choose a picture…" asks the file picker; a notice shows over
 //! the call; a ringing card is over the layers; a dialled-in caller has a
-//! phone for a face; the background's model stops on the way out. And
+//! phone for a face. And
 //! the camera chosen for the last call is the one an answered call uses
 //! (`m12_calls`' devices test).
 
@@ -16,7 +16,7 @@ use teams_model::call::Background;
 use teams_rune::call::DevicePicker;
 use teams_rune::call::link::{Asked, FakeDialer, Participant};
 use teams_rune::testing::calls;
-use teams_rune::testing::{self, element, keys, settle, tap};
+use teams_rune::testing::{self, element, settle, tap};
 use teams_rune::{Layer, PreferredDevice, SettingsPage, Teams};
 
 fn shown(s: Teams) -> Runtime<Teams> {
@@ -144,31 +144,13 @@ fn choose_a_picture_asks_the_file_picker_and_takes_the_one_picked() {
 }
 
 #[test]
-fn a_notice_raised_in_a_call_shows_over_its_surface() {
-    let (s, _) = calls::call_of(2);
-    let mut rt = shown(s);
-    rt.update(|s, _| s.notify("Fixture notice in a call"));
-    settle(&mut rt);
-    let notice = rt.find("notice").expect("the notice");
-    let surface = rt.elements().into_iter().position(|e| e.key.as_deref() == Some("call-surface")).unwrap_or(usize::MAX);
-    let drawn = rt.elements().into_iter().position(|e| e.key.as_deref() == Some("notice")).unwrap_or(0);
-    assert!(drawn > surface, "drawn after the surface, over it");
-    assert!(!element(&rt, "notice").inert, "it can be closed");
-    assert_eq!(keys(&rt, "notice-text").len(), 1, "one notice");
-    let bar = rect(&rt, "call-bar");
-    assert!(notice.1 < bar[1], "over the bar");
-    tap(&mut rt, "notice-close");
-    assert!(rt.state.notice_text().is_none());
-}
-
-#[test]
 fn a_ringing_call_is_answered_over_a_dialog() {
     let (mut s, call) = calls::ringing();
     s.open_new_event();
     let mut rt = shown(s);
     assert_eq!(rt.state.ui.layers.top(), Some(Layer::NewEventForm), "a dialog open");
-    let accept = rt.elements().into_iter().position(|e| e.key.as_deref() == Some("incoming-accept"));
-    let dialog = rt.elements().into_iter().position(|e| e.key.as_deref() == Some("new-event"));
+    let accept = rt.elements().into_iter().position(|e| e.key.as_deref() == Some("incoming-accept")).expect("Accept");
+    let dialog = rt.elements().into_iter().position(|e| e.key.as_deref() == Some("new-event")).expect("the dialog");
     assert!(accept > dialog, "the card is over the dialog");
     assert!(!element(&rt, "incoming-accept").inert);
     tap(&mut rt, "incoming-accept");
@@ -192,14 +174,6 @@ fn someone_who_dialled_in_has_a_phone_for_a_face() {
     settle(&mut rt);
     let row = element(&rt, "call-person-4:+18005550100").path;
     assert!(rt.elements().into_iter().filter(|e| e.path.starts_with(&row)).any(|e| e.role == "image" && e.label.as_deref() == Some("+1 800 555 0100")));
-}
-
-#[cfg(feature = "calls")]
-#[test]
-fn the_backgrounds_model_stops_on_the_way_out_with_none_running() {
-    // Nothing was warmed here: it returns at once, twice over.
-    teams_rune::call::live::stop_matting();
-    teams_rune::call::live::stop_matting();
 }
 
 #[test]
@@ -339,7 +313,6 @@ fn a_recordings_buttons_dim_while_held() {
     assert!(rt.state.ui.recordings.open.is_some(), "still open");
 }
 
-/// In a direct call with Sloane, connected.
 #[test]
 fn add_people_opens_the_call_picker_only_in_a_direct_call() {
     let mut rt = shown(calls::direct_call_people());

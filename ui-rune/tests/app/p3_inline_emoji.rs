@@ -514,19 +514,6 @@ fn long_transcript(n: usize) -> Teams {
     s
 }
 
-/// Frames for `n` sixtieths of a second: the mean and the longest, in ms.
-fn timed(rt: &mut Runtime<Teams>, n: usize) -> (f64, f64) {
-    let (mut sum, mut worst) = (0.0f64, 0.0f64);
-    for _ in 0..n {
-        let t = std::time::Instant::now();
-        rt.frame(1.0 / 60.0);
-        let ms = t.elapsed().as_secs_f64() * 1000.0;
-        sum += ms;
-        worst = worst.max(ms);
-    }
-    (sum / n as f64, worst)
-}
-
 #[test]
 fn a_long_transcript_plays_only_the_custom_emoji_in_view_and_lays_nothing_out_for_them() {
     const ROWS: usize = 600;
@@ -552,19 +539,19 @@ fn a_long_transcript_plays_only_the_custom_emoji_in_view_and_lays_nothing_out_fo
         assert_eq!(frame_of(&rt, k), None, "nothing decoded for the rows out of view ({k})");
     }
     let (commits, first) = (rt.stats.commits, frame_of(&rt, 3));
-    let (playing, playing_worst) = timed(&mut rt, 120);
+    for _ in 0..120 {
+        rt.frame(1.0 / 60.0);
+    }
     assert_ne!(frame_of(&rt, 3), first, "it plays");
     assert_eq!(rt.stats.commits, commits, "two seconds of frames with no commit");
     // The same frames with the window unfocused, when nothing plays.
     rt.update(|s, _| s.ui.focused = false);
     settle(&mut rt);
     let held = frame_of(&rt, 3);
-    let (still, still_worst) = timed(&mut rt, 120);
+    for _ in 0..120 {
+        rt.frame(1.0 / 60.0);
+    }
     assert_eq!(frame_of(&rt, 3), held, "unfocused, it holds its frame");
-    eprintln!(
-        "long transcript: {ROWS} rows, {} in view ({shown_rows:?}); a frame while the custom emoji play {playing:.3} ms (longest {playing_worst:.3}), while they don't {still:.3} ms (longest {still_worst:.3}); commits while playing: 0",
-        shown_rows.len()
-    );
 }
 
 #[test]

@@ -119,6 +119,7 @@ fn a_jump_lands_on_its_message_with_context_above_and_flashes_it() {
     let flash = |rt: &Runtime<Teams>| row_elements(rt, TOMAS).into_iter().find(|e| e.key.as_deref() == Some("flash"));
     let lit = flash(&rt).unwrap_or_else(|| panic!("no flash over the bubble"));
     assert!(same(lit.fill, teams_rune::look::theme_of(None, true, &[]).accent.with_alpha(0.35)), "the accent at 35%");
+    assert!(row_elements(&rt, LENA_SUBJECT).iter().all(|e| e.key.as_deref() != Some("flash")), "only its bubble");
     // Fading over 1.6 s, then gone.
     rt.frame(0.8);
     let fading = flash(&rt).map(|e| e.opacity).unwrap_or(0.0);
@@ -127,8 +128,6 @@ fn a_jump_lands_on_its_message_with_context_above_and_flashes_it() {
     settle(&mut rt);
     assert!(flash(&rt).is_none(), "faded away");
     assert!(rt.state.ui.transcript.flash[0].is_none(), "and its timer took it away");
-    // Only its bubble flashed.
-    assert!(row_elements(&rt, LENA_SUBJECT).iter().all(|e| e.key.as_deref() != Some("flash")));
 }
 
 #[test]
@@ -293,9 +292,6 @@ fn copy(rt: &mut Runtime<Teams>) {
     rt.frame(1.0 / 60.0);
 }
 
-/// The showcase with `n` short messages from Lila after it, so that its
-/// own rows are far above the newest (out of the virtual window's reach
-/// when the list is at its end).
 fn filler_time(i: u64) -> String {
     format!("Oct 28, {:02}:{:02} {}", 11 + i / 60, i % 60, if i < 60 { "AM" } else { "PM" })
 }

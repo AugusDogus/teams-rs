@@ -175,7 +175,7 @@ fn an_empty_preview_is_backfilled_from_the_newest_message_still_there() {
     for c in s.m.write().sidebar.rows_of_mut(TOMAS) {
         c.preview.clear();
     }
-    let (s, _net) = online(s, Role::Observer { live_refused: None });
+    let (s, net) = online(s, Role::Observer { live_refused: None });
     let mut rt = testing::runtime(s);
     let last = rt.state.m.read().sidebar.find(TOMAS).and_then(|c| c.last_id.clone());
     rt.update(|s, _| s.backfill_previews());
@@ -189,15 +189,16 @@ fn an_empty_preview_is_backfilled_from_the_newest_message_still_there() {
     assert_eq!((row.preview.as_str(), row.last_time.as_deref()), ("The newest left", Some("2026-10-29T10:00:00.000Z")));
     // An observer keeps no copy of what it read.
     assert!(rt.state.svc.cache.load::<serde_json::Value>(&Cache::messages_file(TOMAS)).is_none());
-    // Asked again with nothing new: nothing more goes.
+    // Asked again with nothing new: nothing more goes. (`net` is never
+    // driven, so a request asked for stays a task of its.)
+    let asked = net.metrics().num_alive_tasks();
     rt.update(|s, _| {
         for c in s.m.write().sidebar.rows_of_mut(TOMAS) {
             c.preview.clear();
         }
-        s.m.write().sync.backfilled.remove("none");
         s.backfill_previews();
     });
-    assert_eq!(rt.state.m.read().sync.backfilled.len(), 1);
+    assert_eq!(net.metrics().num_alive_tasks(), asked);
 }
 
 /// The fixtures judged as the live copy, offline: what it writes lands in
@@ -261,42 +262,23 @@ fn the_live_copy_writes_the_sidebar_messages_and_read_horizons_and_an_observer_n
     assert_eq!(rt.state.svc.cache.load::<serde_json::Value>(&Cache::messages_file(MIRA)), mira);
 }
 
-/// A directory of its own under the system's temporary one, removed
-/// when dropped.
-struct TempDir(std::path::PathBuf);
-
-impl TempDir {
-    fn new(name: &str) -> TempDir {
-        let dir = std::env::temp_dir().join(format!("teams-rune-p1-{}-{name}", std::process::id()));
-        let _cleanup = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
-        TempDir(dir)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _cleanup = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 #[test]
 fn on_disk_the_live_copys_caches_are_written_whole() {
     crate::isolated::storage_test(save_caches);
 }
 
 fn save_caches() {
-    let dir = TempDir::new("caches");
-    let mut s = Teams::from_cache(Cache::disk(dir.0.clone()), None);
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let mut s = Teams::from_cache(Cache::disk(dir.path().to_owned()), None);
     s.m.write().me = fixture_me();
     s.svc.offline_mode = Mode::Live;
     s.open(Pane::Main, MIRA, Some("Sloane".to_owned()));
     s.on_page(Pane::Main, MIRA, false, Ok(page(vec![message_json(NEW_ID, "fx-mira", "On disk")])));
     s.persist_sidebar();
-    let mut names: Vec<String> = std::fs::read_dir(&dir.0).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    let mut names: Vec<String> = std::fs::read_dir(dir.path()).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     names.sort();
     assert_eq!(names, [Cache::messages_file(MIRA), "sidebar.json".to_owned()], "each whole, nothing left beside them");
-    let cached: Vec<teams_model::MessageVm> = serde_json::from_slice(&std::fs::read(dir.0.join(Cache::messages_file(MIRA))).unwrap_or_default()).unwrap_or_default();
+    let cached: Vec<teams_model::MessageVm> = serde_json::from_slice(&std::fs::read(dir.path().join(Cache::messages_file(MIRA))).unwrap_or_default()).unwrap_or_default();
     assert_eq!(cached.len(), 1);
 }
 
@@ -339,7 +321,7 @@ fn profile(name: &str, title: &str, email: Option<&str>) -> Profile {
 fn the_sidebars_people_are_resolved_once_and_their_directory_stands_in_on_their_card() {
     let mut s = open(DESIGN_REVIEW);
     s.m.write().sidebar.names.insert("fx-tomas".into(), "Oliver Sterling".into());
-    let (s, _net) = online(s, Role::Observer { live_refused: None });
+    let (s, net) = online(s, Role::Observer { live_refused: None });
     let mut rt = testing::runtime(s);
     rt.update(|s, _| s.resolve_profiles());
     // Named already, but no directory profile: asked for too.
@@ -351,9 +333,9 @@ fn the_sidebars_people_are_resolved_once_and_their_directory_stands_in_on_their_
     assert!(rt.state.m.read().cards.directory.contains_key("fx-tomas"));
     assert!(rt.state.m.read().cards.externals.contains_key("fx-mira") && !rt.state.m.read().cards.externals.contains_key("fx-tomas"), "only the other organisation's");
     // Once a session.
-    let asked = rt.state.m.read().sync.names_asked.len();
+    let asked = net.metrics().num_alive_tasks();
     rt.update(|s, _| s.resolve_profiles());
-    assert_eq!(rt.state.m.read().sync.names_asked.len(), asked);
+    assert_eq!(net.metrics().num_alive_tasks(), asked);
     // Oliver's card before its answer: the directory's title.
     rt.update(|s, _| s.open_profile("fx-tomas", "Oliver Sterling", "chat-title"));
     settle(&mut rt);
