@@ -124,6 +124,14 @@ impl Shell {
     }
 }
 
+/// The conversations among `rows`, in the order the filter's highlight walks.
+pub(crate) fn conversations(rows: &[SideRow]) -> impl DoubleEndedIterator<Item = &str> + Clone {
+    rows.iter().filter_map(|r| match r {
+        SideRow::Conv(c) | SideRow::Channel(c) => Some(c.id.as_str()),
+        _ => None,
+    })
+}
+
 impl Teams {
     /// A view's sidebar button selects that page.
     pub fn view_button(&mut self, view: AppView) {
@@ -239,8 +247,8 @@ impl Teams {
     /// The filter's text changed: the list shows its matches, the keyboard
     /// on the first.
     pub fn filter_changed(&mut self) {
-        self.ui.shell.filter_ix = 0;
         self.refresh_sidebar();
+        self.ui.shell.filter_ix = 0;
     }
 
     /// Empty the filter: the whole list again.
@@ -255,10 +263,7 @@ impl Teams {
         if self.ui.shell.filter_text().is_empty() {
             return None;
         }
-        let mut ids = model.sidebar.rows.iter().filter_map(|r| match r {
-            SideRow::Conv(c) | SideRow::Channel(c) => Some(c.id.as_str()),
-            _ => None,
-        });
+        let mut ids = conversations(&model.sidebar.rows);
         ids.clone().nth(self.ui.shell.filter_ix).or_else(|| ids.next_back()).map(str::to_owned)
     }
 

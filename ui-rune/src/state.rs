@@ -509,6 +509,7 @@ impl Teams {
     /// The sidebar's rows made again, as the main window lists them.
     pub fn refresh_sidebar(&mut self) {
         let win = self.m.win();
+        let picked = if win == crate::host::Win::Main { self.filter_highlight() } else { None };
         let listed = match win {
             crate::host::Win::Main => (self.ui.recent_shown, self.ui.shell.filter_text().to_owned()),
             crate::host::Win::Meeting => self.m.read().sidebar.listed.clone(),
@@ -536,6 +537,11 @@ impl Teams {
         }
         if win == crate::host::Win::Main {
             self.ui.shell.reset_sidebar_scroll |= was_unread != m.sidebar.unread_only();
+        }
+        // A message sorts its chat to the top: the filter's highlight stays
+        // on its chat, not on its place.
+        if let Some(at) = picked.and_then(|id| crate::shell::conversations(&m.sidebar.rows).position(|row| row == id)) {
+            self.ui.shell.filter_ix = at;
         }
         // A filter lists matching conversations without a second row for their drafts.
         if listed.1.is_empty() {
