@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 use base64::Engine as _;
@@ -9,6 +9,7 @@ use tokio::sync::Mutex;
 
 use crate::auth::Session;
 use crate::consts;
+use crate::expiry::Expiry;
 
 use super::cookies::{self, Renewal};
 
@@ -24,13 +25,13 @@ struct TokenResponse {
 
 struct CachedToken {
     access_token: String,
-    expires_at: Instant,
+    expires: Expiry,
 }
 
 impl CachedToken {
     /// The token, unless it is within a minute of expiring.
     fn live(&self) -> Option<String> {
-        (self.expires_at > Instant::now() + Duration::from_secs(60)).then(|| self.access_token.clone())
+        self.expires.outlasts(Duration::from_secs(60)).then(|| self.access_token.clone())
     }
 }
 
@@ -218,7 +219,7 @@ impl TokenManager {
             resource.to_string(),
             CachedToken {
                 access_token: access_token.clone(),
-                expires_at: Instant::now() + Duration::from_secs(expires_in),
+                expires: Expiry::after(Duration::from_secs(expires_in)),
             },
         );
 
@@ -526,13 +527,26 @@ mod tests {
     #[tokio::test]
     async fn a_held_token_never_waits_for_another_resources_exchange() {
         let (tokens, _) = sign_in_service(2, granted).await;
-        let held = CachedToken { access_token: "held".into(), expires_at: Instant::now() + Duration::from_secs(3600) };
+        let held = CachedToken { access_token: "held".into(), expires: Expiry::after(Duration::from_secs(3600)) };
         tokens.inner.lock().await.cache.insert("a".into(), held);
         // The service holds this exchange for a second that never comes.
         let stuck = tokens.token("b");
         tokio::pin!(stuck);
         assert!(tokio::time::timeout(Duration::from_millis(100), &mut stuck).await.is_err());
         assert_eq!(within(tokens.token("a")).await.expect("held"), "held");
+    }
+
+    #[tokio::test]
+    async fn a_token_that_ran_out_while_the_machine_slept_is_minted_again() {
+        let (tokens, asked) = sign_in_service(1, granted).await;
+        within(tokens.token("a")).await.expect("minted");
+        {
+            let mut inner = tokens.inner.lock().await;
+            let held = inner.cache.get_mut("a").expect("held");
+            held.expires = held.expires.slept(Duration::from_secs(8 * 3600));
+        }
+        within(tokens.token("a")).await.expect("minted again");
+        assert_eq!(*asked.lock().expect("log"), ["a", "a"]);
     }
 
     #[tokio::test]

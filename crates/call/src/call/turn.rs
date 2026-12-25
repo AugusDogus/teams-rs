@@ -14,6 +14,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
+use teams_core::expiry::Expiry;
 use turn_client_proto::api::{TurnClientApi, TurnConfig, TurnEvent, TurnRecvRet};
 use turn_client_proto::stun::agent::Transmit;
 use turn_client_proto::types::{TransportType, TurnCredentials};
@@ -30,12 +31,12 @@ pub struct RelayCredentials {
     password: String,
 }
 
-static CREDENTIALS: Mutex<Option<(RelayCredentials, Instant)>> = Mutex::new(None);
+static CREDENTIALS: Mutex<Option<(RelayCredentials, Expiry)>> = Mutex::new(None);
 
 /// Keep credentials for a media session to use until they run out (an
 /// hour short of what the service says, so none is used at its edge).
 pub fn remember(credentials: RelayCredentials, lasts: Duration) {
-    let until = Instant::now() + lasts.saturating_sub(Duration::from_secs(3600));
+    let until = Expiry::after(lasts.saturating_sub(Duration::from_secs(3600)));
     if let Ok(mut slot) = CREDENTIALS.lock() {
         *slot = Some((credentials, until));
     }
@@ -44,7 +45,7 @@ pub fn remember(credentials: RelayCredentials, lasts: Duration) {
 /// The credentials, while they last.
 pub fn credentials() -> Option<RelayCredentials> {
     let slot = CREDENTIALS.lock().ok()?;
-    slot.as_ref().filter(|(_, until)| Instant::now() < *until).map(|(c, _)| c.clone())
+    slot.as_ref().filter(|(_, until)| until.outlasts(Duration::ZERO)).map(|(c, _)| c.clone())
 }
 
 /// Whether credentials are held and fresh, so the warm session asks again

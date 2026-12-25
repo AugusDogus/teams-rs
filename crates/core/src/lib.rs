@@ -10,6 +10,8 @@ pub mod auth;
 #[path = "auth/offline.rs"]
 pub mod auth;
 pub mod draft_feed;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod expiry;
 #[cfg(unix)]
 pub mod link_handoff;
 #[cfg(not(target_arch = "wasm32"))]
