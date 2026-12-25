@@ -3900,7 +3900,7 @@ mod sharepoint_host_tests {
 
     #[test]
     fn only_sharepoint_hosts_are_asked_for_a_token() {
-        assert_eq!(sharepoint_host("https://amliresidential.sharepoint.com/:x:/s/Site/IQB1?e=x").expect("site"), "amliresidential.sharepoint.com");
+        assert_eq!(sharepoint_host("https://larkspur.sharepoint.com/:x:/s/Site/IQB1?e=x").expect("site"), "larkspur.sharepoint.com");
         assert_eq!(sharepoint_host("https://x-my.sharepoint.com/personal/a/Documents/b.xlsx").expect("onedrive"), "x-my.sharepoint.com");
         for bad in ["http://x.sharepoint.com/a", "https://evil.example/x.sharepoint.com", "https://x.sharepoint.com.evil.example/a", "https://user@x.sharepoint.com/a", "https://x.sharepoint.com:8443/a", "x.sharepoint.com/a", r"https://fx.example\x.sharepoint.com/a"] {
             assert!(sharepoint_host(bad).is_err(), "{bad} was taken");
