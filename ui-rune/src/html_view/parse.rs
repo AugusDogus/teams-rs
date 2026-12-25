@@ -378,9 +378,12 @@ fn build(html: &str) -> Dom<'_> {
             stack.truncate(at + 1);
         }
         let is_void = VOID.contains(&tag_name) || self_closing;
+        // (A table's words are its cells': without room for one it stays shut,
+        // and they are its parent's.)
+        let deepest = if tag_name == "table" { DEEPEST - 4 } else { DEEPEST };
         if let Some(&parent) = stack.last() {
             let id = dom.append_elem(parent, name, attrs);
-            if !is_void && stack.len() < DEEPEST {
+            if !is_void && stack.len() < deepest {
                 stack.push(id);
             }
         }
