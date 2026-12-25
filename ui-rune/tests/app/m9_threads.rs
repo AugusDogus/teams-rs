@@ -400,3 +400,21 @@ fn a_post_the_channels_page_no_longer_has_closes_its_thread_unless_a_jump_seeks_
     rt.update_if(|s, _| s.on_channel_posts(Pane::Main, INCIDENTS, Ok(empty)));
     assert!(!rt.state.thread_open());
 }
+
+/// `state` as the live copy, its writes taken and none of them going out:
+/// the runtime they are on is never driven.
+fn live(state: Teams) -> (Teams, tokio::runtime::Runtime) {
+    let net = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+    let client = teams_core::api::TeamsClient::test_service(9, teams_core::api::Mode::Live).expect("client");
+    (testing::online_with(state, client, teams_rune::Role::Live, net.handle().clone()), net)
+}
+
+#[test]
+fn unfollowing_a_listed_thread_shows_at_once() {
+    let mut s = testing::with_activity();
+    s.open_thread(INCIDENT_POST);
+    let (mut s, _net) = live(s);
+    assert!(s.thread_followed());
+    s.toggle_thread_follow();
+    assert!(!s.thread_followed());
+}
