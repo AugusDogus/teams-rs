@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::client::{GraphBody, TeamsClient};
-use super::gate::Change;
 use super::models::GraphList;
+use super::gate::Change;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
