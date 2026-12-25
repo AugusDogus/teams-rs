@@ -61,11 +61,11 @@ impl ActivityReporting {
 /// Connect and stay connected, as the web client's Trouter stack does
 /// (its rules read from the `cmd-trouter` bundle, captured 2026-09-17):
 /// a ping every 40 s answered within 5 s or the socket is taken for dead;
-/// a socket that closes while connected is reconnected at once, a failed
-/// connect after an exponential backoff (1 s doubling to 30 s); the
-/// reconnect goes to the host the service assigned, resuming the session
-/// with the parameters it gave (fresh allocation through `go.trouter`
-/// when those are within an hour of expiring, or after two "dup" closes
+/// a socket lost once registered is reconnected at once, a connect that
+/// did not get that far after an exponential backoff (1 s doubling to
+/// 30 s); the reconnect goes to the host the service assigned, resuming
+/// the session with the parameters it gave (fresh allocation through
+/// `go.trouter` when those are within an hour of expiring, or after two "dup" closes
 /// inside 10 s); the registration is made after every connect and
 /// renewed 30 s before its TTL ends. Emits a [`TrouterEvent`] for every
 /// new message. `epid` is a stable client endpoint GUID. Each connection
@@ -75,11 +75,22 @@ pub async fn run_trouter(
     tokens: Arc<TokenManager>,
     epid: String,
     tx: futures::channel::mpsc::UnboundedSender<TrouterEvent>,
-    mut commands: tokio::sync::mpsc::UnboundedReceiver<Command>,
+    commands: tokio::sync::mpsc::UnboundedReceiver<Command>,
     reporting: ActivityReporting,
 ) {
+    stay_connected(tokens, epid, tx, commands, reporting, None).await
+}
+
+/// [`run_trouter`], from the session `resume` if there is one.
+async fn stay_connected(
+    tokens: Arc<TokenManager>,
+    epid: String,
+    tx: futures::channel::mpsc::UnboundedSender<TrouterEvent>,
+    mut commands: tokio::sync::mpsc::UnboundedReceiver<Command>,
+    reporting: ActivityReporting,
+    mut resume: Option<Resume>,
+) {
     let mut active = reporting.initial();
-    let mut resume: Option<Resume> = None;
     // The correlation id and connection number are the page's, kept over
     // reconnects.
     let cor_id = uuid::Uuid::new_v4().to_string();
@@ -91,11 +102,10 @@ pub async fn run_trouter(
             log::info!("trouter: dropping expired cached connection parameters");
             resume = None;
         }
-        let outcome = connect_once(&tokens, &epid, &cor_id, &con_num, &tx, &mut commands, reporting, &mut active, &mut resume).await;
+        let mut registered = false;
+        let outcome = connect_once(&tokens, &epid, &cor_id, &con_num, &tx, &mut commands, reporting, &mut active, &mut resume, &mut registered).await;
         match outcome {
-            // Closed while connected: straight back, resuming the session.
             Ok(Closed::ByServer { reason }) => {
-                backoff.reset();
                 if reason == "dup" {
                     if last_dup.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(10)) {
                         log::warn!("trouter: closed as a duplicate twice in a row; making a new allocation");
@@ -104,11 +114,11 @@ pub async fn run_trouter(
                     last_dup = Some(std::time::Instant::now());
                 }
             }
-            Ok(Closed::Dead) => backoff.reset(),
-            Err(e) => {
-                log::warn!("trouter: {e:#}");
-                tokio::time::sleep(backoff.next()).await;
-            }
+            Ok(Closed::Dead) => {}
+            Err(e) => log::warn!("trouter: {e:#}"),
+        }
+        if let Some(wait) = backoff.after(registered) {
+            tokio::time::sleep(wait).await;
         }
     }
 }
@@ -127,8 +137,14 @@ impl Backoff {
         self.count += 1;
         std::time::Duration::from_millis((base * jitter).round().min(30_000.0) as u64)
     }
-    fn reset(&mut self) {
-        self.count = 0;
+    /// How long to wait after a connection ended: not at all if it had
+    /// `registered` (straight back, resuming the session).
+    fn after(&mut self, registered: bool) -> Option<std::time::Duration> {
+        if registered {
+            self.count = 0;
+            return None;
+        }
+        Some(self.next())
     }
 }
 
@@ -197,6 +213,8 @@ fn now_ms() -> u128 {
 /// The web client's `pingTimeoutMs` and `pongTimeoutMs`.
 const PING_EVERY: std::time::Duration = std::time::Duration::from_secs(40);
 const PONG_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
+/// How long a handshake may take: pings only start after it.
+const CONNECT_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
 /// The registration's TTL, and how long before its end it is renewed.
 const REGISTRATION_TTL_SECS: u64 = 3600;
 const RENEW_BEFORE_END: std::time::Duration = std::time::Duration::from_secs(30);
@@ -212,6 +230,7 @@ async fn connect_once(
     reporting: ActivityReporting,
     active: &mut bool,
     resume: &mut Option<Resume>,
+    registered: &mut bool,
 ) -> Result<Closed> {
     let tc = json!({"cv":"2026.29.01.1","ua":"TeamsCDL","hr":"","v":CLIENT_VERSION}).to_string();
     let (base, ccid) = match resume.as_ref() {
@@ -230,8 +249,9 @@ async fn connect_once(
         HeaderValue::from_static("https://teams.cloud.microsoft"),
     );
 
-    let (mut ws, _resp) = tokio_tungstenite::connect_async(request)
+    let (mut ws, _resp) = tokio::time::timeout(CONNECT_WITHIN, tokio_tungstenite::connect_async(request))
         .await
+        .with_context(|| format!("trouter websocket handshake unanswered for {} s", CONNECT_WITHIN.as_secs()))?
         .context("trouter websocket connect failed")?;
     log::info!("trouter: websocket connected{}", if resume.is_some() { " (resuming the session)" } else { "" });
 
@@ -349,6 +369,7 @@ async fn connect_once(
                             anyhow::bail!("trouter.connected without the fields to resume by: {}", &data[..data.len().min(300)]);
                         };
                         register(tokens, epid, &r.surl).await?;
+                        *registered = true;
                         log::info!("trouter: registered, receiving push notifications");
                         renew.as_mut().reset(tokio::time::Instant::now() + std::time::Duration::from_secs(REGISTRATION_TTL_SECS) - RENEW_BEFORE_END);
                         let surl = r.surl.clone();
@@ -799,6 +820,75 @@ mod reconnect_tests {
             b.next();
         }
         assert_eq!(b.next().as_millis(), 30_000);
+    }
+
+    #[test]
+    fn a_connection_that_had_registered_is_made_again_at_once() {
+        let mut b = Backoff::default();
+        for _ in 0..8 {
+            assert!(b.after(false).is_some());
+        }
+        assert_eq!(b.after(true), None);
+        let next = b.after(false).expect("a wait").as_millis();
+        assert!((800..=1200).contains(&next), "the count starts over: {next}");
+    }
+
+    /// A manager that needs no network: these tests' sockets are all here.
+    fn tokens() -> Arc<TokenManager> {
+        let session = crate::auth::Session { refresh_token: "rt".into(), tenant_id: "fx-tenant".into(), user_id: "fx-me".into(), display_name: None };
+        Arc::new(TokenManager::fixed(session, "fx-token"))
+    }
+
+    /// The reconnect loop, sent to a service on this machine.
+    async fn connecting_to(listener: &tokio::net::TcpListener) {
+        let port = listener.local_addr().expect("a bound socket").port();
+        let resume = Resume {
+            reconnect_url: format!("ws://127.0.0.1:{port}/v4/c"),
+            ccid: "c".into(),
+            connectparams: json!({"sr": "s", "se": (now_ms() + 24 * 3600 * 1000).to_string()}),
+            surl: "https://x/v4/f/s/".into(),
+        };
+        let (tx, _events) = futures::channel::mpsc::unbounded();
+        let (_say, commands) = tokio::sync::mpsc::unbounded_channel();
+        stay_connected(tokens(), "fx-epid".into(), tx, commands, ActivityReporting::NeverActive, Some(resume)).await;
+    }
+
+    // In real time: a paused clock runs on while a socket is waited for.
+    #[tokio::test]
+    async fn a_service_that_answers_and_hangs_up_is_asked_less_and_less_often() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a port");
+        let hangs_up = async {
+            let began = tokio::time::Instant::now();
+            for _ in 0..3 {
+                let (tcp, _) = listener.accept().await.expect("a connection");
+                let mut ws = tokio_tungstenite::accept_async(tcp).await.expect("a handshake");
+                ws.send(Message::Text("0::".into())).await.expect("sent");
+            }
+            began.elapsed()
+        };
+        let took = tokio::select! {
+            took = hangs_up => took,
+            _ = connecting_to(&listener) => unreachable!("the loop never ends"),
+        };
+        // 1 + 2 seconds, less a fifth of jitter.
+        assert!(took >= std::time::Duration::from_millis(2_400), "three connections in {took:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_handshake_nobody_answers_is_given_up_and_tried_again() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a port");
+        let two = async {
+            // Held open, so the first is silent and not refused.
+            let first = listener.accept().await.expect("a connection");
+            let second = listener.accept().await.expect("a connection");
+            (first, second)
+        };
+        let tried_again = tokio::select! {
+            _ = two => true,
+            _ = connecting_to(&listener) => unreachable!("the loop never ends"),
+            _ = tokio::time::sleep(std::time::Duration::from_secs(600)) => false,
+        };
+        assert!(tried_again, "still waiting for the first after ten minutes");
     }
 }
 
