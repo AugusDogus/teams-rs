@@ -72,7 +72,7 @@ pub(super) fn seed(s: &mut Teams) {
         c.details.insert(event.id.clone(), detail);
     }
     c.own.sort_by_key(|e| e.start);
-    c.cache.clear();
+    c.cache.clear(c.load_gen);
     drop(model);
     s.merge_events();
 }
@@ -167,7 +167,7 @@ impl Teams {
                     c.own.push(event.clone());
                 }
             }
-            c.cache.clear();
+            c.cache.clear(c.load_gen);
         }
         let Some(event) = meetings.first().cloned() else { return };
         let day = event.start.map_or(draft.start.date(), |at| at.date_naive());
