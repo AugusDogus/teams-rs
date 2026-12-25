@@ -201,7 +201,7 @@ impl Source {
             Some(source) => {
                 std::fs::create_dir_all(&dir)?;
                 std::fs::write(&url, format!("{}\n", source.url))?;
-                write_private(&token, &source.token)
+                crate::store::write_private_atomic(&token, format!("{}\n", source.token).as_bytes())
             }
         }
     }
@@ -288,25 +288,6 @@ impl Source {
         }
         Ok(bytes.to_vec())
     }
-}
-
-/// Write `text` to `path`, readable by the user alone from the start.
-fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
-    use std::io::Write as _;
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
-    }
-    let mut file = options.open(path)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-    }
-    writeln!(file, "{text}")
 }
 
 #[cfg(test)]

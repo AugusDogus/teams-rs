@@ -285,7 +285,7 @@ impl TeamsClient {
 
     /// One rule.
     pub async fn mail_rule(&self, id: &str) -> Result<MessageRule> {
-        let text = self.graph_get_raw(&format!("{RULES}/{}", super::mail::urlencode(id))).await?;
+        let text = self.graph_get_raw(&format!("{RULES}/{}", crate::util::urlencode(id))).await?;
         serde_json::from_str(&text).context("parsing the rule")
     }
 
@@ -338,7 +338,7 @@ impl TeamsClient {
             let folder = self.rule_folder(actions).await?;
             body.insert("actions".into(), actions.to_graph(folder.as_deref()));
         }
-        let path = format!("{RULES}/{}", super::mail::urlencode(id));
+        let path = format!("{RULES}/{}", crate::util::urlencode(id));
         let text = self.graph_send(reqwest::Method::PATCH, &path, GraphBody::Json(serde_json::Value::Object(body))).await.with_context(|| format!("updating rule {id} (nothing was changed)"))?;
         serde_json::from_str(&text).context("parsing the updated rule")
     }
@@ -346,7 +346,7 @@ impl TeamsClient {
     /// Delete a rule. Mail it already moved stays where it went.
     pub async fn mail_delete_rule(&self, id: &str) -> Result<()> {
         self.write_guard("deleting an inbox rule", Change::Other)?;
-        let path = format!("{RULES}/{}", super::mail::urlencode(id));
+        let path = format!("{RULES}/{}", crate::util::urlencode(id));
         self.graph_send(reqwest::Method::DELETE, &path, GraphBody::None).await.with_context(|| format!("deleting rule {id}"))?;
         Ok(())
     }
@@ -356,7 +356,7 @@ impl TeamsClient {
     pub async fn mail_create_folder(&self, name: &str, parent: Option<&str>) -> Result<MailFolder> {
         self.write_guard("making a mail folder", Change::Other)?;
         let path = match parent {
-            Some(parent) => format!("me/mailFolders/{}/childFolders", super::mail::urlencode(&self.mail_folder_id(parent).await?)),
+            Some(parent) => format!("me/mailFolders/{}/childFolders", crate::util::urlencode(&self.mail_folder_id(parent).await?)),
             None => "me/mailFolders".to_string(),
         };
         let text = self
@@ -373,7 +373,7 @@ impl TeamsClient {
         struct Id {
             id: String,
         }
-        if let Ok(text) = self.graph_get_raw(&format!("me/mailFolders/{}?$select=id", super::mail::urlencode(folder))).await {
+        if let Ok(text) = self.graph_get_raw(&format!("me/mailFolders/{}?$select=id", crate::util::urlencode(folder))).await {
             if let Ok(found) = serde_json::from_str::<Id>(&text) {
                 return Ok(found.id);
             }
@@ -389,7 +389,7 @@ impl TeamsClient {
 
     /// A folder's name, from its id.
     pub async fn mail_folder_name(&self, id: &str) -> Result<String> {
-        let text = self.graph_get_raw(&format!("me/mailFolders/{}?$select=displayName", super::mail::urlencode(id))).await?;
+        let text = self.graph_get_raw(&format!("me/mailFolders/{}?$select=displayName", crate::util::urlencode(id))).await?;
         let folder: MailFolder = serde_json::from_str(&text).context("parsing the folder")?;
         Ok(folder.display_name)
     }

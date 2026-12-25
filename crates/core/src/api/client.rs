@@ -8,6 +8,7 @@ use crate::api::gate::{Change, Mode, Refused};
 use crate::api::models::{EmojiCatalog, MessagesPage, FetchUsersResponse, Message, MessagesResponse, UpdatesResponse};
 use crate::auth::TokenManager;
 use crate::consts;
+use crate::util::urlencode;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod apps;
@@ -159,21 +160,6 @@ async fn chat_get(kind: &str, get: impl Fn() -> reqwest::RequestBuilder) -> Resu
             result => return result,
         }
     }
-}
-
-/// Thin async client over the Teams middle-tier REST APIs.
-/// Debug trace of every request (`RUST_LOG=teams_client::api=debug`).
-/// `s` as one path segment of a URL: everything but unreserved
-/// characters percent-encoded (a file name with spaces or `#`).
-fn encode_path_segment(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
-            _ => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
 }
 
 /// A meeting to put on the calendar. Times are wall-clock in `time_zone`
@@ -779,11 +765,7 @@ impl TeamsClient {
             skype_token,
             call_controller_url: parsed
                 .region_gtms
-                .as_ref()
-                .and_then(|g| g.calling_call_controller_service_url.clone()),
-            call_store_url: parsed
-                .region_gtms
-                .and_then(|g| g.calling_call_store_url),
+                .and_then(|g| g.calling_call_controller_service_url),
         })
     }
 
@@ -1763,7 +1745,7 @@ impl TeamsClient {
     ) -> Result<crate::api::models::UploadedFile> {
         self.write_guard("uploading a file to OneDrive", Change::Other)?;
         use std::sync::atomic::Ordering;
-        let path = format!("me/drive/root:/Microsoft Teams Chat Files/{}", encode_path_segment(name));
+        let path = format!("me/drive/root:/Microsoft Teams Chat Files/{}", urlencode(name));
         let select = "$select=id,name,size,webUrl,eTag,sharepointIds,file,parentReference";
         let whole = bytes.len() as u64;
         // Up to a megabyte goes in one request; past that an upload session
@@ -3512,8 +3494,6 @@ impl TeamsClient {
                     width: num("width"),
                     height: num("height"),
                     preview: fields.get("previewImageFW").or(fields.get("previewImage")).cloned().unwrap_or_default(),
-                    preview_width: num("previewImageFWWidth"),
-                    preview_height: num("previewImageFWHeight"),
                 });
             }
         }
@@ -3786,31 +3766,9 @@ fn truncate_plain(s: &str) -> String {
     s.trim().chars().take(2000).collect()
 }
 
-/// Minimal percent-encoding for query values (encodes `:` and `+` in ISO times).
-fn urlencode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(b as char)
-            }
-            _ => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
-}
-
-
 /// A random positive i64, used for the client message id.
 fn rand_i64() -> i64 {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    // Mix in the address of a stack local for a little extra entropy per call.
-    let salt = &nanos as *const _ as usize as u128;
-    ((nanos ^ salt.rotate_left(17)) & (i64::MAX as u128)) as i64
+    (rand::random::<u64>() >> 1) as i64
 }
 
 /// The body of a conversation-folders write: the tree version it was

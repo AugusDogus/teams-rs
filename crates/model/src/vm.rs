@@ -8,7 +8,7 @@ use crate::api::models::{CalendarEvent, Chat, Message, UpdatesResponse};
 use crate::html::process_message_html;
 use crate::reactions::reaction_key;
 use crate::types::{parse_call_event, ChatVm, EventVm, FolderVm, MemberEvent, MessageVm, TeamVm};
-use crate::util::{html_to_text, short_time, split_reply, Preview};
+use crate::util::{html_to_text, short_time, split_reply, urlencode, Preview};
 
 pub fn build_sidebar(
     my_id: &str,
@@ -705,20 +705,12 @@ pub fn thread_from_meetup_link(url: &str) -> Option<String> {
 
 /// A channel's link, as the official client's "Copy link" makes it.
 pub fn channel_link(channel_id: &str, name: &str, group_id: &str, tenant_id: &str) -> String {
-    let enc = |s: &str| {
-        s.bytes()
-            .map(|b| match b {
-                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (b as char).to_string(),
-                _ => format!("%{b:02X}"),
-            })
-            .collect::<String>()
-    };
     format!(
         "https://teams.cloud.microsoft/l/channel/{}/{}?groupId={}&tenantId={}&ngc=true",
-        enc(channel_id),
-        enc(name),
-        enc(group_id),
-        enc(tenant_id)
+        urlencode(channel_id),
+        urlencode(name),
+        urlencode(group_id),
+        urlencode(tenant_id)
     )
 }
 
@@ -736,22 +728,14 @@ pub struct ChannelPlace<'a> {
 /// captured): a chat's names the chat, a channel's its team and channel
 /// and the post it is in.
 pub fn message_link(conversation_id: &str, message_id: &str, channel: Option<&ChannelPlace>) -> String {
-    let enc = |s: &str| {
-        s.bytes()
-            .map(|b| match b {
-                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (b as char).to_string(),
-                _ => format!("%{b:02X}"),
-            })
-            .collect::<String>()
-    };
     match channel {
         Some(c) => format!(
             "https://teams.cloud.microsoft/l/message/{conversation_id}/{message_id}?tenantId={}&groupId={}&parentMessageId={}&teamName={}&channelName={}&createdTime={message_id}&ngc=true",
-            enc(c.tenant_id),
-            enc(c.group_id),
-            enc(c.parent_id),
-            enc(c.team_name),
-            enc(c.channel_name),
+            urlencode(c.tenant_id),
+            urlencode(c.group_id),
+            urlencode(c.parent_id),
+            urlencode(c.team_name),
+            urlencode(c.channel_name),
         ),
         None => format!("https://teams.microsoft.com/l/message/{conversation_id}/{message_id}?context=%7B%22contextType%22%3A%22chat%22%7D"),
     }

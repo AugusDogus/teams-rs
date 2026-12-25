@@ -3,7 +3,8 @@
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 
-use super::{TeamsClient, mail::urlencode};
+use super::TeamsClient;
+use crate::util::urlencode;
 
 #[derive(Deserialize)]
 struct Page<T> {

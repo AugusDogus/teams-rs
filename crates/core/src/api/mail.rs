@@ -11,6 +11,7 @@ use serde_json::json;
 
 use super::client::{GraphBody, TeamsClient};
 use super::gate::Change;
+use crate::util::urlencode;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -129,17 +130,6 @@ pub(crate) struct Page<T> {
 }
 
 const LIST_FIELDS: &str = "id,subject,from,toRecipients,receivedDateTime,isRead,isDraft,hasAttachments,bodyPreview,webLink";
-
-pub(crate) fn urlencode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
-            _ => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
-}
 
 /// What a draft is: a new message, or an answer to one already in the
 /// mailbox (threaded with it, its original quoted below, as Outlook makes

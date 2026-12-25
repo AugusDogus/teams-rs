@@ -392,8 +392,6 @@ pub fn fixture_gifs(n: usize) -> Vec<teams_core::api::models::Gif> {
             width: 240,
             height: 160,
             preview: String::new(),
-            preview_width: 0,
-            preview_height: 0,
             webp: format!("https://media.example.com/fx-{i}/giphy.webp"),
         })
         .collect()
