@@ -67,9 +67,8 @@ pub struct PeopleCard {
     pub work_start: String,
     pub work_end: String,
     pub work_days: Vec<String>,
-    /// The person's zone: UTC offset in hours and its name.
+    /// The person's zone, as its UTC offset in hours.
     pub tz_offset_hours: Option<f32>,
-    pub tz_name: String,
     /// "Free", "Busy", "Tentative", … now, and when that changes.
     pub status_now: String,
     pub status_next: String,
@@ -334,7 +333,7 @@ impl TeamsClient {
         params.push(("CorrelationId".into(), correlation));
         params.push(("ClientCorrelationId".into(), "00000000-0000-0000-0000-000000000000".into()));
         params.push(("ConvertGetPost".into(), "true".into()));
-        let url = format!("{base}api/{path}?{}", params.iter().map(|(k, v)| format!("{k}={}", super::urlencode(v))).collect::<Vec<_>>().join("&"));
+        let url = format!("{base}api/{path}?{}", params.iter().map(|(k, v)| format!("{k}={}", crate::util::urlencode(v))).collect::<Vec<_>>().join("&"));
         let body = json!({
             "Accept": "application/json",
             "Content-Type": "application/json",
@@ -439,7 +438,6 @@ impl TeamsClient {
                 .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
                 .unwrap_or_default();
             out.tz_offset_hours = sch.pointer("/workingHoursCalendar/timeZone/offset").and_then(|o| o.as_f64()).map(|o| o as f32);
-            out.tz_name = s(&sch, "/workingHoursCalendar/timeZone/name");
         }
         if let Ok(m) = manager {
             out.manager_name = s(&m, "/displayName");

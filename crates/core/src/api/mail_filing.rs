@@ -9,7 +9,7 @@ use serde_json::json;
 
 use super::client::{GraphBody, TeamsClient};
 use super::gate::Change;
-use super::mail::urlencode;
+use crate::util::urlencode;
 
 /// Requests in flight at once: Outlook's limit per mailbox.
 const AT_ONCE: usize = 4;

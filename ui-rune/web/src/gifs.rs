@@ -39,6 +39,6 @@ pub fn search(query: &str) -> Vec<Gif> {
     GIFS.iter().filter(|g| query.split_whitespace().all(|q| g.title.to_lowercase().contains(q) || g.terms.contains(q)))
         .map(|g| Gif {
             title: g.title.into(), url: g.url.into(), width: 144, height: 144,
-            preview: g.url.into(), preview_width: 144, preview_height: 144, webp: g.url.into(),
+            preview: g.url.into(), webp: g.url.into(),
         }).collect()
 }

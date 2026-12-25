@@ -2971,6 +2971,19 @@ mod vtt_tests {
     }
 }
 
+/// `s` percent-encoded for one path segment or query value of a URL:
+/// everything but the unreserved characters.
+pub fn urlencode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
 /// `%XX` escapes in a URL's text decoded.
 pub fn percent_decode(s: &str) -> String {
     let bytes = s.as_bytes();

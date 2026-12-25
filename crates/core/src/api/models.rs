@@ -385,10 +385,8 @@ pub struct Gif {
     pub url: String,
     pub width: u32,
     pub height: u32,
-    /// A small animated rendition, and its size.
+    /// A small animated rendition.
     pub preview: String,
-    pub preview_width: u32,
-    pub preview_height: u32,
     /// The animated WebP rendition the official picker's grid plays,
     /// beside the GIF at the same path.
     pub webp: String,
@@ -414,8 +412,6 @@ pub struct AuthzTokens {
 pub struct RegionGtms {
     #[serde(default, rename = "calling_callControllerServiceUrl")]
     pub calling_call_controller_service_url: Option<String>,
-    #[serde(default, rename = "calling_callStoreUrl")]
-    pub calling_call_store_url: Option<String>,
 }
 
 /// The Skype token and calling endpoints the call plane needs.
@@ -423,7 +419,6 @@ pub struct RegionGtms {
 pub struct CallingAuth {
     pub skype_token: String,
     pub call_controller_url: Option<String>,
-    pub call_store_url: Option<String>,
 }
 
 // ---- Read receipts: /api/chatsvc .../threads/{id}/consumptionhorizons ----
@@ -762,8 +757,6 @@ pub struct Presence {
 pub struct PresenceCalendarData {
     #[serde(default)]
     pub is_out_of_office: bool,
-    #[serde(default)]
-    pub out_of_office_note: Option<PresenceNote>,
 }
 
 impl Presence {
@@ -1195,8 +1188,6 @@ pub struct ChannelPost {
     #[serde(default)]
     pub id: String,
     #[serde(default)]
-    pub latest_message_time: Option<String>,
-    #[serde(default)]
     pub message: Option<Message>,
     #[serde(default)]
     pub replies: Option<PostReplies>,
@@ -1211,8 +1202,6 @@ pub struct ChannelPost {
 pub struct RcMetadataResponse {
     #[serde(default)]
     pub rc_metadata: Option<RcMetadata>,
-    #[serde(default)]
-    pub status_code: u16,
 }
 
 /// "none", "implicitFollow" (we posted or replied) or "explicitFollow";

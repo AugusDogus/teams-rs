@@ -2154,7 +2154,7 @@ async fn open_calling_socket(tokens: &Arc<TokenManager>, identity: &TrouterIdent
     };
     let url = format!(
         "{base}?tc={}&timeout=40&epid={}&ccid={ccid}&dom=teams.cloud.microsoft&cor_id={}&con_num={}",
-        urlencoding(&tc),
+        teams_core::util::urlencode(&tc),
         identity.epid,
         identity.cor_id,
         identity.con_num
@@ -3176,18 +3176,6 @@ async fn broker_subscribe_loop(
             return;
         }
     }
-}
-
-/// Minimal percent-encoding for the Trouter `tc` query parameter.
-fn urlencoding(s: &str) -> String {
-    s.bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                (b as char).to_string()
-            }
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
 }
 
 #[cfg(test)]
