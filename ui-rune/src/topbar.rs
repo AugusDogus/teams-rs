@@ -203,7 +203,8 @@ fn beside_title(s: &Teams, chat: &ChatVm, width: f32, t: &Look) -> Beside {
         let files = pill("Files", &icons::FILE, s.ui.files.is_some()).help("Files").on_press(|s: &mut Teams| s.toggle_channel_files()).build(k).key("channel-files-btn");
         return Beside { near: None, far: Some(files) };
     }
-    if chat.member_ids.len() < 2 {
+    // A meeting has its Join and its details whoever is known to be in it.
+    if !chat.is_meeting() && chat.member_ids.len() < 2 {
         return Beside::default();
     }
     let labelled = width >= if chat.is_meeting() { MEETING_LABELLED_FROM } else { LABELLED_FROM };
@@ -301,7 +302,7 @@ fn beside_title(s: &Teams, chat: &ChatVm, width: f32, t: &Look) -> Beside {
         None => pill(&said, &icons::USERS, open).label_with(move |font, ink| text(count.to_string()).key("label").font(font).color(ink)),
     };
     let members = members.help(if attending.is_some() { "In the call" } else { "Members" }).on_press(|s: &mut Teams| s.press_members_button()).build(k).key("members-count");
-    Beside { near, far: Some(far.child(crate::chrome::keeps_focus(members))) }
+    Beside { near, far: Some(far.children((!chat.member_ids.is_empty() || attending.is_some()).then(|| crate::chrome::keeps_focus(members)))) }
 }
 
 /// When a meeting next is, as the GPUI app's header says it: "On now",
