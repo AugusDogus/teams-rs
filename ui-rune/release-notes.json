@@ -1,4 +1,8 @@
 {
+  "0.1.58": [
+    "On Linux, WebKitGTK and GTK now load only when the sign-in window opens, cutting startup shared libraries and launch time.",
+    "Sign-in now picks up a session that finished verifying just as the login window closed."
+  ],
   "0.1.57": [
     "Faster startup: access tokens now mint in parallel, the sidebar resumes from its last sync cursor, and channels load in one round trip.",
     "Idle animated GIFs release off-screen frames, activity feeds sync by delta, and Linux downloads are about a fifth smaller.",
