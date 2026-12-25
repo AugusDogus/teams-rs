@@ -1,4 +1,12 @@
 {
+  "0.1.57": [
+    "Faster startup: access tokens now mint in parallel, the sidebar resumes from its last sync cursor, and channels load in one round trip.",
+    "Idle animated GIFs release off-screen frames, activity feeds sync by delta, and Linux downloads are about a fifth smaller.",
+    "Editing an older message now preserves your in-progress draft (text, pictures, mentions, and reply) instead of discarding it.",
+    "Calls, push notifications, and meeting notes now recover cleanly from dropped connections, refused joins, and mid-call device or disk errors.",
+    "Calendar reminders, free/busy slots, event time zones on Windows, and late notification opens now stay accurate while the app stays open.",
+    "Fixed message formatting and editing edge cases, deep nested HTML, namesake avatars, failed file transfers, and update restart holds during downloads."
+  ],
   "0.1.56": [
     "Remote cameras in calls now recover from packet loss, SSRC switches, and mid-call renegotiation, and clear to avatars when turned off.",
     "Streamer mode now blurs avatars before rendering and masks message previews and participant names."
