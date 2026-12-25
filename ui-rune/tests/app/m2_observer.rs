@@ -642,3 +642,42 @@ fn the_sidebar_shows_a_spinner_while_a_load_it_waits_on_takes_long() {
     rt.frame(1.0 / 60.0);
     assert!(rt.find("sidebar-loading").is_none(), "gone once it lands");
 }
+
+/// `state` as the live copy, its writes taken and none of them going out:
+/// the runtime they are on is never driven.
+fn live(state: Teams) -> (Teams, tokio::runtime::Runtime) {
+    let net = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+    let client = teams_core::api::TeamsClient::test_service(9, teams_core::api::Mode::Live).expect("client");
+    (testing::online_with(state, client, teams_rune::Role::Live, net.handle().clone()), net)
+}
+
+#[test]
+fn a_chat_marked_unread_stays_unread() {
+    let (state, _net) = live(fixtures());
+    let mut rt = testing::runtime(state);
+    let newest = || page(vec![message_json(NEW_ID, "fx-tomas", "Hi")]);
+    rt.update(|s, tx| s.select(Pane::Main, TOMAS, tx));
+    rt.update_if(|s, _| s.on_page(Pane::Main, TOMAS, false, Ok(newest())));
+    rt.update(|s, _| s.mark_chat_unread(TOMAS));
+    rt.update_if(|s, _| s.on_page(Pane::Main, TOMAS, false, Ok(newest())));
+    assert!(chat(&rt, TOMAS).unread, "still open");
+    rt.update(|s, tx| s.select(Pane::Main, MIRA, tx));
+    rt.update(|s, _| s.mark_chat_unread(TOMAS));
+    let delta = json!({"chats": [chat_json(TOMAS, "fx-tomas", "Tobias Lindgren", NEW_ID, false)], "metadata": {}});
+    rt.update_if(|s, _| s.on_updates(false, Ok(updates(delta))));
+    assert!(chat(&rt, TOMAS).unread, "left");
+}
+
+#[test]
+fn hiding_the_open_chat_takes_it_off_the_list() {
+    let (state, _net) = live(fixtures());
+    let mut rt = testing::runtime(state);
+    rt.update(|s, tx| s.select(Pane::Main, MIRA, tx));
+    rt.update(|s, _| s.hide_chat(MIRA));
+    let cold = json!({
+        "chats": [chat_json(TOMAS, "fx-tomas", "Tobias Lindgren", NEW_ID, true)], "teams": [],
+        "conversationFolders": {"conversationFolders": [], "conversationFolderOrder": []}, "metadata": {"syncToken": "t1"}
+    });
+    rt.update_if(|s, _| s.on_updates(true, Ok(updates(cold))));
+    assert!(rt.state.m.read().sidebar.find(MIRA).is_none());
+}

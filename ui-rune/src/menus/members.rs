@@ -78,10 +78,17 @@ impl Teams {
         let name = self.shown_person(object_id).unwrap_or_else(|| "them".to_owned());
         let (c, who) = (conv.to_owned(), object_id.to_owned());
         let what = if leaving { "Leaving a chat" } else { "Removing someone from a chat" };
-        self.write(what, Change::Other, move |client| async move { client.remove_member(&c, &who).await }, move |s: &mut Teams, result, _| {
-            s.membership_changed(result, if leaving { "You left the chat".to_owned() } else { format!("Removed {name}") }, || format!("Couldn't remove {name}"));
+        let went = self.write(what, Change::Other, move |client| async move { client.remove_member(&c, &who).await }, move |s: &mut Teams, result, _| {
+            s.membership_changed(
+                result,
+                if leaving { "You left the chat".to_owned() } else { format!("Removed {name}") },
+                || if leaving { "Couldn't leave the chat".to_owned() } else { format!("Couldn't remove {name}") },
+            );
             true
         });
+        if went && leaving {
+            self.take_off_sidebar(conv);
+        }
     }
 
     /// A membership change answered: the notice confirms it (`done`) or

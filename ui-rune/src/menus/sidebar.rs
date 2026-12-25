@@ -157,12 +157,10 @@ impl Teams {
         if self.m.write().sidebar.set_unread(id, true) {
             self.refresh_sidebar();
         }
-        // Reading it where it is open would flip it straight back.
-        for pane in self.panes_showing(id) {
-            if let Some(conv) = self.m.write().conv_mut(pane) {
-                conv.net.read_sent = None;
-            }
-        }
+        // What was read here no longer counts, or the next refresh would
+        // read it again. (Where it is open, its newest message was marked
+        // and is not marked twice.)
+        self.m.write().sync.read_marked.remove(id);
     }
 
     /// A chat's Mute or Unmute (the GPUI app's `toggle_chat_mute`): at
@@ -209,18 +207,41 @@ impl Teams {
             return self.hide_sample_chat(id);
         }
         let conv = id.to_owned();
-        self.write(
+        let went = self.write(
             "Hiding a chat",
             Change::Other,
             move |client| async move { client.hide_chat(&conv).await },
-            |s: &mut Teams, result, _| {
-                if result.is_ok() {
-                    s.m.write().sync.updates.token = None;
-                    s.load_updates(true);
-                }
+            |s: &mut Teams, _, _| {
+                // (One that couldn't be hidden comes back with it.)
+                s.m.write().sync.updates.token = None;
+                s.load_updates(true);
                 true
             },
         );
+        if went {
+            self.take_off_sidebar(id);
+        }
+    }
+
+    /// A chat hidden or left goes from the list at once. The open chat's
+    /// row is kept through a refresh that lacks it (a group just made).
+    pub(super) fn take_off_sidebar(&mut self, id: &str) {
+        {
+            let sidebar = &mut self.m.write().sidebar;
+            sidebar.recent.retain(|c| c.id != id);
+            for folder in &mut sidebar.folders {
+                folder.chats.retain(|c| c.id != id);
+            }
+        }
+        self.refresh_sidebar();
+    }
+
+    /// The team whose mute alone mutes `channel`.
+    fn muting_team(&self, channel: &str) -> Option<String> {
+        let model = self.m.read();
+        let own = model.prefs.muted_at(channel, chrono::Utc::now().timestamp()) || model.sidebar.find(channel).is_some_and(|c| c.muted);
+        let team = model.sidebar.team_of(channel).filter(|_| !own)?;
+        self.team_muted_here(team).then(|| team.to_owned())
     }
 
     /// Unmute a channel or a team muted here, and a channel the service
@@ -354,7 +375,8 @@ pub fn view(s: &Teams, m: &SidebarMenu) -> El {
         MenuTarget::Channel | MenuTarget::Team => {
             let what = if m.target == MenuTarget::Team { "team" } else { "channel" };
             if m.muted {
-                let (id, target) = (m.id.clone(), m.target);
+                let team = (m.target == MenuTarget::Channel).then(|| s.muting_team(&m.id)).flatten();
+                let (id, target, what) = team.map_or((m.id.clone(), m.target, what), |team| (team, MenuTarget::Team, "team"));
                 menu = menu.item(action("sidebar-menu-unmute", format!("Unmute {what}"), move |s, _| s.unmute(&id, target)));
             } else {
                 menu = menu.item(submenu(m, SubMenu::Mute, "sidebar-menu-mute", format!("Mute {what}"), mute_submenu(m), 190.0));
