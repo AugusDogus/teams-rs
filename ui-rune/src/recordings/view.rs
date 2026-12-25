@@ -179,9 +179,9 @@ fn list_row(s: &Teams, entry: Item<'_>, (date, time): (String, String), t: &Look
         Item::Teams(_) => Vec::new(),
     };
     let face = |name: &str, size| {
-        let id = model.sidebar.names.iter().find_map(|(id, known)| (known == name).then_some(id));
-        let picture = id.filter(|_| !t.streamer).and_then(|id| model.media.picture(&Pic::Avatar(id.clone())));
-        crate::avatar::person(name, id.map_or(name, String::as_str), picture.as_ref(), size)
+        let id = model.person_named(name);
+        let picture = id.filter(|_| !t.streamer).and_then(|id| model.media.picture(&Pic::Avatar(id.to_owned())));
+        crate::avatar::person(name, id.unwrap_or(name), picture.as_ref(), size)
     };
     let count = people.len();
     let shown_name = |name: &str| {
@@ -272,9 +272,9 @@ fn card(s: &Teams, entry: Item<'_>, width: f32, t: &Look) -> El {
                 picture.child(icon(&icons::MIC, 28.0).color(t.ghost))
             } else {
                 let faces = others.iter().take(4).map(|name| {
-                    let id = model.sidebar.names.iter().find_map(|(id, known)| (known == *name).then_some(id));
-                    let face = id.filter(|_| !t.streamer).and_then(|id| model.media.picture(&Pic::Avatar(id.clone())));
-                    crate::avatar::person(name, id.map_or(name.as_str(), String::as_str), face.as_ref(), 48.0)
+                    let id = model.person_named(name);
+                    let face = id.filter(|_| !t.streamer).and_then(|id| model.media.picture(&Pic::Avatar(id.to_owned())));
+                    crate::avatar::person(name, id.unwrap_or(name), face.as_ref(), 48.0)
                 });
                 let more = (others.len() > 4).then(|| text(format!("+{}", others.len() - 4)).font(crate::look::LABEL).color(t.tertiary));
                 picture.children(faces).children(more)

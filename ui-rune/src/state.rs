@@ -632,6 +632,13 @@ impl WinUi {
 }
 
 impl Model {
+    /// The id of the person called `name`, when the window knows just one:
+    /// a namesake would lend them the wrong face.
+    pub fn person_named(&self, name: &str) -> Option<&str> {
+        let mut ids = self.sidebar.names.iter().filter(|(_, known)| *known == name).map(|(id, _)| id.as_str());
+        ids.next().filter(|_| ids.next().is_none())
+    }
+
     /// The conversation open in `pane`, if any.
     pub fn open_id(&self, pane: Pane) -> Option<&str> {
         self.panes[pane.ix()].conv.as_ref().map(|c| c.id.as_str())

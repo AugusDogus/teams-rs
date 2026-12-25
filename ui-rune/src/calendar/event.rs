@@ -600,9 +600,9 @@ pub fn modal_view(s: &Teams, m: &EventModal, size: [f32; 2]) -> El {
     let mut facts = DescriptionList::new().key("ev-dlg-facts").label("Meeting details").control_size(ControlSize::Small);
     if !e.organizer.is_empty() {
         // Their picture, as the attendees have theirs.
-        let id = model.sidebar.names.iter().find_map(|(id, name)| (*name == e.organizer).then_some(id));
-        let picture = id.filter(|_| !t.streamer).and_then(|id| model.media.picture(&Pic::Avatar(id.clone())));
-        let face = avatar::person(&e.organizer, id.map_or(e.organizer.as_str(), String::as_str), picture.as_ref(), 20.0);
+        let id = model.person_named(&e.organizer);
+        let picture = id.filter(|_| !t.streamer).and_then(|id| model.media.picture(&Pic::Avatar(id.to_owned())));
+        let face = avatar::person(&e.organizer, id.unwrap_or(&e.organizer), picture.as_ref(), 20.0);
         let organizer = row().key("ev-dlg-organizer-fact").w_full().gap(8.0).items_center().child(face)
             .child(t.name(&e.organizer).font(k.ty.ui).color(t.text).truncate().shrink().min_w(0.0));
         facts = facts.item_el("Organizer", organizer);

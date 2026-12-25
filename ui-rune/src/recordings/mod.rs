@@ -316,7 +316,7 @@ impl Teams {
 
     /// A person's user id, from the names the window knows.
     pub fn user_id_for_name(&self, name: &str) -> Option<String> {
-        self.m.read().sidebar.names.iter().find(|(_, v)| *v == name).map(|(k, _)| k.clone())
+        self.m.read().person_named(name).map(str::to_owned)
     }
 
     /// Put recording `e` in the player, paused at its start, unless it is

@@ -74,8 +74,7 @@ fn speakers(cues: &[VttCue]) -> Vec<String> {
 fn named(model: &Model, names: Vec<String>) -> Vec<Person> {
     names.into_iter().filter(|name| name != &model.me.name).map(|name| {
         // A transcript has no stable identity. Don't guess between namesakes.
-        let mut ids = model.sidebar.names.iter().filter(|(_, known)| **known == name);
-        let id = ids.next().map(|(id, _)| id.clone()).filter(|_| ids.next().is_none());
+        let id = model.person_named(&name).map(str::to_owned);
         Person { id, name }
     }).collect()
 }

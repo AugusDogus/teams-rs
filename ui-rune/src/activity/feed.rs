@@ -204,7 +204,7 @@ impl Teams {
     /// from the calendar names its sender without one) the person of that
     /// name the window knows.
     pub(super) fn feed_actor_id(&self, a: &ActivityVm) -> String {
-        a.actor_id.clone().or_else(|| self.m.read().sidebar.names.iter().find(|(_, name)| **name == a.actor).map(|(id, _)| id.clone())).unwrap_or_default()
+        a.actor_id.clone().or_else(|| self.m.read().person_named(&a.actor).map(str::to_owned)).unwrap_or_default()
     }
 
     /// The feed as it lists now: its rows under their days' headings, the
