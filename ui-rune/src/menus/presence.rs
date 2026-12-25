@@ -111,10 +111,14 @@ impl PresenceDuration {
     }
 }
 
-/// 23:59:59.999 local time on `date`, as UTC.
+/// 23:59:59.999 local time on `date`, as UTC: the second one where the
+/// clock goes back over midnight. (chrono's `latest` can give the first.)
 fn end_of_local_date(date: chrono::NaiveDate) -> chrono::DateTime<chrono::Utc> {
     date.and_hms_milli_opt(23, 59, 59, 999)
-        .and_then(|t| t.and_local_timezone(chrono::Local).single())
+        .and_then(|t| {
+            let at = t.and_local_timezone(chrono::Local);
+            at.earliest().max(at.latest())
+        })
         .map(|t| t.with_timezone(&chrono::Utc))
         .unwrap_or_else(chrono::Utc::now)
 }
@@ -490,4 +494,29 @@ pub fn duration_view(draft: &DurationDraft) -> El {
     let panel = ModalPanel::new("duration-dialog", "Set status duration", ModalWidth::Narrow)
         .body(body).button(cancel).button(done);
     chrome::form(&t, "duration", panel)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::end_of_local_date;
+
+    /// Chile's clocks go back at the end of 4 April 2026, so its last
+    /// minute comes twice. (The zone is a process's own, so another one
+    /// checks.)
+    #[test]
+    fn a_day_whose_last_hour_comes_twice_ends_the_second_time() {
+        const ZONE: &str = "America/Santiago";
+        if std::env::var("TZ").as_deref() != Ok(ZONE) {
+            let ran = std::process::Command::new(std::env::current_exe().expect("the test binary"))
+                .args(["--exact", std::thread::current().name().expect("the test's name")])
+                .env("TZ", ZONE)
+                .output()
+                .expect("the test in Chile");
+            let said = String::from_utf8_lossy(&ran.stdout);
+            assert!(ran.status.success() && said.contains("1 passed"), "{said}{}", String::from_utf8_lossy(&ran.stderr));
+            return;
+        }
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 4, 4).expect("a day");
+        assert_eq!(end_of_local_date(day).to_rfc3339(), "2026-04-05T03:59:59.999+00:00");
+    }
 }
