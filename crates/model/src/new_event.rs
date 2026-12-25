@@ -543,13 +543,13 @@ pub fn category_hue(preset: &str) -> Option<f32> {
     })
 }
 
-/// The machine's zone by its IANA name (`/etc/localtime` points into the
-/// zoneinfo tree), which Exchange takes as is; UTC when it can't be told.
+/// The machine's zone by its IANA name, which Exchange takes as is; UTC
+/// when it can't be told.
 pub fn local_time_zone() -> String {
-    std::fs::read_link("/etc/localtime")
-        .ok()
-        .and_then(|p| p.to_str().and_then(|s| s.split("zoneinfo/").nth(1)).map(String::from))
-        .unwrap_or_else(|| "UTC".into())
+    iana_time_zone::get_timezone().unwrap_or_else(|e| {
+        log::warn!("the computer's time zone is not known, so UTC stands in for it: {e}");
+        "UTC".into()
+    })
 }
 
 #[cfg(test)]

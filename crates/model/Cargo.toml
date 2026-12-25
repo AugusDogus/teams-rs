@@ -14,6 +14,7 @@ serde.workspace = true
 # The built-in palettes, read from assets/themes/built-in.json.
 serde_json.workspace = true
 chrono.workspace = true
+iana-time-zone.workspace = true
 url.workspace = true
 # A spreadsheet's cells (`sheet`): calamine reads them, and the parts of
 # an xlsx it leaves out (column widths) come from its XML.
