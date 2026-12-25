@@ -83,18 +83,23 @@ if [ "$RUNE" = 1 ] && [ "$CMD" = test ]; then
     if [[ -v "$name" ]]; then TEST_ENV+=" -e $(printf '%q' "$name=${!name}")"; fi
   done
 fi
+# Cargo's lines without the ones that only say it is busy. (grep fails when
+# nothing is left to print, which is no failure of cargo's.)
+QUIETLY="2>&1 | { grep -v '^\s*Compiling\|^\s*Downloaded\|^\s*Downloading' || true; }"
+INNER="set -o pipefail; $CARGO ${ARGS[*]@Q} $QUIETLY"
 ssh "$HOST" "docker run --rm -v '$DIR':/work \
   -v teams-cargo-registry:/root/.cargo/registry -v teams-cargo-git:/root/.cargo/git \
   -v teams-build-cache:/root/.cache \
-  -e CARGO_BUILD_JOBS=$JOBS $TEST_ENV $IMAGE sh -c 'set -o pipefail; $CARGO ${ARGS[*]} 2>&1 | grep -v \"^\s*Compiling\|^\s*Downloaded\|^\s*Downloading\"'" || STATUS=$?
+  -e CARGO_BUILD_JOBS=$JOBS $TEST_ENV $IMAGE sh -c ${INNER@Q}" || STATUS=$?
 # Build the NVIDIA matting helper separately so Cargo does not unify its
 # TensorRT ONNX Runtime features with the app's WebGPU features.
 if [ "$STATUS" = 0 ] && [ "$RUNE" = 0 ] && [ "$CMD" = build ] && [ "${ARGS[*]}" = --release ]; then
   echo "== cargo build --release -p teams-matting-nv"
+  INNER="set -o pipefail; cargo build --release -p teams-matting-nv $QUIETLY"
   ssh "$HOST" "docker run --rm -v '$DIR':/work \
     -v teams-cargo-registry:/root/.cargo/registry -v teams-cargo-git:/root/.cargo/git \
     -v teams-build-cache:/root/.cache \
-    -e CARGO_BUILD_JOBS=$JOBS $IMAGE sh -c 'set -o pipefail; cargo build --release -p teams-matting-nv 2>&1 | grep -v \"^\s*Compiling\|^\s*Downloaded\|^\s*Downloading\"'" || STATUS=$?
+    -e CARGO_BUILD_JOBS=$JOBS $IMAGE sh -c ${INNER@Q}" || STATUS=$?
 fi
 # Cargo resolves new dependencies into the lockfile over there (ui-rune's
 # own for --rune); bring it back, failed build or not, or the next sync
