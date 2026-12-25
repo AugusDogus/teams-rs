@@ -840,7 +840,8 @@ fn shape(webrtc_sdp: &str, answer_to: Option<&str>) -> String {
             let mut m = format!("m={}", rest.replacen(WEBRTC_PROTO, TEAMS_PROTO, 1));
             // Match Teams' audio codec set: append comfort-noise, telephone-event
             // and PCMU/PCMA payloads (declared for negotiation; we send Opus).
-            if in_audio && m.contains(" 111") && !m.contains(" 13 ") {
+            let offers = |pt: &str| rest.split_whitespace().skip(3).any(|p| p == pt);
+            if in_audio && offers("111") && !offers("13") {
                 m.push_str(" 13 126 0 8");
             }
             out.push(m);
@@ -2018,6 +2019,14 @@ a=candidate:2 1 UDP 2130705919 172.29.2.95 50030 typ host\r\n";
         assert!(!on_the_wire.contains("a=mid:2"), "{on_the_wire}");
         assert_eq!(reject_sections(answer, CAMERA_REOFFER, &[]), answer);
         assert_eq!(section_mids(answer), mids);
+    }
+
+    #[test]
+    fn a_port_that_starts_with_opus_number_is_not_its_payload() {
+        let answer = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 102\r\na=candidate:1 1 udp 1694498815 203.0.113.9 11134 typ srflx raddr 0.0.0.0 rport 0\r\n";
+        let teams = to_teams_answer(answer, CALLER_OFFER);
+        assert!(teams.contains("m=audio 11134 "), "{teams}");
+        assert!(!teams.contains(" 13 126 0 8"), "{teams}");
     }
 
     #[test]
