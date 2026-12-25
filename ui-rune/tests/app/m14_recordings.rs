@@ -471,3 +471,12 @@ fn teams_recordings_label_transcript_speakers_and_hide_them_in_streamer_mode() {
         }
     }
 }
+
+#[test]
+fn a_namesake_never_lends_a_picture() {
+    let mut s = testing::fixtures();
+    s.m.write().sidebar.names.insert("fx-one".into(), "Harper Lane".into());
+    assert_eq!(s.user_id_for_name("Harper Lane").as_deref(), Some("fx-one"));
+    s.m.write().sidebar.names.insert("fx-two".into(), "Harper Lane".into());
+    assert_eq!(s.user_id_for_name("Harper Lane"), None);
+}

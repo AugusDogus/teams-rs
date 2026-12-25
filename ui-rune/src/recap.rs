@@ -155,7 +155,7 @@ impl Teams {
 /// A person speaking in a transcript: their picture when the name is
 /// someone the window knows, else their initials, `size` across.
 pub fn speaker(s: &Teams, name: &str, size: f32) -> El {
-    let id = s.m.read().sidebar.names.iter().find(|(_, v)| *v == name).map(|(k, _)| k.clone());
+    let id = s.m.read().person_named(name).map(str::to_owned);
     let picture = id.as_ref().and_then(|id| s.m.read().media.picture(&Pic::Avatar(id.clone())));
     crate::avatar::person(name, id.as_deref().unwrap_or(name), picture.as_ref(), size)
 }
