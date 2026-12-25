@@ -513,6 +513,10 @@ impl Keep {
                 inbox.asks.clear();
                 inbox.running = false;
             }
+            // (An ask to close the look may have been among those dropped.)
+            if let Ok(mut look) = self.look.lock() {
+                *look = None;
+            }
             self.say(KeepStatus::Failed);
         }
         // The tracker goes: an outline of some minutes ago is not laid
