@@ -278,9 +278,10 @@ impl Teams {
             return;
         }
         let conv_id = id.clone();
+        let opened_at = self.m.read().panes[pane.ix()].conv.as_ref().map_or(0, |conv| conv.net.opened_at);
         let sent = self.svc.spawn(
             move |client| async move { client.get_channel_posts(&id, &team).await },
-            move |s: &mut Teams, result, _| s.on_channel_posts(pane, &conv_id, result),
+            move |s: &mut Teams, result, _| s.same_visit(pane, opened_at) && s.on_channel_posts(pane, &conv_id, result),
         );
         if let Some(conv) = self.m.write().conv_mut(pane).filter(|_| sent) {
             conv.net.fetch = Fetch::Busy;
