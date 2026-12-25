@@ -309,12 +309,14 @@ impl<At> NewEventDraft<At> {
         self.move_start(day.and_time(self.start.time()))
     }
 
-    /// Picker `which` picked `time`: the end (the next day's when it would
-    /// end before the start), else the start. Whether free/busy is to be
+    /// Picker `which` picked `time`: the end (within a day of the start, as
+    /// the picker names its length, unless the meeting already runs for
+    /// longer), else the start. Whether free/busy is to be
     /// looked up afresh.
     pub fn set_time(&mut self, which: EventPicker, time: NaiveTime) -> bool {
         if which == EventPicker::EndTime {
-            self.end = self.end.date().and_time(time);
+            let day = if self.end - self.start <= Duration::days(1) { self.start.date() } else { self.end.date() };
+            self.end = day.and_time(time);
             if self.end <= self.start {
                 self.end = self.start.date().succ_opt().unwrap_or(self.start.date()).and_time(time);
             }
@@ -383,7 +385,7 @@ impl<At> NewEventDraft<At> {
         (0..48usize)
             .filter(|slot| {
                 let at = day.and_hms_opt(*slot as u32 / 2, (*slot as u32 % 2) * 30, 0).unwrap_or(self.start);
-                at >= self.start && at < self.end
+                at + Duration::minutes(30) > self.start && at < self.end
             })
             .map(|slot| self.unavailable_at(day, slot))
             .max()
@@ -480,26 +482,18 @@ pub fn when_line(start: NaiveDateTime, end: NaiveDateTime, all_day: bool) -> Str
     }
 }
 
-/// The free/busy digits of a window: the half hours from `start` to
-/// `end`, within a view that begins at midnight on `from`.
+/// The free/busy digits of a window: the half hours any of it is in, from
+/// `start` to `end`, within a view that begins at midnight on `from`.
 pub fn slot_digits(view: &str, from: NaiveDate, start: NaiveDateTime, end: NaiveDateTime) -> Vec<char> {
     let base = from.and_time(NaiveTime::MIN);
     let first = (start - base).num_minutes();
     let last = (end - base).num_minutes();
-    if first < 0 {
+    if first < 0 || last <= first {
         return Vec::new();
     }
+    let (first, last) = ((first / 30) as usize, ((last - 1) / 30) as usize);
     let chars: Vec<char> = view.chars().collect();
-    let mut out = Vec::new();
-    let mut m = first;
-    while m < last {
-        match chars.get((m / 30) as usize) {
-            Some(c) => out.push(*c),
-            None => return Vec::new(),
-        }
-        m += 30;
-    }
-    out
+    chars.get(first..=last).unwrap_or_default().to_vec()
 }
 
 /// The times a time picker lists: every half hour of the day from the
@@ -689,5 +683,33 @@ mod tests {
         assert_eq!(ends[2].1, "10:30 AM  1.5 hr");
         assert_eq!(category_hue("preset3"), Some(0.33));
         assert_eq!(category_hue("none"), None);
+    }
+
+    #[test]
+    fn an_end_picked_twice_is_as_long_as_its_label() {
+        let day = d(2026, 10, 28);
+        let t = |h| NaiveTime::from_hms_opt(h, 0, 0).unwrap_or_default();
+        let mut draft: NewEventDraft<()> = NewEventDraft::new(at(day, 22, 0), at(day, 22, 30));
+        draft.set_time(EventPicker::EndTime, t(1));
+        assert_eq!(draft.end, at(d(2026, 10, 29), 1, 0));
+        draft.set_time(EventPicker::EndTime, t(23));
+        assert_eq!(draft.end, at(day, 23, 0));
+        // A meeting of days keeps its last day.
+        draft.set_day(EventPicker::EndDate, d(2026, 10, 30));
+        draft.set_time(EventPicker::EndTime, t(9));
+        assert_eq!(draft.end, at(d(2026, 10, 30), 9, 0));
+    }
+
+    #[test]
+    fn a_window_across_two_half_hours_reads_both() {
+        let day = d(2026, 10, 28);
+        let view = |busy: usize| (0..144).map(|i| if i == busy { '2' } else { '0' }).collect::<String>();
+        let mut draft: NewEventDraft<()> = NewEventDraft::new(at(day, 9, 15), at(day, 9, 45));
+        draft.add(person("a", Some("a@larkspur.example")), false);
+        draft.schedule_from = Some(day);
+        for (busy, standing, clash) in [(17, Standing::Available, 0), (18, Standing::Unavailable, 1), (19, Standing::Unavailable, 1), (20, Standing::Available, 0)] {
+            draft.schedule = vec![ScheduleView { email: "a@larkspur.example".into(), view: view(busy) }];
+            assert_eq!((draft.standing(Some("a@larkspur.example")), draft.clash()), (standing, clash), "slot {busy}");
+        }
     }
 }
