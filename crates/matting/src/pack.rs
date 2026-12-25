@@ -196,15 +196,6 @@ impl Pack {
         log::info!("matting: pack {} ready in {}", self.id, dir.display());
         Ok(())
     }
-
-    /// Remove the pack.
-    pub fn remove(&self, root: &Path) -> Result<()> {
-        let dir = self.dir(root);
-        if dir.exists() {
-            std::fs::remove_dir_all(&dir).with_context(|| format!("removing {}", dir.display()))?;
-        }
-        Ok(())
-    }
 }
 
 /// `url` to `path`, its SHA-256 checked against `sha256` (the file is
@@ -282,8 +273,6 @@ mod tests {
         std::fs::write(dir.join("libcudart.so.13"), b"x").unwrap();
         assert!(NVIDIA_RUNTIME.ready(&root));
         assert_eq!(NVIDIA_RUNTIME.bytes(), 86_507_520 + 2_097_152);
-        NVIDIA_RUNTIME.remove(&root).unwrap();
-        assert!(!NVIDIA_RUNTIME.ready(&root));
         let _ = std::fs::remove_dir_all(&root);
     }
 

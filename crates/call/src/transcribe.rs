@@ -219,11 +219,6 @@ pub fn progress(dir: &Path) -> Option<Progress> {
     }
 }
 
-/// Every recording's [`progress`], for noticing a change.
-pub fn snapshot() -> Vec<(PathBuf, Progress)> {
-    queue().status.iter().map(|(d, p)| (d.clone(), p.clone())).collect()
-}
-
 fn push(job: Job) {
     let mut q = queue();
     q.jobs.push_back(job);
