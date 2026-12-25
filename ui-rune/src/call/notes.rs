@@ -85,6 +85,16 @@ pub struct CallNotes {
     /// Writability held back after a reconnect until the fresh snapshot lands.
     #[cfg(not(target_arch = "wasm32"))]
     pending_writable: Option<bool>,
+    /// The socket went down again while that was being read: it is read
+    /// once more.
+    #[cfg(not(target_arch = "wasm32"))]
+    stale: bool,
+    /// How many times in a row that failed.
+    #[cfg(not(target_arch = "wasm32"))]
+    failures: u32,
+    /// What others typed since the reconnect, for the page it brings.
+    #[cfg(not(target_arch = "wasm32"))]
+    meanwhile: Vec<serde_json::Value>,
 }
 
 pub enum NotesState {
@@ -155,6 +165,15 @@ pub struct NotesEditor {
     seen: Option<(u64, u64)>,
 }
 
+/// How long a page's snapshot may take, and when one that failed is asked
+/// for again.
+#[cfg(not(target_arch = "wasm32"))]
+const REFRESH_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
+#[cfg(not(target_arch = "wasm32"))]
+const REFRESH_AGAIN: std::time::Duration = std::time::Duration::from_secs(5);
+#[cfg(not(target_arch = "wasm32"))]
+const REFRESH_AT_MOST: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// The next notes' id.
 static NEXT_NOTES: AtomicU64 = AtomicU64::new(1);
 
@@ -183,6 +202,12 @@ impl CallNotes {
             was_down: false,
             #[cfg(not(target_arch = "wasm32"))]
             pending_writable: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            stale: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            failures: 0,
+            #[cfg(not(target_arch = "wasm32"))]
+            meanwhile: Vec::new(),
         }
     }
 
@@ -371,8 +396,9 @@ impl Teams {
         });
     }
 
-    /// A fresh snapshot of the page, for after the op stream was down.
-    fn refresh_call_notes(&mut self) {
+    /// A fresh snapshot of the page in `after`, for after the op stream was
+    /// down.
+    fn refresh_call_notes(&mut self, after: std::time::Duration) {
         let Some((rt, client)) = self.notes_net() else {
             if let Some(notes) = self.m.write().call.ui.notes.as_mut()
                 && let Some(w) = notes.pending_writable.take()
@@ -391,14 +417,17 @@ impl Teams {
                 return;
             };
             if notes.busy {
+                notes.stale = true;
                 return;
             }
             notes.busy = true;
+            notes.stale = false;
             (page.file.clone(), notes.tell.clone())
         };
         rt.spawn(async move {
+            tokio::time::sleep(after).await;
             let read = async {
-                let snapshot = client.loop_snapshot(&file).await?;
+                let snapshot = tokio::time::timeout(REFRESH_WITHIN, client.loop_snapshot(&file)).await??;
                 teams_core::notes::text_from_snapshot(&snapshot.bytes)
             };
             tell.send(Heard::Refreshed(read.await.map_err(|e| {
@@ -424,7 +453,7 @@ impl Teams {
 
     fn on_notes_heard(&mut self, heard: Heard) {
         let mut open = None;
-        let mut refresh = false;
+        let mut refresh = None;
         {
             let mut g = self.m.write();
             let Some(notes) = g.call.ui.notes.as_mut() else { return };
@@ -446,14 +475,34 @@ impl Teams {
                 }
                 Heard::Refreshed(read) => {
                     notes.busy = false;
-                    // A failure leaves the page as last read; the stream
-                    // carries on from there.
+                    // A failure leaves the page as last read, which lacks
+                    // what passed while the socket was down: typing in it
+                    // would land elsewhere, so it stays locked until one
+                    // comes.
+                    let failed = read.is_err();
                     if let (Ok(text), NotesState::Ready(page)) = (read, &mut notes.state) {
                         page.text = text;
+                        for m in &notes.meanwhile {
+                            teams_core::notes::apply_message(&mut page.text, m);
+                        }
                         notes.rev += 1;
                     }
-                    if let Some(w) = notes.pending_writable.take() {
-                        notes.writable = w;
+                    if failed {
+                        // Every 5 s at first, a minute apart at most.
+                        refresh = Some((REFRESH_AGAIN * 2u32.pow(notes.failures.min(4))).min(REFRESH_AT_MOST));
+                        notes.failures += 1;
+                        notes.unfollowed = Some("the page couldn't be read again after the connection dropped; trying again".into());
+                    } else {
+                        notes.failures = 0;
+                        notes.unfollowed = None;
+                    }
+                    if !failed && notes.stale {
+                        refresh = Some(std::time::Duration::ZERO);
+                    } else if !failed {
+                        notes.meanwhile.clear();
+                        if let Some(w) = notes.pending_writable.take() {
+                            notes.writable = w;
+                        }
                     }
                 }
                 Heard::Joined(Ok(refused)) => notes.refused = refused,
@@ -464,6 +513,9 @@ impl Teams {
                             teams_core::notes::apply_message(&mut page.text, m);
                         }
                         notes.rev += 1;
+                    }
+                    if notes.pending_writable.is_some() {
+                        notes.meanwhile.extend(msgs);
                     }
                 }
                 Heard::Stream(NotesEvent::Acked { sequence }) => {
@@ -477,11 +529,12 @@ impl Teams {
                     notes.was_down = true;
                     notes.pending_writable = None;
                     notes.writable = false;
+                    notes.meanwhile.clear();
                 }
                 Heard::Stream(NotesEvent::Connected { writable, who, .. }) => {
                     notes.who = who;
-                    refresh = std::mem::take(&mut notes.was_down);
-                    if refresh {
+                    if std::mem::take(&mut notes.was_down) {
+                        refresh = Some(std::time::Duration::ZERO);
                         notes.pending_writable = Some(writable);
                         notes.writable = false;
                     } else {
@@ -493,8 +546,8 @@ impl Teams {
         if let Some((file, epoch)) = open {
             self.open_notes_stream(file, epoch);
         }
-        if refresh {
-            self.refresh_call_notes();
+        if let Some(after) = refresh {
+            self.refresh_call_notes(after);
         }
     }
 }
@@ -688,8 +741,58 @@ mod tests {
         })));
         s.call_notes_poll();
         assert!(!s.m.read().call.ui.notes.as_ref().expect("notes").writable, "locked until refresh lands");
+        let writable = |s: &crate::Teams| s.m.read().call.ui.notes.as_ref().expect("notes").writable;
         assert!(tell.send(super::Heard::Refreshed(Err("offline".into()))));
         s.call_notes_poll();
-        assert!(s.m.read().call.ui.notes.as_ref().expect("notes").writable, "restored after refresh finishes");
+        assert!(!writable(&s), "the page is still the old one");
+        assert!(s.m.read().call.ui.notes.as_ref().is_some_and(|n| n.unfollowed.is_some()), "and it says why");
+
+        let page = |sequence| super::LoopText { store: "fx-canvas".into(), doc: fx::fixture_notes_doc(), sequence };
+        assert!(tell.send(super::Heard::Refreshed(Ok(page(5)))));
+        s.call_notes_poll();
+        assert!(writable(&s), "the page is today's");
+        assert!(s.m.read().call.ui.notes.as_ref().is_some_and(|n| n.unfollowed.is_none()));
+
+        // Down again while that is read: what it brings is from before.
+        let connected = || super::Heard::Stream(super::NotesEvent::Connected { checkpoint: 0, writable: true, who: Some(fx::fixture_writer()) });
+        for heard in [super::Heard::Stream(super::NotesEvent::Disconnected), connected(), super::Heard::Stream(super::NotesEvent::Disconnected), connected(), super::Heard::Refreshed(Ok(page(6)))] {
+            assert!(tell.send(heard));
+        }
+        s.call_notes_poll();
+        assert!(!writable(&s), "read once more first");
+        assert!(tell.send(super::Heard::Refreshed(Ok(page(7)))));
+        s.call_notes_poll();
+        assert!(writable(&s));
+    }
+
+    /// What others typed while the page was read again is in it: after what
+    /// it already has, and once.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ops_heard_while_the_page_is_read_again_are_kept() {
+        use crate::call::scenes as fx;
+        let (mut s, _) = fx::call_of(3);
+        s.show_call_notes(super::CallNotes::shown(fx::MEETING_THREAD.into(), fx::fixture_notes_doc(), Some(fx::fixture_writer())));
+        let net = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+        let client = teams_core::api::TeamsClient::test_service(9, teams_core::api::Mode::Live).expect("client");
+        let mut s = crate::testing::online_with(s, client, crate::Role::Live, net.handle().clone());
+        let tell = s.m.read().call.ui.notes.as_ref().map(|n| n.tell.clone()).expect("notes");
+        let typed = |sequence: i64, words: &str| {
+            let op = teams_core::notes::edit::wrap_op("fx-canvas", serde_json::json!({ "type": 0, "pos1": 0, "seg": words }));
+            serde_json::json!({ "clientId": "fx-other", "sequenceNumber": sequence, "contents": op })
+        };
+        for heard in [
+            super::Heard::Stream(super::NotesEvent::Disconnected),
+            super::Heard::Stream(super::NotesEvent::Connected { checkpoint: 0, writable: true, who: Some(fx::fixture_writer()) }),
+            super::Heard::Stream(super::NotesEvent::Ops(vec![typed(8, "In it. "), typed(9, "After it. ")])),
+            super::Heard::Refreshed(Ok(super::LoopText { store: "fx-canvas".into(), doc: fx::fixture_notes_doc(), sequence: 8 })),
+            // One the page has, late on the socket.
+            super::Heard::Stream(super::NotesEvent::Ops(vec![typed(8, "In it. ")])),
+        ] {
+            assert!(tell.send(heard));
+        }
+        s.call_notes_poll();
+        let text = s.m.read().call.ui.notes.as_ref().and_then(super::CallNotes::page_text).expect("a page");
+        assert!(text.contains("After it. ") && !text.contains("In it. "), "{text}");
     }
 }
