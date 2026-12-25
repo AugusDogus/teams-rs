@@ -131,7 +131,13 @@ impl CallingSession {
     }
 }
 
+/// A new session. Whoever wants one waits for it, a ring included, so it is
+/// given up if the service is silent.
 async fn build(tokens: &Arc<TokenManager>) -> Result<Warm> {
+    tokio::time::timeout(Duration::from_secs(60), build_within(tokens)).await.context("the calling service did not answer for 60 s")?
+}
+
+async fn build_within(tokens: &Arc<TokenManager>) -> Result<Warm> {
     let client = TeamsClient::new(tokens.clone());
     let http = reqwest::Client::new();
     let (frames, _keep) = broadcast::channel::<String>(512);
@@ -157,7 +163,8 @@ async fn build(tokens: &Arc<TokenManager>) -> Result<Warm> {
     // The media relay's credentials, for each media session's relayed
     // address; a call without them still has its direct addresses.
     if !super::turn::have_credentials() {
-        match super::turn::fetch(&http, &auth.skype_token).await {
+        let fetched = tokio::time::timeout(Duration::from_secs(10), super::turn::fetch(&http, &auth.skype_token)).await;
+        match fetched.unwrap_or_else(|_| Err(anyhow::anyhow!("unanswered for 10 s"))) {
             Ok((credentials, lasts)) => {
                 super::turn::remember(credentials, lasts);
                 log::info!("media relay credentials obtained (for {}h)", lasts.as_secs() / 3600);
