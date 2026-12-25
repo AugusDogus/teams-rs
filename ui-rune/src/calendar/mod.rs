@@ -477,10 +477,10 @@ impl Teams {
             if !self.svc.online() {
                 c.events.retain(|e| e.calendar_id.as_ref().is_none_or(|id| m.prefs.shown_calendars.contains(id)));
             }
-            let names = &m.sidebar.names;
-            let organizers: HashSet<&str> = c.events.iter().filter(|e| !e.all_day && !e.organizer.is_empty()).map(|e| e.organizer.as_str()).collect();
-            c.organizer_ids = names.iter().filter(|(_, n)| organizers.contains(n.as_str())).map(|(id, n)| (n.clone(), id.clone())).collect();
-            c.organizer_ids.values().map(|id| crate::media::Pic::Avatar(id.clone())).collect()
+            let organizers: HashSet<&str> = m.calendar.events.iter().filter(|e| !e.all_day && !e.organizer.is_empty()).map(|e| e.organizer.as_str()).collect();
+            let ids = organizers.into_iter().filter_map(|name| Some((name.to_owned(), m.person_named(name)?.to_owned()))).collect();
+            m.calendar.organizer_ids = ids;
+            m.calendar.organizer_ids.values().map(|id| crate::media::Pic::Avatar(id.clone())).collect()
         };
         for pic in &pics {
             self.want_picture(pic);
