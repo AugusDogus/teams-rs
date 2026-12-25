@@ -289,8 +289,9 @@ impl Teams {
         let root = root.to_owned();
         self.svc.spawn(
             move |client| async move { client.mark_thread_read(&channel, &root, latest).await },
-            |_: &mut Teams, result, _| {
+            |s: &mut Teams, result, _| {
                 if let Err(e) = result {
+                    s.m.write_here().activity.threads_at.read_whole();
                     log::debug!("thread read mark: {e:#}");
                 }
                 false

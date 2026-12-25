@@ -74,7 +74,7 @@ pub struct ActivityModel {
     /// The threads we follow.
     pub followed: Vec<FollowedThread>,
     followed_fetch: Fetch,
-    threads_at: Cursor,
+    pub(crate) threads_at: Cursor,
     /// When the followed threads were last asked for, on the poll clock.
     pub followed_at: Option<f64>,
 }
@@ -413,7 +413,12 @@ impl Teams {
                     None => Ok(()),
                 }
             },
-            |_: &mut Teams, _, _| true,
+            |s: &mut Teams, _, _| {
+                // Any of so many may have failed: the next read says which.
+                s.m.write_here().activity.feed_at.read_whole();
+                s.m.write_here().activity.mentions_at.read_whole();
+                true
+            },
         );
         if went {
             {
