@@ -629,29 +629,37 @@ impl Bound {
     }
 }
 
+/// The frames of `all` that name `agent`, until `all` ends or the receiver
+/// is dropped.
+pub(crate) fn frames_for(all: &tokio::sync::broadcast::Sender<String>, agent: &str) -> mpsc::UnboundedReceiver<String> {
+    let (tx, rx) = mpsc::unbounded_channel();
+    let (mut sub, agent) = (all.subscribe(), agent.to_owned());
+    tokio::spawn(async move {
+        loop {
+            let frame = tokio::select! {
+                frame = sub.recv() => frame,
+                _ = tx.closed() => break,
+            };
+            match frame {
+                Ok(f) => {
+                    if f.contains(&agent) && tx.send(f).is_err() {
+                        break;
+                    }
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(_) => break,
+            }
+        }
+    });
+    rx
+}
+
 /// Bind a call to `warm`: frames for *this* call are the Trouter broadcast
 /// filtered by its callAgent guid (other calls, past or concurrent, use
 /// different guids).
 fn bind_session(warm: crate::call::warm::Warm, incoming: &Option<IncomingCall>, my_id: &str, my_name: &str) -> Bound {
     let agent = uuid::Uuid::new_v4().to_string();
-    let (frames_tx, frames_rx) = mpsc::unbounded_channel::<String>();
-    {
-        let mut sub = warm.frames.subscribe();
-        let agent = agent.clone();
-        tokio::spawn(async move {
-            loop {
-                match sub.recv().await {
-                    Ok(f) => {
-                        if f.contains(&agent) && frames_tx.send(f).is_err() {
-                            break;
-                        }
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                    Err(_) => break,
-                }
-            }
-        });
-    }
+    let frames_rx = frames_for(&warm.frames, &agent);
     let trouter_base = format!("{}/callAgent/{}/x", warm.surl.trim_end_matches('/'), agent);
     let from = ParticipantFrom {
         id: format!("8:orgid:{my_id}"),
@@ -676,6 +684,21 @@ fn bind_session(warm: crate::call::warm::Warm, incoming: &Option<IncomingCall>, 
         from,
         frames_rx,
     }
+}
+
+/// The answer to a join, unless Teams refused it: no acceptance follows a
+/// refusal, so waiting for one would never end. (A gateway's 5xx says
+/// nothing of the join, whose acceptance may still come.)
+async fn joined(resp: reqwest::Response) -> Result<String> {
+    let status = resp.status();
+    let body = resp.text().await.unwrap_or_default();
+    // At info: the controller's answer to each offered section is the
+    // other half of why a video slot came back unnamed.
+    log::info!("join response: {body}");
+    if status.is_client_error() {
+        bail!("Teams refused the join ({status}), so you are not in the meeting.");
+    }
+    Ok(body)
 }
 
 /// The full call flow. Returns when the call ends (leave, meeting end, or error).
@@ -887,10 +910,7 @@ async fn run_call(
         .send()
         .await
         .context("join POST")?;
-        let body = resp.text().await.unwrap_or_default();
-        // At info: the controller's answer to each offered section is the
-        // other half of why a video slot came back unnamed.
-        log::info!("join response: {body}");
+        let body = joined(resp).await?;
         if let Some(recorder) = &media_opts.recorder {
             let sig = Signalling { trouter_base: &trouter_base, http: &http, skype_token: &auth.skype_token, chain_id: &chain_id, from: &from };
             cloud = cloud::Cloud::new(recorder, &body, &ep_url("add"), &sig);
@@ -935,6 +955,7 @@ async fn run_call(
     let mut answered = incoming.is_some();
     let mut acked = incoming.is_some();
     let mut connected = false;
+    let mut hearing = true;
     // From the acceptance: where to POST updateMediaDescriptions and
     // applyChannelParameters (the video signaling).
     let mut media_links: Option<MediaLinks> = answered_links;
@@ -1024,7 +1045,7 @@ async fn run_call(
                 }
                 None
             }
-            f = frames_rx.recv() => match f {
+            f = frames_rx.recv(), if hearing => match f {
                 Some(frame) => {
                     log_frame(&frame);
                     if let Some(c) = &mut cloud {
@@ -1154,7 +1175,12 @@ async fn run_call(
                     }
                     extract_answer_sdp(&frame)
                 }
-                None => None,
+                None => {
+                    // (A closed channel answers at once, every time.)
+                    log::warn!("the calling session ended under the call: its media goes on, but nothing the service says of it arrives");
+                    hearing = false;
+                    None
+                }
             },
             ctl = control.recv() => {
                 match ctl {
@@ -2121,8 +2147,11 @@ pub(crate) async fn connect_calling_trouter(
         let mut resume = resume;
         let mut failures = 0u32;
         loop {
-            let closed = relay_calling_socket(&mut ws, &frames_tx).await;
+            let closed = relay_calling_socket(&mut ws, &frames_tx, &alive).await;
             log::info!("calling trouter closed ({closed})");
+            if unused(&frames_tx, &alive) {
+                break;
+            }
             let mut delay = Duration::from_secs(1);
             let reopened = loop {
                 match open_calling_socket(&tokens, &identity, Some(&resume)).await {
@@ -2158,6 +2187,12 @@ pub(crate) async fn connect_calling_trouter(
         alive.store(false, std::sync::atomic::Ordering::Relaxed);
     });
     Ok(surl)
+}
+
+/// Whether the socket's session was given up (rebuilt, or never finished)
+/// and no call listens on it: only its own task holds `alive` then.
+fn unused(frames_tx: &tokio::sync::broadcast::Sender<String>, alive: &Arc<std::sync::atomic::AtomicBool>) -> bool {
+    Arc::strong_count(alive) == 1 && frames_tx.receiver_count() == 0
 }
 
 /// What names one Trouter session across its sockets.
@@ -2267,7 +2302,7 @@ async fn open_calling_socket(tokens: &Arc<TokenManager>, identity: &TrouterIdent
 /// bare `6:::` ack. Trouter expects a client `ping` within the `timeout`
 /// of the connect URL (40 s), and one it leaves unanswered means the
 /// socket is dead though open.
-async fn relay_calling_socket(ws: &mut CallingSocket, frames_tx: &tokio::sync::broadcast::Sender<String>) -> String {
+async fn relay_calling_socket(ws: &mut CallingSocket, frames_tx: &tokio::sync::broadcast::Sender<String>, alive: &Arc<std::sync::atomic::AtomicBool>) -> String {
     const PONG_WITHIN: Duration = Duration::from_secs(10);
     let mut ping = tokio::time::interval(Duration::from_secs(30));
     ping.tick().await;
@@ -2283,6 +2318,9 @@ async fn relay_calling_socket(ws: &mut CallingSocket, frames_tx: &tokio::sync::b
                 None => return "stream ended".into(),
             },
             _ = ping.tick() => {
+                if unused(frames_tx, alive) {
+                    return "nothing uses it any more".into();
+                }
                 ping_id += 1;
                 if let Err(e) = ws.send(Message::Text(format!("5:{ping_id}+::{{\"name\":\"ping\"}}"))).await {
                     return format!("ping failed: {e}");
@@ -3463,5 +3501,56 @@ mod video_control_tests {
         assert_eq!(n.media_leg_id.as_deref(), Some("AB12"));
         let other = format!("3:::{}", serde_json::json!({"url": "/v4/f/MpHk/callAgent/9513/9e83/conversation/rosterUpdate/", "body": "{}"}));
         assert!(negotiation_from_frame(&other).is_none());
+    }
+}
+
+#[cfg(test)]
+mod session_tests {
+    use super::*;
+    use tokio::sync::broadcast;
+
+    #[tokio::test]
+    async fn a_refused_join_is_a_failure() {
+        let answer = |status: u16| reqwest::Response::from(tokio_tungstenite::tungstenite::http::Response::builder().status(status).body("{}").expect("an answer"));
+        assert!(joined(answer(201)).await.is_ok());
+        assert!(joined(answer(202)).await.is_ok(), "a lobby's wait");
+        assert!(joined(answer(504)).await.is_ok(), "its acceptance may still come");
+        let refused = joined(answer(403)).await.expect_err("refused");
+        assert_eq!(refused.to_string(), "Teams refused the join (403 Forbidden), so you are not in the meeting.");
+    }
+
+    #[tokio::test]
+    async fn a_call_that_is_over_stops_listening() {
+        let (all, _) = broadcast::channel(8);
+        let mut frames = frames_for(&all, "ours");
+        all.send("to theirs".into()).expect("heard");
+        all.send("to ours".into()).expect("heard");
+        assert_eq!(frames.recv().await.as_deref(), Some("to ours"));
+        drop(frames);
+        for _ in 0..100 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(all.receiver_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_calling_socket_nobody_uses_is_closed() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a port");
+        let url = format!("ws://{}", listener.local_addr().expect("its address"));
+        let (ours, theirs) = tokio::join!(tokio_tungstenite::connect_async(url), async {
+            tokio_tungstenite::accept_async(listener.accept().await.expect("a connection").0).await
+        });
+        let ((mut ws, _), _theirs) = (ours.expect("connected"), theirs.expect("accepted"));
+        let (frames, _) = broadcast::channel(8);
+        let alive = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        tokio::time::pause();
+        // In use, it is pinged (and nobody answers here).
+        let session = alive.clone();
+        assert!(relay_calling_socket(&mut ws, &frames, &alive).await.starts_with("ping unanswered"));
+        drop(session);
+        let call = frames.subscribe();
+        assert!(relay_calling_socket(&mut ws, &frames, &alive).await.starts_with("ping unanswered"), "a call still listens");
+        drop(call);
+        assert_eq!(relay_calling_socket(&mut ws, &frames, &alive).await, "nothing uses it any more");
     }
 }

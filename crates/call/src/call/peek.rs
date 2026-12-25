@@ -19,7 +19,7 @@ use tokio::sync::{mpsc, watch};
 use crate::auth::TokenManager;
 use crate::call::join::{CallLinks, ConversationProperties, MeetingContext, ParticipantFrom, Roster};
 use crate::call::session::{
-    ack_body, calling_headers, extract_ack_url, participants_from, roster_from_frame, CallParticipant,
+    ack_body, calling_headers, extract_ack_url, frames_for, participants_from, roster_from_frame, CallParticipant,
 };
 use crate::call::warm::CallingSession;
 use crate::consts;
@@ -108,24 +108,7 @@ async fn run_peek(
     // Frames for this attach: the Trouter broadcast filtered by our callAgent guid.
     let agent = uuid::Uuid::new_v4().to_string();
     let trouter_base = format!("{}/callAgent/{}/x", warm.surl.trim_end_matches('/'), agent);
-    let (frames_tx, mut frames_rx) = mpsc::unbounded_channel::<String>();
-    {
-        let mut sub = warm.frames.subscribe();
-        let agent = agent.clone();
-        tokio::spawn(async move {
-            loop {
-                match sub.recv().await {
-                    Ok(f) => {
-                        if f.contains(&agent) && frames_tx.send(f).is_err() {
-                            break;
-                        }
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                    Err(_) => break,
-                }
-            }
-        });
-    }
+    let mut frames_rx = frames_for(&warm.frames, &agent);
 
     let chain_id = uuid::Uuid::new_v4().to_string();
     let from = ParticipantFrom {
