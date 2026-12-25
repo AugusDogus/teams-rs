@@ -426,7 +426,9 @@ impl Teams {
         // A glide or fling of the chat left goes with it, as the GPUI app
         // starts the list's `SmoothScroll` over for another conversation.
         if self.open_id(pane).as_deref() != Some(id) {
-            self.ui.scrollbars.stop(crate::scrollbar::Surface::Transcript(pane));
+            let left = crate::scrollbar::Surface::Transcript(pane);
+            self.ui.scrollbars.stop(left);
+            self.ui.autoscroll.take_if(|a| a.surface == left);
         }
         self.stash_composer(pane);
         let sidebar_title = self.m.read().sidebar.title_of(id).map(str::to_owned);

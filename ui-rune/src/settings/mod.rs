@@ -214,6 +214,7 @@ impl Teams {
     /// the filter let the keyboard go, and its animations stop, nothing
     /// waking the window for frames nobody sees.
     pub fn open_settings_at(&mut self, page: SettingsPage) {
+        self.ui.autoscroll = None;
         self.ui.shell.filter.focused = false;
         for pane in Pane::ALL {
             let c = self.composer_mut(pane);

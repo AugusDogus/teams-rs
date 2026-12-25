@@ -277,6 +277,7 @@ impl Teams {
             return;
         }
         self.ui.layers.close(layer);
+        self.ui.autoscroll = None;
         match layer {
             Layer::Lightbox => self.lightbox_closed(),
             // A dialog's field, or the status message's, lets the
