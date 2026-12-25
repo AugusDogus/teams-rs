@@ -938,3 +938,12 @@ fn narrow_draft_previews_leave_room_for_their_actions() {
         assert!(width > 150.0 && x + width <= left, "{scene}: {x} + {width} must use the space before {left}");
     }
 }
+
+#[test]
+fn cells_pasted_into_the_forward_note_are_words() {
+    let mut rt = forwarding();
+    let picture = rune::ClipboardImage::from_png(teams_rune::fixture_art::landscape("fx-cells", 8, 4)).expect("png");
+    let cells = rune::ClipboardContent::new("Total 42").with_image(picture);
+    rt.update_if(move |s, _| s.paste_into_composer_as(Pane::Forward, &cells, teams_rune::clipboard_image::Order::PictureFirst));
+    assert_eq!(rt.state.composer(Pane::Forward).text(), "Total 42");
+}
