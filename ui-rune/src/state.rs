@@ -476,6 +476,10 @@ impl Teams {
         if !self.svc.online() && pane == Pane::Main && self.transcript_drawn(pane) {
             self.mark_open_read(pane);
         }
+        // (A meeting's chat tells the time to its meeting.)
+        if pane == Pane::Main {
+            self.set_calendar_clock();
+        }
     }
 
     /// The conversation open in `pane`, if any.

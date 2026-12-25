@@ -724,3 +724,12 @@ fn a_narrow_event_sheet_fits_the_window_and_confirms_copying_the_link() {
     assert_eq!(clipboard.text().as_deref().map(String::as_str), modal.event.join_url.as_deref());
     assert_eq!(testing::element(&rt, "ev-dlg-copy").label.as_deref(), Some("Copied"));
 }
+
+#[test]
+fn an_event_opened_again_is_read_again() {
+    let mut s = fx::shown(CalView::WorkWeek);
+    s.on_event_detail(Ok(fx::customer_detail()));
+    let e = s.m.read().calendar.events.iter().find(|e| e.id == "fx-ev-customer").cloned().expect("event");
+    s.open_event(e);
+    assert!(s.m.read().calendar.details_asked.contains("fx-ev-customer"));
+}

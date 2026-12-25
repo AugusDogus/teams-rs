@@ -228,3 +228,34 @@ fn the_new_events_description_grows_from_five_lines_to_twenty_then_scrolls() {
     settle(&mut rt);
     assert!((height(&rt) - empty * 4.0).abs() < 1.0, "forty lines: twenty tall, {} for {empty}", height(&rt));
 }
+
+#[test]
+fn a_meeting_chats_join_comes_with_the_time_while_the_calendar_is_away() {
+    let (_, scene) = testing::scenes().iter().find(|(n, _)| *n == "parity-meeting-header").expect("scene");
+    let mut s = testing::fixtures();
+    scene(&mut s);
+    let now = s.ui.cal.now;
+    let local = |m: i64| (now + chrono::Duration::minutes(m)).and_local_timezone(chrono::Local).single();
+    for e in s.m.write().calendar.events.iter_mut().filter(|e| e.id == "fx-ev-weekly-planning") {
+        (e.start, e.end) = (local(60), local(90));
+    }
+    let mut rt = testing::runtime(s);
+    settle(&mut rt);
+    assert!(rt.find("meeting-join-soon").is_none());
+    wall_at(&mut rt, now + chrono::Duration::minutes(55));
+    for _ in 0..61 { rt.frame(1.0); }
+    assert!(rt.find("meeting-join-soon").is_some(), "five minutes off, and no Join");
+}
+
+#[test]
+fn the_calendar_comes_back_on_today_and_asks_again() {
+    let mut rt = shown(CalView::WorkWeek);
+    rt.update(|s, _| s.show_view(teams_model::AppView::Chat));
+    let asked = rt.state.m.read().calendar.load_gen;
+    let later = rt.state.ui.cal.now + chrono::Duration::days(7);
+    wall_at(&mut rt, later);
+    rt.update(|s, _| s.show_view(teams_model::AppView::Calendar));
+    let (first, until) = rt.state.ui.cal.range();
+    assert!((first..until).contains(&later.date()), "{first} to {until}");
+    assert!(rt.state.m.read().calendar.load_gen > asked);
+}
