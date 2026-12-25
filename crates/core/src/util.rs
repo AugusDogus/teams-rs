@@ -824,12 +824,15 @@ fn shown_as_typed(numbers: &[u64]) -> bool {
 /// numbers typed for its items (none in a bulleted one).
 struct OpenList {
     tag: &'static str,
+    /// How deep its items were typed.
+    level: usize,
     item_open: bool,
     numbers: Vec<u64>,
 }
 
-/// `<ul>`/`<ol>` markup for items in order, nesting by level (a level can
-/// only go one deeper than the list it follows), and whether every
+/// `<ul>`/`<ol>` markup for items in order, nesting by level (an item
+/// typed deeper than the one above it is one list deeper, however far it
+/// was indented), and whether every
 /// numbered list among them shows the numbers typed.
 fn render_list(items: &[(usize, Marker, String)]) -> (String, bool) {
     let mut out = String::new();
@@ -857,24 +860,28 @@ fn render_list(items: &[(usize, Marker, String)]) -> (String, bool) {
             Marker::Bullet => "ul",
             Marker::Number(_) => "ol",
         };
-        let level = level.min(stack.len());
-        while stack.len() > level + 1 {
+        while stack.len() > 1 && stack[stack.len() - 2].level >= level {
             close_list(&mut out, &mut stack);
         }
-        if stack.len() == level + 1 && stack[level].tag != tag {
+        let deeper = stack.last().is_none_or(|list| level > list.level);
+        let another = !deeper && stack.last().is_some_and(|list| list.tag != tag);
+        if another {
             close_list(&mut out, &mut stack);
         }
-        if stack.len() < level + 1 {
+        if deeper || another {
             out.push_str(&format!("<{tag}>"));
-            stack.push(OpenList { tag, item_open: false, numbers: Vec::new() });
+            stack.push(OpenList { tag, level, item_open: false, numbers: Vec::new() });
         } else {
             close_item(&mut out, &mut stack);
         }
         out.push_str("<li>");
         out.push_str(text);
-        stack[level].item_open = true;
-        if let Marker::Number(number) = marker {
-            stack[level].numbers.push(number);
+        if let Some(list) = stack.last_mut() {
+            list.level = level;
+            list.item_open = true;
+            if let Marker::Number(number) = marker {
+                list.numbers.push(number);
+            }
         }
     }
     while !stack.is_empty() {
@@ -1094,11 +1101,11 @@ pub fn file_property_entry(file: &crate::api::models::UploadedFile, site: &str, 
 /// the file had on this machine never leaves it.
 pub fn anonymised_file_name(original: &str) -> String {
     const ALPHABET: &[u8] = b"0123456789bdfhjkmnpqrstvwxz";
+    // (What follows a dot in a sentence is no extension: `Dr. Hartley`.)
     let ext = original
-        .rfind(".tar.")
-        .map(|i| &original[i..])
-        .or_else(|| original.rfind('.').filter(|i| *i > 0).map(|i| &original[i..]))
-        .unwrap_or("");
+        .rsplit_once('.')
+        .filter(|(stem, ext)| !stem.is_empty() && (1..=10).contains(&ext.len()) && ext.bytes().all(|b| b.is_ascii_alphanumeric()))
+        .map_or("", |(stem, _)| &original[stem.strip_suffix(".tar").unwrap_or(stem).len()..]);
     let mut bits = rand::random::<u64>();
     let mut name = String::with_capacity(7 + ext.len());
     for _ in 0..7 {
@@ -1310,12 +1317,33 @@ fn markdown_link(s: &str) -> Option<(&str, &str, usize)> {
         return None;
     }
     let after = &inner[close + 2..];
-    let end = after.find(')')?;
+    let word = &after[..after.find(char::is_whitespace).unwrap_or(after.len())];
+    let mut open = 1;
+    let balanced = word.bytes().position(|b| {
+        open += i32::from(b == b'(') - i32::from(b == b')');
+        open == 0
+    });
+    let end = balanced.or_else(|| after.find(')'))?;
     let url = &after[..end];
     if !(url.starts_with("http://") || url.starts_with("https://")) || url.contains(char::is_whitespace) {
         return None;
     }
     Some((label, url, 1 + close + 2 + end + 1))
+}
+
+/// The URL `tail` starts with, and where the word it is in ends: the
+/// punctuation after it is the sentence's, and so is a `)` that nothing in
+/// the URL opened.
+fn bare_url(tail: &str) -> (&str, usize) {
+    let end = tail.find(char::is_whitespace).unwrap_or(tail.len());
+    let mut url = &tail[..end];
+    loop {
+        url = url.trim_end_matches(['.', ',', ';', ':', '!', '?']);
+        match url.strip_suffix(')') {
+            Some(inner) if url.matches(')').count() > url.matches('(').count() => url = inner,
+            _ => return (url, end),
+        }
+    }
 }
 
 /// Split out URLs (left untouched, wrapped in `<a>`) and `[label](url)`
@@ -1344,8 +1372,7 @@ fn linkify(s: &str) -> String {
         let Some(i) = start else { break };
         out.push_str(&marks(&rest[..i]));
         let tail = &rest[i..];
-        let end = tail.find(char::is_whitespace).unwrap_or(tail.len());
-        let url = tail[..end].trim_end_matches(['.', ',', ';', ':', '!', '?', ')']);
+        let (url, end) = bare_url(tail);
         if url.len() <= "https://".len() {
             // A bare scheme with nothing after it: not a link.
             out.push_str(&marks(&tail[..end]));
@@ -1490,8 +1517,7 @@ pub fn markup_spans(text: &str) -> Vec<(std::ops::Range<usize>, MarkupStyle)> {
             };
             let Some(start) = start else { break };
             let tail = &s[start..];
-            let end = tail.find(char::is_whitespace).unwrap_or(tail.len());
-            let url = tail[..end].trim_end_matches(['.', ',', ';', ':', '!', '?', ')']);
+            let (url, end) = bare_url(tail);
             if url.len() <= "https://".len() {
                 segments.push(rest..rest + start + end);
                 rest += start + end;
@@ -1866,29 +1892,8 @@ pub fn html_to_text(html: &str) -> String {
                     _ => {}
                 }
             }
-            '&' => {
-                let mut ent = String::new();
-                while let Some(&t) = chars.peek() {
-                    if t == ';' {
-                        chars.next();
-                        break;
-                    }
-                    if ent.len() > 8 {
-                        break;
-                    }
-                    ent.push(t);
-                    chars.next();
-                }
-                out.push_str(match ent.as_str() {
-                    "amp" => "&",
-                    "lt" => "<",
-                    "gt" => ">",
-                    "quot" => "\"",
-                    "#39" | "apos" => "'",
-                    "nbsp" => " ",
-                    _ => "",
-                });
-            }
+            // (Between words, a line's end in the markup is a space.)
+            '&' => out.extend(entity(&mut chars).map(|c| if matches!(c, '\n' | '\t') { ' ' } else { c })),
             _ => out.push(c),
         }
     }
@@ -2327,6 +2332,50 @@ fn strip_code_block_placeholders(html: &str) -> String {
     out
 }
 
+/// The character an entity stands for, its `&` just taken from `chars`:
+/// named or numbered, a no-break space as the space it is typed as, and
+/// none for one that shows nothing (a carriage return, a zero-width
+/// space). What is no entity known here (`R&D`) is left in `chars`, the
+/// `&` itself.
+fn entity(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Option<char> {
+    let mut ahead = chars.clone();
+    let name: String = ahead.by_ref().take(10).take_while(|c| *c != ';').collect();
+    let number = |digits: &str, radix| u32::from_str_radix(digits, radix).ok().and_then(char::from_u32).filter(|c| !c.is_control() || matches!(c, '\t' | '\n' | '\r'));
+    let found = match name.as_str() {
+        "amp" => Some('&'),
+        "lt" => Some('<'),
+        "gt" => Some('>'),
+        "quot" => Some('"'),
+        "apos" => Some('\''),
+        "nbsp" => Some(' '),
+        "zwnj" => Some('\u{200c}'),
+        "lsquo" => Some('\u{2018}'),
+        "rsquo" => Some('\u{2019}'),
+        "ldquo" => Some('\u{201c}'),
+        "rdquo" => Some('\u{201d}'),
+        "ndash" => Some('\u{2013}'),
+        "mdash" => Some('\u{2014}'),
+        "hellip" => Some('\u{2026}'),
+        name => match name.strip_prefix('#') {
+            Some(hex) if hex.starts_with(['x', 'X']) => number(&hex[1..], 16),
+            Some(decimal) => number(decimal, 10),
+            None => None,
+        },
+    };
+    // Its `;` is what ended the name, or it is none.
+    match found.filter(|_| chars.clone().nth(name.chars().count()) == Some(';')) {
+        Some(c) => {
+            *chars = ahead;
+            match c {
+                '\u{a0}' => Some(' '),
+                '\r' | '\u{200b}' | '\u{200c}' | '\u{feff}' => None,
+                c => Some(c),
+            }
+        }
+        None => Some('&'),
+    }
+}
+
 /// The text of a code block's inner HTML: `<br>` is a newline, other tags
 /// are dropped, entities are decoded (`&nbsp;` is the space it stands for).
 fn code_text(inner: &str) -> String {
@@ -2347,35 +2396,7 @@ fn code_text(inner: &str) -> String {
                     out.push('\n');
                 }
             }
-            '&' => {
-                let mut ent = String::new();
-                while let Some(&t) = chars.peek() {
-                    if t == ';' {
-                        chars.next();
-                        break;
-                    }
-                    if ent.len() > 8 {
-                        break;
-                    }
-                    ent.push(t);
-                    chars.next();
-                }
-                match ent.as_str() {
-                    "amp" => out.push('&'),
-                    "lt" => out.push('<'),
-                    "gt" => out.push('>'),
-                    "quot" => out.push('"'),
-                    "#39" | "apos" => out.push('\''),
-                    "nbsp" => out.push(' '),
-                    e => match e.strip_prefix('#').and_then(|n| n.parse::<u32>().ok()).and_then(char::from_u32) {
-                        Some(ch) => out.push(ch),
-                        None => {
-                            out.push('&');
-                            out.push_str(e);
-                        }
-                    },
-                }
-            }
+            '&' => out.extend(entity(&mut chars)),
             '\r' => {}
             _ => out.push(c),
         }
@@ -2629,6 +2650,32 @@ fn markdown_with_quotes(html: &str) -> String {
 }
 
 fn inline_markdown(html: &str) -> String {
+    // A mark stands against its words (`wrap_pairs`): blanks at either end
+    // of what it was on go outside it, and around nothing there is none.
+    // `marks` is where each one open began.
+    fn mark(out: &mut String, marks: &mut Vec<usize>, delim: &str, closing: bool) {
+        if !closing {
+            marks.push(out.len());
+            return out.push_str(delim);
+        }
+        let marked = marks.pop().map(|start| out.split_off(start)).unwrap_or_default();
+        let Some(inner) = marked.strip_prefix(delim) else {
+            // (Closed out of turn: kept as it came.)
+            out.push_str(&marked);
+            return out.push_str(delim);
+        };
+        let blank = [' ', '\n'];
+        let words = inner.trim_matches(blank);
+        if words.is_empty() {
+            return out.push_str(inner);
+        }
+        let (before, rest) = inner.split_at(inner.len() - inner.trim_start_matches(blank).len());
+        let after = &rest[words.len()..];
+        for part in [before, delim, words, delim, after] {
+            out.push_str(part);
+        }
+    }
+    let mut marks = Vec::new();
     let mut out = String::new();
     let mut link_hrefs: Vec<Option<String>> = Vec::new();
     // The spans open: whether each is the red one (`==`).
@@ -2659,7 +2706,7 @@ fn inline_markdown(html: &str) -> String {
                     // A block's end is a line's end; a `<br>` right before
                     // it, or an empty block, adds no line (as a browser
                     // draws them).
-                    "p" | "div" if closing => {
+                    "p" | "div" | "h1" | "h2" | "h3" | "h4" if closing => {
                         if !out.ends_with('\n') {
                             out.push('\n');
                         }
@@ -2709,19 +2756,21 @@ fn inline_markdown(html: &str) -> String {
                             red
                         };
                         if red {
-                            out.push_str("==");
+                            mark(&mut out, &mut marks, "==", closing);
                         }
                     }
-                    "b" | "strong" => out.push_str("**"),
-                    "i" | "em" => out.push('*'),
-                    "s" | "del" | "strike" => out.push_str("~~"),
+                    "b" | "strong" => mark(&mut out, &mut marks, "**", closing),
+                    "i" | "em" => mark(&mut out, &mut marks, "*", closing),
+                    "u" | "ins" => mark(&mut out, &mut marks, "__", closing),
+                    "s" | "del" | "strike" => mark(&mut out, &mut marks, "~~", closing),
                     "code" => out.push('`'),
                     "a" if !closing => {
                         // A mention is drawn as a link but isn't one.
                         let href = attr_values(&format!("<{tag}>"), "href")
                             .into_iter()
                             .next()
-                            .filter(|h| !h.is_empty() && !h.starts_with("mention:"));
+                            .filter(|h| !h.is_empty() && !h.starts_with("mention:"))
+                            .map(|h| h.replace("&amp;", "&"));
                         if href.is_some() {
                             out.push('[');
                         }
@@ -2742,29 +2791,8 @@ fn inline_markdown(html: &str) -> String {
                     _ => {}
                 }
             }
-            '&' => {
-                let mut ent = String::new();
-                while let Some(&t) = chars.peek() {
-                    if t == ';' {
-                        chars.next();
-                        break;
-                    }
-                    if ent.len() > 8 {
-                        break;
-                    }
-                    ent.push(t);
-                    chars.next();
-                }
-                out.push_str(match ent.as_str() {
-                    "amp" => "&",
-                    "lt" => "<",
-                    "gt" => ">",
-                    "quot" => "\"",
-                    "#39" | "apos" => "'",
-                    "nbsp" => " ",
-                    _ => "",
-                });
-            }
+            // (Between words, a line's end in the markup is a space.)
+            '&' => out.extend(entity(&mut chars).map(|c| if matches!(c, '\n' | '\t') { ' ' } else { c })),
             '\r' => {}
             _ => out.push(c),
         }
@@ -2964,12 +2992,11 @@ pub fn percent_decode(s: &str) -> String {
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
-                out.push(v);
-                i += 3;
-                continue;
-            }
+        let hex = bytes.get(i + 1..i + 3).filter(|_| bytes[i] == b'%').and_then(|hex| std::str::from_utf8(hex).ok());
+        if let Some(v) = hex.and_then(|hex| u8::from_str_radix(hex, 16).ok()) {
+            out.push(v);
+            i += 3;
+            continue;
         }
         out.push(bytes[i]);
         i += 1;
@@ -3204,5 +3231,84 @@ mod quoted_tests {
         assert_eq!(with_quoted_messages(serde_json::json!({}), "<p>words</p>"), serde_json::json!({}));
         // An edit of a reply keeps it.
         assert_eq!(edit_properties(&Default::default(), None, ours, None)["qtdMsgs"], want);
+    }
+}
+
+#[cfg(test)]
+mod round_trip_tests {
+    use super::*;
+
+    /// What an edit puts in the box, sent again with nothing changed.
+    fn sent_again(html: &str) -> String {
+        compose_html(&message_markdown(html))
+    }
+
+    #[test]
+    fn marks_within_marks_and_at_blanks_go_back_as_they_were() {
+        assert_eq!(message_markdown("<p><em><strong>x</strong></em></p>"), "***x***");
+        assert!(!sent_again("<p><em><strong>x</strong></em></p>").contains('*'));
+        assert_eq!(message_markdown("<p><em>a <strong>b</strong></em></p>"), "*a **b***");
+        assert_eq!(message_markdown("<p>a<strong> b </strong>c</p>"), "a **b** c");
+        assert_eq!(message_markdown("<p>a<strong></strong>b</p>"), "ab");
+        assert_eq!(message_markdown("<ul><li><strong>Title<br></strong>answer</li></ul>").trim_end(), "- **Title**\n  answer");
+    }
+
+    #[test]
+    fn numbered_blanks_are_blanks_and_not_words() {
+        assert_eq!(code_text("a&#10;b&#9;c&#13;"), "a\nb\tc");
+        assert_eq!(html_to_text("<p>a&#13;&#10;b&zwnj;&#8203;</p>").trim(), "a b");
+        assert_eq!(message_markdown("<p>R&D &#8217;</p>"), "R&D \u{2019}");
+    }
+
+    #[test]
+    fn an_edited_links_ampersands_go_back_as_they_were() {
+        let html = "<p>see <a href=\"https://x.test/?a=1&amp;b=2\">docs</a></p>";
+        assert_eq!(message_markdown(html), "see [docs](https://x.test/?a=1&b=2)");
+        assert_eq!(sent_again(html), html);
+    }
+
+    #[test]
+    fn marks_survive_an_edit() {
+        assert_eq!(sent_again("<p><u>due</u> Friday</p>"), "<p><u>due</u> Friday</p>");
+        assert_eq!(sent_again("<p><strong>Note: </strong>ship it</p>"), "<p><strong>Note:</strong> ship it</p>");
+        assert_eq!(message_markdown("<p>a<strong> </strong>b</p>"), "a b");
+        assert_eq!(html_to_markdown("<h2>Plan</h2>\n<p>text</p>"), "Plan\ntext");
+    }
+
+    #[test]
+    fn balanced_parentheses_stay_in_a_link() {
+        let url = "https://en.wikipedia.org/wiki/Rust_(programming_language)";
+        let link = |label: &str| format!("<a href=\"{url}\">{label}</a>");
+        assert_eq!(compose_html(url), format!("<p>{}</p>", link(url)));
+        assert_eq!(compose_html(&format!("[Rust]({url})")), format!("<p>{}</p>", link("Rust")));
+        assert_eq!(compose_html(&format!("(see {url}).")), format!("<p>(see {}).</p>", link(url)));
+        assert_eq!(markup_spans(url), [(0..url.len(), MarkupStyle::LINK)]);
+    }
+
+    #[test]
+    fn four_space_siblings_stay_siblings() {
+        assert_eq!(compose_html("- a\n    - b\n    - c\n- d"), "<ul><li>a<ul><li>b</li><li>c</li></ul></li><li>d</li></ul>");
+        assert_eq!(compose_html("- a\n    - b\n  - c"), "<ul><li>a<ul><li>b</li><li>c</li></ul></li></ul>");
+        assert_eq!(compose_html("1. a\n    - b\n    - c\n2. d"), "<ol><li>a<ul><li>b</li><li>c</li></ul></li><li>d</li></ol>");
+    }
+
+    #[test]
+    fn entities_are_decoded_or_left_never_dropped() {
+        assert_eq!(html_to_text("<p>Don&#8217;t&#160;ship &#x2014; &rsquo;til</p>"), "Don\u{2019}t ship \u{2014} \u{2019}til");
+        assert_eq!(html_to_text("R&D budget is set; go"), "R&D budget is set; go");
+        assert_eq!(html_to_markdown("<p>&amp;lt; &bogus; AT&T</p>"), "&lt; &bogus; AT&T");
+    }
+
+    #[test]
+    fn an_anonymous_name_keeps_no_words_of_the_real_one() {
+        assert_eq!(anonymised_file_name("Dr. Hartley review").len(), 7);
+        assert!(anonymised_file_name("Theo Hartley.pdf").ends_with(".pdf"));
+        assert!(anonymised_file_name("logs.tar.gz").ends_with(".tar.gz"));
+    }
+
+    #[test]
+    fn a_percent_sign_before_an_accent_is_text() {
+        assert_eq!(percent_decode("%aé"), "%aé");
+        assert_eq!(percent_decode("19%3Ameeting%40x%2"), "19:meeting@x%2");
     }
 }
