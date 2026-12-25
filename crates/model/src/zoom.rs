@@ -2,6 +2,9 @@
 //! screen's. The wheel (or a pinch) zooms about the pointer, a drag pans,
 //! and at a zoom of one the picture sits centred, fitted to the box.
 
+/// How far a press can stray, in pixels, and still be a click.
+const CLICK_SLOP: f32 = 4.;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ZoomPan {
     /// 1 = fitted to the box; up to `max`.
@@ -76,7 +79,7 @@ impl ZoomPan {
     /// Returns whether it moved.
     pub fn drag_to(&mut self, at: (f32, f32)) -> bool {
         let Some((pressed, (lx, ly))) = self.drag else { return false };
-        if (at.0 - pressed.0).abs() + (at.1 - pressed.1).abs() > 1. {
+        if (at.0 - pressed.0).abs() + (at.1 - pressed.1).abs() > CLICK_SLOP {
             self.dragged = true;
         }
         self.pan.0 += at.0 - lx;
