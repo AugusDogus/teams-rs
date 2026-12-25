@@ -129,8 +129,9 @@ jobs:
           sudo apt-get install -y --no-install-recommends fonts-noto-core fonts-noto-cjk ffmpeg
           rustup component add clippy
           python3 scripts/rune-linux.py test --manifest-path ui-rune/Cargo.toml --workspace --locked
-          # Test teams-call from the root workspace so its dev-dependencies resolve.
-          cargo test --locked -p teams-call --lib
+          # Test teams-call from the root workspace so its dev-dependencies resolve,
+          # reusing libwebgpu_dawn.so staged by the Rune build above.
+          LD_LIBRARY_PATH="$PWD/ui-rune/target/debug${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" cargo test --locked -p teams-call --lib
           python3 scripts/rune-linux.py clippy --manifest-path ui-rune/Cargo.toml --workspace --all-targets --locked -- -D warnings
           python3 scripts/rune-linux.py clippy --manifest-path ui-rune/Cargo.toml --workspace --all-targets --locked --features desktop-launch -- -D warnings
           python3 scripts/rune-linux.py test --manifest-path ui-rune/Cargo.toml --locked --features desktop-launch --lib updates::
