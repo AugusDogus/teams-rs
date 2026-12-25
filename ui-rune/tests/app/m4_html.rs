@@ -333,3 +333,29 @@ fn a_workflows_card_survives_message_filtering_and_draws_in_the_transcript() {
         assert!(text.contains(part), "{text}");
     }
 }
+
+/// A message is somebody else's: however deep its tags go, it is drawn, on
+/// far less stack than Linux gives. (A debug build's quotes need two
+/// megabytes, nested as deep as they may go.)
+#[test]
+fn a_message_nested_thousands_deep_is_drawn() {
+    for tag in ["i", "blockquote", "div", "table><tr><td", "span"] {
+        let html = format!("{}deep{}", format!("<{tag}>").repeat(5_000), "</b>");
+        std::thread::Builder::new()
+            .stack_size(2 << 20)
+            .spawn(move || {
+                let mut s = teams_rune::testing::notes();
+                if let Some(teams_rune::History::Known(messages)) = s.m.write().conv_mut(teams_rune::Pane::Main).map(|conv| &mut conv.history)
+                    && let Some(newest) = messages.last_mut()
+                {
+                    newest.html = html;
+                }
+                let mut rt = teams_rune::testing::runtime(s);
+                teams_rune::testing::settle(&mut rt);
+                assert!(rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|text| text.contains("deep"))));
+            })
+            .expect("a thread")
+            .join()
+            .expect(tag);
+    }
+}

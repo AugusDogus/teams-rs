@@ -295,6 +295,11 @@ const BLOCKS: &[&str] = &[
     "main", "nav", "ol", "p", "pre", "section", "table", "ul",
 ];
 
+/// How many elements may be open at once. What is nested deeper is kept, as
+/// the deepest one's own: parsing and drawing recurse once a level, and a
+/// message is somebody else's to write.
+const DEEPEST: usize = 64;
+
 /// The element tree of `html`.
 fn build(html: &str) -> Dom<'_> {
     // Open element indices in `dom`; index 0 is the document root.
@@ -375,7 +380,7 @@ fn build(html: &str) -> Dom<'_> {
         let is_void = VOID.contains(&tag_name) || self_closing;
         if let Some(&parent) = stack.last() {
             let id = dom.append_elem(parent, name, attrs);
-            if !is_void {
+            if !is_void && stack.len() < DEEPEST {
                 stack.push(id);
             }
         }
