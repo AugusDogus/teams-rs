@@ -38,7 +38,7 @@ if [ "$BUILD" = 1 ]; then
 fi
 QUOTED="$(printf '%q ' "${ARGS[@]}")"
 # The command, once, at the pinned revision (a stamp beside it says which).
-INSTALL="test \"\$(cat /root/.cache/tear/rev 2>/dev/null)\" = $REV || { cargo install --locked --git https://github.com/anomalyco/tear --rev $REV tear-cli --root /root/.cache/tear >/dev/null 2>&1 && echo $REV > /root/.cache/tear/rev; }"
+INSTALL="test \"\$(cat /root/.cache/tear/rev 2>/dev/null)\" = $REV || { cargo install --locked --git https://github.com/anomalyco/tear --rev $REV tear-cli --root /root/.cache/tear >/tmp/tear-install.log 2>&1 && echo $REV > /root/.cache/tear/rev; } || { tail -20 /tmp/tear-install.log >&2; exit 3; }"
 exec ssh "$HOST" "docker run --rm -v '$DIR':/work \
   -v teams-cargo-registry:/root/.cargo/registry -v teams-cargo-git:/root/.cargo/git \
   -v teams-build-cache:/root/.cache -w /work/ui-rune $IMAGE sh -c '$INSTALL; /root/.cache/tear/bin/tear test --host target/debug/examples/tear $QUOTED'"

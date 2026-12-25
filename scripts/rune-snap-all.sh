@@ -121,28 +121,37 @@ B=ui-rune/target/release/teams
 main=$("$B" --list-scenes) || exit 1
 meeting=$("$B" --window meeting --list-scenes) || exit 1
 [ -n "$main" ] && [ -n "$meeting" ] || { echo "no scenes listed by $B" >&2; exit 1; }
+for s in $ONLY; do
+  case " $(echo $main $meeting) " in *" $s "*) ;; *) echo "rune-snap-all: no scene $s; nothing was drawn" >&2; exit 1 ;; esac
+done
 if [ -n "$ONLY" ]; then
   pick() { for s in $1; do case " $ONLY " in *" $s "*) echo "$s" ;; esac; done; }
   main=$(pick "$main"); meeting=$(pick "$meeting")
 fi
 rm -rf "$OUT"
+status=0
 for theme in $THEMES; do
   mkdir -p "$OUT/$theme"
   for s in $main; do
     at=""
     case "$s" in showcase-unread|showcase-top|reactions|new-event-times) at="--at 1" ;; esac
     "$B" --snap "$OUT/$theme/$s.png" --tree "$OUT/$theme/$s.json" --size 1100x760 --scale 1 --theme "$theme" --scene "$s" $at 2>"$OUT/$theme/$s.err" \
-      || echo "$theme/$s failed (see $s.err)"
+      || { echo "$theme/$s failed (see $s.err)"; status=3; }
   done
   for s in $meeting; do
     "$B" --window meeting --snap "$OUT/$theme/w-$s.png" --tree "$OUT/$theme/w-$s.json" --size 1000x680 --scale 1 --theme "$theme" --scene "$s" 2>"$OUT/$theme/w-$s.err" \
-      || echo "$theme/w-$s failed (see w-$s.err)"
+      || { echo "$theme/w-$s failed (see w-$s.err)"; status=3; }
   done
   echo "$theme: $(ls "$OUT/$theme" | grep -c "\.png$") stills"
 done
+exit $status
 '
+STATUS=0
 echo "== snapping $LABEL ($THEMES)${PREFS:+ under $PREFS}"
-ssh "$HOST" "docker run --rm -v '$DIR':/work -w /work $ENVS -e OUT='$OUT' -e THEMES='$THEMES' -e ONLY='$ONLY' $IMAGE bash -c $(printf '%q' "$LOOP")"
+ssh "$HOST" "docker run --rm -v '$DIR':/work -w /work $ENVS -e OUT='$OUT' -e THEMES='$THEMES' -e ONLY='$ONLY' $IMAGE bash -c $(printf '%q' "$LOOP")" || STATUS=$?
+# 3 is a scene that did not draw: the rest, and its .err, are still fetched.
+case "$STATUS" in 0 | 3) ;; *) exit "$STATUS" ;; esac
 mkdir -p "$SNAPS/$LABEL"
 rsync -az --delete "$HOST:$DIR/$OUT/" "$SNAPS/$LABEL/"
 echo "wrote $SNAPS/$LABEL"
+exit "$STATUS"
