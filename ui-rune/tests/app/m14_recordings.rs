@@ -479,4 +479,15 @@ fn a_namesake_never_lends_a_picture() {
     assert_eq!(s.user_id_for_name("Harper Lane").as_deref(), Some("fx-one"));
     s.m.write().sidebar.names.insert("fx-two".into(), "Harper Lane".into());
     assert_eq!(s.user_id_for_name("Harper Lane"), None);
+    // Nor on the calendar's cards.
+    s.m.write().calendar.own = testing::calendar::own_events();
+    s.merge_events();
+    let organizer = s.m.read().calendar.events.iter().find(|e| !e.all_day && !e.organizer.is_empty()).map(|e| e.organizer.clone()).expect("an organizer");
+    s.m.write().sidebar.names.retain(|_, name| *name != organizer);
+    s.m.write().sidebar.names.insert("fx-one".into(), organizer.clone());
+    s.merge_events();
+    assert_eq!(s.m.read().calendar.organizer_ids.get(&organizer).map(String::as_str), Some("fx-one"));
+    s.m.write().sidebar.names.insert("fx-two".into(), organizer.clone());
+    s.merge_events();
+    assert_eq!(s.m.read().calendar.organizer_ids.get(&organizer), None);
 }
