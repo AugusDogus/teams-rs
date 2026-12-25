@@ -158,7 +158,7 @@ impl Teams {
         }
         #[cfg(target_arch = "wasm32")]
         if !self.svc.online() {
-            self.m.write().calendar.cache.clear();
+            self.drop_held_ranges();
             self.answered(id, cal::response_after(answer));
             self.notify("Response saved in this demo only.");
             return;
@@ -257,7 +257,7 @@ impl Teams {
         #[cfg(target_arch = "wasm32")]
         if !self.svc.online() {
             self.m.write().calendar.details.remove(id);
-            self.m.write().calendar.cache.clear();
+            self.drop_held_ranges();
             self.notify("Removed from this demo only.");
             return;
         }

@@ -706,6 +706,9 @@ pub struct CalRange {
 pub struct CalCache {
     held: HashMap<Range, CalRange>,
     shown: Option<Range>,
+    /// The last fetch begun before the calendar last changed: it and those
+    /// before it may not have the change.
+    stale: u32,
 }
 
 /// The ranges a calendar fetch leads on to (see `CalCache::ahead`).
@@ -769,22 +772,25 @@ impl CalCache {
     }
 
     /// The calendar changed (an event made, moved or deleted here, the
-    /// calendars shown, a new invite): every range held may be stale.
-    pub fn clear(&mut self) {
+    /// calendars shown, a new invite): every range held may be stale, and
+    /// so may the fetches under way (`begun` the last of them).
+    pub fn clear(&mut self, begun: u32) {
         self.held.clear();
+        self.stale = begun;
     }
 
     /// Fetch `generation` of `range` landed with the user's own events and
     /// the shared calendars', `whole` when every shared calendar answered
     /// (one that failed is not drawn as one with no events). A whole fetch
-    /// is held, unless a fetch of the range begun later is already in; the
+    /// is held, unless a fetch of the range begun later is already in or the
+    /// calendar has changed since it began; the
     /// grid takes it when the range is on screen and the fetch is whole or
     /// nothing is held for it; and only after a whole one are the ranges
     /// ahead fetched, Exchange answering only a few requests at once for a
     /// mailbox (429 MailboxConcurrency past that).
     pub fn land(&mut self, range: Range, generation: u32, own: &[EventVm], shared: &[EventVm], whole: bool) -> Landed {
         let held = self.held.get(&range);
-        if held.is_some_and(|held| held.generation > generation) {
+        if generation <= self.stale || held.is_some_and(|held| held.generation > generation) {
             return Landed { draw: false, fetch_ahead: false };
         }
         let draw = self.shown == Some(range) && (whole || held.is_none());
@@ -882,6 +888,11 @@ impl CalDrag {
             CalDrag::Move { grab_min, start, end, moved, .. } => {
                 let day = start_day + Duration::days(col as i64);
                 let length = *end - *start;
+                // (Off the quarter hour, a start would step to one as soon
+                // as the pointer trembled.)
+                if !*moved && day == start.date() && minute == *grab_min + minutes_into(day, *start) {
+                    return false;
+                }
                 let m = ((minute - *grab_min) / step * step).clamp(0, 24 * 60 - step);
                 let new_start = at_minute(day, m);
                 if new_start == *start {
@@ -919,8 +930,8 @@ impl CalDrag {
     /// an hour), and its column.
     pub fn blocked_out(&self) -> Option<(usize, i64, i64)> {
         let CalDrag::Create { col, anchor_min, cur_min, .. } = self else { return None };
-        let (a, b) = if cur_min >= anchor_min { (*anchor_min, *cur_min) } else { (*cur_min, *anchor_min) };
-        Some((*col, a, b.max(a + 30)))
+        let end = (*anchor_min).max(*cur_min).max((*anchor_min).min(*cur_min) + 30).min(24 * 60);
+        Some((*col, (*anchor_min).min(*cur_min).min(end - 30), end))
     }
 
     /// The event being stretched or carried, where it is going.
@@ -933,10 +944,10 @@ impl CalDrag {
 
     /// The button came up.
     pub fn release(self) -> Released {
+        let window = self.blocked_out();
         match self {
             CalDrag::Create { day, anchor_min, cur_min, .. } => {
-                let (a, b) = if cur_min >= anchor_min { (anchor_min, cur_min) } else { (cur_min, anchor_min) };
-                let b = b.max(a + 30);
+                let (_, a, b) = window.unwrap_or((0, anchor_min, cur_min));
                 Released::NewEvent(at_minute(day, a), at_minute(day, b))
             }
             CalDrag::Move { moved: false, .. } => Released::Nothing,
@@ -1194,7 +1205,7 @@ mod tests {
         assert_eq!(cache.land(week, 2, &[], &[], true), Landed { draw: false, fetch_ahead: false });
         assert_eq!(cache.held(week).map(|(o, _)| o.len()), Some(1));
         // An edit drops what is held, the range on screen still shown.
-        cache.clear();
+        cache.clear(3);
         assert!(!cache.holds(week));
         assert_eq!(cache.shown(), Some(week));
     }
@@ -1286,5 +1297,38 @@ mod tests {
         assert!(event_is_ours(&mine, &[], "Someone Else"));
         mine.all_day = true;
         assert!(!event_is_ours(&mine, &[], "Theo Fixture"), "never an all-day one");
+    }
+
+    #[test]
+    fn a_press_that_goes_nowhere_moves_nothing_off_the_quarter_too() {
+        let day = d(2026, 10, 28);
+        let e = event("ours", at(day, 9, 10), at(day, 9, 40), false);
+        let mut carry = CalDrag::carry(&e, 9 * 60 + 15).expect("a timed event carries");
+        assert!(!carry.follow(day, 0, 9 * 60 + 15), "the pointer is where it was pressed");
+        assert_eq!(carry.clone().release(), Released::Nothing);
+        assert!(carry.follow(day, 0, 9 * 60 + 30), "a step down is a move");
+        assert!(carry.follow(day, 0, 9 * 60 + 15), "and back");
+    }
+
+    #[test]
+    fn a_window_at_the_end_of_the_day_is_half_an_hour_of_it() {
+        let day = d(2026, 10, 28);
+        let next = at(day + Duration::days(1), 0, 0);
+        let last = CalDrag::create(0, day, 24 * 60);
+        assert_eq!(last.blocked_out(), Some((0, 23 * 60 + 30, 24 * 60)));
+        assert_eq!(last.release(), Released::NewEvent(at(day, 23, 30), next));
+        assert_eq!(CalDrag::create(0, day, 23 * 60 + 45).release(), Released::NewEvent(at(day, 23, 30), next));
+    }
+
+    #[test]
+    fn a_fetch_begun_before_an_edit_does_not_undo_it() {
+        let week = CalView::WorkWeek.range(d(2026, 10, 26));
+        let mut cache = CalCache::default();
+        cache.show(week);
+        // Fetch 1 was under way when the event was deleted here.
+        cache.clear(1);
+        assert_eq!(cache.land(week, 1, &[], &[], true), Landed { draw: false, fetch_ahead: false });
+        assert!(!cache.holds(week));
+        assert!(cache.land(week, 2, &[], &[], true).draw);
     }
 }

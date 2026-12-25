@@ -384,6 +384,23 @@ fn carrying_one_of_ours_shows_where_it_goes_then_is_held_and_snaps_back() {
 }
 
 #[test]
+fn a_press_whose_pointer_trembles_opens_the_event_and_moves_nothing() {
+    let mut rt = shown(CalView::WorkWeek);
+    let [x, top, w, _] = rect(&rt, "evb-fx-ev-pairing");
+    // Right above where the minute under the pointer rounds to the next quarter.
+    let (x, y) = (x + w / 2.0, top + HOUR_H * 3.0 / 8.0 - 0.5);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_move(x, y + 1.0);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_up(x, y + 1.0);
+    settle(&mut rt);
+    assert_eq!(rt.state.notice_text(), None, "nothing was moved");
+    assert_eq!(rt.state.ui.layers.event_modal.as_ref().map(|f| f.event.id.as_str()), Some("fx-ev-pairing"));
+}
+
+#[test]
 fn a_meeting_someone_else_organised_doesnt_move() {
     let mut rt = shown(CalView::WorkWeek);
     let before = rect(&rt, "evb-fx-ev-customer");

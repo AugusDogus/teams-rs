@@ -84,7 +84,7 @@ impl Teams {
         #[cfg(target_arch = "wasm32")]
         if !self.svc.online() {
             self.set_calendar_times(&id, after);
-            self.m.write().calendar.cache.clear();
+            self.drop_held_ranges();
             let notice = "Moved in this demo.".to_owned();
             self.ui.cal.moves.settled = Some(next);
             self.ui.cal.moves.notice = Some(notice.clone());
