@@ -2494,7 +2494,7 @@ impl TeamsClient {
             .send()
             .await
             .context("object image request failed")?;
-        if !resp.status().is_success() {
+        if !picture_answered(resp.status())? {
             return Ok(None);
         }
         let bytes = resp.bytes().await.context("reading object image")?;
@@ -2984,10 +2984,7 @@ impl TeamsClient {
             .send()
             .await
             .context("avatar request failed")?;
-        if resp.status() == reqwest::StatusCode::NOT_FOUND {
-            return Ok(None);
-        }
-        if !resp.status().is_success() {
+        if !picture_answered(resp.status())? {
             return Ok(None);
         }
         let bytes = resp.bytes().await.context("reading avatar bytes")?;
@@ -3760,6 +3757,17 @@ fn sent_message_id(answer: &str) -> Option<String> {
 fn one_on_one_members(conv_id: &str) -> Option<[String; 2]> {
     let (a, b) = conv_id.strip_prefix("19:")?.strip_suffix("@unq.gbl.spaces")?.split_once('_')?;
     (!a.is_empty() && !b.is_empty()).then(|| [a.to_string(), b.to_string()])
+}
+
+/// Whether a picture's answer has it: `false` when the service says there
+/// is none for us (nobody asks for it again), an error when it only could
+/// not say just now.
+fn picture_answered(status: reqwest::StatusCode) -> Result<bool> {
+    use reqwest::StatusCode;
+    if status.is_server_error() || matches!(status, StatusCode::TOO_MANY_REQUESTS | StatusCode::REQUEST_TIMEOUT) {
+        bail!("the picture was not answered: {status}");
+    }
+    Ok(status.is_success())
 }
 
 /// A service's answer for an error's words: whole where it is an answer
