@@ -1,5 +1,7 @@
 //! The activity feeds: whole at the start, then only what changed.
 
+use teams_rune::activity::FeedPage;
+
 use super::*;
 
 const FEED: &str = "/api/chatsvc/amer/v1/users/ME/conversations/48%3Anotifications/messages?view=msnp24Equivalent|supportsMessageProperties&pageSize=200&startTime=1";
@@ -132,4 +134,28 @@ async fn followed_threads_are_read_as_they_change() {
     let changed = service.drive(&mut rt, &handle, |_, _| page(&service, "/threads?syncState=", "2", vec![row(T, true)])).await;
     assert_eq!(asked(&service, &changed), ["/threads?syncState=1"]);
     assert_eq!(followed(&rt), [(T.to_string(), false), ((T - 9).to_string(), false)]);
+}
+
+#[tokio::test]
+async fn overlapping_reads_of_the_followed_threads_wait_their_turn() {
+    let (service, client) = Service::start(Mode::Observer).await;
+    let (mut rt, handle) = headless_online("FollowedTwice", testing::no_cache, client, Role::Observer { live_refused: None });
+    rt.update(|s, _| {
+        s.load_followed_threads();
+        s.load_followed_threads();
+    });
+    let seen = service.drive(&mut rt, &handle, |path, _| page(&service, "/threads?syncState=", "1", if path.starts_with("/threads") { Vec::new() } else { vec![row(T, false)] })).await;
+    let paths: Vec<&str> = seen.iter().map(|r| service.path_of(r)).collect();
+    assert_eq!(paths.len(), 2);
+    assert_eq!(paths[1], "/threads?syncState=1", "from the first one's cursor");
+}
+
+#[tokio::test]
+async fn an_empty_activity_view_is_drawn_again_when_its_read_ends() {
+    let (_service, client) = Service::start(Mode::Observer).await;
+    let (mut rt, _) = headless_online("ActivityEmpty", testing::no_cache, client, Role::Observer { live_refused: None });
+    rt.update(|s, _| s.apply_start(teams_rune::StartHooks { view: teams_model::AppView::Activity, reduced_motion: false }));
+    let empty = || FeedPage::Changed(teams_core::api::models::MessagesPage { messages: Vec::new(), sync_state: None, backward_link: None });
+    assert!(rt.update_if(move |s, _| s.on_feeds(Ok(empty()), Ok(empty()))), "no longer loading");
+    assert!(rt.update_if(move |s, _| s.on_feeds(Err(anyhow::anyhow!("offline")), Ok(empty()))), "nor after a failure");
 }
