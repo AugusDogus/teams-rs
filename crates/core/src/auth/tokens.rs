@@ -378,7 +378,7 @@ async fn cookie_authorize(
         .context("silent authorize did not redirect (session cookie lapsed?)")?
         .to_string();
     let fragment = location.split_once('#').map(|(_, f)| f).unwrap_or("");
-    let params: HashMap<_, _> = url_form_pairs(fragment).collect();
+    let params: HashMap<_, _> = url::form_urlencoded::parse(fragment.as_bytes()).into_owned().collect();
     if let Some(err) = params.get("error") {
         bail!("silent authorize returned {err} (interactive login required)");
     }
@@ -434,42 +434,6 @@ fn random_verifier() -> String {
     (0..64).map(|_| CHARS[rng.gen_range(0..CHARS.len())] as char).collect()
 }
 
-/// Parse `a=b&c=d` (URL-decoding values) into pairs.
-fn url_form_pairs(s: &str) -> impl Iterator<Item = (String, String)> + '_ {
-    s.split('&').filter_map(|kv| {
-        let (k, v) = kv.split_once('=')?;
-        Some((k.to_string(), urldecode(v)))
-    })
-}
-
-fn urldecode(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'%' if i + 2 < bytes.len() => {
-                if let Ok(b) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
-                    out.push(b);
-                    i += 3;
-                    continue;
-                }
-                out.push(bytes[i]);
-                i += 1;
-            }
-            b'+' => {
-                out.push(b' ');
-                i += 1;
-            }
-            b => {
-                out.push(b);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -508,7 +472,7 @@ mod tests {
                         let Some((head, body)) = text.split_once("\r\n\r\n") else { continue };
                         let length = head.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length: ")?.parse::<usize>().ok());
                         if Some(body.len()) == length {
-                            break url_form_pairs(body).collect();
+                            break url::form_urlencoded::parse(body.as_bytes()).into_owned().collect();
                         }
                     };
                     let scope = form["scope"].split(' ').next().expect("a scope").to_owned();
