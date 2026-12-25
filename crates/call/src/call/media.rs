@@ -1251,8 +1251,10 @@ impl RustMedia {
         self.connected.load(Ordering::Relaxed)
     }
 
-    pub fn set_muted(&self, muted: bool) {
-        self.muted.store(muted, Ordering::Relaxed);
+    /// What the encode threads read before each packet, shared: to mute
+    /// without waiting for whoever owns the call.
+    pub fn muted_flag(&self) -> Arc<AtomicBool> {
+        self.muted.clone()
     }
 }
 
