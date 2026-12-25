@@ -624,9 +624,10 @@ impl Media {
         self.trim_to(self.limits);
     }
 
-    /// Release cold pictures at rest, leaving room for a return to the last chat.
+    /// Release cold pictures and animations' frames at rest, leaving room for a return to the last chat.
     /// Never evict visible, in-flight or bundled images, even under pressure.
     pub fn trim_at_rest(&mut self) {
+        self.anims.trim_at_rest();
         self.trim_to(Limits { entries: self.limits.entries / 2, bytes: self.limits.bytes / 2 });
     }
 

@@ -19,7 +19,8 @@
 //! Memory is bounded: one animation's frames at most [`Limits::each`]
 //! (past it, it stays still), all of them at most [`Limits::frames`] (past
 //! it, the frames of those used longest ago and not in view go, decoded
-//! again when shown), and at most [`Limits::entries`] animations kept with
+//! again when shown; a window at rest keeps far fewer, [`AT_REST`]), and at
+//! most [`Limits::entries`] animations kept with
 //! their bytes (past it, those used longest ago and not in view are
 //! forgotten whole, with their still picture, and fetched again if wanted).
 
@@ -73,6 +74,10 @@ const STRIP_DELAY: f64 = 0.040;
 /// How near a frame's time counts as come: a timer set for it fires on
 /// the whole millisecond, and sums of delays carry rounding.
 const EPSILON: f64 = 1e-6;
+
+/// The decoded frames out of view a window at rest keeps: a chat's emoji
+/// strips and a small GIF, where one large GIF is up to 32 MB.
+const AT_REST: usize = 12 << 20;
 
 /// How much the animations hold.
 #[derive(Clone, Copy, Debug)]
@@ -522,21 +527,10 @@ impl Anims {
     /// view: frames first, then whole animations. The animations forgotten
     /// whole, whose still pictures go too.
     pub fn trim(&mut self) -> Vec<Pic> {
-        let shown: HashSet<Pic> = self.in_view.values().flatten().cloned().collect();
-        let mut by_age: Vec<(u64, Pic)> = self.entries.iter().filter(|(p, _)| !shown.contains(*p)).map(|(p, a)| (a.used, p.clone())).collect();
-        by_age.sort_unstable_by_key(|(used, _)| *used);
-        for (_, pic) in &by_age {
-            if self.bytes <= self.limits.frames {
-                break;
-            }
-            let Some(anim) = self.entries.get_mut(pic).filter(|a| matches!(a.state, State::Ready { .. })) else { continue };
-            if let State::Ready { source, play } = std::mem::replace(&mut anim.state, State::Still) {
-                self.bytes = self.bytes.saturating_sub(play.decoded.bytes());
-                anim.state = State::Idle { source };
-            }
-        }
+        let by_age = self.unseen_by_age();
+        self.let_frames_go(&by_age, self.limits.frames);
         let mut forgotten = Vec::new();
-        for (_, pic) in by_age {
+        for pic in by_age {
             if self.entries.len() <= self.limits.entries {
                 break;
             }
@@ -549,6 +543,36 @@ impl Anims {
             forgotten.push(pic);
         }
         forgotten
+    }
+
+    /// The window came to rest: the frames out of view go, those used longest
+    /// ago first, until [`AT_REST`] are held in all.
+    pub fn trim_at_rest(&mut self) {
+        let by_age = self.unseen_by_age();
+        self.let_frames_go(&by_age, AT_REST);
+    }
+
+    /// The animations not in view, those used longest ago first.
+    fn unseen_by_age(&self) -> Vec<Pic> {
+        let shown: HashSet<&Pic> = self.in_view.values().flatten().collect();
+        let mut by_age: Vec<(u64, &Pic)> = self.entries.iter().filter(|(p, _)| !shown.contains(p)).map(|(p, a)| (a.used, p)).collect();
+        by_age.sort_unstable_by_key(|(used, _)| *used);
+        by_age.into_iter().map(|(_, pic)| pic.clone()).collect()
+    }
+
+    /// Let the frames of `pics` go, in order, while more than `keep` bytes
+    /// are held.
+    fn let_frames_go(&mut self, pics: &[Pic], keep: usize) {
+        for pic in pics {
+            if self.bytes <= keep {
+                break;
+            }
+            let Some(anim) = self.entries.get_mut(pic).filter(|a| matches!(a.state, State::Ready { .. })) else { continue };
+            if let State::Ready { source, play } = std::mem::replace(&mut anim.state, State::Still) {
+                self.bytes = self.bytes.saturating_sub(play.decoded.bytes());
+                anim.state = State::Idle { source };
+            }
+        }
     }
 
     /// Decoded frame bytes held.
@@ -734,5 +758,32 @@ mod tests {
         // Shown again, it is decoded again.
         anims.show(Region::Lightbox, vec![pics[1].clone()], &mut worker);
         assert!(anims.decoding(&pics[1]));
+    }
+
+    #[test]
+    fn at_rest_the_frames_not_in_view_go_down_to_the_reserve() {
+        let mut worker = Worker::new(std::sync::Arc::new(|| {}));
+        let mut anims = Anims::new(Limits::DEFAULT);
+        let pics: Vec<Pic> = (0..5).map(|i| Pic::Remote(format!("https://media.example.com/{i}.gif"))).collect();
+        for pic in &pics {
+            anims.offer(pic, Kind::Gif, animated_gif("t", 480, 480, 10, 100).into(), &mut worker);
+            worker.wait();
+            for done in worker.take_done() {
+                if let super::super::worker::Done::Animation { pic, result } = done {
+                    anims.decoded(&pic, result);
+                }
+            }
+            anims.show(Region::Lightbox, vec![pic.clone()], &mut worker);
+        }
+        let one = 480 * 480 * 4 * 10;
+        assert!(anims.trim().is_empty());
+        assert_eq!(anims.bytes(), 5 * one, "within the bound, all held");
+        // The first is looked at again, so the second is the oldest.
+        anims.show(Region::Lightbox, vec![pics[0].clone()], &mut worker);
+        anims.trim_at_rest();
+        assert_eq!(anims.bytes(), one, "nothing out of view fits beside the one in view");
+        assert_eq!(anims.frame(&pics[0]), Some(0), "still playing");
+        anims.show(Region::Lightbox, vec![pics[4].clone()], &mut worker);
+        assert!(anims.decoding(&pics[4]), "decoded again when shown");
     }
 }
