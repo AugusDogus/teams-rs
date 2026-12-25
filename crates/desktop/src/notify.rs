@@ -125,6 +125,8 @@ mod xdg {
         on_click: Box<dyn Fn(Clicked) + Send + Sync>,
         /// Made on first use, with the listener on it.
         connection: OnceLock<zbus::Connection>,
+        /// Whether the server reads a body as markup, once it has said.
+        markup: OnceLock<bool>,
         state: Mutex<State>,
     }
 
@@ -147,6 +149,7 @@ mod xdg {
                 desktop_entry: desktop_entry.to_owned(),
                 on_click: Box::new(on_click),
                 connection: OnceLock::new(),
+                markup: OnceLock::new(),
                 state: Mutex::new(State::default()),
             };
             let bus = Bus(Arc::new(inner));
@@ -175,7 +178,8 @@ mod xdg {
             let connection = inner.connection().ok_or("no session bus")?;
             let actions = [DEFAULT_ACTION, DEFAULT_ACTION];
             let hints = hints(&inner.desktop_entry, &notification.image);
-            let args = (&inner.app_name, replaces, "", &notification.title, &notification.body, &actions[..], &hints, -1i32);
+            let body = body_for(&notification.body, inner.reads_markup(&connection));
+            let args = (&inner.app_name, replaces, "", &notification.title, &body, &actions[..], &hints, -1i32);
             let reply = zbus::block_on(connection.call_method(Some(SERVICE), PATH, Some(SERVICE), "Notify", &args)).map_err(|e| e.to_string())?;
             reply.body().deserialize::<u32>().map_err(|e| format!("shown, but its id was unreadable ({e}); it can't be replaced or withdrawn"))
         }
@@ -218,6 +222,22 @@ mod xdg {
     impl Inner {
         fn state(&self) -> std::sync::MutexGuard<'_, State> {
             self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        }
+
+        /// Whether the server reads a body as markup. One that doesn't
+        /// answer is asked again for the next notification.
+        fn reads_markup(&self, connection: &zbus::Connection) -> bool {
+            if let Some(markup) = self.markup.get() {
+                return *markup;
+            }
+            let reply = zbus::block_on(connection.call_method(Some(SERVICE), PATH, Some(SERVICE), "GetCapabilities", &()));
+            match reply.and_then(|reply| reply.body().deserialize::<Vec<String>>()) {
+                Ok(capabilities) => *self.markup.get_or_init(|| capabilities.iter().any(|c| c == "body-markup")),
+                Err(e) => {
+                    log::debug!("notifications: the server did not say what it can do ({e})");
+                    false
+                }
+            }
         }
 
         /// The connection, made (blocking, on the worker's thread) and its
@@ -322,6 +342,12 @@ mod xdg {
         }
     }
 
+    /// `text` as a notification's body: escaped for a server that reads
+    /// markup, which would drop the end of "Vec<u8>".
+    fn body_for(text: &str, markup: bool) -> std::borrow::Cow<'_, str> {
+        if markup { text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").into() } else { text.into() }
+    }
+
     /// The spec's hints: the desktop entry (the shell's name and icon for
     /// us, and the startup sequence of a click) and the picture, as
     /// `image-path` (a file) or `image-data` (width, height, row stride,
@@ -379,6 +405,12 @@ mod xdg {
         use std::cell::RefCell;
 
         use super::*;
+
+        #[test]
+        fn a_body_reads_the_same_whatever_the_server_makes_of_markup() {
+            assert_eq!(body_for("Vec<u8> & co", true), "Vec&lt;u8&gt; &amp; co");
+            assert_eq!(body_for("Vec<u8> & co", false), "Vec<u8> & co");
+        }
 
         /// A server that numbers its notifications and records the calls.
         #[derive(Default)]

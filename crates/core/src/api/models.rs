@@ -1001,9 +1001,9 @@ pub struct GraphRecipient {
 pub struct GraphEvent {
     #[serde(default)]
     pub id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::api::mail::null_as_default")]
     pub subject: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::api::mail::null_as_default")]
     pub body_preview: String,
     #[serde(default)]
     pub body: Option<GraphBody>,
