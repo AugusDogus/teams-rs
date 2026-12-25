@@ -169,3 +169,35 @@ fn the_stack_fans_out_under_the_pointer_with_the_meetings_buttons() {
     let cards = testing::keys(&rt, "activity-card-meeting:");
     assert_eq!(cards.len(), 2, "two due; the third not yet");
 }
+
+#[test]
+fn a_join_that_cannot_read_its_meeting_says_so_and_keeps_the_card() {
+    let mut s = fx::ringing();
+    let card = s.m.read().reminders.alerts.get("fx-ev-customer").cloned();
+    s.join_meeting_alert("fx-ev-customer");
+    s.on_reminder_read(card, Err(anyhow::anyhow!("503")));
+    assert!(s.notice_text().is_some_and(|said| said.contains("Couldn’t open the meeting")));
+    assert!(s.m.read().reminders.alerts.get("fx-ev-customer").is_some(), "still there to try again");
+}
+
+#[test]
+fn a_meeting_deleted_here_rings_no_more() {
+    let net = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+    let client = teams_core::api::TeamsClient::test_service(9, teams_core::api::Mode::Live).expect("client");
+    // (The runtime is never driven, so nothing goes out.)
+    let mut s = testing::online_with(fx::ringing(), client, teams_rune::Role::Live, net.handle().clone());
+    assert!(s.m.read().reminders.alerts.get("fx-ev-customer").is_some());
+    s.delete_event("fx-ev-customer");
+    let m = s.m.read();
+    assert!(m.reminders.alerts.get("fx-ev-customer").is_none());
+    assert!(!m.reminders.list.iter().any(|r| r.event_id == "fx-ev-customer"), "nor when its time comes");
+}
+
+#[test]
+fn a_meeting_that_could_not_be_deleted_keeps_its_card() {
+    let mut s = fx::ringing();
+    let card = s.m.read().reminders.alerts.get("fx-ev-customer").cloned();
+    s.m.write().reminders.alerts.alerts.retain(|a| a.event_id != "fx-ev-customer");
+    s.event_deleted(card, Err(anyhow::anyhow!("503")));
+    assert!(s.m.read().reminders.alerts.get("fx-ev-customer").is_some());
+}

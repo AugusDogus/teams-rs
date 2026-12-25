@@ -78,6 +78,7 @@ impl Teams {
     /// were.
     pub fn open_event(&mut self, e: EventVm) {
         self.ui.layers.event_menu = None;
+        self.set_calendar_clock();
         self.ui.cal.focus = Some(e.id.clone());
         self.ensure_event_detail(&e.id);
         self.ui.layers.event_modal = Some(EventModal { event: e, attendees_open: false, link_copy: Default::default(), pressed: None });
@@ -192,6 +193,8 @@ impl Teams {
         if !self.svc.online() {
             return;
         }
+        // (A read already on its way was made before the answer.)
+        self.m.write().calendar.details_asked.remove(id);
         self.m.write().calendar.details.remove(id);
         self.ensure_event_detail(id);
     }
@@ -248,11 +251,18 @@ impl Teams {
     /// after; an observer's stays, and the notice says so.
     pub fn delete_event(&mut self, id: &str) {
         let calendar_id = self.m.read().calendar.events.iter().find(|e| e.id == id).and_then(|e| e.calendar_id.clone());
+        let card = self.m.read().reminders.alerts.get(id).cloned();
         if self.held(Change::Other).is_none() || (cfg!(target_arch = "wasm32") && !self.svc.online()) {
-            let c = &mut self.m.write().calendar;
+            let mut m = self.m.write();
+            let c = &mut m.calendar;
             c.events.retain(|e| e.id != id);
             c.own.retain(|e| e.id != id);
             c.shared.retain(|e| e.id != id);
+            // Its reminder too, card and all. (Back in `event_deleted` if
+            // the event does not go after all.)
+            let reminders = &mut m.reminders;
+            reminders.list.retain(|r| r.event_id != id);
+            reminders.alerts.alerts.retain(|a| a.event_id != id);
         }
         #[cfg(target_arch = "wasm32")]
         if !self.svc.online() {
@@ -262,10 +272,17 @@ impl Teams {
             return;
         }
         let id = id.to_owned();
-        self.write("Deleting an event", Change::Other, move |client| async move { client.delete_event(calendar_id.as_deref(), &id).await }, |s: &mut Teams, _, _| {
-            s.calendar_changed();
-            true
-        });
+        self.write("Deleting an event", Change::Other, move |client| async move { client.delete_event(calendar_id.as_deref(), &id).await }, move |s: &mut Teams, result, _| s.event_deleted(card, result));
+    }
+
+    /// The answer to deleting an event, whose reminder's card was `card`.
+    pub fn event_deleted(&mut self, card: Option<teams_model::reminders::MeetingAlert>, result: anyhow::Result<()>) -> bool {
+        if let (Err(_), Some(card)) = (result, card) {
+            self.m.write().reminders.alerts.put_back(card);
+        }
+        self.calendar_changed();
+        self.load_reminders();
+        true
     }
 }
 

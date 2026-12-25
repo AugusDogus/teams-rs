@@ -224,20 +224,36 @@ impl Teams {
 
     /// The card was pressed: the event opens in the calendar.
     pub fn open_meeting_alert(&mut self, event_id: &str) {
-        self.reminder_response(event_id, false);
+        self.reminder_response(event_id, None);
     }
 
     /// Join: the card goes, and the meeting is joined (the event opens,
     /// when it has no Teams link).
     pub fn join_meeting_alert(&mut self, event_id: &str) {
+        let card = self.m.read().reminders.alerts.get(event_id).cloned();
         self.dismiss_meeting_alert(event_id);
-        self.reminder_response(event_id, true);
+        self.reminder_response(event_id, card);
     }
 
-    /// A card acted on: the event is read, then joined or opened.
-    fn reminder_response(&mut self, event_id: &str, join: bool) {
+    /// A card acted on: the event is read, then joined (`joining` the card
+    /// that went) or opened.
+    fn reminder_response(&mut self, event_id: &str, joining: Option<MeetingAlert>) {
         let id = event_id.to_owned();
-        self.svc.spawn(move |client| async move { client.graph_event(&id).await }, move |s: &mut Teams, result, _| s.on_reminder_event(join, result));
+        self.svc.spawn(move |client| async move { client.graph_event(&id).await }, move |s: &mut Teams, result, _| s.on_reminder_read(joining, result));
+    }
+
+    /// The event read for a card, or why not: then the card is back, and
+    /// the notice says where else to join.
+    pub fn on_reminder_read(&mut self, joining: Option<MeetingAlert>, result: anyhow::Result<GraphEvent>) -> bool {
+        if let Err(e) = &result {
+            log::warn!("a reminder's meeting was not read: {e:#}");
+            self.notify("Couldn’t open the meeting. Try again, or join it from the calendar or its chat.");
+            if let Some(card) = joining {
+                self.m.write().reminders.alerts.put_back(card);
+            }
+            return true;
+        }
+        self.on_reminder_event(joining.is_some(), result)
     }
 
     /// The event a card was acted on for: Join joins its Teams meeting
