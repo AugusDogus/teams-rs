@@ -121,7 +121,14 @@ function har() {
 }
 function flush() {
   const tmp = out + ".tmp";
-  fs.writeFileSync(tmp, JSON.stringify(har()));
+  const { entries, ...log } = har().log;
+  // An entry at a time: a long capture is more than one string can hold.
+  const file = fs.openSync(tmp, "w");
+  try {
+    fs.appendFileSync(file, `{"log":${JSON.stringify(log).slice(0, -1)},"entries":[`);
+    entries.forEach((entry, i) => fs.appendFileSync(file, (i ? "," : "") + JSON.stringify(entry)));
+    fs.appendFileSync(file, "]}}");
+  } finally { fs.closeSync(file); }
   fs.renameSync(tmp, out);
 }
 
