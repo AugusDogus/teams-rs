@@ -80,6 +80,9 @@ impl Teams {
             }
             None => {
                 log::warn!("not joining the running meeting yet: its call's context hasn't arrived");
+                // (One that failed is only made again here, or when the
+                // chat next changes.)
+                self.sync_meeting_peek();
                 self.notify("Still connecting to the running meeting. Try Join again in a moment.");
             }
         }
