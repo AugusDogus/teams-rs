@@ -26,7 +26,6 @@ mod view;
 
 use rune::{KeyEvent, TextEdit, Tx};
 use rune_kit::ComboboxState;
-use teams_core::api::Mode;
 use teams_model::AppView;
 use teams_model::theme::ThemePreference;
 
@@ -37,7 +36,6 @@ pub use controls::{Dial, Toggle};
 pub use view::page;
 
 use crate::prefs::PrefsFile;
-use crate::services::{Backend, Role};
 use crate::state::{Pane, Teams};
 
 /// A page of the settings' sidebar.
@@ -338,13 +336,7 @@ impl Teams {
     /// Where a changed setting is kept: saved by the live copy over a
     /// prefs.json it could read, else for the window's life.
     pub fn prefs_keep(&self) -> Keep {
-        let live = match &self.svc.backend {
-            Backend::Online(online) => online.role == Role::Live,
-            // Judged as the offline window's writes are (tests of the
-            // live copy judge as the live copy).
-            Backend::Offline => self.svc.offline_mode == Mode::Live,
-        };
-        if !live {
+        if !self.live_copy() {
             return Keep::ThisWindow(if self.svc.online() { Unsaved::Observer } else { Unsaved::Offline });
         }
         if matches!(self.m.read().prefs_file, PrefsFile::Unreadable(_)) {

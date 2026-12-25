@@ -238,8 +238,7 @@ pub fn pictures() -> Teams {
     if let Some(conv) = s.m.write().panes[Pane::Main.ix()].conv.as_mut() {
         conv.reads.until = Some(1_761_577_800_000);
     }
-    s.m.read().media.wait_decoding();
-    s.take_decoded_pictures();
+    decoded(&mut s);
     s
 }
 
@@ -273,8 +272,7 @@ pub fn composer() -> Teams {
     if let Some(image) = shot {
         s.paste_into_composer(Pane::Main, &rune::ClipboardContent::new("").with_image(image));
     }
-    s.m.read().media.wait_decoding();
-    s.take_decoded_pictures();
+    decoded(&mut s);
     s
 }
 
@@ -397,13 +395,18 @@ pub fn fixture_gifs(n: usize) -> Vec<teams_core::api::models::Gif> {
         .collect()
 }
 
+/// The pictures given to `s` decoded, and in it.
+pub(crate) fn decoded(s: &mut Teams) {
+    s.m.read().media.wait_decoding();
+    s.take_decoded_pictures();
+}
+
 /// `s` with `pictures` come and decoded, as scenes show them.
 pub(crate) fn with_pictures(mut s: Teams, pictures: Vec<(crate::media::Pic, Vec<u8>)>) -> Teams {
     for (pic, bytes) in pictures {
         s.on_picture(&pic, Ok(Some(bytes)));
     }
-    s.m.read().media.wait_decoding();
-    s.take_decoded_pictures();
+    decoded(&mut s);
     s
 }
 
@@ -425,8 +428,7 @@ pub fn notes_shown() -> Teams {
     pictures.extend(reaction_art());
     let mut s = with_pictures(notes(), pictures);
     s.m.write().media.strip_fetched(&Pic::Emoji("laugh".to_owned()), Ok(emoji_strip(40, 8)));
-    s.m.read().media.wait_decoding();
-    s.take_decoded_pictures();
+    decoded(&mut s);
     s
 }
 
@@ -592,8 +594,7 @@ pub const SCENES: &[crate::testing::Scene] = &[
         for id in ["fx-nora", "fx-felix"] {
             s.on_picture(&crate::Pic::Avatar(id.into()), Ok(Some(crate::fixture_art::portrait(id, 64))));
         }
-        s.m.read().media.wait_decoding();
-        s.take_decoded_pictures();
+        decoded(s);
         // Show the same rows in the narrow drawer and the wide sidebar.
         s.ui.shell.layout_sidebar(432.0, true);
         s.set_sidebar_collapsed(false, &mut rune::Tx::default());
@@ -677,8 +678,7 @@ pub const SCENES: &[crate::testing::Scene] = &[
             }
         }
         s.on_picture(&crate::media::Pic::Message("fx-own-picture".to_owned()), Ok(Some(crate::fixture_art::landscape("fx-own-picture", 600, 300))));
-        s.m.read().media.wait_decoding();
-        s.take_decoded_pictures();
+        decoded(s);
         s.start_edit(Pane::Main, "1793184720027");
     }),
     ("delete-confirm", |s| {
@@ -828,8 +828,7 @@ pub const SCENES: &[crate::testing::Scene] = &[
         let path = std::path::PathBuf::from("/fixtures/Party Parrot.png");
         s.on_picture(&crate::media::Pic::Local(path.to_string_lossy().into_owned()), Ok(Some(crate::fixture_art::emoji(64))));
         s.on_emoji_picture_picked(Ok(Some(path)));
-        s.m.read().media.wait_decoding();
-        s.take_decoded_pictures();
+        decoded(s);
     }),
     ("upload-local-emoji", |s| {
         *s = notes_shown();
@@ -901,7 +900,7 @@ pub const SCENES: &[crate::testing::Scene] = &[
     ("call-notice", crate::overlay_scenes::call_notice),
     // A channel's thread, its Files tab, the Activity view, a drag in the
     // sidebar (`panel_scenes`).
-    ("thread", crate::panel_scenes::scene_thread),
+    ("thread", |s| *s = crate::panel_scenes::thread()),
     ("team-drafts", |s| {
         *s = crate::panel_scenes::thread();
         s.m.write().prefs.teams_in_sidebar = Some(false);
@@ -910,12 +909,13 @@ pub const SCENES: &[crate::testing::Scene] = &[
         let feed = r#"{"version":1,"drafts":[{"id":"build","conversation":"19:fx-eng-builds@thread.tacv2","text":"The build is ready for review."}]}"#;
         s.receive_draft_feed(teams_model::suggested::Feed::parse(feed).unwrap_or_else(|error| panic!("draft fixture: {error}")));
     }),
-    ("files", crate::panel_scenes::scene_files),
-    ("files-folder", crate::panel_scenes::scene_files_folder),
+    ("files", |s| *s = crate::panel_scenes::files()),
+    ("files-folder", |s| *s = crate::panel_scenes::files_folder()),
     ("activity", crate::panel_scenes::scene_activity),
     ("activity-reaction", crate::panel_scenes::scene_activity_reaction),
     ("activity-days", crate::panel_scenes::scene_activity_days),
-    ("activity-stack", crate::panel_scenes::scene_activity_stack),
+    // What waits on you, listed over the chats.
+    ("activity-stack", |s| *s = crate::panel_scenes::with_activity()),
     ("sidebar-drag", crate::panel_scenes::scene_sidebar_drag),
     ("calendar", crate::cal_scenes::calendar),
     ("calendar-week", crate::cal_scenes::calendar_week),
@@ -1041,11 +1041,12 @@ pub const SCENES: &[crate::testing::Scene] = &[
     // it (its first picture, paused) and over the window, playing on (for
     // a window's `--native --trace`), a meeting recording's recap, the
     // Recordings view and a recording open in it.
-    ("video-card", crate::rec_scenes::scene_video_card),
-    ("video-inline", crate::rec_scenes::scene_video_inline),
-    ("video-over", crate::rec_scenes::scene_video_over),
-    ("video-playing", crate::rec_scenes::scene_video_playing),
-    ("recap", crate::rec_scenes::scene_recap),
+    ("video-card", |s| *s = crate::rec_scenes::notes_with_media()),
+    ("video-inline", |s| crate::rec_scenes::video_playing(s, true, false)),
+    ("video-over", |s| crate::rec_scenes::video_playing(s, false, false)),
+    // Playing, for a window's run (`--native --trace`).
+    ("video-playing", |s| crate::rec_scenes::video_playing(s, true, true)),
+    ("recap", |s| *s = crate::rec_scenes::recap()),
     ("recordings", crate::rec_scenes::scene_recordings),
     ("recordings-grid", |s| {
         crate::rec_scenes::scene_recordings(s);

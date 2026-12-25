@@ -15,6 +15,7 @@ use anomaly_rune_ui::{Button, ButtonSize, ButtonTone};
 use rune_kit::ListRow;
 use teams_model::{AppView, EventVm, calendar::events_on};
 
+use super::card::{shown_subject, span_words};
 use crate::icons;
 use crate::look::{self, Look};
 use crate::state::Teams;
@@ -168,21 +169,6 @@ impl Teams {
             self.open_event(event);
         }
     }
-}
-
-/// "9:00 – 9:30 AM": the half of the day said once where both ends share it.
-fn span_words(from: NaiveDateTime, to: NaiveDateTime) -> String {
-    let same_half = from.format("%p").to_string() == to.format("%p").to_string();
-    format!("{} – {}", from.format(if same_half { teams_core::clock::compact() } else { teams_core::clock::time() }), to.format(teams_core::clock::time()))
-}
-
-/// A cancelled meeting's subject without the service's "Canceled: " (its
-/// row says so itself).
-fn shown_subject(e: &EventVm) -> &str {
-    if !e.cancelled {
-        return &e.subject;
-    }
-    e.subject.strip_prefix("Canceled: ").or_else(|| e.subject.strip_prefix("Canceled event: ")).unwrap_or(&e.subject)
 }
 
 /// Meetings that overlap are a group, listed together under a line that

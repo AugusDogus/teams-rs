@@ -204,10 +204,7 @@ fn copy_book_for(
     };
     let messages = conv.map(|c| c.messages()).unwrap_or(&[]);
     let book = Rc::new(if streamer.is_some() {
-        let sidebar = &model.sidebar;
-        let chats = sidebar.folders.iter().flat_map(|f| f.chats.iter()).chain(sidebar.recent.iter());
-        let known = teams_model::streamer::known_names(me_name, messages, sidebar.names.values(), chats);
-        CopyBook::redacted(messages, me_name, &sidebar.names, &known)
+        CopyBook::redacted(messages, me_name, &model.sidebar.names, &crate::streamer::known_names_in(&model, pane))
     } else {
         CopyBook::new(messages, me_name, &model.sidebar.names)
     });

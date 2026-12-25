@@ -229,8 +229,7 @@ pub fn with_activity() -> Teams {
     for id in ["fx-lena", "fx-tomas", "fx-mira", "fx-sam", "fx-priya", "fx-me"] {
         s.on_picture(&Pic::Avatar(id.to_owned()), Ok(Some(crate::fixture_art::portrait(id, 64))));
     }
-    s.m.read().media.wait_decoding();
-    s.take_decoded_pictures();
+    crate::scenes::decoded(&mut s);
     s
 }
 
@@ -239,18 +238,6 @@ pub fn activity() -> Teams {
     let mut s = with_activity();
     s.show_view(teams_model::AppView::Activity);
     s
-}
-
-pub fn scene_thread(s: &mut Teams) {
-    *s = thread();
-}
-
-pub fn scene_files(s: &mut Teams) {
-    *s = files();
-}
-
-pub fn scene_files_folder(s: &mut Teams) {
-    *s = files_folder();
 }
 
 /// The feed, its reaction's art come.
@@ -297,12 +284,6 @@ pub fn scene_activity_days(s: &mut Teams) {
     *s = crate::scenes::with_pictures(std::mem::replace(s, crate::scenes::fixtures()), crate::scenes::reaction_art());
 }
 
-/// The chats with what is waiting on you listed over them (the stack
-/// over the foot holds meeting reminders only: the `reminders` scene).
-pub fn scene_activity_stack(s: &mut Teams) {
-    *s = with_activity();
-}
-
 pub(crate) fn notification_bot(s: &mut Teams) {
     use teams_core::api::client::{BotIcon, BotProfile};
     use teams_core::api::models::MessagesPage;
@@ -330,6 +311,5 @@ pub(crate) fn notification_bot(s: &mut Teams) {
     };
     s.on_bots(Ok(std::collections::HashMap::from([("28:fx-studio".into(), bot)])));
     s.on_picture(&Pic::Message("fx-studio-icon".into()), Ok(Some(crate::fixture_art::landscape("studio", 64, 64))));
-    s.m.read().media.wait_decoding();
-    s.take_decoded_pictures();
+    crate::scenes::decoded(s);
 }

@@ -86,15 +86,18 @@ pub(super) fn answer_said(e: &EventVm) -> &'static str {
     }
 }
 
+/// "9:00 – 9:30 AM": the half of the day said once where both ends share it.
+pub(super) fn span_words(from: chrono::NaiveDateTime, to: chrono::NaiveDateTime) -> String {
+    let same_half = from.format("%p").to_string() == to.format("%p").to_string();
+    format!("{} – {}", from.format(if same_half { teams_core::clock::compact() } else { teams_core::clock::time() }), to.format(teams_core::clock::time()))
+}
+
 /// An event's whole time, as its tooltip and a card with the room say it:
 /// "9:00 – 9:30 AM", the first half-day mark left out when both ends
 /// share it.
 pub(super) fn whole_range(e: &EventVm) -> String {
     match (e.start, e.end) {
-        (Some(s), Some(en)) => {
-            let same_half = s.format("%p").to_string() == en.format("%p").to_string();
-            format!("{} – {}", s.format(if same_half { teams_core::clock::compact() } else { teams_core::clock::time() }), en.format(teams_core::clock::time()))
-        }
+        (Some(s), Some(en)) => span_words(s.naive_local(), en.naive_local()),
         (Some(s), None) => s.format(teams_core::clock::time()).to_string(),
         _ => String::new(),
     }

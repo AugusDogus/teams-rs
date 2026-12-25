@@ -24,10 +24,9 @@ use rune_kit::{ControlSize, ListRow};
 use teams_core::util::PreviewIcon;
 use teams_model::{ChatVm, DraftRowVm, SideRow, TeamVm, ThreadRowVm};
 
-use crate::avatar::{self, Disc, Face};
+use crate::avatar::{self, Face, FaceState};
 use crate::icons;
 use crate::look::{self, Look};
-use crate::media::{Pic, Picture};
 use crate::menus::MenuTarget;
 use crate::sidebar_drag::{Dragged, DropMark, DropRow, marked, user_section};
 use crate::state::{Model, Pane, RECENT_PAGE, Teams};
@@ -668,62 +667,6 @@ impl RelAge {
             RelAge::Hours(n) => format!("{n}h"),
             RelAge::Days(n) => format!("{n}d"),
             RelAge::Weeks(n) => format!("{n}w"),
-        }
-    }
-}
-
-/// Borrowed avatar inputs hashed by `memo`; converted into `Face` only on miss.
-#[derive(Hash)]
-#[cfg_attr(not(target_arch = "wasm32"), expect(clippy::large_enum_variant, reason = "Hash borrowed avatar inputs on the stack without allocating per visible group on every render."))]
-enum FaceState<'a> {
-    Meeting,
-    Group {
-        members_label: &'a str,
-        ids: &'a [String],
-        pics: [Option<Picture>; 3],
-    },
-    One {
-        key: &'a str,
-        pic: Option<Picture>,
-    },
-}
-
-impl<'a> FaceState<'a> {
-    fn of(chat: &'a ChatVm, model: &Model) -> FaceState<'a> {
-        let media = &model.media;
-        if chat.is_meeting() {
-            return FaceState::Meeting;
-        }
-        if chat.user_id.is_none() && chat.member_ids.len() >= 2 {
-            let ids = &chat.member_ids[..chat.member_ids.len().min(3)];
-            let pics = std::array::from_fn(|k| ids.get(k).and_then(|id| media.picture(&Pic::Avatar(id.clone()))));
-            return FaceState::Group { members_label: &chat.members_label, ids, pics };
-        }
-        let pic = avatar::chat_picture(chat, model);
-        FaceState::One { key: chat.user_id.as_deref().unwrap_or(chat.id.as_str()), pic }
-    }
-
-    fn to_face(&self, chat: &ChatVm) -> Face {
-        match self {
-            FaceState::Meeting => Face::Meeting,
-            FaceState::Group { members_label, ids, pics } => {
-                let mut names = members_label.split(", ");
-                let members = ids
-                    .iter()
-                    .zip(pics.iter())
-                    .map(|(id, picture)| Disc {
-                        name: names.next().unwrap_or("?").to_owned(),
-                        key: id.clone(),
-                        picture: picture.clone(),
-                    })
-                    .collect();
-                Face::Group(members)
-            }
-            FaceState::One { key, pic } => Face::One(Disc {
-                name: chat.title.clone(),
-                key: (*key).to_owned(),
-                picture: pic.clone(),
-            }),
         }
     }
 }
