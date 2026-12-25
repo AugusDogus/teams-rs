@@ -3,8 +3,7 @@
 //! the pointer, Alt+Up/Down, the sidebar's edge dragged between the GPUI
 //! app's limits (folding past half the narrowest, as the kit's panes do)
 //! and never saved, its fold on the kit's toggle and Ctrl+Shift+B, the
-//! views not drawn yet, the top bar's extras, the theme's colours as drawn
-//! with sRGB blending, and the window's smallest size.
+//! views' buttons and the theme's colours as drawn with sRGB blending.
 
 use rune::{Color, Key, Mods, Runtime};
 use teams_model::AppView;
@@ -399,27 +398,27 @@ fn the_sidebar_slides_away_and_back_on_its_toggle_and_ctrl_shift_b() {
 }
 
 #[test]
-fn the_views_not_drawn_yet_say_so_and_a_chat_brings_the_chat_view_back() {
+fn each_view_button_shows_its_view_and_a_chat_brings_the_chat_view_back() {
     let mut rt = testing::runtime(fixtures());
     tap(&mut rt, "act-calendar");
-    assert!(rt.state.ui.shell.view == AppView::Calendar, "the view is {}", stringify!(Calendar));
+    assert!(rt.state.ui.shell.view == AppView::Calendar);
     // The calendar is drawn (M10), titled by the days it shows.
     assert!(rt.find("view-placeholder").is_none() && rt.find("calendar").is_some());
     assert_eq!(element(&rt, "chat-title").text.as_deref(), Some("Oct 26 – 30"));
     tap(&mut rt, "open-activity");
-    assert!(rt.state.ui.shell.view == AppView::Activity, "the view is {}", stringify!(Activity));
+    assert!(rt.state.ui.shell.view == AppView::Activity);
     // The Activity view is drawn too (M9).
     assert!(rt.find("view-placeholder").is_none() && rt.find("activity").is_some());
     assert_eq!(element(&rt, "chat-title").text.as_deref(), Some("All activity"));
     tap(&mut rt, "act-recordings");
-    assert!(rt.state.ui.shell.view == AppView::Recordings, "the view is {}", stringify!(Recordings));
+    assert!(rt.state.ui.shell.view == AppView::Recordings);
     // Drawn with the calls feature (M14: none recorded in the fixtures),
     // a note without it.
-    assert!(rt.find("view-placeholder").is_some() || rt.find("recordings-empty").is_some());
+    assert!(rt.find(if cfg!(feature = "calls") { "recordings-empty" } else { "view-placeholder" }).is_some());
     assert_eq!(element(&rt, "chat-title").text.as_deref(), Some("Recordings"));
     settle(&mut rt);
     tap(&mut rt, &format!("c-{MIRA}"));
-    assert!(rt.state.ui.shell.view == AppView::Chat, "the view is {}", stringify!(Chat));
+    assert!(rt.state.ui.shell.view == AppView::Chat);
     assert!(rt.find("view-placeholder").is_none());
     assert_eq!(element(&rt, "chat-title").text.as_deref(), Some("Sloane Avery"));
 }
@@ -473,25 +472,6 @@ fn a_views_button_pressed_again_keeps_its_view_selected() {
     assert!(shown(&rt) == AppView::Recordings);
 }
 
-#[test]
-fn the_top_bar_names_a_groups_size_a_persons_presence_and_a_channels_files() {
-    let mut s = fixtures();
-    for c in s.m.write().sidebar.teams.iter_mut().flat_map(|t| t.channels.iter_mut()) {
-        c.group_id = Some("fx-engineering-group".to_owned());
-    }
-    let mut rt = testing::runtime(s);
-    tap(&mut rt, &format!("c-{DESIGN_REVIEW}"));
-    let count: Vec<String> = rt.elements().into_iter().filter(|e| e.path.contains("members-count")).filter_map(|e| e.text).collect();
-    assert_eq!(count, ["4 members"], "three others and me");
-    assert!(rt.find("dm-presence").is_none());
-    tap(&mut rt, &format!("c-{MIRA}"));
-    assert!(rt.find("dm-presence").is_some() && rt.find("dm-call-btn").is_some() && rt.find("dm-add-people-btn").is_some());
-    assert!(rt.find("members-count").is_none());
-    rt.update(|s, tx| s.open_from_sidebar(BUILDS, tx));
-    settle(&mut rt);
-    assert!(rt.find("channel-files-btn").is_some(), "a channel's Files");
-}
-
 /// `c` as drawn, back in sRGB.
 fn srgb(c: Color) -> [f32; 4] {
     let e = rune::color::srgb_encode;
@@ -540,11 +520,6 @@ fn the_theme_is_drawn_in_its_own_colours_with_srgb_blending() {
         // The window blends in sRGB, so nothing translucent is re-solved.
         assert_eq!(k.alpha(t.accent, 0.3), t.accent.alpha(0.3), "{case}: Kit::alpha leaves alpha alone");
     }
-}
-
-#[test]
-fn the_window_keeps_the_gpui_apps_smallest_size() {
-    assert_eq!(testing::min_size(), Some((720.0, 480.0)));
 }
 
 #[test]

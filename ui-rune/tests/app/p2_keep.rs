@@ -28,8 +28,7 @@ fn the_live_copy_keeps_what_it_fetches_and_an_observer_nothing() {
         s.on_picture(&pic, Ok(Some(png.clone())));
         assert_eq!(s.m.read().media.keep.kept(name), Some(png.clone()), "{name}");
     }
-    s.on_picture(&Pic::LinkThumb("https://example.com/x.png".to_owned()), Ok(Some(png.clone())));
-    assert!(s.m.read().media.keep.kept("img/https:__example.com_x.png").is_none());
+    assert_eq!(Pic::LinkThumb("https://example.com/x.png".to_owned()).cache_name(), None, "a link's picture is never kept");
     // The emoji files, as the GPUI app writes them.
     let catalog: teams_core::api::models::EmojiCatalog = serde_json::from_value(serde_json::json!({ "categories": [{ "id": "people", "title": "People", "emoticons": [] }] })).unwrap_or_default();
     s.on_emoji_catalog(Ok(catalog.clone()));

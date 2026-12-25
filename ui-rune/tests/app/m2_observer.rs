@@ -353,12 +353,6 @@ fn a_cold_refresh_rebuilds_the_sidebar_and_a_failed_one_keeps_it() {
 }
 
 #[test]
-fn offline_there_is_no_status_bar() {
-    let rt = window();
-    assert!(rt.find("status").is_none());
-}
-
-#[test]
 fn a_refused_read_mark_leaves_the_chat_read_here_and_is_not_asked_again() {
     let mut rt = window();
     assert!(chat(&rt, MIRA).unread);

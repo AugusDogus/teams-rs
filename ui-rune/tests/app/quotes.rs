@@ -233,6 +233,7 @@ fn a_drafts_words_are_previewed_as_they_would_be_sent() {
     // words plain, not `> ` lines among others in one colour.
     let mut feed = teams_model::suggested::Feed::parse(include_str!("../fixtures/drafts/design-review.json")).unwrap_or_else(|e| panic!("draft fixture: {e}"));
     let mut second = feed.drafts[0].clone();
+    let first = feed.drafts[0].id.clone();
     feed.drafts[0].text = "> 1. Who is on call?\nRhys.\n> 2. Is the fix in?\nNo.".into();
     second.id = "another".into();
     feed.drafts.push(second);
@@ -243,10 +244,10 @@ fn a_drafts_words_are_previewed_as_they_would_be_sent() {
     rt.update(move |s, _| s.receive_draft_feed(feed));
     settle(&mut rt);
     // Two drafts: the list, opened, shows the first one's words.
-    rt.update(|s, _| {
+    rt.update(move |s, _| {
         let c = s.composer_mut(Pane::Main);
         c.suggestions_folded = false;
-        c.previewed_suggestion = Some(c_first());
+        c.previewed_suggestion = Some(first.clone());
     });
     settle(&mut rt);
     let t = Look::current();
@@ -259,17 +260,12 @@ fn a_drafts_words_are_previewed_as_they_would_be_sent() {
     assert!(!inside.iter().any(|e| e.text.as_deref().is_some_and(|text| text.contains("> "))), "no marker left as text");
 }
 
-fn c_first() -> String {
-    teams_model::suggested::Feed::parse(include_str!("../fixtures/drafts/design-review.json")).map(|f| f.drafts[0].id.clone()).unwrap_or_default()
-}
-
 #[test]
 fn red_words_are_drawn_red_in_a_message_and_in_the_box_and_the_shortcut_marks_them() {
     // Ours, sent: an item as it was written, our answer under it in the
     // official client's font colour.
     let mut rt = testing::runtime(testing::quotes_of("1. Top\n  1. Under\n  ==Yes, by noon.==\n  2. Next\n  ==No.=="));
     settle(&mut rt);
-    let t = Look::current();
     let sent = rt.state.message_in(Pane::Main, "1793185620032").unwrap_or_else(|| panic!("our message"));
     assert!(sent.html.contains("<span style=\"color:#B6424C\">Yes, by noon.</span>"), "{}", sent.html);
     assert!(sent.html.contains("&nbsp;&nbsp;1. Under"), "the nesting kept: {}", sent.html);
@@ -280,11 +276,17 @@ fn red_words_are_drawn_red_in_a_message_and_in_the_box_and_the_shortcut_marks_th
     }
     let words = rt.elements().into_iter().find(|e| e.path.contains("/m-1793185620032/") && e.text.as_deref().is_some_and(|w| w.contains("Yes, by noon."))).unwrap_or_else(|| panic!("the message's words"));
     assert!(words.text.as_deref().is_some_and(|w| w.contains("\u{a0}\u{a0}1. Under")), "the indent drawn: {:?}", words.text);
-    let _ = t;
+    // A run in another colour gives the text a second glyph colour.
+    let inks = |rt: &Runtime<Teams>, [x, y, w, h]: [f32; 4]| crate::window_paint(rt)
+        .filter(|i| i.kind() == Some(rune::render::Kind::Glyph) && i.rect[0] >= x - 1.0 && i.rect[0] <= x + w && i.rect[1] >= y - 1.0 && i.rect[1] <= y + h)
+        .map(|i| i.fill.map(f32::to_bits)).collect::<std::collections::HashSet<_>>().len();
+    assert_eq!(inks(&rt, words.rect), 2, "the answers in red, the rest in the text's colour");
 
     // Typed: Ctrl+Shift+R wraps the selection.
     let mut rt = scene("compose");
     typed(&mut rt, "item\nanswer", 5, 11);
     press(&mut rt, Key::Command('r'), CTRL_SHIFT);
     assert_eq!(text(&rt), "item\n==answer==");
+    settle(&mut rt);
+    assert!(inks(&rt, testing::element(&rt, "composer-input").rect) >= 2, "red in the box too");
 }

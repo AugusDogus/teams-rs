@@ -574,7 +574,7 @@ fn meeting_window_prejoin_uses_a_flat_toolbar_with_reachable_window_controls_and
     {
         let close = testing::element(&mt, "wc-close");
         assert!(close.rect[2] > 0.0 && close.rect[3] > 0.0, "window close button is laid out");
-        // Not blocked by a modal trap: clicking wc-close hits it without cancelling via modal backdrop.
+        // Not under a modal's trap.
         assert!(testing::element(&mt, "prejoin-card").role != "dialog", "flat canvas layout, not a nested modal dialog");
     }
     // Opening a picker and pressing Escape closes the picker first, then a second Escape cancels pre-join.

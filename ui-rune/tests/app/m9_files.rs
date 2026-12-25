@@ -45,7 +45,7 @@ fn a_folder_opens_in_place_and_the_path_goes_back_up() {
     let mut rt = shown(files());
     let rows = keys(&rt, "file-");
     assert_eq!(rows, fixture_drive().iter().map(|e| format!("file-{}", e.id)).collect::<Vec<_>>());
-    assert_eq!(element(&rt, "files-path").key.as_deref(), Some("files-path"));
+    element(&rt, "files-path");
     let folder = element(&rt, "file-fx-folder-postmortems");
     assert_eq!(folder.role, "listitem");
     assert!(folder.label.as_deref().is_some_and(|name| name.starts_with("Postmortems, 3 items")));

@@ -627,7 +627,8 @@ fn a_meeting_s_join_and_chat_are_offered_in_its_sheet() {
         assert!(rt.find(key).is_some(), "{key}");
     }
     // (Joining is the button's: the invitation doesn't repeat it.)
-    assert!(rt.find("ev-dlg-join-link").is_none());
+    let sheet = format!("{}/", testing::element(&rt, "event-sheet").path);
+    assert!(!rt.elements().iter().any(|e| e.path.starts_with(&sheet) && e.text.as_deref().is_some_and(|text| text.contains("meetup-join"))));
     // Who else is coming is a line that unfolds to the list.
     tap(&mut rt, "ev-dlg-attendees");
     settle(&mut rt);

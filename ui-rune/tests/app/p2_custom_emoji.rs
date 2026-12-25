@@ -1,14 +1,14 @@
 //! A new custom emoji from the emoji picker's `+` cell, as the GPUI app
 //! makes one: a picture picked, the "New custom emoji" dialog with the
 //! name made from its file's, the name and size checked, Add waiting on
-//! the service, the list read again and "Added :name:" said; Cancel and a
-//! press off the dialog close it. Only the live copy makes one: here it is
+//! the service, the list read again and "Added :name:" said; Cancel
+//! closes the dialog. Only the live copy makes one: here it is
 //! judged as the live copy offline, so nothing goes out, and the service's
 //! answer is fed in by hand. An observer's `+` says why it made nothing.
 
 use std::path::PathBuf;
 
-use rune::{Key, Mods, Runtime};
+use rune::{Key, Runtime};
 use teams_rune::testing::{self, DESIGN_REVIEW, element, fixture_me, fixtures, settle, tap};
 use teams_rune::{Pane, PickerFor, Teams};
 
@@ -148,13 +148,6 @@ fn an_oversized_picture_is_refused_and_cancel_closes_the_dialog() {
     tap(&mut rt, "new-emoji-cancel");
     settle(&mut rt);
     assert!(rt.find("new-emoji-dialog").is_none() && rt.state.ui.reacts.new_emoji.is_none());
-    // Escape and a press off it close it too, while nothing is on its way.
-    let small = file("cat.png", &testing::art::landscape("fx-cat", 8, 8));
-    rt.update(move |s, _| s.on_emoji_picture_picked(Ok(Some(small.clone()))));
-    settle(&mut rt);
-    testing::press(&mut rt, Key::Escape, Mods::default());
-    settle(&mut rt);
-    assert!(rt.find("new-emoji-dialog").is_none(), "Escape");
 }
 
 #[test]

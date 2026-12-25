@@ -236,7 +236,7 @@ fn a_thread_row_has_its_line_and_its_hover_unread_and_open_states() {
     assert!((text.rect[0] - channel_name).abs() < 0.5, "its words at {} under the channel's name at {channel_name}", text.rect[0]);
     assert!((text.rect[1] + text.rect[3] / 2.0 - plate.rect[1] - plate.rect[3] / 2.0).abs() < 0.5, "thread label centered");
     assert_eq!(plate.label.as_deref().map(|l| l.ends_with(", unread")), Some(true), "said as unread: {:?}", plate.label);
-    assert!(same(plate.fill, Color::TRANSPARENT) || plate.fill.a == 0.0, "no ground at rest: {:?}", plate.fill);
+    assert!(plate.fill.a == 0.0, "no ground at rest: {:?}", plate.fill);
     // Under the pointer its plate lights.
     let (x, y) = (plate.rect[0] + plate.rect[2] / 2.0, plate.rect[1] + plate.rect[3] / 2.0);
     rt.pointer_move(x, y);

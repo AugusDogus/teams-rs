@@ -209,7 +209,7 @@ fn a_message_menu_offers_what_the_gpui_apps_does() {
         assert!(rt.find(row).is_some(), "{row}");
     }
     assert!(rt.find("msg-menu-copy").is_none(), "nothing selected, no Copy");
-    assert!(rt.find("msg-menu-open-link").is_none(), "the GPUI app's menu copies the link only");
+    assert!(testing::find_label(&rt, "menuitem", "Open link").is_none(), "the GPUI app's menu copies the link only");
     tap(&mut rt, "msg-menu-copy-message");
     let m = rt.state.message_in(Pane::Main, MINE_LINK).expect("the message");
     assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(rt.state.message_copy_text(&m).as_str()));

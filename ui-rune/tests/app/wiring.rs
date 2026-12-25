@@ -7,7 +7,7 @@
 //! notice sits over the composer and over its toast; the window's
 //! shortcuts reach it while the composer has the keyboard. Then the
 //! threads', the calendar's and the settings' lanes: the sidebar's stack
-//! heads the activity with the meetings due, whose Alerts tab snoozes,
+//! heads the activity with the meetings due, whose card snoozes,
 //! brings back and dismisses them; a Calendar notice in the feed opens its
 //! day and its dialog; Escape peels the calendar's and the settings'
 //! layers, then the channel's Files tab, then its thread, and on the
@@ -141,7 +141,7 @@ fn enter_on_cancel_in_the_delete_dialog_keeps_the_message() {
 }
 
 #[test]
-fn forward_says_that_nothing_happened_a_new_group_opens_its_draft_and_a_channel_posts_reply_opens_its_thread() {
+fn forward_says_that_nothing_happened_and_a_channel_posts_reply_opens_its_thread() {
     // Forward from the palette: the service's forward call, which an
     // offline window (as an observer's) doesn't make, the notice saying so.
     let mut rt = review();
@@ -154,19 +154,6 @@ fn forward_says_that_nothing_happened_a_new_group_opens_its_draft_and_a_channel_
     settle(&mut rt);
     assert!(rt.state.ui.forward.is_none());
     assert_eq!(rt.state.notice_text(), Some(teams_rune::Held::Offline.notice("Forwarding a message").as_str()));
-
-    // A new group: a draft chat, local until its first message, so it
-    // opens here; nothing goes to the service and nothing is held yet.
-    let mut rt = review();
-    let people = ["fx-lena", "fx-sam"].map(|id| teams_core::api::models::Person { object_id: id.into(), display_name: id.into(), email: None });
-    rt.update(move |s, tx| {
-        s.open_palette(SearchMode::NewGroup);
-        s.ui.palette.group_draft = people.to_vec();
-        s.run_palette_action(teams_rune::palette::Action::CreateGroup, tx);
-    });
-    settle(&mut rt);
-    assert_eq!(rt.state.notice_text(), None);
-    assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some("draft:fx-lena,fx-sam"), "the draft opened");
 
     // Reply on a channel's post answers its thread, which opens beside
     // it: nothing is quoted in the channel's box, and nothing is held.

@@ -118,11 +118,7 @@ fn menu_from(rt: &Runtime<Teams>, x: f32, y: f32) -> bool {
     let [mx, my, mw, mh] = element(rt, "snooze-menu").rect;
     let hangs = (my - y).abs() < 1.0 || (my + mh - y).abs() < 1.0;
     let beside = (mx - x).abs() < 1.0 || (mx + mw - x).abs() < 1.0;
-    if !(beside && hangs) {
-        eprintln!("the menu at {:?}, the point {x},{y}", element(rt, "snooze-menu").rect);
-        return false;
-    }
-    true
+    beside && hangs
 }
 
 #[test]

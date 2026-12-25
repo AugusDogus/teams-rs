@@ -259,16 +259,11 @@ fn m11_a_command_off_its_defaults_is_marked_and_a_shared_shortcut_warned_of() {
     assert!(rt.find(&format!("keybind-{search}-0-custom")).is_none() && rt.find(&format!("keybind-{search}-0-conflict")).is_none());
 }
 
-/// The texts of the element keyed `key`'s own subtree, first to last.
-fn says(rt: &Runtime<Teams>, key: &str) -> Vec<String> {
-    texts_in(rt, key)
-}
-
 #[test]
 fn m23_general_groups_settings_and_explains_what_streamer_mode_hides() {
     let mut rt = scene("chat");
     open_settings(&mut rt, SettingsPage::General);
-    let page = says(&rt, "settings-page");
+    let page = texts_in(&rt, "settings-page");
     let at = |words: &str| page.iter().position(|t| t == words).unwrap_or_else(|| panic!("{words:?} on the page: {page:?}"));
     // Four headed groups, in the GPUI app's order, each over its rows.
     let order = [
@@ -314,7 +309,7 @@ fn m9_the_calls_page_has_its_groups_the_test_row_and_the_speech_models_row() {
     let mut rt = scene("chat");
     rt.update(|s, _| s.m.write().prefs.record_calls = true);
     open_settings(&mut rt, SettingsPage::Calls);
-    let page = says(&rt, "settings-page");
+    let page = texts_in(&rt, "settings-page");
     let at = |words: &str| page.iter().position(|t| t == words).unwrap_or_else(|| panic!("{words:?} on the page: {page:?}"));
     let order = ["Devices", "Microphone", "Speaker", "Test microphone and speaker", "Camera", "You can choose different devices before joining each call.", "Video", "Background", "Preview", "Recording", "Record automatically", "Record to"];
     let places: Vec<usize> = order.iter().map(|words| at(words)).collect();
@@ -332,7 +327,7 @@ fn m9_the_calls_page_has_its_groups_the_test_row_and_the_speech_models_row() {
     // The speech model, not here: titled, with Download (which only the
     // live copy can press).
     reveal(&mut rt, "speech-model");
-    let model = says(&rt, "speech-model");
+    let model = texts_in(&rt, "speech-model");
     assert_eq!(model.first().map(String::as_str), Some("The speech model is not downloaded"));
     assert_eq!(model.get(1).map(String::as_str), Some("Transcripts need it (731 MB). It is fetched when a recording is ready for it, or now."));
     assert_eq!(element(&rt, "speech-model-fetch").label.as_deref(), Some("Download"));
@@ -380,7 +375,7 @@ fn m12_the_agents_page_gives_the_address_and_says_whether_it_listens() {
     // agents teams-client let in listed.
     let rt = scene("settings-agents");
     assert!(rt.find("row-mcp-address").is_none() && rt.find("mcp-owner-note").is_some());
-    let page = says(&rt, "settings-page");
+    let page = texts_in(&rt, "settings-page");
     let at = |words: &str| page.iter().position(|t| t == words).unwrap_or_else(|| panic!("{words:?} on the page: {page:?}"));
     assert!(at("Server") < at("MCP server") && at("MCP server") < at("Connected agents") && at("Connected agents") < at("Draft feed"));
 
@@ -398,12 +393,12 @@ fn m12_the_agents_page_gives_the_address_and_says_whether_it_listens() {
     rt.update(|s, _| s.svc.mcp.server = Some(Err("Port unavailable".into())));
     settle(&mut rt);
     assert!(rt.find("mcp-listening").is_none() && rt.find("mcp-address-copy").is_none());
-    assert!(says(&rt, "mcp-not-running").iter().any(|line| line == "Port unavailable"));
+    assert!(texts_in(&rt, "mcp-not-running").iter().any(|line| line == "Port unavailable"));
     tap(&mut rt, "mcp-error-copy");
     assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("Port unavailable"));
     rt.update(|s, _| s.ui.settings.agents = teams_rune::Agents::Listed(Vec::new()));
     settle(&mut rt);
-    let none = says(&rt, "agents-none");
+    let none = texts_in(&rt, "agents-none");
     assert_eq!(none.first().map(String::as_str), Some("No agents connected yet"));
     assert_eq!(element(&rt, "agents-none").role, "status");
     assert!(!none.join(" ").contains("address above"));
@@ -546,7 +541,7 @@ fn k2_delete_on_the_focused_event_asks_once_then_does_it() {
     assert!(asked.starts_with("Press Delete again to delete \u{201c}Pairing\u{201d}."), "{asked}");
     rt.update(|s, _| s.m.write().prefs.streamer_mode = true);
     settle(&mut rt);
-    let shown = says(&rt, "notice").join(" ");
+    let shown = texts_in(&rt, "notice").join(" ");
     assert!(shown.contains("delete this event") && !shown.contains("Pairing"), "{shown}");
     assert!(rt.state.m.read().calendar.events.iter().any(|e| e.id == "fx-ev-pairing"));
     press(&mut rt, Key::Delete, Mods::default());

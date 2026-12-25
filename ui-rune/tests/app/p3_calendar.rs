@@ -38,11 +38,7 @@ fn ringed(rt: &Runtime<Teams>, key: &str) -> bool {
     let [x, y, w, h] = element(rt, key).rect;
     let inside = |r: [f32; 4]| r[0] >= x - 1.0 && r[1] >= y - 1.0 && r[0] + r[2] <= x + w + 1.0 && r[1] + r[3] <= y + h + 1.0;
     let drawn: Vec<_> = crate::window_paint(rt).filter(|i| inside(i.rect)).collect();
-    let ring = drawn.iter().any(|i| i.params[0] > 0.0 && i.border[3] > 0.0);
-    if !ring {
-        eprintln!("{key} at {:?}: {:?}", [x, y, w, h], drawn.iter().map(|i| (i.rect, i.params, i.border)).collect::<Vec<_>>());
-    }
-    ring
+    drawn.iter().any(|i| i.params[0] > 0.0 && i.border[3] > 0.0)
 }
 
 #[test]

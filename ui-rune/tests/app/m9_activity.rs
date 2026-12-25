@@ -1,8 +1,8 @@
 //! The Activity view and what counts towards the bell, offline over the
 //! synthetic fixtures and an invented feed: its rows newest first, worded
 //! by where each happened; opening one lands on its message (a reply
-//! inside a thread with the thread open); what the bell's
-//! dot; what waits on you, listed over the chats; and the read marks, which an
+//! inside a thread with the thread open); what lights
+//! the bell's dot; what waits on you, listed over the chats; and the read marks, which an
 //! observer (as an offline window judges) never makes, a user's own being
 //! held with a notice.
 
@@ -58,7 +58,6 @@ fn the_feed_lists_its_rows_newest_first_worded_by_where_each_happened() {
     // The followed thread with an unread reply appears in the sidebar,
     // beside the feed: the view has no list of its own for it.
     assert!(rt.find(&format!("thread-{INCIDENTS}-{INCIDENT_POST}")).is_some());
-    assert!(rt.find(&format!("followed-{INCIDENT_POST}")).is_none());
 }
 
 #[test]
@@ -100,7 +99,7 @@ fn the_view_has_no_tabs_and_the_bell_counts_what_is_unread() {
     assert_eq!(rt.state.activity_unread(), 4);
     // One list, as the GPUI app's: no Feed, Unread and Alerts tabs, and
     // with no reminder ringing nothing over the feed.
-    assert!(rt.find("activity-tabs").is_none() && rt.find("activity-alerts").is_none());
+    assert!(rt.elements().iter().all(|e| e.role != "tab") && rt.find("activity-alerts").is_none());
     assert!(rt.find("activity").is_some());
     assert_eq!(rt.state.unread_badge_count(), (unread_chats + 4 + 1) as u64, "chats, activities and the followed thread");
     assert!(rt.find("activity-dot").is_some(), "the bell carries the dot");

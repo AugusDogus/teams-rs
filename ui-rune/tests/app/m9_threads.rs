@@ -286,8 +286,6 @@ fn the_channel_keeps_its_place_under_its_files_tab_and_a_thread_taking_the_whole
 
 #[test]
 fn a_jump_moves_only_its_own_pane() {
-    // The thread's root is in both panes: a jump to it in the thread
-    // leaves the channel at its newest.
     // The thread's root is in both panes: the channel shows it well down
     // its viewport, and a jump to it in the thread leaves the channel be.
     let mut s = long_channel();

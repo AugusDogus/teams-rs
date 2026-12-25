@@ -2,9 +2,9 @@
 //! 5a99b0f and f2c70b1, offline over the invented fixtures: Today and the
 //! arrows lead, ahead of the title, so a title of another width never
 //! moves them; the views, New and Calendars sit at the bar's right, the
-//! space between moving the window; today's header cell is tinted under a
-//! bar in the accent with its date a filled circle, its column and its
-//! strip of the all-day band tinted, and the dates of days gone by dimmed.
+//! space between moving the window; today is its date's filled
+//! circle and the now line, with no tint, and the dates of days gone by
+//! are dimmed.
 
 use rune::{Color, ElementInfo, Runtime};
 use teams_model::calendar::CalView;
@@ -73,7 +73,8 @@ fn calendar_controls_leave_room_for_the_date_and_arrows() {
         let controls = rect(&rt, "cal-controls");
         assert!(next[0] + next[2] <= date[0] && date[0] + date[2] <= controls[0], "{width}: {next:?} {date:?} {controls:?}");
         assert!(date[2] > 0.0 && !element(&rt, "chat-title").text_cut, "the whole week at {width}: {date:?}");
-        if rt.find("cal-views").is_none() {
+        assert_eq!(rt.find("cal-views").is_none(), width == 960.0, "the views fold away at {width}");
+        if width == 960.0 {
             tap(&mut rt, "cal-list");
             settle(&mut rt);
             tap(&mut rt, "calendar-view-Month");
@@ -161,15 +162,13 @@ fn today_is_marked_and_the_days_gone_by_are_dimmed() {
     // Monday to Friday, the fixtures' today a Wednesday.
     // Today is its date's filled circle and the now line, no tint or bar
     // besides: the events keep the colour.
-    assert!(element(&rt, "cal-day-2").fill.a < 0.01 && rt.find("cal-today-bar").is_none());
+    assert!(element(&rt, "cal-day-2").fill.a < 0.01);
     assert!(is(element(&rt, "cal-date-2").fill, t.accent, 1.0), "its date a filled circle");
     assert_eq!(text_in(&rt, "cal-date-2").text_color, Some(Color::WHITE));
     assert_eq!(text_in(&rt, "cal-date-0").text_color, Some(t.tertiary), "Monday has gone by");
     assert_eq!(text_in(&rt, "cal-date-1").text_color, Some(t.tertiary));
     assert_eq!(text_in(&rt, "cal-date-3").text_color, Some(t.text), "Thursday is to come");
-    // No tint down its column or its strip of the all-day band; the now
-    // line crosses it alone.
-    assert!(rt.find("cal-today-col").is_none() && rt.find("allday-today").is_none());
+    // The now line crosses its column alone.
     let cols = rect(&rt, "cal-cols");
     let now = rect(&rt, "cal-now");
     assert!((now[0] - (cols[0] + 2.0 * cols[2] / 5.0)).abs() < 1.0 && (now[2] - cols[2] / 5.0).abs() < 1.0, "{now:?} in {cols:?}");

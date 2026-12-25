@@ -49,9 +49,11 @@ fn the_top_bars_controls_say_what_they_are() {
         let help = find_label(&rt, "button", label).and_then(|e| e.help);
         assert_eq!(help.as_deref(), Some(label), "a 1:1's {label}, its tooltip its name");
     }
+    assert!(rt.find("dm-presence").is_some() && rt.find("members-count").is_none());
     tap(&mut rt, &format!("c-{DESIGN_REVIEW}"));
     settle(&mut rt);
     assert!(find_label(&rt, "button", "4 members").is_some(), "a group's member count says what it counts");
+    assert!(rt.find("dm-presence").is_none());
     rt.update(|s, tx| s.open_from_sidebar(BUILDS, tx));
     settle(&mut rt);
     assert!(find_label(&rt, "button", "Files").is_some(), "a channel's Files");

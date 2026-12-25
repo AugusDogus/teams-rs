@@ -472,12 +472,12 @@ fn preview_staged_images_locally_without_changing_the_draft() {
 #[test]
 fn a_staged_attachments_mask_says_which_name_it_goes_under() {
     let mut rt = scene("composer");
-    let mask = || "anon-img-0";
-    let help = |rt: &Runtime<Teams>| element(rt, mask()).help.unwrap_or_default();
+    let mask = "anon-img-0";
+    let help = |rt: &Runtime<Teams>| element(rt, mask).help.unwrap_or_default();
     let anonymised = rt.state.composer(Pane::Main).staged.images[0].name.anonymise;
     let (real, made_up) = ("Sent under its real name; click to make one up", "Sent under a made-up name; click to send its real name");
     assert_eq!(help(&rt), if anonymised { made_up } else { real });
-    tap(&mut rt, mask());
+    tap(&mut rt, mask);
     settle(&mut rt);
     assert_eq!(help(&rt), if anonymised { real } else { made_up });
 }
