@@ -254,6 +254,9 @@ pub struct Feed {
     pub edits: Vec<SuggestedEdit>,
     pub reactions: Vec<SuggestedReaction>,
     pub left_out: usize,
+    /// The drafts that are there but could not be read (`left_out` too):
+    /// not withdrawn, so one already in a box stays as it is.
+    pub unreadable: Vec<String>,
 }
 
 /// Why a feed's answer could not be read.
@@ -356,11 +359,13 @@ impl Feed {
         }
         let listed = raw.drafts.len() + raw.edits.len() + raw.reactions.len();
         let filled = |s: Option<String>| s.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        let mut unreadable = Vec::new();
         let drafts: Vec<SuggestedDraft> = raw
             .drafts
             .into_iter()
             .filter_map(|draft| {
-                let draft: RawDraft = serde_json::from_value(draft).ok()?;
+                let id = draft.get("id").and_then(|id| id.as_str()).map(str::to_owned);
+                let draft: RawDraft = serde_json::from_value(draft).inspect_err(|_| unreadable.extend(id)).ok()?;
                 // where_link is also present for existing chats. In those
                 // entries an absent reply_to deliberately means a new post.
                 let explicit = draft.conversation.as_deref().map(str::trim).filter(|s| !s.is_empty() && *s != "0");
@@ -418,7 +423,7 @@ impl Feed {
             reactions.extend(raw.reactions.into_iter().filter_map(SuggestedReaction::parse).filter(|r| ids.insert(r.id.clone())));
         }
         let left_out = listed - drafts.len() - edits.len() - reactions.len();
-        Ok(Feed { source: filled(raw.source).unwrap_or_else(|| "A draft feed".into()), left_out, drafts, edits, reactions })
+        Ok(Feed { source: filled(raw.source).unwrap_or_else(|| "A draft feed".into()), left_out, unreadable, drafts, edits, reactions })
     }
 }
 
@@ -595,5 +600,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!((feed.drafts.len(), feed.drafts[0].id.as_str(), feed.edits.len(), feed.left_out), (1, "a", 0, 3));
+        assert_eq!(feed.unreadable, ["b"], "there, though not to be read");
     }
 }

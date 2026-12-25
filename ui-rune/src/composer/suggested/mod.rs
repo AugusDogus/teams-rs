@@ -321,6 +321,10 @@ impl Teams {
             if self.m.read().compose.suggested.applying.contains(&id) {
                 continue;
             }
+            if feed.unreadable.contains(&id) {
+                log::warn!("draft feed: the entry of the draft {id} in the box could not be read, so the box keeps it as it is");
+                continue;
+            }
             let new = feed.drafts.iter().find(|draft| draft.id == id && draft.is_for(&conversation));
             self.reconcile_draft(&conversation, &id, new);
         }
