@@ -447,7 +447,12 @@ impl Teams {
                         page.text.sequence = page.text.sequence.max(sequence);
                     }
                 }
-                Heard::Stream(NotesEvent::Disconnected) => notes.was_down = true,
+                Heard::Stream(NotesEvent::Disconnected) => {
+                    // What is typed until the page is read again would go
+                    // out at places it no longer has.
+                    notes.was_down = true;
+                    notes.writable = false;
+                }
                 Heard::Stream(NotesEvent::Connected { writable, who, .. }) => {
                     notes.writable = writable;
                     notes.who = who;
@@ -628,5 +633,17 @@ mod tests {
         // Text taken out before the caret: it comes back no further than
         // where the change began.
         assert_eq!(carry_caret("Agenda\nAPEX\n", "Ag\n", 9), 2);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_dropped_socket_takes_no_typing() {
+        use crate::call::scenes as fx;
+        let (mut s, _) = fx::call_of(3);
+        s.show_call_notes(super::CallNotes::shown(fx::MEETING_THREAD.into(), fx::fixture_notes_doc(), Some(fx::fixture_writer())));
+        let tell = s.m.read().call.ui.notes.as_ref().map(|n| n.tell.clone()).expect("notes");
+        assert!(tell.send(super::Heard::Stream(super::NotesEvent::Disconnected)));
+        s.call_notes_poll();
+        assert!(!s.m.read().call.ui.notes.as_ref().expect("notes").writable);
     }
 }
