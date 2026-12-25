@@ -125,7 +125,6 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .child(rune_kit::Divider::horizontal().build(&t.kit))
         .child(body)
         .children((settings.is_none() && s.ui.layers.lightbox.is_none() && !notice_over_window).then(|| main_notice(s, cx)).flatten());
-    let mut bar_floating = Vec::new();
     let inset = (cx.chrome_insets().leading - rail).max(0.0);
     // The kit reserves a drag band above the sidebar's content. On Linux
     // the search starts at the top instead. Keep the band on macOS where
@@ -159,7 +158,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         &t.kit
     };
     let split = split
-        .toolbar(topbar::view(s, &t, main_w, cx, &mut bar_floating))
+        .toolbar(topbar::view(s, &t, main_w, cx))
         .toolbar_in_panel()
         .flat_main(true)
         .hide_sidebar_toggle()
@@ -175,10 +174,6 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     });
     let split = if overlay.is_some() { split.inert() } else { split };
     let split = col().w_full().h_full().child(split).children(overlay);
-    let under = covered || settings.is_some();
-    if !under && !shell.drawer_open() {
-        floating.extend(bar_floating);
-    }
     let split = if show_spaces {
         // The split clips its contents at the rail. Keep the shared footer
         // outside it and leave room for the last tile in the scrolling rail.
@@ -194,6 +189,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     } else {
         split
     };
+    let under = covered || settings.is_some();
     let split = if under { split.inert() } else { split };
     let window = col()
         .key("root")

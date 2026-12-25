@@ -436,38 +436,6 @@ fn is_own_mention(name: &str, me: &str) -> bool {
     !me.is_empty() && name.trim().trim_start_matches('@') == me
 }
 
-/// The mentions in `html` that are of `me`, which a message's text draws
-/// boxed, in order.
-pub fn own_mentions(html: &str, me: &str) -> Vec<String> {
-    fn inline(i: &Inline, me: &str, out: &mut Vec<String>) {
-        for (range, mark) in &i.marks {
-            if let (Mark::Mention(_), Some(name)) = (mark, i.text.get(range.clone()))
-                && is_own_mention(name, me)
-            {
-                out.push(name.to_owned());
-            }
-        }
-    }
-    fn walk(blocks: &[Block], me: &str, out: &mut Vec<String>) {
-        for b in blocks {
-            match b {
-                Block::Para(i) | Block::Heading(_, i) => inline(i, me, out),
-                Block::List { items, .. } => items.iter().for_each(|item| walk(item, me, out)),
-                Block::Quote(inner) => walk(inner, me, out),
-                Block::Table(rows) => rows.iter().flatten().for_each(|cell| inline(cell, me, out)),
-                Block::Rule | Block::Code { .. } => {}
-            }
-        }
-    }
-    let me = me.trim();
-    if me.is_empty() || (!html.contains("mention:") && !html.contains("schema.skype.com/Mention")) {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
-    walk(&super::parse(html), me, &mut out);
-    out
-}
-
 /// Plain `text` (a quoted reply's preview) as the GPUI app's
 /// `quoted_text_el` draws it: the emoji its emoji table knows as their
 /// pictures (`emoji_to_fluent`), the rest its words, in `style` and
@@ -564,15 +532,9 @@ mod tests {
     }
 
     #[test]
-    fn own_mentions_skips_plain_html_and_finds_matching_mentions() {
-        assert!(own_mentions("<p>plain text without mentions</p>", "Theo Hartley").is_empty());
-        assert_eq!(
-            own_mentions(r#"<p><a href="mention:0">Theo Hartley</a> and <a href="mention:1">Clara Whitmore</a></p>"#, "Theo Hartley"),
-            vec!["Theo Hartley".to_owned()]
-        );
-        assert_eq!(
-            own_mentions(r#"<p><span itemtype="http://schema.skype.com/Mention" itemid="0">Theo Hartley</span></p>"#, "Theo Hartley"),
-            vec!["Theo Hartley".to_owned()]
-        );
+    fn a_mention_of_us_is_told_from_the_rest() {
+        assert!(is_own_mention("Theo Hartley", "Theo Hartley") && is_own_mention(" @Theo Hartley", "Theo Hartley"));
+        assert!(!is_own_mention("Clara Whitmore", "Theo Hartley"));
+        assert!(!is_own_mention("Theo Hartley", "") && !is_own_mention("", ""), "none while our name isn't known");
     }
 }

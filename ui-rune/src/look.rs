@@ -81,8 +81,6 @@ pub struct Look {
     pub selection: Color,
     pub code_bg: Color,
     pub code_text: Color,
-    pub inverse: Color,
-    pub on_inverse: Color,
     pub warning: Color,
     pub success: Color,
     pub favorite: Color,
@@ -409,8 +407,6 @@ impl Look {
             selection: oc.selection(),
             code_bg: c.layer_01,
             code_text: c.text_base,
-            inverse: c.bg_inverse,
-            on_inverse: c.text_inverse,
             warning: c.warning.fg,
             success: c.success.fg,
             favorite: rune_theme_opencode::scale("amber", dark, 9),
@@ -493,8 +489,6 @@ impl Look {
             selection: color(t.selection),
             code_bg: color(t.code_bg),
             code_text: color(t.code_text),
-            inverse: color(t.inverse),
-            on_inverse: color(t.on_inverse),
             warning: color(t.warning),
             // T3 Code's one emerald for every success, words and fills
             // alike (`--success`, which no theme of its sets), as the

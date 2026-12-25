@@ -325,7 +325,7 @@ impl Teams {
         rt.spawn(async move {
             let read = read_page(&client, &thread, &ical, &organizer).await.map_err(|e| {
                 log::warn!("reading the meeting's notes: {e:#}");
-                crate::status::short(&e)
+                crate::status::whole(&e)
             });
             tell.send(Heard::Read(read));
         });
@@ -349,7 +349,7 @@ impl Teams {
                 Ok(session) => session,
                 Err(e) => {
                     log::warn!("joining the notes session: {e:#}");
-                    tell.send(Heard::Joined(Err(crate::status::short(&e))));
+                    tell.send(Heard::Joined(Err(crate::status::whole(&e))));
                     return;
                 }
             };
@@ -386,7 +386,7 @@ impl Teams {
             };
             tell.send(Heard::Refreshed(read.await.map_err(|e| {
                 log::warn!("refreshing the meeting's notes: {e:#}");
-                crate::status::short(&e)
+                crate::status::whole(&e)
             })));
         });
     }

@@ -41,7 +41,6 @@ use teams_model::drafts::Drafts;
 use teams_model::send::Outgoing;
 
 pub use art::{BoxEmoji, note_scale};
-pub use chips::{BoxChip, Chip};
 pub use emoji::{EmojiGlyphs, EmojiTable};
 pub use picker::{Picker, PickerItem};
 pub use send::{Sending, read_only_note};

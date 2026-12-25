@@ -308,13 +308,6 @@ mod tests {
     }
 
     #[test]
-    fn a_clock_of_frames_stands_still_between_them() {
-        let mut clock = Clock::frames();
-        clock.polled(4.5);
-        assert_eq!(clock.now(), 4.5);
-    }
-
-    #[test]
     fn timers_never_fire_before_their_sub_millisecond_deadline() {
         let mut timers = Timers::default();
         timers.arm(10.0408, Timer::AnimFrame);

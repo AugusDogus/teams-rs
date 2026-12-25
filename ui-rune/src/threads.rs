@@ -478,7 +478,6 @@ fn channel_thread_rows(
             let count = active.len();
             active.into_iter().enumerate().map(|(index, thread)| SideRow::Thread(ThreadRowVm {
                 channel_id: chat.id.clone(),
-                channel_title: chat.title.clone(),
                 root_id: thread.root_id.clone(),
                 title: if thread.title.is_empty() { "Thread".into() } else { thread.title.clone() },
                 actor: thread.actor.clone(),

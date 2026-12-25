@@ -98,10 +98,10 @@ fn every_theme_file_one_import_picks_is_added_or_none_is() {
     settle(&mut rt);
     assert_eq!(rt.state.m.read().prefs.imported_themes.len(), before + 2, "nothing more added");
     let said = rt.state.ui.layers.add_theme_dialog.as_ref().and_then(|d| d.message.clone());
-    assert!(matches!(&said, Some(Err(e)) if e.starts_with("teams-rune-p2-no-such-theme.json could not be read")), "{said:?}");
+    assert!(matches!(&said, Some(e) if e.starts_with("teams-rune-p2-no-such-theme.json could not be read")), "{said:?}");
     // More than 40 at once, as the GPUI app refuses them.
     let many: Vec<PathBuf> = (0..41).map(|i| PathBuf::from(format!("/tmp/t{i}.json"))).collect();
     rt.update(move |s, _| s.on_theme_files_picked(Ok(Some(many))));
     let said = rt.state.ui.layers.add_theme_dialog.as_ref().and_then(|d| d.message.clone());
-    assert_eq!(said, Some(Err("Import up to 40 theme files at a time.".to_owned())));
+    assert_eq!(said, Some("Import up to 40 theme files at a time.".to_owned()));
 }

@@ -99,7 +99,7 @@ impl Pick {
             });
             return match themes {
                 Ok(themes) => s.install_themes(themes),
-                Err(error) => dialog.message = Some(Err(error)),
+                Err(error) => dialog.message = Some(error),
             };
         }
         let mut files = match result {

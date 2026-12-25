@@ -19,7 +19,7 @@ mod warm;
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
-pub use live::HEARTBEAT_TICKS;
+use live::HEARTBEAT_TICKS;
 pub use messages::OLDER_WITHIN;
 pub(crate) use messages::{preview_of_message, settle_pending_rows};
 #[cfg(not(target_arch = "wasm32"))]

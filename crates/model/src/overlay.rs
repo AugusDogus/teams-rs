@@ -23,7 +23,6 @@ pub enum Layer {
     SidebarMenu,
     MsgMenu,
     ReactionPicker,
-    EventFlyout,
     EventModal,
     ProfileCard,
     GifPicker,
@@ -42,7 +41,7 @@ pub enum Layer {
 
 impl Layer {
     /// Topmost first.
-    pub const STACK: [Layer; 29] = [
+    pub const STACK: [Layer; 28] = [
         Layer::MattingSetup,
         Layer::DeleteConfirm,
         Layer::AddMemberDialog,
@@ -70,7 +69,6 @@ impl Layer {
         Layer::GifPicker,
         Layer::ProfileCard,
         Layer::EventMenu,
-        Layer::EventFlyout,
         Layer::EventModal,
     ];
 

@@ -229,7 +229,6 @@ pub const ME: &str = "me";
 /// A call placed to us: who, and the call attached to it (rung, awaiting
 /// an answer), and when its tone last played.
 pub struct IncomingRing {
-    pub call_id: String,
     pub caller_mri: String,
     pub is_multi_party: bool,
     pub caller_name: String,
@@ -419,7 +418,6 @@ impl Teams {
             mic: pre.mic_device.clone(),
             speaker: pre.speaker_device.clone(),
             camera_device: pre.camera_device.clone(),
-            thread: None,
             record: pre.recording(&self.m.read().prefs),
         };
         self.m.write().call.mic_device = choice.mic.clone();
@@ -537,7 +535,7 @@ impl Teams {
     /// A call placed to us (live: teams-call's incoming watch, which has
     /// attached to it): ring, unless a call is up or ringing already (the
     /// service rings our other clients).
-    pub fn on_incoming_call(&mut self, call_id: String, caller_mri: String, caller_name: String, is_multi_party: bool, link: Arc<dyn CallLink>) {
+    pub fn on_incoming_call(&mut self, caller_mri: String, caller_name: String, is_multi_party: bool, link: Arc<dyn CallLink>) {
         // Only where calls are taken: teams-call's watch runs in the live
         // copy alone, so this is never reached elsewhere.
         if let Some(why) = self.call_held() {
@@ -555,7 +553,7 @@ impl Teams {
         self.m.write().call.rings += 1;
         let number = self.m.read().call.rings;
         let tone = self.ring_tone();
-        self.m.write().call.incoming = Some(IncomingRing { call_id, caller_mri, caller_name, is_multi_party, link, rang_at: now, number, tone });
+        self.m.write().call.incoming = Some(IncomingRing { caller_mri, caller_name, is_multi_party, link, rang_at: now, number, tone });
         self.arm_ring();
         self.start_call_tick();
     }
@@ -615,7 +613,7 @@ impl Teams {
             let m = self.m.read();
             (m.call.mic_device.clone(), m.call.speaker_device.clone(), m.call.camera_device.clone())
         };
-        let choice = JoinChoice { title: title.clone(), muted: false, camera: None, mic, speaker, camera_device, thread: None, record: self.m.read().prefs.direct_recording() };
+        let choice = JoinChoice { title: title.clone(), muted: false, camera: None, mic, speaker, camera_device, record: self.m.read().prefs.direct_recording() };
         // Answered, it opens where a joined call does.
         self.place_call();
         self.install_call(ring.link, title, false, chat_direct, &choice);

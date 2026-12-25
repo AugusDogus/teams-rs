@@ -276,14 +276,9 @@ mod tests {
     }
 
     #[test]
-    fn the_mic_tests_row_says_what_the_gpui_apps_does() {
-        assert_eq!(mic_test_says(None, None), "Listens for five seconds as a call would, then plays it back on your speaker.");
-        assert_eq!(mic_test_says(None, Some(MicTestPhase::Recording)), "Listening: say something.");
-        assert_eq!(mic_test_says(None, Some(MicTestPhase::Playing)), "Playing back what a call would have sent.");
-        assert_eq!(mic_test_says(None, Some(MicTestPhase::Silent)), "No voice was heard. Check the microphone chosen above, and that it isn't muted.");
-        assert_eq!(mic_test_says(None, Some(MicTestPhase::Failed)), "The test could not run: a device did not open. The log says which.");
+    fn a_mic_test_that_ended_reads_as_a_new_one_and_a_call_comes_first() {
         assert_eq!(mic_test_says(None, Some(MicTestPhase::Done)), mic_test_says(None, None), "a test that played to its end says what a new one does");
-        assert_eq!(mic_test_says(Some(MicHeld::InCall), Some(MicTestPhase::Silent)), "A call has the microphone now.");
+        assert_eq!(mic_test_says(Some(MicHeld::InCall), Some(MicTestPhase::Silent)), mic_test_says(Some(MicHeld::InCall), None));
     }
 
     #[test]

@@ -18,7 +18,7 @@ use std::cell::{Cell, OnceCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use rune::{Drag, El, GrowthSpec, PointerPress, ScrollFade, ScrollSpec, TextStyle, Tx, col, el, icon, memo, row, text};
+use rune::{Drag, El, GrowthSpec, ScrollFade, ScrollSpec, TextStyle, Tx, col, el, icon, memo, row, text};
 use anomaly_rune_ui::{Button, ButtonSize, ButtonTone};
 use rune_kit::{ControlSize, ListRow};
 use teams_core::util::PreviewIcon;
@@ -383,7 +383,7 @@ fn build_row(s: &Teams, i: usize, ctx: &RowCtx) -> El {
                         tx.instant();
                     });
                 let team = navigation_row(team, muted, unread, 0, t).expanded(expanded);
-                slot(34.0, team).on_secondary_press(move |s: &mut Teams, p, tx| row_menu(s, &menu_id, MenuTarget::Team, unread, p, tx))
+                slot(34.0, team).on_secondary_press(move |s: &mut Teams, p, _| s.open_sidebar_menu(&menu_id, MenuTarget::Team, unread, (p.x, p.y)))
             })
         }
         SideRow::Conv(chat) => {
@@ -416,7 +416,7 @@ fn build_row(s: &Teams, i: usize, ctx: &RowCtx) -> El {
                 let mut slot = slot(52.0, marked(conv_row(t, chat, &v), v.mark, t))
                     .role("button").label(t.shown(&chat.title).into_owned()).focusable(true).keyboard_focus_only().press_on_return()
                     .on_press(move |s: &mut Teams, tx: &mut Tx| s.open_from_sidebar(&id, tx))
-                    .on_secondary_press(move |s: &mut Teams, p, tx| row_menu(s, &menu_id, MenuTarget::Chat, unread, p, tx));
+                    .on_secondary_press(move |s: &mut Teams, p, _| s.open_sidebar_menu(&menu_id, MenuTarget::Chat, unread, (p.x, p.y)));
                 if v.live {
                     slot = slot.description(CALL_IN_PROGRESS);
                 }
@@ -451,7 +451,7 @@ fn build_row(s: &Teams, i: usize, ctx: &RowCtx) -> El {
                 let (menu_id, unread) = (chat.id.clone(), chat.unread);
                 let channel = channel_row(t, chat, chosen, ctx.listed, waiting);
                 slot(34.0, channel)
-                    .on_secondary_press(move |s: &mut Teams, p, tx| row_menu(s, &menu_id, MenuTarget::Channel, unread, p, tx))
+                    .on_secondary_press(move |s: &mut Teams, p, _| s.open_sidebar_menu(&menu_id, MenuTarget::Channel, unread, (p.x, p.y)))
             })
         }
         SideRow::Draft(draft) => {
@@ -635,13 +635,6 @@ pub(crate) fn short_group_title(title: &str, titled: bool, room: usize) -> Optio
         }
         out
     })
-}
-
-/// A secondary press on a row at `p`: its menu (`menus::sidebar`),
-/// popping in from the press as the GPUI app's popovers do (nothing else
-/// changes, so nothing else moves).
-fn row_menu(s: &mut Teams, id: &str, target: MenuTarget, unread: bool, p: PointerPress, _tx: &mut Tx) {
-    s.open_sidebar_menu(id, target, unread, (p.x, p.y));
 }
 
 /// Relative age bucket matching `teams_model::vm::rel_time`, stored without

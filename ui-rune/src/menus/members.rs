@@ -99,7 +99,7 @@ impl Teams {
         match result {
             Ok(()) => self.notify_private(done, "Chat membership updated."),
             Err(e) if e.downcast_ref::<teams_core::api::Refused>().is_some() => return,
-            Err(e) => self.notify_private(format!("{}: {}", failed(), crate::status::short(&e)), "Could not update chat membership. Try again."),
+            Err(e) => self.notify_private(format!("{}: {}", failed(), crate::status::whole(&e)), "Could not update chat membership. Try again."),
         }
         self.after_membership_change();
     }

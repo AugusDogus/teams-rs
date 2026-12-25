@@ -331,7 +331,6 @@ pub struct DraftRowVm {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ThreadRowVm {
     pub channel_id: String,
-    pub channel_title: String,
     /// The post the thread hangs off.
     pub root_id: String,
     /// The post's subject, or its first words.

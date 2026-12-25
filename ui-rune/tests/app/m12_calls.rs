@@ -68,7 +68,7 @@ fn an_offline_window_and_an_observer_show_join_and_join_nothing() {
     // A ring in an observer's window (as a test can put one there) neither
     // rings nor is answered.
     let ring = teams_rune::call::link::FakeCall::new(CallStatus::Ringing, Vec::new(), None);
-    s.on_incoming_call("fx-call".into(), "8:orgid:fx-mira".into(), "Sloane Avery".into(), false, ring.clone());
+    s.on_incoming_call("8:orgid:fx-mira".into(), "Sloane Avery".into(), false, ring.clone());
     s.accept_incoming();
     assert!(s.m.read().call.incoming.is_none() && s.m.read().call.call.is_none());
     assert!(ring.asked().is_empty());
@@ -490,7 +490,7 @@ fn a_rings_tone_stops_as_the_ring_does() {
         }));
         let call = FakeCall::new(CallStatus::Ringing, Vec::new(), None);
         let link: std::sync::Arc<dyn teams_rune::call::CallLink> = call.clone();
-        s.on_incoming_call("fx-call-1".into(), "8:orgid:fx-mira".into(), "Sloane Avery".into(), false, link);
+        s.on_incoming_call("8:orgid:fx-mira".into(), "Sloane Avery".into(), false, link);
         let mut rt = shown(s);
         assert_eq!(sounding.get(), 1, "the tone sounds while the call rings");
         end(&mut rt, &call, &sounding);
@@ -530,7 +530,7 @@ fn a_timer_left_by_a_ring_that_stopped_doesnt_ring_the_next_call() {
     run_to(&mut rt, 2.0);
     rt.update(|s, _| {
         let link: std::sync::Arc<dyn teams_rune::call::CallLink> = teams_rune::call::link::FakeCall::new(CallStatus::Ringing, Vec::new(), None);
-        s.on_incoming_call("fx-call-2".into(), "8:orgid:fx-lena".into(), "Clara Whitmore".into(), false, link);
+        s.on_incoming_call("8:orgid:fx-lena".into(), "Clara Whitmore".into(), false, link);
     });
     assert_eq!(rt.state.m.read().call.sounds.played.len(), 2);
     run_to(&mut rt, 3.7);
@@ -551,7 +551,7 @@ fn a_stale_add_to_call_action_cannot_add_members_to_an_incoming_group() {
     for thread in [Some(testing::DESIGN_REVIEW), None] {
         let (mut s, _) = calls::calling(3);
         let call = FakeCall::new(CallStatus::Ringing, calls::roster(&s, 3), thread.map(str::to_owned));
-        s.on_incoming_call("fx-ring".into(), "8:orgid:fx-mira".into(), "Sloane Avery".into(), true, call.clone());
+        s.on_incoming_call("8:orgid:fx-mira".into(), "Sloane Avery".into(), true, call.clone());
         s.accept_incoming();
         s.add_to_call(Person { object_id: "fx-ada".into(), display_name: "Maeve Kerr".into(), email: None });
         assert_eq!(s.notice_text(), None, "the stale action must not reach the write gate");
@@ -572,7 +572,7 @@ fn a_call_placed_to_us_is_answered_on_the_devices_the_last_call_used() {
     s.pick_call_device(DevicePicker::Speaker, Some("fx-headset".into()));
     s.end_call();
     let ring = teams_rune::call::link::FakeCall::new(CallStatus::Ringing, Vec::new(), None);
-    s.on_incoming_call("fx-call-1".into(), "8:orgid:fx-mira".into(), "Sloane Avery".into(), false, ring);
+    s.on_incoming_call("8:orgid:fx-mira".into(), "Sloane Avery".into(), false, ring);
     s.accept_incoming();
     let call = s.m.read().call.call.as_ref().map(|c| (c.mic.clone(), c.speaker.clone()));
     assert_eq!(call, Some((Some("fx-headset-mic".to_owned()), Some("fx-headset".to_owned()))), "the device menu ticks them");

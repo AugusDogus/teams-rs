@@ -729,11 +729,11 @@ fn the_agenda_says_now_marks_answers_groups_overlaps_and_offers_join() {
     let mut rt = rt;
     tap(&mut rt, "agenda-join-fx-ev-customer");
     assert_eq!(rt.state.notice_text(), Some(teams_rune::Held::Offline.notice("Joining a meeting").as_str()));
-    assert!(rt.state.ui.layers.event_modal.is_none() && rt.state.ui.layers.event_flyout.is_none());
+    assert!(rt.state.ui.layers.event_modal.is_none());
     // A row opens its meeting.
     tap(&mut rt, "agenda-event-fx-ev-pairing");
     settle(&mut rt);
-    assert!(rt.state.ui.layers.event_modal.is_some() || rt.state.ui.layers.event_flyout.is_some(), "the meeting opens");
+    assert!(rt.state.ui.layers.event_modal.is_some(), "the meeting opens");
 }
 
 #[test]
