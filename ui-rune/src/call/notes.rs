@@ -218,7 +218,7 @@ impl CallNotes {
         let Change { prefix, removed, inserted } = change(shown, value, Some(caret));
         let (_, lines) = display(doc);
         let (from, to) = (display_to_doc(&lines, prefix), display_to_doc(&lines, prefix + removed));
-        let before = doc.char_len();
+        let before = doc.length();
         let op = display_edit_at(doc, shown, value, Some(caret), who);
         #[cfg(target_arch = "wasm32")]
         drop(op);
@@ -232,7 +232,7 @@ impl CallNotes {
         // the line Return made, a lead pasted becoming a bullet), where
         // what is typed next goes.
         let caret = (caret == prefix + inserted).then(|| {
-            let grown = doc.char_len() as i64 - before as i64 + to.saturating_sub(from) as i64;
+            let grown = doc.length() as i64 - before as i64 + to.saturating_sub(from) as i64;
             doc_to_display(&display(doc).1, (from as i64 + grown).max(from as i64) as usize)
         });
         Edited::Sent(caret)

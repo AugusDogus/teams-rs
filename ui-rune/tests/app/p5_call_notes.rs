@@ -332,7 +332,7 @@ fn others_edits_land_around_the_caret() {
     // And after it: it stays.
     let at = caret(&o.rt);
     let end = o.rt.state.m.read().call.ui.notes.as_ref().and_then(|n| match &n.state {
-        NotesState::Ready(p) => Some(p.text.doc.char_len()),
+        NotesState::Ready(p) => Some(p.text.doc.length()),
         _ => None,
     });
     o.stub.others_op(json!({"type": 0, "pos1": end.unwrap_or_default(), "seg": "Thanks all"}));

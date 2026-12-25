@@ -2,7 +2,8 @@
 //! and markers. A paragraph's text comes first, then the marker that ends
 //! it, which carries the paragraph's properties (its style, its list). Ops
 //! insert a segment at a position, remove a range, or annotate a range;
-//! positions count characters, a marker counting as one.
+//! positions count UTF-16 units, as the web client's strings do (an emoji
+//! is two), a marker counting as one.
 
 use std::collections::BTreeMap;
 
@@ -17,7 +18,7 @@ pub enum Segment {
 impl Segment {
     fn len(&self) -> usize {
         match self {
-            Segment::Text { text, .. } => text.chars().count(),
+            Segment::Text { text, .. } => text.encode_utf16().count(),
             Segment::Marker { .. } => 1,
         }
     }
@@ -144,9 +145,13 @@ impl Doc {
             }
             if pos < at + len {
                 if let Segment::Text { text, props } = &self.segments[i] {
-                    let head: String = text.chars().take(pos - at).collect();
-                    let tail: String = text.chars().skip(pos - at).collect();
-                    let props = props.clone();
+                    let mut units = 0;
+                    let head = text.chars().take_while(|c| {
+                        units += c.len_utf16();
+                        units <= pos - at
+                    });
+                    let (head, tail) = text.split_at(head.map(char::len_utf8).sum());
+                    let (head, tail, props) = (head.to_owned(), tail.to_owned(), props.clone());
                     self.segments[i] = Segment::Text { text: head, props: props.clone() };
                     self.segments.insert(i + 1, Segment::Text { text: tail, props });
                 }
@@ -189,9 +194,8 @@ impl Doc {
         }
     }
 
-    /// The text with each marker as a line break: a position in it is the
-    /// merge tree's position (a marker counts one), which is what an edit
-    /// made in it is sent as.
+    /// The text with each marker as a line break: a position in it, in
+    /// UTF-16 units, is the merge tree's position.
     pub fn plain_text(&self) -> String {
         let mut out = String::new();
         for seg in &self.segments {
@@ -203,7 +207,8 @@ impl Doc {
         out
     }
 
-    pub fn char_len(&self) -> usize {
+    /// How long it is, as positions count.
+    pub fn length(&self) -> usize {
         self.segments.iter().map(Segment::len).sum()
     }
 
@@ -233,7 +238,7 @@ impl Doc {
         let mut start = 0;
         for seg in &self.segments {
             match seg {
-                Segment::Text { text, .. } => at += text.chars().count(),
+                Segment::Text { text, .. } => at += text.encode_utf16().count(),
                 Segment::Marker { props } => {
                     out.push(Span { doc_start: start, text_len: at - start, marker: true, props: props.clone() });
                     at += 1;
@@ -326,5 +331,16 @@ mod tests {
         assert_eq!(d.paragraphs()[0].style, Style::Heading(2));
         d.apply(&serde_json::json!({"type": 3, "ops": [{"type": 0, "pos1": 0, "seg": "My "}]}));
         assert_eq!(d.paragraphs()[0].text, "My Agenda");
+    }
+
+    #[test]
+    fn positions_count_utf16_units_as_the_web_client_does() {
+        let marker = || serde_json::json!({"marker": {"refType": 1}, "props": {"nodeType": "Paragraph"}});
+        let mut d = Doc::from_chunk(&serde_json::json!({"segmentTexts": ["😀 Agenda", marker(), "APEX", marker()]})).unwrap();
+        // The web client's "!" at the end of the first line: 2 + 1 + 6.
+        d.apply(&serde_json::json!({"type": 0, "pos1": 9, "seg": {"text": "!"}}));
+        assert_eq!(d.plain_text(), "😀 Agenda!\nAPEX\n");
+        d.apply(&serde_json::json!({"type": 1, "pos1": 11, "pos2": 13}));
+        assert_eq!(d.plain_text(), "😀 Agenda!\nEX\n");
     }
 }
