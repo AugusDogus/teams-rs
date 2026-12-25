@@ -868,23 +868,9 @@ pub struct Place {
     pub store: std::path::PathBuf,
 }
 
-impl Place {
-    /// The app's own: `TEAMS_MCP_PORT`, else [`DEFAULT_PORT`]; the store
-    /// at `TEAMS_MCP_STORE`, else `mcp-auth.json` in the data directory.
-    pub fn from_env() -> Place {
-        let port = std::env::var("TEAMS_MCP_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(DEFAULT_PORT);
-        Place { port, store: auth::store_path() }
-    }
-}
-
-/// Start serving on the runtime: a listener on loopback, the sign-in
-/// routes open to all, `/mcp` to a signed-in agent. Only return a
+/// Start serving on the runtime: a listener on loopback at `place`, the
+/// sign-in routes open to all, `/mcp` to a signed-in agent. Only return a
 /// server after its listener owns the port advertised to agents.
-pub fn serve(rt: &tokio::runtime::Handle, client: Arc<TeamsClient>, app: mpsc::UnboundedSender<AppQuery>, approvals: mpsc::UnboundedSender<ApprovalRequest>, share_frame: Option<ShareFrame>) -> std::io::Result<McpServer> {
-    serve_at(Place::from_env(), rt, client, app, approvals, share_frame)
-}
-
-/// [`serve`] at `place`.
 pub fn serve_at(place: Place, rt: &tokio::runtime::Handle, client: Arc<TeamsClient>, app: mpsc::UnboundedSender<AppQuery>, approvals: mpsc::UnboundedSender<ApprovalRequest>, share_frame: Option<ShareFrame>) -> std::io::Result<McpServer> {
     let listener = {
         let _runtime = rt.enter();

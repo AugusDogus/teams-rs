@@ -87,17 +87,7 @@ fn loopback_redirect(uri: &str) -> bool {
     url::Url::parse(uri).ok().is_some_and(|u| u.scheme() == "http" && matches!(u.host_str(), Some("127.0.0.1") | Some("localhost") | Some("[::1]")))
 }
 
-/// Where the store is: `TEAMS_MCP_STORE`, else `mcp-auth.json` in the
-/// app's data directory.
-pub fn store_path() -> PathBuf {
-    std::env::var_os("TEAMS_MCP_STORE").map(PathBuf::from).unwrap_or_else(|| crate::store::data_dir().join("mcp-auth.json"))
-}
-
 impl AuthStore {
-    pub fn load() -> Self {
-        Self::load_from(store_path())
-    }
-
     /// The store at `path`.
     pub fn load_from(path: PathBuf) -> Self {
         let persisted = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
