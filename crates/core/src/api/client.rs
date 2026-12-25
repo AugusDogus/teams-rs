@@ -1815,10 +1815,7 @@ impl TeamsClient {
 
     /// Every calendar we can see: ours, plus shared ones (a department's).
     pub async fn graph_calendars(&self) -> Result<Vec<crate::api::models::GraphCalendar>> {
-        let text = self.graph_get("me/calendars?$select=id,name,owner,isDefaultCalendar,canEdit&$top=50").await?;
-        let list: crate::api::models::GraphList<crate::api::models::GraphCalendar> =
-            serde_json::from_str(&text).context("parsing graph calendars")?;
-        Ok(list.value)
+        self.graph_list("me/calendars?$select=id,name,owner,isDefaultCalendar,canEdit&$top=50".to_owned()).await
     }
 
     /// Events of one calendar between two RFC 3339 instants (UTC).
