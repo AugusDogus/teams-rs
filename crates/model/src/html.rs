@@ -561,7 +561,7 @@ fn process_images(html: &str, images: &mut Vec<MsgImage>) -> String {
             // a small inline picture even alone, so it is marked here as
             // one that does not make a message emoji-only.
             let in_span = rest[..start].rfind('<').is_some_and(|i| rest[i..start].starts_with("<span") && rest[i..start].contains("animated-emoticon"));
-            match attr_str(tag, "itemid").filter(|k| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')) {
+            match attr_str(tag, "itemid").filter(|k| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))) {
                 Some(key) if in_span => push_fluent_emoji_img(&mut out, key, unicode),
                 Some(key) => push_fluent_emoji_img_with_span(&mut out, BARE_PICTURE_SPAN, key, unicode),
                 None => out.push_str(unicode),
@@ -578,12 +578,8 @@ fn process_images(html: &str, images: &mut Vec<MsgImage>) -> String {
         } else if let Some(src) = attr_str(tag, "src").filter(|s| s.starts_with("https://") || s.starts_with("http://")) {
             // A picture hosted elsewhere (Giphy GIFs come this way).
             let dim = |name| attr_str(tag, name).and_then(|v| v.parse::<f32>().ok());
-            images.push(MsgImage {
-                id: src.to_string(),
-                w: dim("width"),
-                h: dim("height"),
-                url: Some(src.to_string()),
-            });
+            let src = src.replace("&amp;", "&");
+            images.push(MsgImage { id: src.clone(), w: dim("width"), h: dim("height"), url: Some(src) });
             out.push_str(PICTURE_MARK);
         }
         rest = &rest[start + end + 1..];
@@ -649,7 +645,7 @@ pub fn rewrite_emoticon_spans(html: &str) -> String {
         out.push_str(&rest[..start]);
         let key = attr_str(tag, "type")
             .map(|t| t.trim_matches(['(', ')']))
-            .filter(|k| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
+            .filter(|k| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-')));
         match key {
             // Inside a span: the HTML renderer treats a bare <img> in a
             // paragraph as a block of its own (breaking the line before
@@ -1069,7 +1065,7 @@ pub fn lift_pictures(html: &str, images: &[MsgImage]) -> (String, Vec<String>) {
         rest = &rest[at + PICTURE_MARK.len()..];
         let Some(im) = images.get(tags.len()) else { continue };
         let tag = match &im.url {
-            Some(url) => format!("<img src=\"{url}\">"),
+            Some(url) => format!("<img src=\"{}\">", url.replace('&', "&amp;")),
             None => {
                 let size = match (im.w, im.h) {
                     (Some(w), Some(h)) => format!(" width=\"{w}\" height=\"{h}\""),
@@ -1428,5 +1424,22 @@ mod message_html_tests {
         assert_eq!(escape_text("a & <b> > c"), "a &amp; &lt;b&gt; &gt; c");
         assert_eq!(attr(r#"<img srcx="no" src="yes">"#, "src").as_deref(), Some("yes"));
         assert_eq!(attr(r#"<img alt="hi">"#, "src"), None);
+    }
+
+    #[test]
+    fn a_toned_emoji_keeps_its_tone() {
+        let picture = r#"<img itemtype="http://schema.skype.com/Emoji" itemid="yes-tone2" alt="👍🏼">"#;
+        let (html, _) = process_message_html(&format!(r#"<p>ok <span type="(yes-tone2)" class="animated-emoticon-20-yes-tone2">{picture}</span></p>"#));
+        assert!(html.contains("/emoticons/yes/default/20_f_s3.png") && html.contains("alt=\"👍🏼\""), "{html}");
+        let (html, _) = process_message_html(r#"<p>ok <span type="(yes-tone2)" class="animated-emoticon-20-yes-tone2">👍🏼</span></p>"#);
+        assert!(html.contains("/emoticons/yes/default/20_f_s3.png"), "{html}");
+    }
+
+    #[test]
+    fn a_linked_pictures_address_is_decoded_and_goes_back_as_it_came() {
+        let sent = r#"<img src="https://media.example.com/a.gif?x=1&amp;y=2">"#;
+        let (html, images) = process_message_html(sent);
+        assert_eq!(images[0].url.as_deref(), Some("https://media.example.com/a.gif?x=1&y=2"));
+        assert_eq!(lift_pictures(&html, &images).1, [sent]);
     }
 }
