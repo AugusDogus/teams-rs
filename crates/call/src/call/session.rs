@@ -2154,6 +2154,9 @@ pub(crate) async fn connect_calling_trouter(
             }
             let mut delay = Duration::from_secs(1);
             let reopened = loop {
+                if unused(&frames_tx, &alive) {
+                    break None;
+                }
                 match open_calling_socket(&tokens, &identity, Some(&resume)).await {
                     Ok((fresh, info)) if info.surl == resume.surl => {
                         log::info!("calling trouter: session resumed after {failures} failed attempt(s)");
@@ -2310,7 +2313,6 @@ async fn relay_calling_socket(ws: &mut CallingSocket, frames_tx: &tokio::sync::b
     let mut awaiting_pong: Option<u64> = None;
     let mut pong_due: Option<tokio::time::Instant> = None;
     loop {
-        let pong_deadline = pong_due.unwrap_or_else(|| tokio::time::Instant::now() + Duration::from_secs(u64::MAX / 4));
         let msg = tokio::select! {
             m = ws.next() => match m {
                 Some(Ok(m)) => m,
@@ -2329,7 +2331,12 @@ async fn relay_calling_socket(ws: &mut CallingSocket, frames_tx: &tokio::sync::b
                 pong_due = Some(tokio::time::Instant::now() + PONG_WITHIN);
                 continue;
             }
-            _ = tokio::time::sleep_until(pong_deadline) => {
+            _ = async {
+                match pong_due {
+                    Some(deadline) => tokio::time::sleep_until(deadline).await,
+                    None => std::future::pending::<()>().await,
+                }
+            } => {
                 return format!("ping unanswered for {} s", PONG_WITHIN.as_secs());
             }
         };
