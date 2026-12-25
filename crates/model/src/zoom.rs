@@ -8,8 +8,8 @@ pub struct ZoomPan {
     pub zoom: f32,
     /// The picture's centre, offset from the box's centre, in pixels.
     pub pan: (f32, f32),
-    /// Where the pointer was last seen while a drag is on.
-    drag: Option<(f32, f32)>,
+    /// Where the pointer was pressed, and last seen, while a drag is on.
+    drag: Option<((f32, f32), (f32, f32))>,
     /// The drag moved the picture (a release then isn't a click).
     pub dragged: bool,
     max: f32,
@@ -68,20 +68,20 @@ impl ZoomPan {
     }
 
     pub fn begin_drag(&mut self, at: (f32, f32)) {
-        self.drag = Some(at);
+        self.drag = Some((at, at));
         self.dragged = false;
     }
 
     /// The pointer moved to `at`; the picture follows while a drag is on.
     /// Returns whether it moved.
     pub fn drag_to(&mut self, at: (f32, f32)) -> bool {
-        let Some((lx, ly)) = self.drag else { return false };
-        if (at.0 - lx).abs() + (at.1 - ly).abs() > 1. {
+        let Some((pressed, (lx, ly))) = self.drag else { return false };
+        if (at.0 - pressed.0).abs() + (at.1 - pressed.1).abs() > 1. {
             self.dragged = true;
         }
         self.pan.0 += at.0 - lx;
         self.pan.1 += at.1 - ly;
-        self.drag = Some(at);
+        self.drag = Some((pressed, at));
         true
     }
 
@@ -139,5 +139,19 @@ mod tests {
         assert_eq!(z.zoom, 2.);
         z.wheel(-100., (50., 50.), (0., 0.), (100., 100.));
         assert_eq!(z.zoom, 1.);
+    }
+
+    #[test]
+    fn a_slow_drag_is_still_a_drag() {
+        let mut z = ZoomPan::new(8.);
+        z.zoom = 2.;
+        z.begin_drag((0., 0.));
+        z.drag_to((1., 0.));
+        assert!(!z.dragged, "a click's tremble");
+        for x in 2..=50 {
+            z.drag_to((x as f32, 0.));
+        }
+        assert!(z.dragged);
+        assert_eq!(z.pan, (50., 0.));
     }
 }
