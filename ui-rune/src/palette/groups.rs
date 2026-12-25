@@ -253,6 +253,7 @@ impl Teams {
             .chain(sidebar.recent.iter())
             .find(|c| {
                 c.user_id.is_none()
+                    && !c.id.starts_with(teams_model::send::DRAFT_PREFIX)
                     && !c.titled
                     && !c.is_meeting()
                     && c.member_ids.len() == people.len()

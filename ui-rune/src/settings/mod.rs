@@ -136,6 +136,8 @@ pub struct SettingsUi {
     /// between openings, as the GPUI app keeps them).
     pub theme_search: TextEdit,
     pub vsx: ThemeSearch,
+    /// The words that search was for.
+    pub vsx_asked: String,
     /// Calls' camera preview while it runs.
     pub camera: Option<SettingsCamera>,
     #[cfg(feature = "calls")]

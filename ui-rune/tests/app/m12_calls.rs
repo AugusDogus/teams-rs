@@ -75,6 +75,14 @@ fn an_offline_window_and_an_observer_show_join_and_join_nothing() {
 }
 
 #[test]
+fn joining_during_a_call_says_why_nothing_opens() {
+    let (mut s, _call) = calls::call_of(2);
+    s.start_call(MEETING_URL, None);
+    assert!(s.m.read().call.prejoin.is_none());
+    assert!(s.notice_text().is_some_and(|notice| notice.contains("already in a call")), "{:?}", s.notice_text());
+}
+
+#[test]
 fn the_prejoin_screen_chooses_devices_and_joins_with_them() {
     let (s, dialer) = calls::prejoin();
     let mut rt = shown(s);

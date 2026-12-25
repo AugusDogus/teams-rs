@@ -107,6 +107,21 @@ fn typing_narrows_it_and_the_keys_move_the_highlight_and_open_it() {
 }
 
 #[test]
+fn a_group_never_written_to_is_not_one_you_share() {
+    let mut s = fixtures();
+    let people = ["fx-lena", "fx-sam"].map(|id| Person { object_id: id.into(), display_name: id.into(), email: None });
+    let mut group = s.m.read().sidebar.find(DESIGN_REVIEW).cloned().expect("a group");
+    group.titled = false;
+    group.member_ids = people.iter().map(|p| p.object_id.clone()).collect();
+    group.id = "draft:fx-lena,fx-sam".into();
+    s.m.write().sidebar.recent.insert(0, group.clone());
+    assert_eq!(s.existing_group_of(&people), None);
+    group.id = "19:fx-pair@thread.v2".into();
+    s.m.write().sidebar.recent.insert(0, group);
+    assert!(s.existing_group_of(&people).is_some());
+}
+
+#[test]
 fn a_leading_angle_keeps_to_actions_and_a_press_runs_a_row() {
     let mut rt = shown();
     ctrl(&mut rt, 'k');
