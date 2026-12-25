@@ -3,6 +3,8 @@ mod cookies;
 #[cfg_attr(windows, path = "login_windows.rs")]
 pub mod login;
 pub mod session;
+#[cfg(target_os = "linux")]
+mod webkit;
 pub mod tokens;
 
 pub use login::interactive_login;
