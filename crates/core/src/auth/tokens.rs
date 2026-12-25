@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
@@ -26,9 +27,19 @@ struct CachedToken {
     expires_at: Instant,
 }
 
+impl CachedToken {
+    /// The token, unless it is within a minute of expiring.
+    fn live(&self) -> Option<String> {
+        (self.expires_at > Instant::now() + Duration::from_secs(60)).then(|| self.access_token.clone())
+    }
+}
+
 struct Inner {
     session: Session,
     cache: HashMap<String, CachedToken>,
+    /// By resource: held while its token is minted, so callers wanting the
+    /// same one share a single exchange.
+    minting: HashMap<String, Arc<Mutex<()>>>,
 }
 
 /// What becomes of a rotated refresh token.
@@ -45,9 +56,20 @@ enum Rotation {
 /// The refresh token rotates on every redemption; the newest value is persisted
 /// back to the [`Session`] file so a restart can resume without re-login
 /// (unless the manager is [`TokenManager::ephemeral`]).
+///
+/// Resources are minted side by side, as the web client mints them: a start
+/// needs about seven, and a token already held is never kept waiting by
+/// another's exchange. Redeeming a refresh token doesn't revoke it, so
+/// exchanges under way together may all use the same one.
 pub struct TokenManager {
     http: reqwest::Client,
+    /// Never held across a request.
     inner: Mutex<Inner>,
+    /// Held while the session is renewed from the login cookies, so
+    /// exchanges refused together renew it once.
+    renewing: Mutex<()>,
+    /// The sign-in service's origin (a loopback one in tests).
+    authority: String,
     rotation: Rotation,
     /// A token handed out for every resource, the token endpoint never
     /// asked ([`TokenManager::fixed`]).
@@ -86,7 +108,10 @@ impl TokenManager {
             inner: Mutex::new(Inner {
                 session,
                 cache: HashMap::new(),
+                minting: HashMap::new(),
             }),
+            renewing: Mutex::new(()),
+            authority: "https://login.microsoftonline.com".to_owned(),
             rotation,
             fixed: None,
         }
@@ -113,45 +138,46 @@ impl TokenManager {
         if let Some(token) = &self.fixed {
             return Ok(token.clone());
         }
-        let mut inner = self.inner.lock().await;
-
-        if let Some(cached) = inner.cache.get(resource) {
-            if cached.expires_at > Instant::now() + Duration::from_secs(60) {
-                return Ok(cached.access_token.clone());
+        let minting = {
+            let mut inner = self.inner.lock().await;
+            if let Some(token) = inner.cache.get(resource).and_then(CachedToken::live) {
+                return Ok(token);
             }
-        }
-
-        let tenant = inner.session.tenant_id.clone();
-        let refresh_token = inner.session.refresh_token.clone();
+            inner.minting.entry(resource.to_string()).or_default().clone()
+        };
+        let _minting = minting.lock().await;
+        let mut session = {
+            let inner = self.inner.lock().await;
+            // Minted by the caller this one waited for.
+            if let Some(token) = inner.cache.get(resource).and_then(CachedToken::live) {
+                return Ok(token);
+            }
+            inner.session.clone()
+        };
         let scope = format!("{resource} openid profile offline_access");
-
-        let url = format!("https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token");
-        let resp = self
-            .http
-            .post(&url)
-            .header("Origin", consts::ORIGIN)
-            .form(&[
-                ("grant_type", "refresh_token"),
-                ("client_id", consts::CLIENT_ID),
-                ("scope", &scope),
-                ("client_info", "1"),
-                ("refresh_token", &refresh_token),
-            ])
-            .send()
-            .await
-            .context("token endpoint request failed")?;
-
-        let mut body: TokenResponse = resp.json().await.context("parsing token response")?;
+        let mut body = self.redeem(&session, &scope).await?;
 
         // The SPA refresh token has a fixed 24h lifetime. When it expires, do
         // the silent `authorize?prompt=none` renewal the web client does, using
         // the long-lived login cookies captured at sign-in — no interactive
         // login. Falls through to the original error if silent auth can't run
         // (no cookies yet, or the session cookie itself lapsed).
-        if body.error.as_deref() == Some("invalid_grant") {
-            match self.silent_reauth(&inner.session, &scope).await {
-                Ok(fresh) => body = fresh,
-                Err(e) => log::warn!("silent re-auth unavailable, need interactive login: {e:#}"),
+        let refused = |body: &TokenResponse| body.error.as_deref() == Some("invalid_grant");
+        let _renewing;
+        if refused(&body) {
+            // Until the renewed session is stored below, so another exchange
+            // refused with this one finds it there.
+            _renewing = self.renewing.lock().await;
+            let current = self.inner.lock().await.session.clone();
+            if current.refresh_token != session.refresh_token {
+                session = current;
+                body = self.redeem(&session, &scope).await?;
+            }
+            if refused(&body) {
+                match self.silent_reauth(&session, &scope).await {
+                    Ok(fresh) => body = fresh,
+                    Err(e) => log::warn!("silent re-auth unavailable, need interactive login: {e:#}"),
+                }
             }
         }
 
@@ -166,8 +192,11 @@ impl TokenManager {
         let expires_in = body.expires_in.unwrap_or(3600);
 
         // Persist the rotated refresh token so the next launch can resume
-        // (an ephemeral manager keeps it in memory).
-        if let Some(new_rt) = body.refresh_token {
+        // (an ephemeral manager keeps it in memory). Of exchanges under way
+        // together the first to land rotates it: a late one never puts an
+        // older session back over a renewed one.
+        let mut inner = self.inner.lock().await;
+        if let Some(new_rt) = body.refresh_token.filter(|_| inner.session.refresh_token == session.refresh_token) {
             inner.session.refresh_token = new_rt;
             match self.rotation {
                 Rotation::Persisted => {
@@ -188,6 +217,27 @@ impl TokenManager {
         );
 
         Ok(access_token)
+    }
+
+    /// One exchange of `session`'s refresh token for a token of `scope`; the
+    /// service's refusal is in the answer.
+    async fn redeem(&self, session: &Session, scope: &str) -> Result<TokenResponse> {
+        self.http
+            .post(format!("{}/{}/oauth2/v2.0/token", self.authority, session.tenant_id))
+            .header("Origin", consts::ORIGIN)
+            .form(&[
+                ("grant_type", "refresh_token"),
+                ("client_id", consts::CLIENT_ID),
+                ("scope", scope),
+                ("client_info", "1"),
+                ("refresh_token", &session.refresh_token),
+            ])
+            .send()
+            .await
+            .context("token endpoint request failed")?
+            .json()
+            .await
+            .context("parsing token response")
     }
 
     /// Silent SSO renewal: mint a fresh token set from the persisted login
@@ -426,6 +476,109 @@ mod tests {
     fn only_an_ephemeral_manager_keeps_rotated_tokens_to_itself() {
         assert!(TokenManager::new(session()).persists_rotation());
         assert!(!TokenManager::ephemeral(session()).persists_rotation());
+    }
+
+    /// The sign-in service on loopback. It answers each exchange with
+    /// `answer(scope, refresh token)` once `together` of them have arrived,
+    /// so a test that needs them side by side can't pass one at a time.
+    async fn sign_in_service(together: usize, answer: fn(&str, &str) -> serde_json::Value) -> (TokenManager, Arc<std::sync::Mutex<Vec<String>>>) {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.expect("loopback listener");
+        let authority = format!("http://{}", listener.local_addr().expect("loopback address"));
+        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = asked.clone();
+        let gate = Arc::new(tokio::sync::Barrier::new(together));
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let (log, gate) = (log.clone(), gate.clone());
+                tokio::spawn(async move {
+                    let mut request = Vec::new();
+                    let form: HashMap<String, String> = loop {
+                        let mut chunk = [0; 4096];
+                        let n = stream.read(&mut chunk).await.expect("read the exchange");
+                        assert!(n > 0, "the exchange was cut short");
+                        request.extend_from_slice(&chunk[..n]);
+                        let text = String::from_utf8_lossy(&request).into_owned();
+                        let Some((head, body)) = text.split_once("\r\n\r\n") else { continue };
+                        let length = head.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length: ")?.parse::<usize>().ok());
+                        if Some(body.len()) == length {
+                            break url_form_pairs(body).collect();
+                        }
+                    };
+                    let scope = form["scope"].split(' ').next().expect("a scope").to_owned();
+                    log.lock().expect("log").push(scope.clone());
+                    gate.wait().await;
+                    let body = answer(&scope, &form["refresh_token"]).to_string();
+                    let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                    stream.write_all((head + &body).as_bytes()).await.expect("answer the exchange");
+                });
+            }
+        });
+        (TokenManager { authority, ..TokenManager::ephemeral(session()) }, asked)
+    }
+
+    /// A token, and a rotated refresh token, that say what they came from.
+    fn granted(scope: &str, refresh: &str) -> serde_json::Value {
+        serde_json::json!({ "access_token": format!("{scope} from {refresh}"), "refresh_token": format!("{refresh}+{scope}"), "expires_in": 3600 })
+    }
+
+    async fn within<T>(work: impl std::future::Future<Output = T>) -> T {
+        tokio::time::timeout(Duration::from_secs(5), work).await.expect("the exchanges wait on each other")
+    }
+
+    #[tokio::test]
+    async fn resources_are_minted_side_by_side_and_the_session_rotates_once() {
+        let (tokens, asked) = sign_in_service(3, granted).await;
+        let (a, b, c) = within(async { tokio::join!(tokens.token("a"), tokens.token("b"), tokens.token("c")) }).await;
+        assert_eq!([a, b, c].map(|t| t.expect("minted")), ["a from rt", "b from rt", "c from rt"]);
+        assert_eq!(asked.lock().expect("log").len(), 3);
+        let rotated = tokens.inner.lock().await.session.refresh_token.clone();
+        assert!(["rt+a", "rt+b", "rt+c"].contains(&rotated.as_str()), "the first to land: {rotated}");
+        // Held now, each is given at once.
+        assert_eq!(within(tokens.token("a")).await.expect("held"), "a from rt");
+        assert_eq!(asked.lock().expect("log").len(), 3);
+    }
+
+    #[tokio::test]
+    async fn callers_of_one_resource_share_an_exchange() {
+        let (tokens, asked) = sign_in_service(1, granted).await;
+        let all = within(futures::future::join_all((0..8).map(|_| tokens.token("a")))).await;
+        assert!(all.into_iter().all(|t| t.expect("minted") == "a from rt"));
+        assert_eq!(*asked.lock().expect("log"), ["a"]);
+    }
+
+    #[tokio::test]
+    async fn a_held_token_never_waits_for_another_resources_exchange() {
+        let (tokens, _) = sign_in_service(2, granted).await;
+        let held = CachedToken { access_token: "held".into(), expires_at: Instant::now() + Duration::from_secs(3600) };
+        tokens.inner.lock().await.cache.insert("a".into(), held);
+        // The service holds this exchange for a second that never comes.
+        let stuck = tokens.token("b");
+        tokio::pin!(stuck);
+        assert!(tokio::time::timeout(Duration::from_millis(100), &mut stuck).await.is_err());
+        assert_eq!(within(tokens.token("a")).await.expect("held"), "held");
+    }
+
+    #[tokio::test]
+    async fn exchanges_refused_together_all_use_the_session_renewed_meanwhile() {
+        let (tokens, asked) = sign_in_service(1, |scope, refresh| match refresh {
+            "rt" => serde_json::json!({ "error": "invalid_grant" }),
+            _ => granted(scope, refresh),
+        })
+        .await;
+        // A renewal under way, which has the exchanges wait for it.
+        let renewing = tokens.renewing.lock().await;
+        let both = async { tokio::join!(tokens.token("a"), tokens.token("b")) };
+        let renewed = async {
+            while asked.lock().expect("log").len() < 2 {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            tokens.inner.lock().await.session.refresh_token = "renewed".into();
+            drop(renewing);
+        };
+        let ((a, b), ()) = within(async { tokio::join!(both, renewed) }).await;
+        assert!(a.expect("minted").starts_with("a from renewed"));
+        assert!(b.expect("minted").starts_with("b from renewed"));
     }
 
     #[test]
