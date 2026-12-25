@@ -123,39 +123,38 @@ use teams_core::api::TeamsClient;
 #[cfg(not(target_arch = "wasm32"))]
 use teams_core::auth::{Session, TokenManager};
 
-pub use activity::{ActivityModel, ActivityUi, Asked};
-pub use calendar::{CalModel, CalUi, CalendarsMenu, EventMenu, EventModal, Press, Wall};
-pub use composer::{ComposeModel, Composer, EmojiTable, Note, Picker, PickerItem, Sending, Staged, Toast};
+pub use activity::Asked;
+pub use calendar::{CalendarsMenu, EventMenu, EventModal, Press, Wall};
+pub use composer::{Composer, Note, PickerItem, Sending, Staged};
 pub use escape::Escape;
 pub use files::{FilesPanel, Folder, Listing};
 pub use gate::MessageWrite;
-pub use gifs::{GifPicker, GifUi};
-pub use layers::{Layer, Layers, NotYet, PickerFor, ReactionPicker, VideoPlayer};
+pub use gifs::GifPicker;
+pub use layers::{Layer, PickerFor, ReactionPicker, VideoPlayer};
 pub use media::lightbox::{ImageMenu, Lightbox, Viewed};
 pub use media::{Limits, Media, Pic, Picture, Region};
-pub use menus::{Place, Reach};
+pub use menus::Place;
 pub use menus::{
-    AddMemberDialog, DurationDraft, HistoryShare, LinkMenu, MembersMenu, MenuTarget, MsgMenu, NewSectionDialog, PresenceDuration, PresenceMenu, PresenceSub,
-    RenameDialog, SidebarMenu, SubMenu,
+    DurationDraft, HistoryShare, LinkMenu, MenuTarget, MsgMenu, PresenceDuration, PresenceMenu, PresenceSub, SidebarMenu, SubMenu,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use mode::Mode;
-pub use new_event::{NewEventForm, NewEventUi, Suggestions};
-pub use notice::{Held, Notice};
+pub use new_event::NewEventForm;
+pub use notice::Held;
 pub use palette::{Palette, SearchMode};
-pub use profile::{Cards, OrgModal, OrgTab, ProfileCard};
+pub use profile::{OrgModal, OrgTab, ProfileCard};
 pub use people::{People, Subscription};
-pub use prefs::{PreferredDevice, RecordTo, Prefs, PrefsFile, WriteError, write as write_prefs};
-pub use reminders::{RemindersModel, SnoozeMenu};
-pub use settings::{AddThemeDialog, Agent, Agents, Dial, Keep, SettingsPage, SettingsUi, ThemeSearch, Toggle, Unsaved};
+pub use prefs::{PreferredDevice, RecordTo, Prefs, PrefsFile, write as write_prefs};
+pub use reminders::SnoozeMenu;
+pub use settings::{AddThemeDialog, Agent, Agents, Dial, Keep, SettingsPage, Toggle, Unsaved};
 pub use shell::Shell;
-pub use sidebar_drag::{Dragged, DropMark, SideDrag, SideDrop};
-pub use services::{Backend, Cache, Online, Role, Services, Write, Writes};
-pub use state::{History, Me, Model, OpenConv, Pane, PaneModel, RECENT_PAGE, Sidebar, Teams, WinUi};
+pub use sidebar_drag::{Dragged, DropMark, SideDrop};
+pub use services::{Backend, Cache, Online, Role};
+pub use state::{History, Me, Model, Pane, Sidebar, Teams};
 pub use status::{Link, Status};
-pub use sync::{ConvNet, Fetch, Older, SyncState};
-pub use timers::{Clock, Timer, Timers};
-pub use transcript::{CopyBook, FLASH, Flash, JUMP_CONTEXT, Jump, Reads, Receipt, TranscriptUi, Typing, TypingLine, receipt};
+pub use sync::{Fetch, Older};
+pub use timers::Timer;
+pub use transcript::{JUMP_CONTEXT, Jump, Receipt, Typing, receipt};
 
 /// The window's title.
 pub const TITLE: &str = "Teams";

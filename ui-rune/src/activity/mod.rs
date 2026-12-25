@@ -37,7 +37,7 @@ use teams_model::activity::{
 use teams_model::sidebar::SidebarTree;
 use teams_model::{AppView, ChatVm, SideRow};
 
-pub use feed::{FEED_MAX_W, FeedItem};
+pub use feed::FeedItem;
 pub use stack::stack;
 pub use view::{mark_all, view};
 pub use waiting::{WaitingRow, count_pill as waiting_count, section as waiting};
@@ -530,11 +530,6 @@ impl Teams {
     pub fn unread_badge_count(&self) -> u64 {
         let m = self.m.read();
         teams_model::activity::badge_count(m.unread_chats(self.ui.recent_shown).len(), &m.activity.rows, &m.activity.followed)
-    }
-
-    /// The unread followed threads, as the Activity view lists them.
-    pub fn unread_followed(&self) -> Vec<FollowedThread> {
-        self.m.read().activity.followed.iter().filter(|f| f.unread).cloned().collect()
     }
 }
 

@@ -9,7 +9,7 @@
 //! there, the bell's dot saying when it's new, and what of it asks
 //! something of you is listed over the chats (`waiting.rs`).
 
-use rune::{El, TextStyle, Tx, col, el, icon, row, text};
+use rune::{El, TextStyle, col, el, icon, row, text};
 use anomaly_rune_ui::{Button, ButtonSize, ButtonTone};
 use teams_model::activity::{ActivityCard, CardKind};
 
@@ -38,13 +38,8 @@ impl Teams {
         cards
     }
 
-    /// How many cards the stack holds: the meetings ringing.
-    pub fn activity_card_count(&self) -> usize {
-        self.ringing_alert_count()
-    }
-
     /// A card pressed: its meeting's reminder opens the event.
-    pub fn open_activity_card(&mut self, id: &str, _tx: &mut Tx) {
+    pub fn open_activity_card(&mut self, id: &str) {
         if let Some(event) = id.strip_prefix("meeting:") {
             self.open_meeting_alert(event);
         }
@@ -63,7 +58,7 @@ impl Teams {
 
 /// The stack, while any card is in it.
 pub fn stack(s: &Teams, t: &Look) -> Option<El> {
-    let count = s.activity_card_count();
+    let count = s.ringing_alert_count();
     if count == 0 {
         return None;
     }
@@ -149,6 +144,6 @@ fn card_el(s: &Teams, card: &ActivityCard, open: bool, t: &Look) -> El {
                 s.ui.activity.hovered_card = None;
             }
         })
-        .on_press(move |s: &mut Teams, tx: &mut rune::Tx| s.open_activity_card(&opened, tx))
+        .on_press(move |s: &mut Teams| s.open_activity_card(&opened))
         .child(body)
 }

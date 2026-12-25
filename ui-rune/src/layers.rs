@@ -5,12 +5,9 @@
 //! (the topmost last, so it paints over the rest and its modal is the
 //! active one).
 //!
-//! Every layer the GPUI app has is declared, by the milestone that draws
-//! it. One not drawn yet holds [`NotYet`], of which there is no value, so
-//! its slot stays empty; its milestone puts its own state's type in the
-//! field, its view in [`draw`] and anything that goes with it in
-//! [`Teams::close_layer`]. Escape's order over these and the contexts that
-//! aren't layers is in `escape.rs`.
+//! A layer's state is a field here, its view in [`draw`] and anything that
+//! goes with it in [`Teams::close_layer`]. Escape's order over these and
+//! the contexts that aren't layers is in `escape.rs`.
 //!
 //! A layer that is per pane in the GPUI app (a message's menu, the reaction
 //! picker, the members list: `chat!().msg_menu`) has one slot here, its
@@ -23,11 +20,6 @@ pub use teams_model::overlay::Layer;
 use crate::gifs::GifPicker;
 use crate::media::lightbox::{ImageMenu, Lightbox};
 use crate::state::{Pane, Teams};
-
-/// The state of a layer this build doesn't draw yet: there is no value of
-/// it, so a slot holding it is always empty.
-#[derive(Debug)]
-pub enum NotYet {}
 
 /// Each layer's state while it is open (`None`: closed), as the GPUI app's
 /// fields that `layer_open` reads.
@@ -79,9 +71,6 @@ pub struct Layers {
     // M10: the calendar and reminders.
     /// Which calendars show (`calendars_menu`).
     pub calendars_menu: Option<crate::calendar::CalendarsMenu>,
-    /// An event's flyout on the grid (`event_flyout`): never open, since
-    /// the GPUI app's one sheet took its place (`event_modal`).
-    pub event_flyout: Option<NotYet>,
     /// An event in full (`event_modal`).
     pub event_modal: Option<crate::calendar::EventModal>,
     /// An event's menu (`event_menu`).
@@ -158,7 +147,6 @@ impl Layers {
             Layer::TextViewer => self.text_viewer.is_some(),
             Layer::SheetViewer => self.sheet_viewer.is_some(),
             Layer::CalendarsMenu => self.calendars_menu.is_some(),
-            Layer::EventFlyout => self.event_flyout.is_some(),
             Layer::EventModal => self.event_modal.is_some(),
             Layer::EventMenu => self.event_menu.is_some(),
             Layer::NewEventForm => self.new_event_form.is_some(),
@@ -205,7 +193,6 @@ impl Layers {
             Layer::TextViewer => self.text_viewer = None,
             Layer::SheetViewer => self.sheet_viewer = None,
             Layer::CalendarsMenu => self.calendars_menu = None,
-            Layer::EventFlyout => self.event_flyout = None,
             Layer::EventModal => self.event_modal = None,
             Layer::EventMenu => self.event_menu = None,
             Layer::NewEventForm => self.new_event_form = None,
@@ -249,7 +236,6 @@ fn is_modal(layer: Layer) -> bool {
         | Layer::TextViewer
         | Layer::SheetViewer
         | Layer::CalendarsMenu
-        | Layer::EventFlyout
         | Layer::EventModal
         | Layer::EventMenu
         | Layer::NewEventForm
@@ -368,7 +354,6 @@ fn draw(s: &Teams, layer: Layer, size: [f32; 2], cx: &rune::Cx<Teams>) -> Option
 
         // M10.
         Layer::CalendarsMenu => s.ui.layers.calendars_menu.map(|_| crate::calendar::event::calendars_view(s)),
-        Layer::EventFlyout => None,
         Layer::EventModal => s.ui.layers.event_modal.as_ref().map(|m| crate::calendar::event::modal_view(s, m, size)),
         Layer::EventMenu => s.ui.layers.event_menu.as_ref().map(|m| crate::calendar::event::menu_view(s, m)),
         Layer::NewEventForm => s.ui.layers.new_event_form.as_ref().map(|f| crate::new_event::view(s, f, size, cx)),

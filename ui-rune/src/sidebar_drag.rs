@@ -158,12 +158,6 @@ impl Teams {
             _ => None,
         }
     }
-
-    /// How row `key` looks under the drag, if one is over it.
-    pub fn drop_mark(&self, key: &str) -> Option<DropMark> {
-        let drag = self.ui.side_drag.as_ref().filter(|d| d.dragging && d.over.as_deref() == Some(key))?;
-        self.side_drop_on(drag, key).map(|(_, mark)| mark)
-    }
 }
 
 /// `row` (a row's own drawn box) with what a drag over it draws: an

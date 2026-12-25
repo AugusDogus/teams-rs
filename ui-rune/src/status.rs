@@ -153,14 +153,6 @@ fn now() -> String {
     chrono::Local::now().format("%H:%M:%S").to_string()
 }
 
-/// An error's words whole, on one line: what a notice or a toast shows
-/// of it and what its Copy copies (`notice::words`). The name is from when
-/// it was the first line cut at 60 characters, which left a failure with
-/// no way to read the rest of it; it stays for its callers.
-pub fn short(error: &anyhow::Error) -> String {
-    whole(error)
-}
-
 /// An error and what it came of, on one line, with any raw HTML stripped.
 pub fn whole(error: &anyhow::Error) -> String {
     let cleaned = teams_model::failure::sanitize_error_text(&format!("{error:#}"));

@@ -347,18 +347,6 @@ fn a_screenshot_uses_its_own_size_but_a_photograph_keeps_its_declared_size() {
 }
 
 #[test]
-fn a_mention_of_us_is_told_from_the_rest() {
-    // The renderer's rule, on the scene's message: our name is boxed,
-    // Clara's is the name in the mention's tone alone.
-    let rt = scene("parity-messages");
-    let me = rt.state.m.read().me.name.clone();
-    assert_eq!(me, "Theo Hartley");
-    let html = rt.state.m.read().panes[0].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.id == QUOTES_ME).map(|m| m.html.clone())).unwrap_or_default();
-    assert_eq!(teams_rune::html_view::own_mentions(&html, &me), vec!["Theo Hartley".to_owned()]);
-    assert!(teams_rune::html_view::own_mentions(&html, "").is_empty(), "none while our name isn't known");
-}
-
-#[test]
 fn a_links_address_is_shown_whole_by_it_while_the_pointer_is_on_it() {
     let mut rt = scene("parity-messages-flat");
     reveal(&mut rt, QUOTES_ME);

@@ -105,7 +105,7 @@ impl Teams {
                 log::warn!("files of {channel}: {e:#}");
                 panel.listing = Listing::Failed(format!(
                     "Couldn't list the channel's files: {}. Nothing changed; close Files and open it again to retry.",
-                    crate::status::short(&e)
+                    crate::status::whole(&e)
                 ));
             }
         }
@@ -151,7 +151,7 @@ impl Teams {
             Err(e) => {
                 log::warn!("folder {item} of {channel}: {e:#}");
                 panel.listing =
-                    Listing::Failed(format!("Couldn't open the folder: {}. Nothing changed; go back up the path and open it again to retry.", crate::status::short(&e)));
+                    Listing::Failed(format!("Couldn't open the folder: {}. Nothing changed; go back up the path and open it again to retry.", crate::status::whole(&e)));
             }
         }
         true

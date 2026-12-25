@@ -343,7 +343,7 @@ impl Teams {
             }
             Err(e) => {
                 log::warn!("video {source:?}: {e:#}");
-                self.video_failed(source, format!("Couldn't fetch the video: {}. Nothing changed; press the tile to try again.", crate::status::short(&e)))
+                self.video_failed(source, format!("Couldn't fetch the video: {}. Nothing changed; press the tile to try again.", crate::status::whole(&e)))
             }
         }
     }

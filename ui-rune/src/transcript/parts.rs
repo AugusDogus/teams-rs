@@ -14,7 +14,7 @@ use teams_core::util::{FileCard, ReplyContext};
 use teams_model::reactions::{REACTION_SET, reaction_key};
 use teams_model::{CallEvent, MemberEvent, MessageVm};
 
-use super::icons;
+use crate::icons;
 use crate::look::Look;
 use crate::state::Teams;
 

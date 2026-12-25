@@ -6,7 +6,7 @@ mod paths;
 mod writer;
 pub(crate) use writer::{Snapshot, Writer};
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -38,8 +38,8 @@ pub struct Services {
     /// answers in by hand.
     pub offline_mode: Mode,
     pub cache: Cache,
-    /// The writes the client refused, so none is asked for twice.
-    pub writes: Writes,
+    /// Whether the client refused a read mark, so none is asked for again.
+    pub read_marks_refused: bool,
     /// Notifications, their sound, the launcher badge and the idle time:
     /// the live copy's (`desktop.rs`).
     pub desktop: crate::desktop::Desktop,
@@ -190,37 +190,11 @@ impl Services {
             backend,
             offline_mode: self.offline_mode.clone(),
             cache: self.cache.clone(),
-            writes: Writes::default(),
+            read_marks_refused: false,
             desktop: Default::default(),
             mcp: Default::default(),
             sign_out: Default::default(),
         }
-    }
-}
-
-/// A kind of write the window asks the client for. An observer's client
-/// refuses each (`teams_core::api::Refused`); the first refusal is logged
-/// by the client's gate, and the window asks for that kind no more.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Write {
-    /// The consumption horizon of the chat being read.
-    ReadMark,
-}
-
-#[derive(Default)]
-pub struct Writes {
-    refused: HashSet<Write>,
-}
-
-impl Writes {
-    /// Whether `write` may still be asked for.
-    pub fn allowed(&self, write: Write) -> bool {
-        !self.refused.contains(&write)
-    }
-
-    /// The client refused `write`: ask for it no more.
-    pub fn refuse(&mut self, write: Write) {
-        self.refused.insert(write);
     }
 }
 

@@ -200,8 +200,6 @@ pub struct JoinChoice {
     pub mic: Option<String>,
     pub speaker: Option<String>,
     pub camera_device: Option<String>,
-    /// The meeting's thread, for a recording's name.
-    pub thread: Option<String>,
     /// Recording for this join after applying any pre-join override.
     pub record: Option<crate::RecordTo>,
 }
@@ -537,7 +535,7 @@ impl Dialer for FakeDialer {
         if let Ok(mut h) = self.held_at_join.lock() {
             h.push(held);
         }
-        let call = FakeCall::new(CallStatus::Connecting, self.roster.clone(), choice.thread.clone());
+        let call = FakeCall::new(CallStatus::Connecting, self.roster.clone(), None);
         #[cfg(target_arch = "wasm32")]
         call.with(|state| {
             state.status = Some(CallStatus::Connected);

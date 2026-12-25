@@ -145,7 +145,7 @@ impl Teams {
             Err(e) => {
                 log::warn!("download: {e:#}");
                 self.notify_private(
-                    format!("Download failed: {}. Nothing was saved; try again.", crate::status::short(&e)),
+                    format!("Download failed: {}. Nothing was saved; try again.", crate::status::whole(&e)),
                     "Download failed. Nothing was saved. Try again.",
                 );
             }

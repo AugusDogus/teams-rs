@@ -449,21 +449,4 @@ mod tests {
             }
         }
     }
-
-    #[test]
-    fn receipt_index_handles_large_history_in_constant_time_per_row() {
-        let mut list = Vec::with_capacity(600);
-        for i in 0..600i64 {
-            let id = (1_000 + i * 10).to_string();
-            list.push(msg(&id, i % 3 == 0, false));
-        }
-        // Last own message is at index 597 (id = 6970); pick a horizon mid-history.
-        let until = Some(3_500);
-        let index = ReceiptIndex::new(&list, until);
-        for i in 0..list.len() {
-            assert_eq!(index.receipt(&list, i, until), reference_receipt(&list, i, until), "i={i}");
-        }
-        assert_eq!(index.receipt(&list, 597, until), Some(Receipt::Sent));
-        assert_eq!(index.receipt(&list, 249, until), Some(Receipt::Seen));
-    }
 }

@@ -11,7 +11,6 @@
 mod address;
 pub(crate) mod body;
 mod copy;
-mod icons;
 mod jump;
 mod link_cards;
 mod links;
@@ -30,7 +29,7 @@ use std::rc::Rc;
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, row as hrow, text};
 
 pub use copy::CopyBook;
-pub use jump::{CONTEXT as JUMP_CONTEXT, FLASH, Flash, Jump};
+pub use jump::{CONTEXT as JUMP_CONTEXT, Flash, Jump};
 pub use parts::{reaction_face, repliers};
 pub use receipts::{Reads, Receipt, SeenHover, receipt};
 pub use typing::{Typing, TypingLine};

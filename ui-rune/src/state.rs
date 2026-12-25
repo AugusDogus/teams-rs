@@ -9,7 +9,7 @@ use rune::Tx;
 use teams_model::sidebar::SidebarTree;
 use teams_model::{ChatVm, FolderVm, MessageVm, SideRow, TeamVm};
 
-use crate::services::{Backend, Cache, Role, Services, Snapshot, Writes};
+use crate::services::{Backend, Cache, Role, Services, Snapshot};
 use crate::status::{Link, Status};
 use crate::sync::{ConvNet, SyncState};
 
@@ -328,7 +328,7 @@ impl Teams {
                 backend: Backend::Offline,
                 offline_mode: teams_core::api::Mode::Observer,
                 cache,
-                writes: Writes::default(),
+                read_marks_refused: false,
                 desktop: Default::default(),
                 mcp: Default::default(),
                 sign_out: Default::default(),

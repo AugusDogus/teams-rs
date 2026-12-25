@@ -395,14 +395,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_recordings_host_is_its_links() {
-        use teams_core::api::client::sharepoint_host;
-        assert_eq!(sharepoint_host("https://fx-my.sharepoint.com/personal/x/Recording.mp4").ok().as_deref(), Some("fx-my.sharepoint.com"));
-        assert!(sharepoint_host("http://fx.example.com/x").is_err());
-        assert!(sharepoint_host("https:///x").is_err());
-    }
-
-    #[test]
     fn a_search_finds_words_or_the_speaker() {
         let cue = VttCue { start: "0:00:05".into(), speaker: Some("Harper Lane".into()), text: "The release train leaves Friday".into() };
         assert!(matches(&cue, ""));

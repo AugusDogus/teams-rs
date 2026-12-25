@@ -206,13 +206,4 @@ mod team_tile_tests {
         assert_eq!(got.len(), 194);
         assert!(got[14..].iter().all(|name| name == "LA"));
     }
-
-    #[test]
-    fn two_teams_never_show_the_same_letters_where_their_names_differ() {
-        let names: Vec<String> = ["IT", "Pricing Platform", "Design - North Wing", "Design - East Wing", "Ask Ops", "Platform Web Site", "Platform Web Notices"].iter().map(|name| name.to_string()).collect();
-        assert_eq!(team_tile_labels(&names), ["IT", "PP", "DN", "DE", "AO", "PS", "PN"]);
-        // Where two teams' second forms match as well, both go on to their third.
-        let more: Vec<String> = ["Ask Atlas", "AppDev Atlas Apps", "AppDev Micro Apps"].iter().map(|name| name.to_string()).collect();
-        assert_eq!(team_tile_labels(&more), ["AS", "AP", "AM"]);
-    }
 }

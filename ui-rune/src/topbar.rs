@@ -29,9 +29,8 @@ use crate::look::{self, Look};
 use crate::sidebar::icon_button;
 use crate::state::{Pane, Teams};
 
-/// The band over the main card. Kit overlays its controls build go into
-/// `floating`, mounted over the window (`chrome`).
-pub fn view(s: &Teams, t: &Look, width: f32, cx: &Cx<Teams>, floating: &mut Vec<El>) -> Toolbar {
+/// The band over the main card.
+pub fn view(s: &Teams, t: &Look, width: f32, cx: &Cx<Teams>) -> Toolbar {
     let shell = &s.ui.shell;
     let model = s.m.read();
     let chat = match shell.view {
@@ -91,7 +90,7 @@ pub fn view(s: &Teams, t: &Look, width: f32, cx: &Cx<Teams>, floating: &mut Vec<
                 button = button.trailing(rune::icon(&icons::component::CHEVRON_DOWN, 14.0).color(t.tertiary));
             }
             bar.leading(crate::calendar::toolbar::lead(t, button, width))
-                .trailing(crate::calendar::toolbar::trail(s, t, width, floating))
+                .trailing(crate::calendar::toolbar::trail(s, t, width))
         }
         AppView::Activity => {
             let bar = bar.leading(title.truncate().shrink());

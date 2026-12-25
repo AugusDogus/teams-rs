@@ -310,7 +310,7 @@ fn answer_ring(evt: u16, offer: &str, thread: Option<&str>) -> Runtime<Teams> {
     assert_eq!(invite.group_thread.as_deref(), thread);
     let link = FakeCall::new(CallStatus::Ringing, calls::roster(&s, count), invite.group_thread);
     let mut rt = main_shown(calls::with_meeting_window(s));
-    rt.update(|s, _| s.on_incoming_call(invite.call_id, invite.caller_mri, invite.caller_name, invite.is_multi_party, link.clone()));
+    rt.update(|s, _| s.on_incoming_call(invite.caller_mri, invite.caller_name, invite.is_multi_party, link.clone()));
     settle(&mut rt);
     assert_eq!(testing::element(&rt, "incoming-caller").text.as_deref(), Some("Sloane Avery"));
     tap(&mut rt, "incoming-accept");

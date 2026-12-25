@@ -9,7 +9,7 @@ use teams_core::api::Refused;
 use teams_core::api::models::{MessagesPage, PostsResponse, UpdatesResponse};
 use teams_core::realtime::{PushKind, PushMessage, TrouterEvent};
 use teams_rune::testing::{self, DESIGN_REVIEW, element, fixture_me, fixtures, keys, settle, tap};
-use teams_rune::{Fetch, Link, Older, Pane, Status, Teams, Write};
+use teams_rune::{Fetch, Link, Older, Pane, Status, Teams};
 use teams_model::SideRow;
 
 const MIRA: &str = "19:fx-me_fx-mira@unq.gbl.spaces";
@@ -382,7 +382,7 @@ fn a_refused_read_mark_leaves_the_chat_read_here_and_is_not_asked_again() {
     // The observer's client refuses it.
     let refused = Refused { what: "marking a chat read", conv: None, canary: false };
     rt.update_if(|s, _| s.on_read_mark(MIRA, NEW_ID - 10, Err(refused.into())));
-    assert!(!rt.state.svc.writes.allowed(Write::ReadMark), "not asked for again");
+    assert!(rt.state.svc.read_marks_refused, "not asked for again");
     assert!(!chat(&rt, MIRA).unread, "still read here");
 
     // A delta that lags the read still says unread: it stays read.
@@ -398,7 +398,7 @@ fn a_refused_read_mark_leaves_the_chat_read_here_and_is_not_asked_again() {
     let messages = vec![message_json(NEW_ID - 10, "fx-mira", "Newest"), message_json(NEW_ID, "fx-mira", "Newer")];
     rt.update_if(|s, _| s.on_page(Pane::Main, MIRA, false, Ok(page(messages))));
     assert_eq!(rt.state.m.read().sync.read_marked.get(MIRA), Some(&NEW_ID), "read here up to it");
-    assert!(!rt.state.svc.writes.allowed(Write::ReadMark));
+    assert!(rt.state.svc.read_marks_refused);
     // And the page that brought the newer message read it here: no read
     // push will come back for a mark that was never sent.
     assert!(!chat(&rt, MIRA).unread, "read here once its page shows it");

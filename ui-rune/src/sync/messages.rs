@@ -16,7 +16,6 @@ use teams_model::send::draft_members;
 use teams_model::vm::{build_message_list, build_thread_view};
 
 use super::{Fetch, Older};
-use crate::services::Write;
 use crate::state::{History, OpenConv, Pane, Teams};
 
 mod context;
@@ -344,7 +343,7 @@ impl Teams {
                 // Said on every failure, a silent refresh's too, as the
                 // GPUI app's posts say it (a chat's messages only when
                 // waited on).
-                self.notify_private(format!("Couldn't load posts: {}", crate::status::short(&e)), "Could not load posts.");
+                self.notify_private(format!("Couldn't load posts: {}", crate::status::whole(&e)), "Could not load posts.");
                 true
             }
         };
@@ -461,7 +460,7 @@ impl Teams {
         }
         // Read receipts off: read here only, as the GPUI app's
         // `mark_open_conversation_read` (turning them on marks it again).
-        if !self.m.read().prefs.read_receipts || !self.svc.writes.allowed(Write::ReadMark) {
+        if !self.m.read().prefs.read_receipts || self.svc.read_marks_refused {
             return changed;
         }
         if self.svc.canary().is_some_and(|canary| !canary.permits_chat(&conv_id)) {
@@ -481,7 +480,7 @@ impl Teams {
     pub fn on_read_mark(&mut self, conv: &str, id: i64, result: anyhow::Result<()>) -> bool {
         match result {
             Ok(()) => {}
-            Err(e) if e.downcast_ref::<Refused>().is_some() => self.svc.writes.refuse(Write::ReadMark),
+            Err(e) if e.downcast_ref::<Refused>().is_some() => self.svc.read_marks_refused = true,
             Err(e) => log::warn!("read mark for {conv} up to {id} not sent: {e:#}"),
         }
         false
@@ -832,7 +831,7 @@ pub(crate) fn load_failed(e: &anyhow::Error) -> String {
         return "This chat is no longer available to you: the meeting was another organization's and has ended. Messages from while you were in it are shown."
             .to_owned();
     }
-    format!("Failed to load messages: {}", crate::status::short(e))
+    format!("Failed to load messages: {}", crate::status::whole(e))
 }
 
 #[cfg(test)]

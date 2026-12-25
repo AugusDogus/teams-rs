@@ -34,8 +34,8 @@ pub struct AddThemeDialog {
     pub importing: bool,
     /// The extension being added (`namespace/name`).
     pub installing: Option<String>,
-    /// What the last import or install said: done, or why not.
-    pub message: Option<Result<String, String>>,
+    /// Why the last import or install failed.
+    pub message: Option<String>,
 }
 
 /// Where the Open VSX search stands.
@@ -85,10 +85,10 @@ impl Teams {
         let paths = match picked {
             Ok(Some(paths)) if !paths.is_empty() => paths,
             Ok(_) => return,
-            Err(e) => return self.theme_message(Err(format!("The file picker didn't open ({e}), so nothing was imported. Your saved themes are unchanged."))),
+            Err(e) => return self.theme_message(format!("The file picker didn't open ({e}), so nothing was imported. Your saved themes are unchanged.")),
         };
         if paths.len() > MOST_FILES {
-            return self.theme_message(Err(format!("Import up to {MOST_FILES} theme files at a time.")));
+            return self.theme_message(format!("Import up to {MOST_FILES} theme files at a time."));
         }
         let themes: Result<Vec<ImportedTheme>, String> = paths
             .iter()
@@ -104,7 +104,7 @@ impl Teams {
             .collect();
         match themes {
             Ok(themes) => self.install_themes(themes),
-            Err(e) => self.theme_message(Err(e)),
+            Err(e) => self.theme_message(e),
         }
     }
 
@@ -171,7 +171,7 @@ impl Teams {
             }
             Err(e) => {
                 log::warn!("theme: installing {key} failed: {e}");
-                self.theme_message(Err(e));
+                self.theme_message(e);
             }
         }
         true
@@ -185,9 +185,9 @@ impl Teams {
             return;
         }
         if self.m.read().prefs.imported_themes.len() + themes.len() > MOST_THEMES {
-            return self.theme_message(Err(format!(
+            return self.theme_message(format!(
                 "These themes could not be saved. Up to {MOST_THEMES} saved themes are supported. Remove an unused theme and try again. Existing themes are unchanged."
-            )));
+            ));
         }
         for dark in [false, true] {
             if let Some(t) = themes.iter().find(|t| t.dark == dark) {
@@ -216,13 +216,10 @@ impl Teams {
     }
 
     /// What the dialog says of an import, or the notice when it has closed.
-    fn theme_message(&mut self, message: Result<String, String>) {
+    fn theme_message(&mut self, message: String) {
         match self.add_theme_dialog() {
             Some(d) => d.message = Some(message),
-            None => match message {
-                Ok(words) => self.notify(words),
-                Err(words) => self.notify_private(words, HIDDEN_IMPORT_ERROR),
-            },
+            None => self.notify_private(message, HIDDEN_IMPORT_ERROR),
         }
     }
 }
@@ -253,9 +250,8 @@ pub fn view(s: &Teams, d: &AddThemeDialog) -> El {
         .control(import)
         .build(t.paint());
     let message = match &d.message {
-        Some(Ok(words)) => text(words).key("add-theme-message").font(k.ty.ui).color(c.text_muted).wrap().w_full(),
-        Some(Err(_)) if t.streamer => field_error(t.paint(), "add-theme-message", Some(HIDDEN_IMPORT_ERROR)),
-        other => field_error(t.paint(), "add-theme-message", other.as_ref().and_then(|result| result.as_ref().err()).map(String::as_str)),
+        Some(_) if t.streamer => field_error(t.paint(), "add-theme-message", Some(HIDDEN_IMPORT_ERROR)),
+        why => field_error(t.paint(), "add-theme-message", why.as_deref()),
     };
     let status = |key: &str, words: &str, color: rune::Color| col().key(key).py(6.0).child(text(words).font(k.ty.ui).color(color).wrap().w_full());
     let results: Vec<El> = match &s.ui.settings.vsx {

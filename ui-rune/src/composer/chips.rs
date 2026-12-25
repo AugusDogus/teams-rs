@@ -81,12 +81,6 @@ impl Teams {
         c.cache.chips_and_marks(&shown, &c.mentions).0
     }
 
-    /// The chips `pane`'s box draws, with formatting shown, in the text it
-    /// lays out (any IME composition spliced in); none in a plain box.
-    pub fn box_chips(&self, pane: Pane) -> Vec<BoxChip> {
-        self.box_chips_cached(pane).to_vec()
-    }
-
     /// Whether `pane`'s chips take the GPUI app's room exactly (their first
     /// character sized to it): while the box holds no struck text.
     pub(super) fn box_chips_exact(&self, pane: Pane) -> bool {

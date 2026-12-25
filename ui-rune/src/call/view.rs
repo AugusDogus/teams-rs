@@ -313,11 +313,6 @@ fn switches(s: &Teams, call: &ActiveCall, t: &Look) -> El {
 }
 
 impl Teams {
-    /// The side panel's width now, while one is open.
-    pub fn call_side_w(&self) -> Option<f32> {
-        self.m.read().call.ui.side.map(|_| self.m.read().call.ui.panel_w)
-    }
-
     /// Whether the open menu is `kind`'s (tests).
     pub fn call_popover(&self) -> Option<&'static str> {
         self.m.read().call.ui.popover.as_ref().map(CallPopover::kind)

@@ -81,8 +81,6 @@ fn a_chat_dragged_onto_a_row_shows_where_it_goes_and_the_offline_window_holds_th
     let at = rt.find(&ops).expect("ops");
     let at = move_onto(&mut rt, at, "h-__recent");
     assert_eq!(drop_on(&rt, "h-__recent"), Some((SideDrop::Chat(ChatDrop::OutOfSections), DropMark::Lit)));
-    assert_eq!(rt.state.drop_mark("h-__recent"), Some(DropMark::Lit));
-    assert_eq!(rt.state.drop_mark(&ops), None, "the row it left shows nothing");
     let mira = format!("c-{MIRA}");
     let (x, y) = move_onto(&mut rt, at, &mira);
     assert_eq!(drop_on(&rt, &mira), Some((SideDrop::Chat(ChatDrop::OutOfSections), DropMark::Lit)));
@@ -96,7 +94,7 @@ fn a_chat_dragged_onto_a_row_shows_where_it_goes_and_the_offline_window_holds_th
     assert_eq!(rt.state.notice_text(), Some(Held::Offline.notice("Moving a chat").as_str()));
     assert_eq!(chats_in(&rt, "fx-pinned"), pinned);
     assert!(rt.state.ui.side_drag.is_none() && rt.find("side-drag-ghost").is_none());
-    assert!(!inside(&rt, &mira, "drop-edge") && rt.state.drop_mark(&mira).is_none());
+    assert!(!inside(&rt, &mira, "drop-edge"));
     assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some(INCIDENTS), "the release opened nothing");
 }
 

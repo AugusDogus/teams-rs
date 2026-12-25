@@ -56,9 +56,8 @@ pub fn lead(t: &Look, title: Button, width: f32) -> El {
 /// window, as the official client and Google's have them: the views as
 /// a kit segmented control (Left and Right walk them once it has the
 /// keyboard), New, and the Calendars button while there are calendars
-/// to tick. Kit overlays they build go into `_floating`, mounted over
-/// the window (`chrome`).
-pub fn trail(s: &Teams, t: &Look, width: f32, _floating: &mut Vec<El>) -> El {
+/// to tick.
+pub fn trail(s: &Teams, t: &Look, width: f32) -> El {
     let k = &toolbar_kit(t);
     let c = &s.ui.cal;
     let choices: Vec<_> = CalView::ALL.into_iter()

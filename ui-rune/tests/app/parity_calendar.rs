@@ -79,7 +79,7 @@ fn a_meeting_that_is_on_has_join_on_its_card() {
     let held = teams_rune::Held::Offline.notice("Joining a meeting");
     assert_eq!(rt.state.notice_text(), Some(held.as_str()));
     assert!(rt.take_url_requests().is_empty(), "no browser");
-    assert!(rt.state.ui.layers.event_flyout.is_none() && rt.state.ui.layers.event_modal.is_none());
+    assert!(rt.state.ui.layers.event_modal.is_none());
     assert!(rt.state.ui.cal.drag.is_none());
 
     // Within five minutes of its start too: the customer call at 1:00,
