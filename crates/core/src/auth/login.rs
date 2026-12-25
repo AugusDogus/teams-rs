@@ -74,14 +74,38 @@ pub fn interactive_login() -> Result<Session> {
                 c"base-data-directory".as_ptr(), data.as_ptr(), c"base-cache-directory".as_ptr(), cache.as_ptr(), end),
             _ => (gtk.webkit_website_data_manager_new)(end),
         };
+        if manager.is_null() {
+            bail!("WebKitGTK failed to create a website data manager");
+        }
         let context = (gtk.webkit_web_context_new_with_website_data_manager)(manager);
+        if context.is_null() {
+            (gtk.g_object_unref)(manager);
+            bail!("WebKitGTK failed to create a web context");
+        }
         let page = (gtk.webkit_web_view_new_with_context)(context);
+        if page.is_null() {
+            (gtk.g_object_unref)(context);
+            (gtk.g_object_unref)(manager);
+            bail!("WebKitGTK failed to create a web view");
+        }
         // The browser writes only to the pending sign-in's private directory.
         // Closing it before verification must leave the saved account intact.
         let store = (gtk.webkit_website_data_manager_get_cookie_manager)(manager);
+        if store.is_null() {
+            (gtk.gtk_widget_destroy)(page);
+            (gtk.g_object_unref)(context);
+            (gtk.g_object_unref)(manager);
+            bail!("WebKitGTK failed to obtain the cookie manager");
+        }
         (gtk.webkit_cookie_manager_set_persistent_storage)(store, cookies.as_ptr(), COOKIES_AS_TEXT);
 
         let window = (gtk.gtk_window_new)(TOPLEVEL);
+        if window.is_null() {
+            (gtk.gtk_widget_destroy)(page);
+            (gtk.g_object_unref)(context);
+            (gtk.g_object_unref)(manager);
+            bail!("GTK failed to create the sign-in window");
+        }
         (gtk.gtk_window_set_title)(window, c"Sign in to Microsoft Teams".as_ptr());
         (gtk.gtk_window_set_default_size)(window, 520, 720);
         (gtk.gtk_container_add)(window, page);
