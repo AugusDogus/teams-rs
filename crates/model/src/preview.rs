@@ -58,7 +58,15 @@ pub const TEXT_SHOWN: usize = 256 * 1024;
 /// whether more was cut.
 pub fn text_of(bytes: &[u8]) -> (String, bool) {
     let truncated = bytes.len() > TEXT_SHOWN;
-    (String::from_utf8_lossy(&bytes[..bytes.len().min(TEXT_SHOWN)]).replace("\r\n", "\n"), truncated)
+    let mut shown = &bytes[..bytes.len().min(TEXT_SHOWN)];
+    // (A character the cut went through is left out, not shown as broken.)
+    if truncated {
+        let broken = shown.utf8_chunks().last().map_or(&[][..], |chunk| chunk.invalid());
+        if std::str::from_utf8(broken).is_err_and(|e| e.error_len().is_none()) {
+            shown = &shown[..shown.len() - broken.len()];
+        }
+    }
+    (String::from_utf8_lossy(shown).replace("\r\n", "\n"), truncated)
 }
 
 /// The language a text-like file's code is coloured as, by extension.
@@ -122,5 +130,14 @@ mod tests {
         assert!(cut && text.len() == TEXT_SHOWN);
         assert_eq!(language_label("rs"), "Rust");
         assert_eq!(language_label("txt"), "Plain Text");
+    }
+
+    #[test]
+    fn a_cut_text_file_ends_between_two_characters() {
+        let mut bytes = vec![b'x'; TEXT_SHOWN - 1];
+        bytes.extend("é and more".bytes());
+        let (text, truncated) = text_of(&bytes);
+        assert!(truncated && text.len() == TEXT_SHOWN - 1, "{} bytes", text.len());
+        assert_eq!(text_of(b"caf\xe9").0, "caf\u{FFFD}", "what the file itself has stays");
     }
 }
