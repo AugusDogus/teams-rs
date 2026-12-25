@@ -19,15 +19,15 @@ On desktop, a browser window opens for Microsoft sign-in. The native app then co
 
 ## Download
 
-[v0.1.57 release](https://github.com/AugusDogus/teams-rs/releases/tag/v0.1.57) · [SHA-256 checksums](https://github.com/AugusDogus/teams-rs/releases/download/v0.1.57/SHA256SUMS)
+[v0.1.58 release](https://github.com/AugusDogus/teams-rs/releases/tag/v0.1.58) · [SHA-256 checksums](https://github.com/AugusDogus/teams-rs/releases/download/v0.1.58/SHA256SUMS)
 
 | Platform | Download | First launch |
 | --- | --- | --- |
-| Linux x64 | [AppImage](https://github.com/AugusDogus/teams-rs/releases/download/v0.1.57/teams.AppImage) | Run `chmod +x teams.AppImage`, then `./teams.AppImage`. |
-| macOS 14+ | [Apple silicon DMG](https://github.com/AugusDogus/teams-rs/releases/download/v0.1.57/Teams-0.1.57-macos-arm64.dmg) · [Intel DMG](https://github.com/AugusDogus/teams-rs/releases/download/v0.1.57/Teams-0.1.57-macos-x64.dmg) | Open the disk image and copy **Teams** to Applications. |
-| Windows 11 x64 | [ZIP](https://github.com/AugusDogus/teams-rs/releases/download/v0.1.57/Teams-0.1.57-windows-x64.zip) | Extract the entire ZIP and open `Teams/teams.exe`. |
+| Linux x64 | [AppImage](https://github.com/AugusDogus/teams-rs/releases/download/v0.1.58/teams.AppImage) | Run `chmod +x teams.AppImage`, then `./teams.AppImage`. |
+| macOS 14+ | [Apple silicon DMG](https://github.com/AugusDogus/teams-rs/releases/download/v0.1.58/Teams-0.1.58-macos-arm64.dmg) · [Intel DMG](https://github.com/AugusDogus/teams-rs/releases/download/v0.1.58/Teams-0.1.58-macos-x64.dmg) | Open the disk image and copy **Teams** to Applications. |
+| Windows 11 x64 | [ZIP](https://github.com/AugusDogus/teams-rs/releases/download/v0.1.58/Teams-0.1.58-windows-x64.zip) | Extract the entire ZIP and open `Teams/teams.exe`. |
 
-**Linux.** Without FUSE, run `./teams.AppImage --appimage-extract-and-run`. You can also extract the [tar.zst archive](https://github.com/AugusDogus/teams-rs/releases/download/v0.1.57/Teams-0.1.57-linux-x64.tar.zst) and run `teams/bin/teams`. Both packages require glibc 2.39+, libstdc++ with `GLIBCXX_3.4.32`, GTK 3, WebKitGTK 4.1, D-Bus, PipeWire, ALSA, the Vulkan loader, Opus and `libdav1d.so.7`.
+**Linux.** Without FUSE, run `./teams.AppImage --appimage-extract-and-run`. You can also extract the [tar.zst archive](https://github.com/AugusDogus/teams-rs/releases/download/v0.1.58/Teams-0.1.58-linux-x64.tar.zst) and run `teams/bin/teams`. Both packages require glibc 2.39+, libstdc++ with `GLIBCXX_3.4.32`, GTK 3, WebKitGTK 4.1, D-Bus, PipeWire, ALSA, the Vulkan loader, Opus and `libdav1d.so.7`.
 
 Both Mac apps are signed ad hoc and lack Apple notarization. The [Windows preview](ui-rune/docs/platforms.md#windows-x64) is unsigned. Your operating system may block these builds.
 
