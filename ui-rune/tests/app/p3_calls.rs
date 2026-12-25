@@ -352,6 +352,11 @@ fn add_people_opens_the_call_picker_only_in_a_direct_call() {
     assert!(shown(meeting).find("call-add-people").is_none());
 }
 
+/// The call shown, as whoever is adding someone to it holds it.
+fn this_call(s: &Teams) -> std::sync::Weak<dyn teams_rune::call::link::CallLink> {
+    Arc::downgrade(&s.m.read().call.call.as_ref().expect("a call").link)
+}
+
 #[test]
 fn adding_someone_says_so_then_clears_or_says_why_not() {
     let mut rt = shown(calls::direct_call_people());
@@ -359,19 +364,22 @@ fn adding_someone_says_so_then_clears_or_says_why_not() {
     let adding = "Adding Maeve Kerr to the call…";
     rt.update(|s, _| {
         s.notify(adding);
-        s.added_to_call("8:orgid:fx-ada".into(), "Maeve Kerr", adding, Ok("19:fx-group@thread.v2".into()));
+        let call = this_call(s);
+        s.added_to_call(&call, "8:orgid:fx-ada".into(), "Maeve Kerr", adding, Ok("19:fx-group@thread.v2".into()));
     });
     assert_eq!(rt.state.notice_text(), None, "added: the notice goes");
     assert_eq!(rt.state.m.read().call.call.as_ref().and_then(|c| c.chat_direct.clone()).as_deref(), Some("19:fx-group@thread.v2"));
     rt.update(|s, _| {
         s.notify(adding);
-        s.added_to_call("8:orgid:fx-ada".into(), "Maeve Kerr", adding, Err(anyhow::anyhow!("the service said 403")));
+        let call = this_call(s);
+        s.added_to_call(&call, "8:orgid:fx-ada".into(), "Maeve Kerr", adding, Err(anyhow::anyhow!("the service said 403")));
     });
     assert_eq!(rt.state.notice_text(), Some("Couldn't add Maeve Kerr: the service said 403"));
     // A refusal keeps the gate's words.
     rt.update(|s, _| {
         s.notify("held");
-        s.added_to_call("8:orgid:fx-ada".into(), "Maeve Kerr", adding, Err(anyhow::Error::new(teams_core::api::Refused { what: "adding someone", conv: None, canary: false })));
+        let call = this_call(s);
+        s.added_to_call(&call, "8:orgid:fx-ada".into(), "Maeve Kerr", adding, Err(anyhow::Error::new(teams_core::api::Refused { what: "adding someone", conv: None, canary: false })));
     });
     assert_eq!(rt.state.notice_text(), Some("held"));
 }
@@ -418,4 +426,14 @@ fn the_whole_share_stage_takes_the_double_click_the_drag_and_the_grab_cursor() {
     }
     settle(&mut rt);
     assert!(!rt.state.m.read().call.ui.share_view.zoomed(), "fitted again");
+}
+
+#[test]
+fn the_calls_open_chat_follows_it_onto_the_group() {
+    let mut s = calls::direct_call_people();
+    s.toggle_call_side(teams_rune::call::controls::CallSide::Chat);
+    assert!(s.open_id(teams_rune::Pane::Meeting).is_some());
+    let call = this_call(&s);
+    s.added_to_call(&call, "8:orgid:fx-ada".into(), "Maeve Kerr", "", Ok("19:fx-group@thread.v2".into()));
+    assert_eq!(s.open_id(teams_rune::Pane::Meeting).as_deref(), Some("19:fx-group@thread.v2"));
 }

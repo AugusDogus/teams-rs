@@ -6,6 +6,8 @@
 //! on the service (a group chat made, or the person added to the one
 //! carrying the call), through the write gate, then the add on the call.
 
+use std::sync::{Arc, Weak};
+
 use rune::{El, col, icon, row, text};
 use anomaly_rune_ui::{Button, ButtonTone};
 use rune_kit::ListRow;
@@ -13,6 +15,7 @@ use teams_core::api::{Change, Refused};
 use teams_core::api::models::Person;
 
 use crate::call::ActiveCall;
+use crate::call::link::CallLink;
 use crate::icons;
 use crate::look::{self, Look};
 use crate::media::Pic;
@@ -72,6 +75,7 @@ impl Teams {
         let m = self.m.read();
         let Some(call) = m.call.call.as_ref() else { return };
         let Some(chat) = call.chat_direct.as_deref() else { return };
+        let to = Arc::downgrade(&call.link);
         let group = chat.ends_with("@thread.v2").then(|| chat.to_owned());
         let me = m.me.mri();
         let mut members: Vec<String> = call.roster.iter().filter(|p| p.active && p.id != me).map(|p| p.id.trim_start_matches("8:orgid:").to_owned()).collect();
@@ -103,7 +107,7 @@ impl Teams {
                 }
             },
             move |s: &mut Teams, result: anyhow::Result<String>, _| {
-                s.added_to_call(mri, &name, &said, result);
+                s.added_to_call(&to, mri, &name, &said, result);
                 true
             },
         );
@@ -112,16 +116,26 @@ impl Teams {
         }
     }
 
-    /// What came of bringing `name` (`mri`) into the call, `adding` the
-    /// notice that said it was on its way: on the group chat `Ok` gives,
-    /// the add goes on the call and the notice goes; a failure says so in
-    /// place of the write's own words (a refusal keeps its).
-    pub fn added_to_call(&mut self, mri: String, name: &str, adding: &str, result: anyhow::Result<String>) {
+    /// What came of bringing `name` (`mri`) into the call on `to`, `adding`
+    /// the notice that said it was on its way: on the group chat `Ok` gives,
+    /// the add goes on the call (unless another has taken its place) and the
+    /// notice goes; a failure says so in place of the write's own words (a
+    /// refusal keeps its).
+    pub fn added_to_call(&mut self, to: &Weak<dyn CallLink>, mri: String, name: &str, adding: &str, result: anyhow::Result<String>) {
         match result {
             Ok(thread) => {
-                if let Some(call) = self.m.write().call.call.as_mut().filter(|c| c.chat_direct.is_some()) {
-                    call.link.add_participant(mri, thread.clone());
-                    call.chat_direct = Some(thread);
+                let to = to.upgrade();
+                let moved = match self.m.write().call.call.as_mut() {
+                    Some(call) if call.chat_direct.is_some() && to.is_some_and(|to| Arc::ptr_eq(&to, &call.link)) => {
+                        call.link.add_participant(mri, thread.clone());
+                        call.chat_direct = Some(thread);
+                        true
+                    }
+                    _ => false,
+                };
+                // The chat beside the call goes with it onto the group.
+                if moved && self.call_chat_shown() {
+                    self.open_call_chat();
                 }
                 if self.notice_text() == Some(adding) {
                     self.ui.menus.notice = None;

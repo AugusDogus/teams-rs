@@ -555,7 +555,8 @@ fn a_stale_add_to_call_action_cannot_add_members_to_an_incoming_group() {
         s.accept_incoming();
         s.add_to_call(Person { object_id: "fx-ada".into(), display_name: "Maeve Kerr".into(), email: None });
         assert_eq!(s.notice_text(), None, "the stale action must not reach the write gate");
-        s.added_to_call("8:orgid:fx-ada".into(), "Maeve Kerr", "Adding Maeve Kerr to the call…", Ok("19:fx-other@thread.v2".into()));
+        let accepted: std::sync::Arc<dyn teams_rune::call::link::CallLink> = call.clone();
+        s.added_to_call(&std::sync::Arc::downgrade(&accepted), "8:orgid:fx-ada".into(), "Maeve Kerr", "Adding Maeve Kerr to the call…", Ok("19:fx-other@thread.v2".into()));
         assert_eq!(call.asked(), [Asked::Accept], "a late answer must not invite anyone");
         assert_eq!(s.call_chat_conv().as_deref(), thread);
     }
@@ -1005,4 +1006,49 @@ fn drag(rt: &mut Runtime<Teams>, key: &str, dx: f32) {
     // The width is kept on the poll after the drag ends (the call's tick
     // brings one).
     testing::at_rest(rt, 0.1);
+}
+
+#[test]
+fn answering_a_call_puts_the_prejoin_screen_away() {
+    let (mut s, dialer) = calls::prejoin();
+    let ring = teams_rune::call::link::FakeCall::new(CallStatus::Ringing, Vec::new(), None);
+    s.on_incoming_call("fx-call".into(), "8:orgid:fx-mira".into(), "Sloane Avery".into(), false, ring.clone());
+    let mut rt = shown(s);
+    tap(&mut rt, "incoming-accept");
+    settle(&mut rt);
+    testing::press(&mut rt, Key::Enter, Mods::default());
+    settle(&mut rt);
+    assert!(dialer.calls().is_empty(), "Enter joined the meeting over the answered call");
+    assert!(rt.state.m.read().call.prejoin.is_none());
+}
+
+#[test]
+fn a_late_add_does_not_reach_the_next_direct_call() {
+    let (mut s, dialer) = calls::calling(2);
+    let call = |s: &mut Teams, id: &str| {
+        s.start_direct_call(id, None);
+        s.join_from_prejoin();
+        dialer.calls().pop().expect("joined")
+    };
+    call(&mut s, "fx-sam");
+    let first = std::sync::Arc::downgrade(&s.m.read().call.call.as_ref().expect("call").link);
+    s.end_call();
+    let second = call(&mut s, "fx-lena");
+    s.added_to_call(&first, "8:orgid:fx-ada".into(), "Maeve Kerr", "", Ok("19:fx-group@thread.v2".into()));
+    assert!(!second.asked().iter().any(|a| matches!(a, Asked::Add(..))));
+    assert_ne!(s.call_chat_conv().as_deref(), Some("19:fx-group@thread.v2"));
+}
+
+#[test]
+fn join_attaches_again_after_a_peek_that_failed() {
+    let (s, dialer) = calls::running_meeting(4, 1_761_800_000_000);
+    let mut rt = shown(s);
+    run_for(&mut rt, 1.1);
+    dialer.peeked.lock().expect("peek").ended = true;
+    run_for(&mut rt, 1.1);
+    dialer.peeked.lock().expect("peek").ended = false;
+    tap(&mut rt, "join-meeting");
+    run_for(&mut rt, 1.1);
+    tap(&mut rt, "join-meeting");
+    assert!(rt.state.m.read().call.prejoin.is_some());
 }
