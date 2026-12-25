@@ -695,7 +695,6 @@ async fn run_call(
     // Build the media offer in parallel with all the signaling setup below — it
     // takes ~0.5s (settle + ICE gather) and depends on nothing else, so it should
     // overlap the auth/trouter/register/epconv round-trips rather than follow them.
-    let start_muted = media.muted;
     // A meeting's offer has the official client's camera slots, a direct
     // call's one (an incoming call answers the caller's sections).
     let media = MediaOptions {
@@ -928,7 +927,7 @@ async fn run_call(
     // client's joins do: its state is what takes it out of that.)
     let entered = if !direct && incoming.is_none() { Entered::Preheated } else { Entered::Answering };
     let endpoint = endpoint_notes(http.clone(), auth.skype_token.clone(), chain_id.clone(), from.clone(), ep_url("updateEndpointState"), ep_url("updateEndpointMetadata"), entered);
-    let _ = endpoint.send(EndpointNote::State { seq: 1, muted: Some(start_muted) });
+    let _ = endpoint.send(EndpointNote::State { seq: 1, muted: Some(mic.muted()) });
     let _ = endpoint.send(EndpointNote::Metadata);
 
     // 7. Drive the call: feed the answer, acknowledge, track roster, watch ICE,
@@ -943,7 +942,7 @@ async fn run_call(
     let mut camera_on = early_camera.is_some();
     // The camera and mute as last set, carried onto a renegotiated session.
     let mut camera_device: Option<(CameraSource, crate::call::background::Background)> = early_camera;
-    let mut muted = start_muted;
+    let mut muted = mic.muted();
     // We told Teams the share slot is live; retracted when capture ends.
     let mut share_signaled = false;
     // Camera/share toggled before media was up: signal once it is. (Doing it
@@ -1068,7 +1067,7 @@ async fn run_call(
                     if let Some(negotiation) = negotiation_from_frame(&frame) {
                         // A new offer mid-call: see `renegotiate` for which
                         // session answers it.
-                        match renegotiate(&trouter_base, &http, &mut auth.skype_token, &tokens, &chain_id, &from, &negotiation, &call, media_opts.clone(), muted).await {
+                        match renegotiate(&trouter_base, &http, &mut auth.skype_token, &tokens, &chain_id, &from, &negotiation, &call, media_opts.clone()).await {
                             Ok(None) => {
                                 // Answering a peer offer in place voids any
                                 // colliding re-offer of ours (glare); re-check
@@ -1241,7 +1240,10 @@ async fn run_call(
                                 "phrase": "CallEndReasonLocalUserInitiated",
                                 "resultCategories": ["Success"]
                             }
-                        })).send().await;
+                        }))
+                        // (The camera and the share go on until this returns.)
+                        .timeout(Duration::from_secs(10))
+                        .send().await;
                         let _ = state_tx.send(CallState::Ended);
                         return Ok(());
                     }
@@ -2484,7 +2486,6 @@ async fn renegotiate(
     negotiation: &Negotiation,
     call: &RustMedia,
     media: MediaOptions,
-    muted: bool,
 ) -> Result<Option<RustMedia>> {
     let standard = sdp::from_teams_offer(&negotiation.offer);
     let ranges = sdp::ssrc_ranges(&negotiation.offer);
@@ -2499,7 +2500,9 @@ async fn renegotiate(
             remote_offer: Some(standard),
             slots: VideoSlots::from_offer(&negotiation.offer),
             remote_ranges: ranges,
-            muted,
+            // Until it is the call's (`MicSwitch::publish`), which has what
+            // the user asked for by then.
+            muted: true,
             ..media
         };
         let (fresh, answer) = tokio::task::spawn_blocking(move || {
