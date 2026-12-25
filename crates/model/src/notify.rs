@@ -71,8 +71,6 @@ pub enum Why {
     LevelMentions,
     /// A channel of no team the sidebar knows.
     NoTeam,
-    /// Its channel's settings are on their way already.
-    Fetching,
     /// Its channel's settings don't announce it.
     SettingsSay,
 }
@@ -89,7 +87,6 @@ impl std::fmt::Display for Why {
             Why::LevelNothing => write!(f, "its level here is nothing"),
             Why::LevelMentions => write!(f, "its level here is mentions only"),
             Why::NoTeam => write!(f, "a channel of no team the sidebar knows"),
-            Why::Fetching => write!(f, "its notification settings are still being fetched"),
             Why::SettingsSay => write!(f, "the channel's settings do not announce it"),
         }
     }

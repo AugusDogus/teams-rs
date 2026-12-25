@@ -238,3 +238,32 @@ fn whether_the_user_is_here_follows_the_idle_time_when_the_desktop_tells_it() {
     s.on_machine_idle(Err(anyhow::anyhow!("no idle monitor")));
     assert!(s.user_present(), "back to the focus");
 }
+
+#[test]
+fn a_push_does_not_move_the_filters_highlight_to_another_chat() {
+    let mut s = testing::sidebar_of(3);
+    {
+        let mut guard = s.m.write();
+        let m = &mut *guard;
+        m.sidebar.recent = std::mem::take(&mut m.sidebar.folders[0].chats);
+    }
+    s.ui.shell.filter = rune::TextEdit::new("Fixture");
+    s.filter_changed();
+    s.ui.shell.filter_ix = 1;
+    let picked = s.filter_highlight();
+    assert_eq!(picked, Some(testing::chat_id(1)));
+    s.on_pushes(pushed(&testing::chat_id(2), message(NOW, SOMEONE, &[])));
+    assert_eq!(s.filter_highlight(), picked);
+}
+
+#[test]
+fn a_channel_mention_that_comes_while_its_settings_are_fetched_is_announced() {
+    let record = Record::default();
+    let (mut s, _undriven) = testing::online_as(testing::notes(), teams_rune::Role::Live);
+    s.svc.desktop.notifier = Some(Box::new(record.clone()));
+    s.maybe_notify(BUILDS, message(NOW, SOMEONE, &[]), false);
+    s.maybe_notify(BUILDS, message(NOW + 1, SOMEONE, &[BUILDS]), false);
+    assert_eq!(record.shown(), []);
+    s.on_channel_settings(BUILDS, Ok(ChannelNotifySettings::default()), message(NOW, SOMEONE, &[]));
+    assert_eq!(record.shown().len(), 1);
+}

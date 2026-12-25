@@ -12,7 +12,7 @@
 //! by. An observer and an offline window do none of it: nothing is shown,
 //! played or counted, and their push channel never says the user is here.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -26,7 +26,7 @@ use teams_desktop::notify::{Clicked, Notification, Notifier};
 use teams_desktop::notify::Picture;
 use teams_desktop::sound::Sound;
 use teams_model::AppView;
-use teams_model::notify::{Decision, Facts, Level, Why};
+use teams_model::notify::{Decision, Facts, Level};
 
 use crate::call::CallSound;
 use crate::menus::NotifyLevel;
@@ -97,8 +97,9 @@ pub struct Desktop {
     pub machine_idle: Option<Duration>,
     /// Channels' own notification settings, by channel, when fetched.
     channel_settings: HashMap<String, (Instant, ChannelNotifySettings)>,
-    /// The channels whose settings are on their way.
-    settings_pending: HashSet<String>,
+    /// The channels whose settings are on their way, with the posts that
+    /// came since they were asked for.
+    settings_pending: HashMap<String, Vec<PushMessage>>,
 }
 
 impl NotifyLevel {
@@ -201,9 +202,10 @@ impl Teams {
 
     /// A channel post waits for its channel's settings, asked for once.
     fn fetch_channel_settings(&mut self, conv: &str, team_id: String, msg: PushMessage) {
-        if !self.svc.desktop.settings_pending.insert(conv.to_owned()) {
-            return log::info!("notification skipped for {conv}: {}", Why::Fetching);
+        if let Some(waiting) = self.svc.desktop.settings_pending.get_mut(conv) {
+            return waiting.push(msg);
         }
+        self.svc.desktop.settings_pending.insert(conv.to_owned(), Vec::new());
         let (done, channel) = (conv.to_owned(), conv.to_owned());
         let asked = self.svc.spawn(
             move |client| async move { client.channel_notify_settings(&team_id, &channel).await },
@@ -214,16 +216,18 @@ impl Teams {
         }
     }
 
-    /// A channel's notification settings came: kept a while, and the post
+    /// A channel's notification settings came: kept a while, and the posts
     /// that waited for them weighed again.
     pub fn on_channel_settings(&mut self, conv: &str, result: anyhow::Result<ChannelNotifySettings>, msg: PushMessage) -> bool {
-        self.svc.desktop.settings_pending.remove(conv);
+        let waited = self.svc.desktop.settings_pending.remove(conv).unwrap_or_default();
         match result {
             Ok(settings) => {
                 log::info!("notification settings for {conv}: {settings:?}");
                 self.svc.desktop.channel_settings.insert(conv.to_owned(), (Instant::now(), settings));
                 let open = !self.panes_showing(conv).is_empty();
-                self.maybe_notify(conv, msg, open);
+                for msg in std::iter::once(msg).chain(waited) {
+                    self.maybe_notify(conv, msg, open);
+                }
             }
             Err(e) => log::warn!("notification settings for {conv} didn't come ({e:#}), so its post isn't announced; the next one asks again"),
         }
