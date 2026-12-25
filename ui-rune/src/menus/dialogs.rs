@@ -66,7 +66,7 @@ impl Teams {
     /// After a change of a group (its name, its members): the roster from
     /// a fresh `/updates`, and the line the service posts about it.
     pub(crate) fn after_membership_change(&mut self) {
-        self.m.write().sync.updates.token = None;
+        self.m.write().sync.updates.cold_wanted = true;
         self.load_updates(true);
         for pane in Pane::ALL {
             self.load_messages(pane, true);

@@ -215,7 +215,7 @@ impl Teams {
             move |client| async move { client.hide_chat(&conv).await },
             |s: &mut Teams, result, _| {
                 if result.is_ok() {
-                    s.m.write().sync.updates.token = None;
+                    s.m.write().sync.updates.cold_wanted = true;
                     s.load_updates(true);
                 }
                 true

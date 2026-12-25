@@ -75,11 +75,9 @@ pub struct UpdatesSync {
     /// sooner when this start resumed the last run's list. `None` until
     /// there is a list to refresh.
     pub cold_due: Option<Instant>,
-    /// The cached list's cursor, until the first request takes it.
+    /// The cached list's cursor, which the next one is a delta from until
+    /// the service has answered it or refused it.
     pub saved: Option<teams_model::SidebarSync>,
-    /// The first request resumed from the cached list's cursor and hasn't
-    /// landed.
-    pub resuming: bool,
     /// A cold refresh was asked for (a push named a conversation the
     /// sidebar lacks) and hasn't gone yet: kept apart from the token,
     /// which a response landing meanwhile puts back.
@@ -92,11 +90,15 @@ pub struct UpdatesSync {
 }
 
 impl UpdatesSync {
-    /// Whether the next `/updates` is cold: when it isn't `silent` (but for
-    /// a start that resumes the cached list), when one was asked for, when
-    /// there is no sync token yet or the time for one has come.
-    pub fn next_is_cold(&self, silent: bool) -> bool {
-        !(silent || self.resuming) || self.cold_wanted || self.token.is_none() || self.cold_due.is_none_or(|due| Instant::now() >= due)
+    /// Whether the next `/updates` is cold: when one was asked for, or there
+    /// is no cursor to ask from, or the time for one has come.
+    pub fn next_is_cold(&self) -> bool {
+        self.cold_wanted || self.saved.is_none() && (self.token.is_none() || self.cold_due.is_none_or(|due| Instant::now() >= due))
+    }
+
+    /// The cursor of the list held.
+    pub fn cursor(&self) -> Option<&String> {
+        self.saved.as_ref().map(|saved| &saved.token).or(self.token.as_ref())
     }
 }
 

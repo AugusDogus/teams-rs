@@ -451,7 +451,7 @@ fn a_cold_refresh_asked_for_while_a_delta_is_on_its_way_follows_it() {
         "metadata": {"syncToken": "t1"}
     });
     rt.update_if(|s, _| s.on_updates(true, Ok(updates(cold))));
-    assert!(!rt.state.m.read().sync.updates.next_is_cold(true), "deltas from here");
+    assert!(!rt.state.m.read().sync.updates.next_is_cold(), "deltas from here");
 
     // A delta is on its way when a push names a group the sidebar lacks.
     rt.state.m.write().sync.updates.fetch = Fetch::Busy;
@@ -459,7 +459,7 @@ fn a_cold_refresh_asked_for_while_a_delta_is_on_its_way_follows_it() {
     assert_eq!(rt.state.m.read().sync.updates.fetch, Fetch::BusyThenAgain, "one at a time");
     // The delta lands with a token of its own: the one after it is cold.
     rt.update_if(|s, _| s.on_updates(false, Ok(updates(json!({"chats": [], "metadata": {"syncToken": "t2"}})))));
-    assert!(rt.state.m.read().sync.updates.next_is_cold(true), "the cold refresh still follows");
+    assert!(rt.state.m.read().sync.updates.next_is_cold(), "the cold refresh still follows");
 }
 
 #[test]
