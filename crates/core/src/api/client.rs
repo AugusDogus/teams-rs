@@ -2504,15 +2504,17 @@ impl TeamsClient {
     /// answered), `threadedPostsOnly=true` carries each answered chain's
     /// replies. Merged by post id.
     pub async fn get_channel_posts(&self, channel_id: &str, team_id: &str) -> Result<crate::api::models::PostsResponse> {
-        let roots = self.channel_posts_page(channel_id, team_id, "modality=conversational").await?;
+        let roots = self.channel_posts_page(channel_id, team_id, "modality=conversational");
         let classic = self.classic_channels.lock().map(|c| c.contains(channel_id)).unwrap_or(false);
         if classic {
-            return Ok(roots);
+            return roots.await;
         }
         // Channels with the conversational (threads) modality keep replies in
-        // a second query; a classic channel rejects that query, and its roots
-        // page already carries each post's replies.
-        let threaded = match self.channel_posts_page(channel_id, team_id, "threadedPostsOnly=true").await {
+        // a second query, asked beside the first; a classic channel rejects
+        // that query, and its roots page already carries each post's replies.
+        let (roots, threaded) = futures::join!(roots, self.channel_posts_page(channel_id, team_id, "threadedPostsOnly=true"));
+        let roots = roots?;
+        let threaded = match threaded {
             Ok(page) => page,
             Err(e) if e.to_string().contains("undefined modality") => {
                 log::info!("channel {channel_id} is a classic channel (no threads modality); using its roots page alone");
