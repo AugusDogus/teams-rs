@@ -3,7 +3,7 @@
 /// A time of day at the head of `words`: "1pm", "1:30pm", "1 pm",
 /// "13:00", "noon", or a bare hour after "at" (`after_at`). With it, how
 /// many of the words it took. Without am or pm, one to seven is the
-/// afternoon: a working day's.
+/// afternoon, a working day's, unless written "07:30".
 fn clock_at(words: &[&str], after_at: bool) -> Option<(chrono::NaiveTime, usize)> {
     let first = words.first()?.to_lowercase();
     match first.as_str() {
@@ -26,14 +26,16 @@ fn clock_at(words: &[&str], after_at: bool) -> Option<(chrono::NaiveTime, usize)
         return None;
     }
     let (hour, minute) = match digits.split_once(':') {
-        Some((hour, minute)) => (hour.parse::<u32>().ok()?, minute.parse::<u32>().ok()?),
+        // (Two digits of minutes: "1:1" is a meeting, not a time.)
+        Some((hour, minute)) if minute.len() == 2 => (hour.parse::<u32>().ok()?, minute.parse::<u32>().ok()?),
+        Some(_) => return None,
         None => (digits.parse::<u32>().ok()?, 0),
     };
     let hour = match pm {
         Some(pm) if (1..=12).contains(&hour) => hour % 12 + if pm { 12 } else { 0 },
         Some(_) => return None,
         None if digits.contains(':') || after_at => {
-            if (1..=7).contains(&hour) { hour + 12 } else { hour }
+            if (1..=7).contains(&hour) && !digits.starts_with('0') { hour + 12 } else { hour }
         }
         None => return None,
     };
@@ -106,6 +108,14 @@ pub fn parse_quick_add(line: &str, now: chrono::NaiveDateTime) -> Option<(String
     Some((title, start, start + length))
 }
 
+/// `month` and `day` with no year given: this year's, or next year's once
+/// that is some months past ("jan 5" in December).
+fn yearless(month: u32, day: u32, today: chrono::NaiveDate) -> Option<chrono::NaiveDate> {
+    use chrono::Datelike as _;
+    let this = chrono::NaiveDate::from_ymd_opt(today.year(), month, day)?;
+    if (today - this).num_days() > 92 { chrono::NaiveDate::from_ymd_opt(today.year() + 1, month, day) } else { Some(this) }
+}
+
 /// The day some words name, from `today`: "today", "tomorrow", a weekday
 /// (the next one), "nov 20" or "20 nov" (with a year or without),
 /// "11/20", "11/20/2027", "2027-11-20".
@@ -135,11 +145,11 @@ pub fn parse_day(query: &str, today: chrono::NaiveDate) -> Option<chrono::NaiveD
     }
     let parts: Vec<&str> = q.split('/').collect();
     if (2..=3).contains(&parts.len()) && parts.iter().all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit())) {
-        let year = match parts.get(2) {
-            Some(year) => year.parse::<i32>().ok().map(|year| if year < 100 { 2000 + year } else { year })?,
-            None => today.year(),
+        let (month, day) = (parts[0].parse().ok()?, parts[1].parse().ok()?);
+        return match parts.get(2) {
+            Some(year) => chrono::NaiveDate::from_ymd_opt(year.parse::<i32>().ok().map(|year| if year < 100 { 2000 + year } else { year })?, month, day),
+            None => yearless(month, day, today),
         };
-        return chrono::NaiveDate::from_ymd_opt(year, parts[0].parse().ok()?, parts[1].parse().ok()?);
     }
     let month_of = |word: &str| (word.len() >= 3).then(|| MONTHS.iter().position(|month| month.starts_with(word))).flatten().map(|ix| ix as u32 + 1);
     let (month, day, rest) = match words.as_slice() {
@@ -150,12 +160,11 @@ pub fn parse_day(query: &str, today: chrono::NaiveDate) -> Option<chrono::NaiveD
         },
         _ => return None,
     };
-    let year = match rest {
-        [] => today.year(),
-        [year] => year.parse().ok()?,
-        _ => return None,
-    };
-    chrono::NaiveDate::from_ymd_opt(year, month, day)
+    match rest {
+        [] => yearless(month, day, today),
+        [year] => chrono::NaiveDate::from_ymd_opt(year.parse().ok()?, month, day),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -193,5 +202,25 @@ mod tests {
         assert_eq!(super::parse_day("2027-01-05", today), Some(d(2027, 1, 5)));
         assert_eq!(super::parse_day("scrum", today), None);
         assert_eq!(super::parse_day("feb 30", today), None);
+    }
+
+    #[test]
+    fn a_one_to_one_is_no_time_of_day() {
+        let d = |y, m, d, h, min| chrono::NaiveDate::from_ymd_opt(y, m, d).unwrap().and_hms_opt(h, min, 0).unwrap();
+        let read = |line: &str| super::parse_quick_add(line, d(2026, 11, 10, 9, 20)).map(|(title, start, _)| (title, start));
+        assert_eq!(read("1:1 Felix"), None);
+        assert_eq!(read("1:1 with Felix tomorrow 2pm"), Some(("1:1 with Felix".into(), d(2026, 11, 11, 14, 0))));
+        assert_eq!(read("standup 07:30"), Some(("standup".into(), d(2026, 11, 10, 7, 30))));
+        assert_eq!(read("standup 7:30"), Some(("standup".into(), d(2026, 11, 10, 19, 30))), "a working day's, as before");
+    }
+
+    #[test]
+    fn a_date_long_past_is_next_years() {
+        let d = |y, m, d| chrono::NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        let christmas_eve = d(2026, 12, 24);
+        assert_eq!(super::parse_day("jan 5", christmas_eve), Some(d(2027, 1, 5)));
+        assert_eq!(super::parse_day("1/5", christmas_eve), Some(d(2027, 1, 5)));
+        assert_eq!(super::parse_day("dec 1", christmas_eve), Some(d(2026, 12, 1)), "one lately past is meant");
+        assert_eq!(super::parse_day("jan 5 2026", christmas_eve), Some(d(2026, 1, 5)));
     }
 }
