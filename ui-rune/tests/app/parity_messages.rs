@@ -954,3 +954,14 @@ fn streamer_mode_scrubs_names_from_compact_and_expanded_link_previews() {
     }
     assert!(row_elements(&rt, LINKS).iter().any(|e| e.text.as_deref().is_some_and(|w| w.starts_with("Ask "))));
 }
+
+#[test]
+fn a_meeting_with_one_other_person_still_has_its_way_in() {
+    let rt = scene_with("parity-meeting-header", |s| {
+        for row in s.m.write().sidebar.rows_of_mut("19:meeting_fx-weekly-planning@thread.v2") {
+            row.member_ids.truncate(1);
+        }
+    });
+    assert!(rt.find("meeting-next").is_some());
+    assert!(rt.find("meeting-join-soon").is_some() && rt.find("meeting-details").is_some());
+}
