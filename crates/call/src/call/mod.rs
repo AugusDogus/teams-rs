@@ -25,7 +25,6 @@ pub mod turn;
 pub mod video_caps;
 pub mod warm;
 
-pub use join::{JoinParams, JoinRequest, MeetingContext};
 pub use peek::{start_roster_peek, PeekTarget, RosterPeek};
 pub use session::{join_call, parse_incoming, stub_call, CallHandle, CallParticipant, CallState, IncomingCall, Target};
 pub use warm::CallingSession;

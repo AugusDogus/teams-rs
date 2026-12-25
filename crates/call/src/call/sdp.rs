@@ -186,15 +186,7 @@ fn as_the_web_client_writes_video(teams_sdp: &str) -> String {
     }
     let sep = line_sep(teams_sdp);
     let ends_with_break = teams_sdp.ends_with(sep);
-    let mut sections: Vec<Vec<&str>> = vec![Vec::new()];
-    for line in teams_sdp.split(sep) {
-        if line.starts_with("m=") {
-            sections.push(Vec::new());
-        }
-        if let (false, Some(last)) = (line.is_empty(), sections.last_mut()) {
-            last.push(line);
-        }
-    }
+    let mut sections = by_section(teams_sdp, sep);
     let session = sections.remove(0);
     // The camera sections that only receive, the last of which stands for
     // more streams, and the CNAME the cameras send under.
@@ -268,7 +260,7 @@ fn as_the_web_client_writes_video(teams_sdp: &str) -> String {
                 continue;
             }
         };
-        write_video_section(lines, kind, mid_of(i), camera_cname, &mut out);
+        write_video_section(lines, kind, mid_of(i), camera_cname, None, &mut out);
     }
     let mut text = out.join(sep);
     if ends_with_break {
@@ -348,16 +340,11 @@ fn as_the_web_client_writes_audio(lines: Vec<String>) -> Vec<String> {
 }
 
 /// One video section of a meeting's offer, in the web client's order (see
-/// [`as_the_web_client_writes_video`]).
-fn write_video_section(lines: &[&str], kind: VideoSection, mid: usize, camera_cname: &str, out: &mut Vec<String>) {
-    write_video_section_as(lines, kind, mid, camera_cname, None, out)
-}
-
-/// [`write_video_section`]; with `offered` (the lines of the section of
-/// the conference server's offer this one answers) the section is our
+/// [`as_the_web_client_writes_video`]); with `offered` (the lines of the
+/// section of the conference server's offer this one answers) it is our
 /// answer to it, as the web client writes its own
 /// ([`as_the_web_client_answers`]).
-fn write_video_section_as(lines: &[&str], kind: VideoSection, mid: usize, camera_cname: &str, offered_section: Option<&[&str]>, out: &mut Vec<String>) {
+fn write_video_section(lines: &[&str], kind: VideoSection, mid: usize, camera_cname: &str, offered_section: Option<&[&str]>, out: &mut Vec<String>) {
     let answers = offered_section.is_some();
     let receives_only = matches!(kind, VideoSection::ReceiveOnly | VideoSection::MultiStream);
     let first = |prefix: &str| lines.iter().copied().find(|l| l.starts_with(prefix));
@@ -647,7 +634,7 @@ fn as_the_web_client_answers(teams_answer: &str, offer: &str) -> String {
     for (i, lines) in sections.iter().enumerate() {
         let mid = lines.iter().find_map(|l| l.strip_prefix("a=mid:")).and_then(|m| m.trim().parse::<usize>().ok());
         match (kind_of(i), mid, labels[i].as_str()) {
-            (Some(kind), Some(mid), _) => write_video_section_as(lines, kind, mid, camera_cname, Some(offered[i].as_slice()), &mut out),
+            (Some(kind), Some(mid), _) => write_video_section(lines, kind, mid, camera_cname, Some(offered[i].as_slice()), &mut out),
             (_, _, "main-audio") => out.extend(in_order(answer_audio(lines, &offered[i]), &AUDIO_ORDER)),
             (_, _, "data") => out.extend(in_order(lines.iter().filter(|l| !l.starts_with("a=max-message-size:")).map(|l| l.to_string()).collect(), &DATA_ORDER)),
             _ => out.extend(lines.iter().map(|l| l.to_string())),
