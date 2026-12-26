@@ -10,10 +10,15 @@ from pathlib import Path
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = Path(__file__).resolve().parent
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+import rune_patches
 MSVC = "x86_64-pc-windows-msvc"
 GNU = "x86_64-pc-windows-gnu"
 MANIFEST = ["--manifest-path", "ui-rune/Cargo.toml", "--locked"]
@@ -111,10 +116,12 @@ def mingw_runtime(binary: Path) -> list[Path]:
     return paths[1:]
 
 
-def build(args, stage: Path, version: str, packages: dict) -> list[Path]:
+def build(args, stage: Path, version: str, packages: dict, config: Path | None = None) -> list[Path]:
     obj = resources(stage, args.target, version)
     command = ["cargo", "rustc", *MANIFEST, "--bin", "teams", "--target", args.target,
                "--features", "desktop-launch", "--message-format=json-render-diagnostics"]
+    if config is not None:
+        command.extend(["--config", str(config)])
     if args.profile == "release":
         command.append("--release")
     if args.no_calls:
@@ -176,12 +183,13 @@ def package(args):
     metadata = json.loads(subprocess.check_output(
         ["cargo", "metadata", *MANIFEST, "--format-version", "1", "--filter-platform", args.target], cwd=ROOT))
     packages = {p["name"]: p for p in metadata["packages"]}
+    config = rune_patches.paint_fix_config(metadata["packages"])
     version = packages["teams-rune"]["version"]
     out = Path(metadata["target_directory"]) / args.target / args.profile
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out, prefix="package-") as temp:
         stage = Path(temp)
-        files = build(args, stage, version, packages)
+        files = build(args, stage, version, packages, config=config)
         suffix = "-no-calls" if args.no_calls else ""
         archive = stage / f"Teams-{version}-windows-x64-{args.profile}{suffix}.zip"
         write_package(archive, files, updates=args.profile == "release" and not args.no_calls)

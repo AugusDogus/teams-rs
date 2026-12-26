@@ -1,4 +1,8 @@
 {
+  "0.1.59": [
+    "Updated Rune and Anomaly UI with faster layout, paint, text, spellcheck, and image handling plus reduced WebAssembly demo size.",
+    "Fixed Vulkan transfer synchronization, physical digit-row shortcuts on AZERTY layouts, and full screen-reader text for truncated labels."
+  ],
   "0.1.58": [
     "On Linux, WebKitGTK and GTK now load only when the sign-in window opens, cutting startup shared libraries and launch time.",
     "Sign-in now picks up a session that finished verifying just as the login window closed."

@@ -711,6 +711,33 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### fe9b5cf, 2026-12-26
+
+[Rune dev](https://github.com/anomalyco/rune/compare/47e44b2...fe9b5cf)
+advanced 183 commits to `fe9b5cfd5409a32d66958d3ecad4645197ae2c75`.
+[Anomaly UI](https://github.com/anomalyco/anomaly-rune-ui/commit/c173ff532bf40f114d5deabdd90ddb261b7c2934)
+advanced four commits to `c173ff532bf40f114d5deabdd90ddb261b7c2934`
+(matching `fe9b5cfd5`), and `scripts/prepare-anomaly.sh` aligns its
+library and showcase with desktop and web. All six existing Linux
+patches still apply cleanly without changes.
+
+Carries a temporary cross-platform one-line patch,
+`build/rune/virtual-list-order.patch` (for `anomalyco/rune#11867`),
+sorting `k.virtual_list_nodes` after `iter_all_slots(tree)` in
+`rune-runtime-paint`'s `keep_scan.rs` so `finish_clean_span_fast`
+receives ascending slot indices. Applied via `scripts/rune_patches.py`
+on Linux, macOS (`bundle-macos.py`), Windows (`bundle-windows.py`), and
+the WebAssembly demo (`scripts/rune-web.py`). Drop this patch once
+upstream merges the fix.
+
+Rune flips `TreeState` to stable `SlotId` storage with parked-subtree
+relinking and incremental placement, speeds up paint, layout, text,
+Hunspell, SVG, Markdown, PNG/JPEG/WebP/GIF/audio, and Wasm builds,
+adds Vulkan pre-transfer buffer barriers, emits full accessibility text
+runs for truncated static text, matches digit-row chords by physical key
+on non-digit ASCII layouts, and preserves `SWP_NOACTIVATE` on hidden
+Windows fullscreen windows.
+
 ### 47e44b2, 2026-12-22
 
 [Rune dev](https://github.com/anomalyco/rune/compare/226c4ed...47e44b2)
