@@ -1,4 +1,8 @@
 {
+  "0.1.60": [
+    "Updated Rune (60 commits) and Anomaly UI with faster PNG decoding, incremental streamed text layout, and parallel DX12 shader pipelines.",
+    "Includes Shift+Delete cut on Linux and Windows, modal blur and keyboard focus-reveal fixes, macOS Dock/Space fixes, and web text rendering fixes."
+  ],
   "0.1.59": [
     "Updated Rune (677 commits) and Anomaly UI with faster virtual-list scrolling, paint, layout, text, and WebAssembly rendering.",
     "Includes Linux Wayland transparent CPU-first startup, lower Wayland scroll gain, and macOS, Windows, and updater improvements."

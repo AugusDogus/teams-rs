@@ -711,6 +711,26 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### 63af428, 2026-12-27
+
+[Rune dev](https://github.com/anomalyco/rune/compare/86a741d...63af428)
+advanced 60 commits to `63af42885340d502e1bda622db6621a4238c91de`.
+Anomaly UI advanced to `2a9f7664d6d6b1572eb17b3d4ac7479eae34b179`
+(bumping its upstream Rune pin to `7969f0952` and upstreaming the
+`rune-rand` lockfile entry, which is now dropped from
+`build/anomaly-rune-ui.patch`), and `scripts/prepare-anomaly.sh` aligns
+its library and showcase with desktop and web. All six Linux patches
+apply cleanly with no changes.
+
+Rune adds vectorized PNG Up-row unfiltering under ThinLTO, parallel
+verified DXIL-only DX12 pipelines, incremental styled paragraph shaping,
+framed outer shadows around large cutouts, Shift+Delete cut on Linux and
+Windows, modal close `Tx::blur` and ancestor focus-reveal fixes, macOS
+Dock reopen, Space rejoin, and Option dead-key fixes, web subpixel
+alpha-mask text fixes, and new opt-in `ScrollPhysics`, `KeyScroll`,
+`TextWrap`, `FontSmoothing`, `El::ellipsis`, `El::span_hover`, and
+profile-guided web split APIs.
+
 ### 86a741d, 2026-12-27
 
 [Rune dev](https://github.com/anomalyco/rune/compare/47e44b2...86a741d)
