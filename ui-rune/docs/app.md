@@ -731,6 +731,15 @@ alpha-mask text fixes, and new opt-in `ScrollPhysics`, `KeyScroll`,
 `TextWrap`, `FontSmoothing`, `El::ellipsis`, `El::span_hover`, and
 profile-guided web split APIs.
 
+The follow-up adoption pass drops the unused `rune-kit` `markdown` and
+desktop `studio` features from `ui-rune/Cargo.toml` and
+`ui-rune/web/Cargo.toml` (keeping `syntax` on desktop and `menu`,
+`shell-layout`, and `extra-widgets` on both), adds zero-rebuild
+`LinkPaint` hover and pressed washes to inline message links in
+`html_view/render.rs`, and switches hovered link URL pills
+(`html_view/link_tip.rs`) and local recording directory paths
+(`recordings/view.rs`) to `El::truncate_middle`.
+
 ### 86a741d, 2026-12-27
 
 [Rune dev](https://github.com/anomalyco/rune/compare/47e44b2...86a741d)

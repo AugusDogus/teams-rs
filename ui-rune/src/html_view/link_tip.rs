@@ -51,7 +51,7 @@ pub fn tip(s: &Teams, pane: Pane, floor: f32, t: &crate::look::Look) -> Option<E
     let [left, top, _, height] = l.rect;
     let (x, y) = tip_at(left, (top, top + height), zone, floor, tip_w(&l.href));
     let k = &t.kit;
-    let words = rune::text(&l.href).font(k.ty.small).color(t.secondary).truncate().min_w(0.0).shrink();
+    let words = rune::text(&l.href).font(k.ty.small).color(t.secondary).truncate_middle().min_w(0.0).shrink();
     let pill = rune::row().key("link-tip").h(TIP_H).px(8.0).max_w(TIP_MAX_W.min(zone[2] - 16.0)).items_center().radius(6.0).border(1.0, k.c.border_muted).child(words);
     Some(crate::chrome::transcript_chip(t, pill).pin(Some(x), Some(y), None, None).inert())
 }

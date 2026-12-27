@@ -383,7 +383,9 @@ fn marked(inline: &Inline, window: Range<usize>, style: TextStyle, color: Color,
             // highlight: its colour and ground, no family of its own).
             Mark::Code => span.color(look.code_text).bg(look.code_bg, 2.0),
             Mark::Link(href) => {
-                links.push(Link::new(start..end, href.clone()));
+                let hover = rune::LinkPaint::new().bg(accent.alpha(0.12)).underline(accent);
+                let pressed = rune::LinkPaint::new().bg(accent.alpha(0.20)).underline(accent);
+                links.push(Link::new(start..end, href.clone()).hover(hover).pressed(pressed));
                 span.color(accent).underline(accent)
             }
             // One of the reader keeps the text's own colour, on a box in
@@ -538,3 +540,7 @@ mod tests {
         assert!(!is_own_mention("Theo Hartley", "") && !is_own_mention("", ""), "none while our name isn't known");
     }
 }
+
+#[cfg(test)]
+#[path = "render_tests.rs"]
+mod render_tests;

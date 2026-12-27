@@ -19,7 +19,7 @@ anomaly-rune-ui = { path = "target/anomaly-rune-ui/crates/anomaly-rune-ui" }
 # Keep the app's snapshot and scene flags available in release builds.
 rune = { git = "https://github.com/anomalyco/rune", rev = "63af42885340d502e1bda622db6621a4238c91de", features = ["native-file-dialog", "tooling"] }
 rune-update = { git = "https://github.com/anomalyco/rune", rev = "63af42885340d502e1bda622db6621a4238c91de", optional = true }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "63af42885340d502e1bda622db6621a4238c91de", features = ["markdown"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "63af42885340d502e1bda622db6621a4238c91de", default-features = false, features = ["syntax", "menu", "shell-layout", "extra-widgets"] }
 # OpenCode's design language as a Kit (the default theme, and the type,
 # radii, glyphs and motion every other theme keeps), with its Inter and
 # IBM Plex Mono; at rune's rev, as hokum and deadbolt pin it.

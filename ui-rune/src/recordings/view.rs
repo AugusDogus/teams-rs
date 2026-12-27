@@ -354,7 +354,7 @@ fn recording(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
     };
     let k = &t.kit;
     let header = header(&e.title, t)
-        .child(text(shown_dir(e, t)).font(PATH).color(t.tertiary).truncate().grow(1.0).shrink().min_w(0.0));
+        .child(text(shown_dir(e, t)).font(PATH).color(t.tertiary).truncate_middle().grow(1.0).shrink().min_w(0.0));
     let id = e.id.clone();
     let header = match progress.filter(|p| running(Some(p))) {
         // A kit Progress under what it is doing: the model's bytes, the

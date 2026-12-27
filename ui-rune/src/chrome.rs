@@ -1,9 +1,7 @@
-//! The chrome the lanes share, on rune-kit's tokens (kit-plan §8.1 step 5,
-//! as the user's decisions of 2026-10-30 have it): menus, dialogs and
-//! notices stay ours, drawn as the kit draws its own, each a stand-in for
-//! the kit component that lacks something (`docs/app.md`'s Rune gaps),
-//! swapped for it at the rune bump that covers it. Lanes use these and
-//! don't edit them.
+//! Shared chrome helpers built on rune-kit and anomaly-rune-ui tokens.
+//! Standard menus use `rune_kit::Menu` (`menus::kit_menu`) and dialogs wrap
+//! `anomaly_rune_ui::ModalSheet` / `ModalPanel`; the helpers here cover the
+//! remaining stand-ins documented in `docs/app.md` ("Rune gaps").
 //!
 //! - Surfaces: [`floating`] (menus, pickers, cards, notices) and
 //!   [`overlay`] (dialogs, the palette) take glass while it is on, else
@@ -11,12 +9,12 @@
 //!   `rune_kit::popover::raised`); [`raised_in`] places one with the
 //!   kit's overlay entrance, which rune-kit keeps crate-private.
 //! - [`menu`], [`menu_item`], [`menu_row`], [`menu_check`],
-//!   [`menu_choice`], [`menu_separator`] and [`menu_heading`]: a menu as
-//!   rune_kit::Menu draws its rows and takes the keyboard, for the menus
-//!   the kit's can't be (`docs/app.md`'s Rune gaps); [`bar_menu_item`]
-//!   for presence actions while editing the status message.
-//! - [`Dialog`]: a dialog as rune_kit::Dialog draws one, closed by the
-//!   close it is given (each overlay clears its own state).
+//!   [`menu_choice`], [`menu_separator`] and [`menu_heading`]: fallback
+//!   menu surfaces for the custom panels `rune_kit::Menu` cannot yet host
+//!   (`docs/app.md`'s Rune gaps); [`bar_menu_item`] for nonmodal call bar
+//!   and presence actions while editing the status message.
+//! - [`Dialog`]: wraps `anomaly_rune_ui::ModalSheet` with host surfaces and
+//!   our interaction modal scope.
 //! - [`notice_pill`] and [`rise`]: deadbolt's status pill.
 //! - [`keeps_focus`]: a kit button that must not take the keyboard.
 //! - [`filled`]: a solid danger or success button (the call bar's Leave,
