@@ -68,6 +68,7 @@ function renderImage(view) {
 
 let shown = selection;
 let fallbackNotice = '';
+let slowStart = false;
 let demo;
 apply(shown);
 
@@ -75,9 +76,18 @@ function choose(change) {
   selection = { ...selection, ...change };
   if (!canvas.isConnected) return showPreview(selection);
   apply(selection);
-  if (!demo) return;
+  if (slowStart) return previewWhileStarting();
+  if (!demo || sandbox.ariaBusy === 'true') return;
   if (change.scene) navigateDemo();
   else demo.appearance(selection.theme.dataset.theme, selection.dark);
+}
+
+// Keep the live canvas mounted. A slow download or GPU can still deliver
+// its first frame, even after the visitor has explored other previews.
+function previewWhileStarting() {
+  const available = selection.scene.hasAttribute('data-preview');
+  still.classList.toggle('waiting', available);
+  if (available) showPreview(selection);
 }
 
 // Keep the previous frame fully opaque until the replacement is decoded.
@@ -89,7 +99,7 @@ async function showPreview(next) {
     const img = picture.querySelector('img');
     img.alt = `${next.scene.querySelector('span').firstChild.textContent} in teams.rs, ${next.theme.ariaLabel} ${next.dark ? 'dark' : 'light'}.`;
     const decoded = await img.decode().then(() => true, () => false);
-    if (next !== selection) return;
+    if (next !== selection || (canvas.isConnected && !slowStart)) return;
     // Crossing the breakpoint can cancel the decode or finish it at the old size.
     if (small !== smallPreview.matches) return showPreview(next);
     if (!decoded) {
@@ -133,11 +143,22 @@ function loadDemo() {
   });
 }
 
-// Mount once. Only removing the canvas exposes the fallback previews.
 async function mountDemo() {
   let timeout;
-  function fallback(message) {
+  let initial;
+  function finishWaiting() {
     clearTimeout(timeout);
+    slowStart = false;
+    still.classList.remove('waiting');
+    sandbox.ariaBusy = 'false';
+  }
+  function syncSelection() {
+    if (!demo) return;
+    if (selection.theme !== initial.theme || selection.dark !== initial.dark) demo.appearance(selection.theme.dataset.theme, selection.dark);
+    if (selection.scene !== initial.scene) navigateDemo();
+  }
+  function fallback(message) {
+    finishWaiting();
     demoExpanded = false;
     videoExpanded = false;
     syncExpansion();
@@ -150,7 +171,6 @@ async function mountDemo() {
     document.querySelector('[data-jump="agents"]').hidden = true;
     if (!selection.scene.hasAttribute('data-preview')) selection = { ...selection, scene: chat };
     filterExamples();
-    sandbox.ariaBusy = 'false';
     expand.disabled = zoom.disabled = true;
     fallbackNotice = message;
     notice.textContent = message;
@@ -158,8 +178,14 @@ async function mountDemo() {
   }
   function presented(page, fullVideo = false) {
     if (!canvas.isConnected) return;
-    clearTimeout(timeout);
-    sandbox.ariaBusy = 'false';
+    if (sandbox.ariaBusy === 'true') {
+      finishWaiting();
+      if (selection !== initial) {
+        // Let Rune finish drawing before handing it any choices made during startup.
+        if (demo) queueMicrotask(syncSelection);
+        return;
+      }
+    }
     if (fullVideo !== videoExpanded) {
       videoExpanded = fullVideo;
       syncExpansion();
@@ -173,8 +199,11 @@ async function mountDemo() {
   canvas.addEventListener('runegpufallback', graphicsError, { once: true });
   try {
     await loadDemo();
-    const initial = selection;
-    timeout = setTimeout(graphicsError, 30000);
+    initial = selection;
+    timeout = setTimeout(() => {
+      slowStart = true;
+      previewWhileStarting();
+    }, 30000);
     const app = await window.startTeamsDemo(presented, initial.scene.dataset.scene, initial.theme.dataset.theme, initial.dark, sandbox.clientWidth);
     if (!canvas.isConnected) {
       app.close();
@@ -183,8 +212,7 @@ async function mountDemo() {
     }
     demo = app;
     resizeDemo();
-    if (selection.theme !== initial.theme || selection.dark !== initial.dark) demo.appearance(selection.theme.dataset.theme, selection.dark);
-    if (selection.scene !== initial.scene) navigateDemo();
+    if (sandbox.ariaBusy === 'false') syncSelection();
   } catch (error) {
     console.error('Starting the Rune demo failed', error);
     fallback('The interactive demo couldn’t load. Explore the previews or reload the page to retry.');

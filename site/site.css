@@ -289,6 +289,30 @@ h1 {
 @media (scripting: enabled) {
   .window:has(canvas) { height: var(--app-height); }
   .window:has(canvas) .still { display: none; }
+  .window:has(canvas) .still.waiting {
+    display: block;
+    position: absolute;
+    inset: 0;
+    background: var(--card);
+  }
+  .still.waiting img { height: 100%; object-fit: contain; }
+  .desktop:has(.still.waiting) .titlebar::after,
+  .expanded .still.waiting::after {
+    content: "";
+    position: absolute;
+    right: 12px;
+    width: 12px;
+    height: 12px;
+    border: 2px solid color-mix(in srgb, currentColor 24%, transparent);
+    border-top-color: currentColor;
+    border-radius: 50%;
+  }
+  .expanded .still.waiting::after {
+    top: 12px;
+    right: 54px;
+    background: var(--card);
+    box-shadow: 0 0 0 4px var(--card);
+  }
   #sandbox::after {
     content: "";
     pointer-events: none;
@@ -305,6 +329,7 @@ h1 {
     backdrop-filter: blur(13px);
   }
 }
+@keyframes demo-wait { to { transform: rotate(1turn); } }
 #notice:not(:empty) {
   background: var(--card);
   display: block;
@@ -607,6 +632,7 @@ pre {
 }
 @media (prefers-reduced-motion: no-preference) {
   html { scroll-behavior: smooth; }
+  :root:not([data-paused]) :is(.titlebar, .still)::after { animation: demo-wait 1s linear infinite; }
   #sandbox::after { transition: backdrop-filter .25s var(--ease), opacity .2s ease-out; }
   button, .pill, .wordmark img { transition: transform .19s var(--ease), filter .18s ease; }
   :root:not([data-paused]) .signal:has(~ [data-copied]) #mesh { animation: pulse .65s ease-out; }
