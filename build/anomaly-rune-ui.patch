@@ -1,3 +1,30 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 0000000..1111111 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -518,6 +518,14 @@ dependencies = [
+  "libc",
+  "rune-json",
+ ]
++
++[[package]]
++name = "rune-rand"
++version = "0.1.0"
++source = "git+https://github.com/anomalyco/rune?rev=fe9b5cfd5409a32d66958d3ecad4645197ae2c75#fe9b5cfd5409a32d66958d3ecad4645197ae2c75"
++dependencies = [
++ "libc",
++]
+
+ [[package]]
+ name = "rune-render-core"
+@@ -646,6 +654,7 @@ dependencies = [
+  "rune-json",
+  "rune-motion",
+  "rune-objc",
++ "rune-rand",
+  "rune-staging",
+  "rune-transfer",
+  "rune-wayland",
 diff --git a/crates/anomaly-rune-ui/src/button_tests.rs b/crates/anomaly-rune-ui/src/button_tests.rs
 index 6d8c847..9efd159 100644
 --- a/crates/anomaly-rune-ui/src/button_tests.rs

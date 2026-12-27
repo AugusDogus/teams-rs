@@ -695,11 +695,12 @@
          let at = (record.slot * SLOTS + m) * SLOT as usize;
 --- a/crates/rune-render-fx/src/layers/rest.rs
 +++ b/crates/rune-render-fx/src/layers/rest.rs
-@@ -264,7 +264,15 @@
+@@ -269,8 +269,16 @@
      /// steps so a region that grows or moves by a few pixels makes no texture, and a texture
      /// stays while it holds them and isn't four times their area. (A frosted pill in a
      /// 2560x1440 window keeps kilobytes where two copies of the window were 43 MB.)
 -    fn backdrop_frame(&self, (vw, vh): (u32, u32), cull_root_blurs: bool) -> ([u32; 2], [u32; 2]) {
+-        if super::difference::has_backdrop_blend(self) { return ([0, 0], [vw.max(1), vh.max(1)]); }
 +    fn backdrop_frame(&self, viewport: (u32, u32), cull: bool) -> ([u32; 2], [u32; 2]) {
 +        let (origin, size, _) = self.packed_backdrop_frame(viewport, cull);
 +        (origin, size)
@@ -708,6 +709,7 @@
 +    fn packed_backdrop_frame(&self, (vw, vh): (u32, u32), cull_root_blurs: bool)
 +        -> ([u32; 2], [u32; 2], Option<pass::BackdropRows>)
 +    {
++        if super::difference::has_backdrop_blend(self) { return ([0, 0], [vw.max(1), vh.max(1)], None); }
 +        let mut rows = pass::BackdropRows::new(vh);
          let mut reads: Option<[u32; 4]> = None;
          for (at, i) in &self.effects {
@@ -744,12 +746,13 @@
      }
 
      /// Ensures pooled backdrop copies exist only for target formats that have an active, visible
-@@ -320,6 +333,7 @@
+@@ -325,7 +333,8 @@
      /// left it in `self.extra`. Unused copies age out via [`pass::BackdropRetention`], unbinding
      /// their `BackdropBlur` source bind groups so `wgpu` releases the GPU textures.
      fn prepare_backdrops(&mut self, device: &rune_gpu::Device, viewport: (u32, u32), cull_root_blurs: bool) {
 +        self.layers.backdrop_rows = None;
-         if self.effects.is_empty() && self.backdrops.is_empty() {
+         let (diff_main, diff_layer) = super::difference::backdrop_usage(self);
+         if self.effects.is_empty() && self.backdrops.is_empty() && !diff_main && !diff_layer {
              self.backdrop_used = false;
              return;
 @@ -348,7 +362,8 @@

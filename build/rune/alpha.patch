@@ -1,20 +1,21 @@
---- a/crates/rune-host/src/window/cpu_first.rs
-+++ b/crates/rune-host/src/window/cpu_first.rs
-@@ -639,7 +639,10 @@
- #[doc(hidden)] pub fn opens_on_cpu(host: &crate::window::host::Host) -> bool {
-     let pool_gpu = host.gpu_pool.borrow().upgrade().filter(|gpu| !gpu.is_lost()).map(|gpu| gpu.adapter.get_info());
-     host.effective_cpu_first().opens_on_cpu_with_pool_info(
--        crate::gpu::pick::env_policy(), host.options.transparent,
-+        crate::gpu::pick::env_policy(),
-+        // Linux already supports alpha in wl_shm and MIT-SHM buffers.
-+        // An explicit CPU-first window can retain its custom frame.
-+        host.options.transparent && !(cfg!(target_os = "linux") && host.effective_cpu_first() == CpuFirst::Only),
-         host.gpu.is_some() || host.has_parked_gpu() || host.initial_gpu.is_some(), pool_gpu.as_ref(),
-     )
- }
 --- a/crates/rune-host/src/window/linux/cpu_frame.rs
 +++ b/crates/rune-host/src/window/linux/cpu_frame.rs
-@@ -264,7 +264,11 @@
+@@ -103,9 +103,12 @@
+     has_gpu: bool,
+     pool_gpu: Option<rune_gpu::DeviceType>,
+ ) -> bool {
+-    let allow_transparent = wayland
++    // Linux already supports alpha in wl_shm and MIT-SHM buffers.
++    // An explicit CPU-first window can retain its custom frame.
++    let allow_transparent = (wayland
+         && matches!(mode, crate::window::CpuFirst::Auto | crate::window::CpuFirst::Gpu)
+-        && matches!(policy, crate::gpu::fallback::Policy::Automatic);
++        && matches!(policy, crate::gpu::fallback::Policy::Automatic))
++        || matches!(mode, crate::window::CpuFirst::Only);
+     mode.opens_on_cpu_with_pool(policy, transparent && !allow_transparent, has_gpu, pool_gpu)
+ }
+
+@@ -314,7 +317,11 @@
      }
 
      fn prepare_render(&mut self, host: &mut Host, state: &mut CpuFrameState) -> RenderPrep<PreparedFrame> {
@@ -27,7 +28,7 @@
          let policy = crate::gpu::pick::env_policy();
          let radius = host.win.as_ref().map_or(0., |l| host.corner_radius(l));
          let Some(l) = host.win.as_mut() else { return RenderPrep::Abort };
-@@ -293,7 +297,7 @@
+@@ -343,7 +350,7 @@
          let opts = CpuPaintOpts { size, dt: state.dt, update_ms: state.update_ms, sync_resident_caches: true, report_degraded_blocker: true };
          match paint_cpu_frames(
              frames, painter, &mut *host.app, &host.frame_capture, opts,

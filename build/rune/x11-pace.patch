@@ -57,7 +57,10 @@
          });
 --- a/crates/rune-host/src/window/host/render/prepare.rs
 +++ b/crates/rune-host/src/window/host/render/prepare.rs
-@@ -217,6 +217,10 @@
+@@ -281,8 +281,12 @@
+             let allow_scroll = crate::render::damage_supports_scroll_blit(
+                 l.config.usage,
+                 gpu.backend(),
                  renderer.supports_first_instance(),
                  renderer.format(),
              ) && !compositor_active
@@ -65,6 +68,6 @@
 +                // scroll copy. Keep ordinary partial damage on Xwayland,
 +                // but skip searching for a reusable shifted framebuffer.
 +                && (host.wayland || crate::window::surface::policy::present_mode_implies_vsync(l.config.present_mode))
-                 && crate::render::scroll_blit_fits(size, l.config.format);
-             let scrolling = rt.scrolling();
+                 && crate::render::scroll_blit_fits(size, l.config.format)
+                 && scroll_motion;
              let suppressed_unfocused = renderer.core.is_damage_suppressed_unfocused();

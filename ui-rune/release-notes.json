@@ -1,4 +1,8 @@
 {
+  "0.1.59": [
+    "Updated Rune (677 commits) and Anomaly UI with faster virtual-list scrolling, paint, layout, text, and WebAssembly rendering.",
+    "Includes Linux Wayland transparent CPU-first startup, lower Wayland scroll gain, and macOS, Windows, and updater improvements."
+  ],
   "0.1.58": [
     "On Linux, WebKitGTK and GTK now load only when the sign-in window opens, cutting startup shared libraries and launch time.",
     "Sign-in now picks up a session that finished verifying just as the login window closed."

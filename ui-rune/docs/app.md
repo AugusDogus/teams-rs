@@ -711,6 +711,28 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### 86a741d, 2026-12-27
+
+[Rune dev](https://github.com/anomalyco/rune/compare/47e44b2...86a741d)
+advanced 677 commits to `86a741dd6a5555b234ee59ce659445e1140ee330`.
+Anomaly UI advanced to `c173ff532bf40f114d5deabdd90ddb261b7c2934`, and
+`scripts/prepare-anomaly.sh` aligns its library and showcase with
+desktop and web; `build/anomaly-rune-ui.patch` adds `rune-rand` to the
+locked showcase `Cargo.lock`. Upstream `#12350` (`971740b0`) resolved
+the `keep_scan` virtual-list ordering panic (`#11867`), and `#12691`
+(`0dca6755`) resolved the chat-switch `abort_full_commit` and `apply`
+regression (`#12344`). `build/rune/alpha.patch` moved its transparent
+`CpuFirst::Only` check into `linux/cpu_frame.rs` after `#12599`,
+`build/rune/blur.patch` refreshed `layers/rest.rs` for `#12693`, and
+`build/rune/x11-pace.patch` refreshed one context line in `prepare.rs`.
+All six Linux patches apply cleanly with no new patches.
+
+Rune adds pooled virtual-list churn buffers and prefix bootstrap reuse,
+live color patching across borders and text, faster text shaping and
+grid layout paths, Wayland transparent CPU-first opens and 2.5x touch
+scroll gain, tooling `--rune-*` flag aliases and `--` stopping, and
+macOS, Windows, Markdown, accessibility, and updater updates.
+
 ### 47e44b2, 2026-12-22
 
 [Rune dev](https://github.com/anomalyco/rune/compare/226c4ed...47e44b2)
