@@ -114,28 +114,6 @@ class PackagingTests(unittest.TestCase):
             self.assertEqual(command[command.index("--features") + 1], "desktop-launch")
             self.assertIn("--locked", command)
 
-    def test_build_passes_patch_config_when_provided(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            executable = root / "teams"
-            helper = root / "core/teams-macos"
-            config = root / "config.toml"
-            helper.parent.mkdir()
-            executable.touch()
-            helper.touch()
-            messages = [
-                {"package_id": "core", "reason": "build-script-executed", "out_dir": str(helper.parent)},
-                {"package_id": "app", "reason": "compiler-artifact", "executable": str(executable)},
-            ]
-            process = MagicMock()
-            process.__enter__.return_value = process
-            process.stdout = io.StringIO("\n".join(json.dumps(message) for message in messages))
-            process.wait.return_value = 0
-            with patch.object(packaging.subprocess, "Popen", return_value=process) as popen:
-                self.assertEqual(packaging.build("release", "app", "core", config=config), (executable, helper))
-            command = popen.call_args.args[0]
-            self.assertEqual(command[command.index("--config") + 1], str(config))
-
     def test_rune_bundle_declares_the_executable_links_and_privacy_usage(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -254,7 +254,7 @@ jobs:
           bun scripts/bench-site.mjs --check
           rustup target add wasm32-unknown-unknown
           rustup component add clippy
-          python3 scripts/rune-web.py clippy --manifest-path ui-rune/web/Cargo.toml --target wasm32-unknown-unknown --locked -- -D warnings
+          cargo clippy --manifest-path ui-rune/web/Cargo.toml --target wasm32-unknown-unknown --locked -- -D warnings
           version=$(grep -A1 '^name = "wasm-bindgen"$' ui-rune/web/Cargo.lock | cut -s -d '"' -f 2 | tail -1)
           curl --fail --location --retry 3 "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/wasm-bindgen-$version-x86_64-unknown-linux-musl.tar.gz" -o bindgen.tar.gz
           echo '82d12bb940e2d4e72e0d5605387fc1b8ca179044e012b620f0ce4e7440e8320e  bindgen.tar.gz' | sha256sum -c -

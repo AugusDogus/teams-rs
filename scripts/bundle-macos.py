@@ -17,10 +17,6 @@ import time
 APP_NAME = "Teams"
 MINIMUM_OS = "14.0"
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = Path(__file__).resolve().parent
-if str(SCRIPTS) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS))
-import rune_patches
 
 
 def run(*args, **kwargs):
@@ -64,15 +60,13 @@ def binary_architecture(binary: Path) -> str:
     return arch
 
 
-def build(profile: str, package_id: str, core_package_id: str, config: Path | None = None) -> tuple[Path, Path]:
+def build(profile: str, package_id: str, core_package_id: str) -> tuple[Path, Path]:
     """Read actual artifact paths, including cached build-script output."""
     binary = helper = dawn = None
     command = [
         "cargo", "build", "--locked", "--message-format=json-render-diagnostics",
         "--manifest-path", "ui-rune/Cargo.toml", "--bin", "teams", "--features", "desktop-launch",
     ]
-    if config is not None:
-        command.extend(["--config", str(config)])
     if profile == "release":
         command.append("--release")
     with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as process:
@@ -166,8 +160,7 @@ def package(profile: str, dmg: bool) -> None:
                               capture_output=True, text=True).stdout)
     packages = {p["name"]: p for p in metadata["packages"]}
     package = packages["teams-rune"]
-    config = rune_patches.paint_fix_config(metadata["packages"])
-    binary, helper = build(profile, package["id"], packages["teams-core"]["id"], config=config)
+    binary, helper = build(profile, package["id"], packages["teams-core"]["id"])
     arch = binary_architecture(binary)
     output = binary.parent
     app_name = APP_NAME + ".app"
