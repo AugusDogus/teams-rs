@@ -118,11 +118,10 @@ async function showPreview(next) {
 }
 
 function navigateDemo() {
-  const page = selection.scene.dataset.scene;
-  if (['search-query', 'suggested-edit', 'new-chat', 'new-group', 'schedule', 'forward', 'gif', 'emoji', 'commands', 'status', 'recording'].includes(page)) {
-    canvas.focus({ preventScroll: true });
-  }
-  demo.navigate(page);
+  // Hand keyboard input to the selected scene unless the visitor moved
+  // focus elsewhere while the demo was starting.
+  if (document.activeElement === explore) canvas.focus({ preventScroll: true });
+  demo.navigate(selection.scene.dataset.scene);
 }
 
 function loadDemo() {
