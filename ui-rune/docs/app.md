@@ -711,6 +711,24 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### 822db7d, 2026-12-28
+
+[Rune dev](https://github.com/anomalyco/rune/compare/63af428...822db7d)
+advanced 70 commits to `822db7d8eae3504b431a853aaf97039bc07e3090`.
+Anomaly UI remains at `2a9f7664d6d6b1572eb17b3d4ac7479eae34b179`, and
+`scripts/prepare-anomaly.sh` aligns its library and showcase with
+desktop and web. All six Linux patches apply cleanly with no changes.
+
+Rune adds `ScrollBlit` hints on full spatial builds with sibling edits,
+subtree reuse across moving rounded clips and settled scales,
+`live_offset` `RigidTranslate` promotion, direct Linux GStreamer frame
+uploads, unified ink-skipping underline geometry and trailing-space
+underline trimming, active keyboard layout keycaps on Linux and
+Windows, display-paced macOS trackpad momentum, external file drag
+hover refresh and edge auto-scrolling, Windows taskbar badge centering
+and covered-window image cache retention, Wayland color management
+negotiation, and cross-platform `MediaSession` support.
+
 ### 63af428, 2026-12-27
 
 [Rune dev](https://github.com/anomalyco/rune/compare/86a741d...63af428)

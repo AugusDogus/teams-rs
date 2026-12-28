@@ -1,4 +1,9 @@
 {
+  "0.1.61": [
+    "Inline message links now show instant hover and press highlights, and hovered URLs and recording paths use middle truncation to keep both ends visible.",
+    "Updated Rune (70 commits) with faster spatial scrolling, subtree reuse across rounded clips, direct Linux video frame uploads, and ink-skipping underlines.",
+    "Includes active keyboard layout keycaps on Linux and Windows, display-paced macOS trackpad momentum, drag-edge auto-scroll, and leaner builds."
+  ],
   "0.1.60": [
     "Updated Rune (60 commits) and Anomaly UI with faster PNG decoding, incremental streamed text layout, and parallel DX12 shader pipelines.",
     "Includes Shift+Delete cut on Linux and Windows, modal blur and keyboard focus-reveal fixes, macOS Dock/Space fixes, and web text rendering fixes."
