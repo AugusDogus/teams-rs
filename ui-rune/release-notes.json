@@ -1,4 +1,9 @@
 {
+  "0.1.62": [
+    "Updated Rune (43 commits) and Anomaly UI with faster text shaping, settled animation reuse, and off-thread spatial redraws during app stalls.",
+    "Includes cached Linux per-character fontconfig fallback, DRI_PRIME GPU selection, macOS workgroup frame pacing and IME fixes, and accessibility fixes.",
+    "Preserves double spaces and tabs on formatted paste, ignores Back/Forward mouse buttons in popup dismissal, and fixes Windows/macOS media buffering status."
+  ],
   "0.1.61": [
     "Inline message links now show instant hover and press highlights, and hovered URLs and recording paths use middle truncation to keep both ends visible.",
     "Updated Rune (70 commits) with faster spatial scrolling, subtree reuse across rounded clips, direct Linux video frame uploads, and ink-skipping underlines.",

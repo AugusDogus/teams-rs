@@ -711,6 +711,27 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### 5cd6a1a, 2026-12-28
+
+[Rune dev](https://github.com/anomalyco/rune/compare/822db7d...5cd6a1a)
+advanced 43 commits to `5cd6a1aea5cf4aabc5ffedd46853a6fdda01ea62`.
+Anomaly UI advanced to `833af52ac798ee3cf14019b6f3d6477d4b8ad797`
+(bumping its upstream Rune pin to `197a4f334f06435b1b4c183bb441f0a1e5457017`),
+`scripts/prepare-anomaly.sh` aligns its library and showcase with
+desktop and web, and `build/anomaly-rune-ui.patch` adds `rune-svg` to
+`rune-runtime-paint`'s locked dependencies in `Cargo.lock`. All six
+Linux patches apply cleanly with no changes.
+
+Rune adds cached per-character fontconfig fallback on Linux, faster
+`AsciiShapeTable` construction and variable-font delta evaluation,
+`static_ok` reuse for settled live and animated geometry, off-thread
+spatial-node motion redraws during app stalls, composable `RenderEffect`
+layers and full 29 blend-mode parity, `DRI_PRIME` Linux GPU selection,
+macOS `os_workgroup_interval` frame pacing, IME `unmarkText`, and font
+smoothing fixes, Linux and macOS accessibility improvements, formatted
+paste whitespace preservation, Back/Forward dismissal filtering in
+`rune-kit`, and headless wall-clock slicing removal.
+
 ### 822db7d, 2026-12-28
 
 [Rune dev](https://github.com/anomalyco/rune/compare/63af428...822db7d)
