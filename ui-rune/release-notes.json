@@ -1,4 +1,9 @@
 {
+  "0.1.63": [
+    "Updated Rune (39 commits) with faster PNG decoding, opaque layer compositing, and scroll fixes for exact sub-pixel text and evicted image reloads.",
+    "Includes animated HEIF/HEIC and AVIF image sequence support, Linux Vulkan DRI_PRIME driver fixes, DX12 16K texture limits, and WebKit WebGPU fixes.",
+    "Adds macOS SF font hinting, HEVC alpha playback, key-window hover/press retention, and transient child window handling, plus media buffering status."
+  ],
   "0.1.62": [
     "Updated Rune (43 commits) and Anomaly UI with faster text shaping, settled animation reuse, and off-thread spatial redraws during app stalls.",
     "Includes cached Linux per-character fontconfig fallback, DRI_PRIME GPU selection, macOS workgroup frame pacing and IME fixes, and accessibility fixes.",

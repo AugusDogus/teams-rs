@@ -711,6 +711,27 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### c736253, 2026-12-28
+
+[Rune dev](https://github.com/anomalyco/rune/compare/5cd6a1a...c736253)
+advanced 39 commits to `c736253b515b70051aa8c51c5046d18d5621fbdc`.
+Anomaly UI remains at `833af52ac798ee3cf14019b6f3d6477d4b8ad797`, and
+`scripts/prepare-anomaly.sh` aligns its library and showcase with
+desktop and web. All six Linux patches apply cleanly with no changes.
+
+Rune adds pipelined PNG RGBA8 unfiltering/Adler-32 and faster dense
+DEFLATE inflate, an opaque composite fast path for plain layers,
+`RigidTranslate` glide endpoint and sub-pixel phase fixes, retained
+scroll chunks across virtual culls and foldable opacity layers,
+blank-frame-free re-upload of evicted standalone images, animated
+HEIF/HEIC and AVIF image sequences with alpha, Linux `DRI_PRIME` direct
+Vulkan driver loading, DX12 16,384 texture dimension reporting, WebKit
+WebGPU texture staging and web motion timing fixes, macOS SF cap
+hinting, HEVC-with-Alpha playback, nearest-picture video gap handling,
+key-window hover/press retention, and transient child window support,
+plus `Player::is_buffering`, `modal_wheel_through`,
+`Tx::focus_when_shown_and_reveal`, and Wayland/X11 drag improvements.
+
 ### 5cd6a1a, 2026-12-28
 
 [Rune dev](https://github.com/anomalyco/rune/compare/822db7d...5cd6a1a)
