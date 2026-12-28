@@ -1,11 +1,3 @@
-diff --git a/Cargo.lock b/Cargo.lock
---- a/Cargo.lock
-+++ b/Cargo.lock
-@@ -627,3 +627,4 @@ dependencies = [
-  "rune-runtime",
-  "rune-spell",
-+ "rune-svg",
-  "rune-text",
 diff --git a/crates/anomaly-rune-ui/src/button_tests.rs b/crates/anomaly-rune-ui/src/button_tests.rs
 index 6d8c847..9efd159 100644
 --- a/crates/anomaly-rune-ui/src/button_tests.rs

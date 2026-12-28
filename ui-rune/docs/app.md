@@ -711,6 +711,35 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### d04aa42, 2026-12-28
+
+[Rune dev](https://github.com/anomalyco/rune/compare/c736253...d04aa42)
+advanced 48 commits to `d04aa428d1ea50281e3973116af439692e8b488f` (stopping
+one commit before `947f29f18`, whose Wayland `native_view_under` change
+calls `PaintState::set_suppress_under_punch` on Linux while that setter
+remains `cfg`-gated to tests, Windows, and WebAssembly). Anomaly UI
+advanced to `0ab44c8942752cc469b0911aea4eca15b08fddbb` (bumping its
+upstream Rune pin to `29c6aa080b68acc00d4304ebda23527ae3248030` and
+upstreaming `rune-svg` in `Cargo.lock`, which is now dropped from
+`build/anomaly-rune-ui.patch`), and `scripts/prepare-anomaly.sh` aligns
+its library and showcase with desktop and web. `build/rune/linux-render.patch`
+refreshed its `vulkan/allocator.rs` hunk for `09adb3c04` (`allocate_with_policy`,
+gating small-pool slab growth on `!sampled_pool`); the other five Linux
+patches apply cleanly with no changes.
+
+Rune adds builtin SPIR-V bounds/loop-check elimination, core-and-rim
+fast shaders and tight linear gradient strips, subtree reuse across
+cull shifts and scope renumbering, scroll-only tall nested scrollers,
+gated `RigidTranslate` checks, settled live-uniform shader fast paths,
+Windows partial damage and `Present1` dirty rects, DX12
+`TEXTURE_FORMAT_16BIT_NORM`, Windows transparent `CpuPainter` alpha
+fallback and video loop epoch fixes, macOS idle `CAMetalLayer` drawable
+eviction and Edit menu undo sync fixes, deferred X11 XIM spot updates
+during composition, Happy Eyeballs dual-stack TCP in `rune-http`,
+focus-reveal and directional-focus fixes, `El::contents()`,
+`El::inline_code_box`, `Tx::hold_key_at`, `AppHandle::update_window`,
+`ImageCache::reserve_keyed`, and web shared-state browser popups.
+
 ### c736253, 2026-12-28
 
 [Rune dev](https://github.com/anomalyco/rune/compare/5cd6a1a...c736253)

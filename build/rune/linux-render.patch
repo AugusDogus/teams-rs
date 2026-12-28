@@ -21,16 +21,16 @@
      renderer.core.set_prewarm_effects_if_hooked(host_prewarm_effects(
 --- a/crates/rune-gpu/src/vulkan/allocator.rs
 +++ b/crates/rune-gpu/src/vulkan/allocator.rs
-@@ -535,7 +535,7 @@
-         let wants_map = matches!(class, MemoryClass::HostUpload | MemoryClass::HostReadback);
+@@ -429,7 +429,7 @@
          let size = reqs.size.max(1);
          let align = reqs.alignment.max(1);
--        let slab_cap = if wants_map { HOST_SLAB_SIZE } else { GPU_ONLY_SLAB_SIZE };
-+        let mut slab_cap = if wants_map { HOST_SLAB_SIZE } else { GPU_ONLY_SLAB_SIZE };
  
-         let large_host_buf = wants_map && matches!(kind, AllocationKind::Buffer(_)) && size >= DEDICATED_THRESHOLD;
-         let large_dev_img = !wants_map && matches!(kind, AllocationKind::Image(_)) && size >= DEDICATED_THRESHOLD;
-@@ -569,5 +569,7 @@
+-        let (slab_cap, sampled_pool) = match choose_strategy(
++        let (mut slab_cap, sampled_pool) = match choose_strategy(
+             size, align, wants_map, kind, allow_sampled_pool, dedicated_req, self.supports_dedicated,
+         ) {
+             AllocStrategy::RequiredDedicated => {
+@@ -475,5 +475,7 @@
          {
              let mut state = lock_unpoison(&self.state);
 +            let mut existing = 0u64;
@@ -38,19 +38,21 @@
                  for slab in slabs.iter_mut() {
 +                    existing = existing.saturating_add(slab.pool.capacity());
                      if let Some(tlsf) = slab.pool.allocate(size, align) {
-@@ -586,5 +588,14 @@
+@@ -492,5 +494,16 @@
                          });
                      }
                  }
              }
 +            let need = size.max(align);
-+            if class == MemoryClass::GpuOnly && need <= 256 * 1024 && existing < 1024 * 1024 {
-+                // Grow small device pools gradually before allocating 4 MiB slabs.
-+                slab_cap = need.saturating_mul(2).next_power_of_two().clamp(256 * 1024, 512 * 1024);
-+            } else if (class == MemoryClass::GpuOnly && need <= 512 * 1024 && existing < 2 * 1024 * 1024)
-+                || (class == MemoryClass::HostUpload && size <= 256 * 1024 && existing == 0)
-+            {
-+                slab_cap = 1024 * 1024;
++            if !sampled_pool {
++                if class == MemoryClass::GpuOnly && need <= 256 * 1024 && existing < 1024 * 1024 {
++                    // Grow small device pools gradually before allocating 4 MiB slabs.
++                    slab_cap = need.saturating_mul(2).next_power_of_two().clamp(256 * 1024, 512 * 1024);
++                } else if (class == MemoryClass::GpuOnly && need <= 512 * 1024 && existing < 2 * 1024 * 1024)
++                    || (class == MemoryClass::HostUpload && size <= 256 * 1024 && existing == 0)
++                {
++                    slab_cap = 1024 * 1024;
++                }
 +            }
          }
 --- a/crates/rune-runtime-paint/src/runtime/paint/build/cold.rs

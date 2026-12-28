@@ -1,4 +1,9 @@
 {
+  "0.1.64": [
+    "Updated Rune (48 commits) and Anomaly UI with faster Vulkan shaders, core-and-rim fills, subtree reuse across scroll culls, and nested scroll fast paths.",
+    "Enables Windows partial damage and Present1 dirty rects, DX12 16-bit norm textures, Windows transparent CPU fallback, and video loop timing fixes.",
+    "Includes macOS Metal drawable eviction, Edit undo sync, X11 IME composition deferral, dual-stack Happy Eyeballs HTTP, and focus and accessibility fixes."
+  ],
   "0.1.63": [
     "Updated Rune (39 commits) with faster PNG decoding, opaque layer compositing, and scroll fixes for exact sub-pixel text and evicted image reloads.",
     "Includes animated HEIF/HEIC and AVIF image sequence support, Linux Vulkan DRI_PRIME driver fixes, DX12 16K texture limits, and WebKit WebGPU fixes.",
