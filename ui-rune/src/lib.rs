@@ -144,7 +144,7 @@ pub use notice::Held;
 pub use palette::{Palette, SearchMode};
 pub use profile::{OrgModal, OrgTab, ProfileCard};
 pub use people::{People, Subscription};
-pub use prefs::{PreferredDevice, RecordTo, Prefs, PrefsFile, write as write_prefs};
+pub use prefs::{PreferredDevice, RecordTo, Prefs, PrefsFile, UpdateChannel, write as write_prefs};
 pub use reminders::SnoozeMenu;
 pub use settings::{AddThemeDialog, Agent, Agents, Dial, Keep, SettingsPage, Toggle, Unsaved};
 pub use shell::Shell;
@@ -439,7 +439,15 @@ pub fn run(mode: Mode) -> Result<(), String> {
             // A rotated refresh token is saved to session.json.
             let app = if canary.is_none() { desktop::native_app(app) } else { app };
             #[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
-            let updater = if canary.is_none() { updates::Updates::start(app.handle()) } else { None };
+            let updater = if canary.is_none() {
+                let channel = cache
+                    .load::<Prefs>("prefs.json")
+                    .unwrap_or_default()
+                    .effective_update_channel(env!("CARGO_PKG_VERSION"));
+                updates::Updates::start(app.handle(), channel)
+            } else {
+                None
+            };
             let policy = canary.map_or(teams_core::api::Mode::Live, teams_core::api::Mode::Canary);
             let client = TeamsClient::with_mode(Arc::new(TokenManager::new(session)), policy);
             log::info!("live: write policy {:?}, rotated tokens saved", client.mode());

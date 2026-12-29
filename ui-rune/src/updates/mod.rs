@@ -1,18 +1,20 @@
 //! Only the packaged live window owns an updater. Checking and staging
 //! run off the UI thread. Normal quit installs silently. Only an explicit
 //! restart asks Rune's supervisor to launch the replacement.
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::thread;
 
 use rune_update::config::UpdaterConfig;
 use rune_update::engine::UpdateEngine;
-use rune_update::feed::StaticJsonFeed;
+use rune_update::feed::{StaticJsonFeed, VersionPolicy};
 use rune_update::machine::View;
 use rune_update::model::BuildChannel;
 use rune_update::service::{Answer, QuitDecision, UpdaterService};
 use rune_update::store::FileUpdateStore;
 use rune_update::transport::UreqTransport;
+
+use crate::prefs::UpdateChannel;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -31,11 +33,7 @@ const BUNDLE_ID: &str = "gg.augie.teams-rune";
 const APP: &str = "teams";
 // The feed identity is part of the signed target payload, independent of the executable name.
 const FEED_APP: &str = "teams-rune";
-const CHANNEL: &str = "beta";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-// The 0.1.0 updater requires the old executable and bundle names. Keep
-// its feed intact until it can migrate those installations safely.
-const MANIFEST: &str = "https://teams.rs/updates/teams-beta.json";
 
 fn data_dir() -> Option<PathBuf> {
     let path = teams_core::store::data_root();
@@ -46,9 +44,16 @@ fn updates_dir() -> Option<PathBuf> {
     data_dir().map(|dir| dir.join("updates"))
 }
 
-fn config(dir: PathBuf) -> UpdaterConfig {
+fn build_channel(channel: UpdateChannel) -> BuildChannel {
+    match channel {
+        UpdateChannel::Beta => BuildChannel::Beta,
+        UpdateChannel::Nightly => BuildChannel::Dev,
+    }
+}
+
+fn config(dir: PathBuf, channel: UpdateChannel) -> UpdaterConfig {
     let mut cfg = UpdaterConfig::new("Teams", VERSION)
-        .with_channels(BuildChannel::Beta, CHANNEL)
+        .with_channels(build_channel(channel), channel.feed_name())
         .with_updates_dir(dir);
     cfg.app_slug = APP.into();
     cfg.bundle_id = BUNDLE_ID.into();
@@ -62,8 +67,9 @@ fn config(dir: PathBuf) -> UpdaterConfig {
 /// Handle Rune's version probe and supervisor before single-instance
 /// routing, the live lock, logging, or a login window can intercept them.
 pub fn early() -> bool {
+    let running = UpdateChannel::from_version(VERSION).feed_name();
     match std::env::args_os().nth(1).as_deref().and_then(|v| v.to_str()) {
-        Some("--version") => println!("{APP} {VERSION} ({CHANNEL})"),
+        Some("--version") => println!("{APP} {VERSION} ({running})"),
         Some("--apply-update") if teams_core::store::profile_config().is_none() => native::early(),
         Some("--apply-update") => eprintln!("Updates are disabled for isolated profiles."),
         _ => return false,
@@ -74,6 +80,7 @@ pub fn early() -> bool {
 enum Event {
     Wake,
     Check,
+    SwitchChannel(UpdateChannel),
     Restart(String),
     Quit { install: bool },
 }
@@ -100,9 +107,9 @@ fn highlights(body: &str, version: &str) -> Option<Vec<String>> {
 }
 
 impl Status {
-    fn new(view: &View, sender: &mpsc::Sender<Event>, engine: &UpdateEngine) -> Self {
+    fn new(view: &View, sender: &mpsc::Sender<Event>, engine: &UpdateEngine, channel: UpdateChannel) -> Self {
         let notes = match view {
-            View::Ready(version) => engine.cache().get(MANIFEST)
+            View::Ready(version) => engine.cache().get(channel.manifest_url())
                 .and_then(|entry| highlights(&entry.body, version)).unwrap_or_default(),
             _ => Vec::new(),
         };
@@ -221,13 +228,54 @@ pub(crate) fn consent(s: &mut crate::Teams, reason: rune::QuitReason, tx: &mut r
     rune::QuitResponse::Allow
 }
 
+pub(crate) fn switch_channel(s: &mut crate::Teams, channel: UpdateChannel, tx: &mut rune::Tx) {
+    let Some(status) = &s.ui.settings.updater else { return };
+    if status.sender.send(Event::SwitchChannel(channel)).is_err() {
+        stopped(s, tx);
+    }
+}
+
+fn build_service(
+    dir: &Path,
+    exe: &Path,
+    channel: UpdateChannel,
+    app: &rune::AppHandle<crate::Teams>,
+    wake: &mpsc::Sender<Event>,
+) -> (Arc<UpdateEngine>, UpdaterService) {
+    let cfg = config(dir.to_path_buf(), channel);
+    let store = Arc::new(FileUpdateStore::new(dir.join(channel.store_file())));
+    let mut feed = StaticJsonFeed::new(channel.manifest_url())
+        .with_expected_identity(FEED_APP, "desktop", channel.feed_name());
+    if channel != UpdateChannel::from_version(VERSION) {
+        feed = feed.with_version_policy(VersionPolicy::Different);
+    }
+    let engine = Arc::new(UpdateEngine::new(cfg.clone(), Arc::new(feed), Arc::new(UreqTransport::new()), store.clone()));
+    let platform_engine = engine.clone();
+    let exe = exe.to_path_buf();
+    let host = app.clone();
+    let wake = wake.clone();
+    let service = UpdaterService::start(
+        &cfg,
+        Box::new(move || native::platform(&exe, platform_engine)),
+        Some(store),
+        None,
+        Some(Arc::new(move |_, reply| {
+            host.request_quit_then(rune::QuitReason::Update, move |allow| {
+                reply(if allow { QuitDecision::Approved } else { QuitDecision::Cancelled });
+            });
+        })),
+        Some(Arc::new(move || { let _already_stopped = wake.send(Event::Wake); })),
+    );
+    (engine, service)
+}
+
 pub(crate) struct Updates {
     sender: mpsc::Sender<Event>,
     thread: thread::JoinHandle<()>,
 }
 
 impl Updates {
-    pub(crate) fn start(app: rune::AppHandle<crate::Teams>) -> Option<Self> {
+    pub(crate) fn start(app: rune::AppHandle<crate::Teams>, initial_channel: UpdateChannel) -> Option<Self> {
         if std::env::var_os("TEAMS_NO_UPDATE").is_some_and(|v| v == "1") || std::env::var_os("RUNE_DIRS_ROOT").is_some() {
             return None;
         }
@@ -237,25 +285,9 @@ impl Updates {
         let wake = sender.clone();
         let requests = sender.clone();
         let thread = thread::Builder::new().name("teams-updates".into()).spawn(move || {
-            let cfg = config(dir.clone());
-            let store = Arc::new(FileUpdateStore::new(dir.join("state.json")));
-            let feed = StaticJsonFeed::new(MANIFEST).with_expected_identity(FEED_APP, "desktop", CHANNEL);
-            let engine = Arc::new(UpdateEngine::new(cfg.clone(), Arc::new(feed), Arc::new(UreqTransport::new()), store.clone()));
-            let platform_engine = engine.clone();
-            let host = app.clone();
-            let mut service = UpdaterService::start(
-                &cfg,
-                Box::new(move || native::platform(&exe, platform_engine)),
-                Some(store),
-                None,
-                Some(Arc::new(move |_, reply| {
-                    host.request_quit_then(rune::QuitReason::Update, move |allow| {
-                        reply(if allow { QuitDecision::Approved } else { QuitDecision::Cancelled });
-                    });
-                })),
-                Some(Arc::new(move || { let _already_stopped = wake.send(Event::Wake); })),
-            );
-            let initial = Status::new(&service.snapshot().state, &requests, &engine);
+            let mut active_channel = initial_channel;
+            let (mut engine, mut service) = build_service(&dir, &exe, active_channel, &app, &wake);
+            let initial = Status::new(&service.snapshot().state, &requests, &engine, active_channel);
             app.update(move |s, _| s.ui.settings.updater = Some(initial));
             let mut installing = None;
             while let Ok(event) = receiver.recv() {
@@ -270,6 +302,16 @@ impl Updates {
                     Event::Check => {
                         let ticket = service.check();
                         service.forget(ticket);
+                    }
+                    Event::SwitchChannel(next) => {
+                        if next != active_channel {
+                            active_channel = next;
+                            installing = None;
+                            drop(service);
+                            (engine, service) = build_service(&dir, &exe, active_channel, &app, &wake);
+                            let ticket = service.check();
+                            service.forget(ticket);
+                        }
                     }
                     Event::Restart(ref version) if matches!(&service.snapshot().state, View::Ready(ready) if ready == version) => {
                         installing = Some(service.install());
@@ -295,7 +337,7 @@ impl Updates {
                     }
                 }
                 if changed || !matches!(event, Event::Wake) {
-                    let status = Status::new(&service.snapshot().state, &requests, &engine);
+                    let status = Status::new(&service.snapshot().state, &requests, &engine, active_channel);
                     app.update(move |s, _| s.ui.settings.updater = Some(status));
                     match &service.snapshot().state {
                         View::Error(e) => log::warn!("update failed: {e}"),

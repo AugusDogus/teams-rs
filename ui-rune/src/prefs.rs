@@ -188,9 +188,57 @@ pub struct Prefs {
     pub camera_background: teams_model::call::Background,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub camera_pictures: Vec<std::path::PathBuf>,
+    /// Release channel for automatic desktop updates (`None`: inferred from build version).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update_channel: Option<UpdateChannel>,
     /// Every other field of the file, as it was read.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+/// Which signed release track the desktop updater follows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateChannel {
+    #[default]
+    Beta,
+    Nightly,
+}
+
+impl UpdateChannel {
+    pub const ALL: [Self; 2] = [Self::Beta, Self::Nightly];
+
+    pub fn from_version(version: &str) -> Self {
+        if version.contains("-nightly.") { Self::Nightly } else { Self::Beta }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Beta => "Production",
+            Self::Nightly => "Nightly",
+        }
+    }
+
+    pub const fn feed_name(self) -> &'static str {
+        match self {
+            Self::Beta => "beta",
+            Self::Nightly => "nightly",
+        }
+    }
+
+    pub const fn manifest_url(self) -> &'static str {
+        match self {
+            Self::Beta => "https://teams.rs/updates/teams-beta.json",
+            Self::Nightly => "https://teams.rs/updates/teams-nightly.json",
+        }
+    }
+
+    pub const fn store_file(self) -> &'static str {
+        match self {
+            Self::Beta => "state.json",
+            Self::Nightly => "state-nightly.json",
+        }
+    }
 }
 
 /// An audio device chosen in the settings: its backend id, and its name
@@ -294,12 +342,17 @@ impl Default for Prefs {
             call_panel_w: crate::call::CALL_PANEL_W,
             camera_background: teams_model::call::Background::Off,
             camera_pictures: Vec::new(),
+            update_channel: None,
             extra: serde_json::Map::new(),
         }
     }
 }
 
 impl Prefs {
+    pub fn effective_update_channel(&self, version: &str) -> UpdateChannel {
+        self.update_channel.unwrap_or_else(|| UpdateChannel::from_version(version))
+    }
+
     pub fn recording(&self) -> Option<RecordTo> {
         self.record_calls.then_some(self.record_to)
     }

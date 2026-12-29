@@ -58,7 +58,10 @@ pub(super) fn early() {
     let (Some(mut args), Some(updates), Ok(exe)) = (parse_linux_apply_argv(&args), super::updates_dir(), std::env::current_exe()) else {
         std::process::exit(2);
     };
-    let cfg = LinuxUpdateConfig::from_updater(&super::config(updates.clone()));
+    let cfg = LinuxUpdateConfig::from_updater(&super::config(
+        updates.clone(),
+        crate::prefs::UpdateChannel::from_version(super::VERSION),
+    ));
     let kind = if args.unpacked {
         if args.bin_name != super::APP || exe != args.dest.join("bin").join(super::APP) || !owned(&args.dest) {
             std::process::exit(2);

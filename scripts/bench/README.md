@@ -19,6 +19,17 @@ The lab is a fixed installation. `remote.sh` checks its kernel, CPU, container i
 
 Run `TEAMS_BENCH_GCP_PROJECT=... bash scripts/bench/install.sh` (or `TEAMS_BUILD_HOST=...` for a fixed SSH host) from a reviewed checkout to install or update the operator's timer. With `TEAMS_BENCH_GCP_PROJECT`, each run boots an ephemeral Spot `g2-standard-4` NVIDIA L4 VM from the pinned multi-region snapshot across US L4 zones and deletes the VM in `finally` on completion. It uses an independent sparse public checkout and a separate copy of the harness. The account needs authenticated `gcloud` or SSH access to the lab, GitHub CLI and Git access, Vercel project access, Bun and Python 3.11+ with cryptography. The operator's environment contains the private project/host and Vercel project identifiers. No sign-in, GCP project ID or release key belongs in this repository.
 
+## Pre-release Production gate
+
+Before tagging and publishing a new Production (`channel=beta`) release, run the L4 lab against the candidate `Build Teams` run ID so regressions block promotion and the live site chart stays locked to the published version:
+
+```sh
+python3 -B ~/.local/share/teams-bench/runner/scripts/bench/controller.py \
+  --candidate-run "$BUILD_RUN_ID" --stage-site /path/to/teams
+```
+
+The gate downloads `teams-linux-x64` from that verified `Build Teams` push run on `main`, checks its `SHA256SUMS`, benchmarks it on the L4 VM against the currently live signed Production archive, and fails on any native regression or Teams/previous instability. When clean, `--stage-site` writes `site/stories/linux-VERSION.json`, regenerates `site/index.html` and `site/stories/measurements.js`, and runs `bun scripts/bench-site.mjs --check`.
+
 ## Results and failures
 
 Run `python3 -B scripts/bench/controller.py --check` to verify the latest promotion without measuring or publishing. Inspect `journalctl --user -u teams-bench.service` for errors. Inspect `~/.local/share/teams-bench/reports/` for numeric samples and review flags. A service failure requests a desktop notification. The local service and the remote job both lock against overlapping runs. Strobe locks its own recordings.

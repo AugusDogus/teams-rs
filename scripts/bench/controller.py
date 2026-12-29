@@ -272,13 +272,16 @@ def lab_connection():
         )
 
 
-def measure(before, after, check_only=False):
+def measure(before, after, check_only=False, candidate_archive=None):
     lab = lab_dir()
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp)
         if not check_only:
-            for name, feed in (("previous", before), ("current", after)):
-                release_check["fetch"](feed, path / (name + ".tar.zst"))
+            release_check["fetch"](before, path / "previous.tar.zst")
+            if candidate_archive is not None:
+                shutil.copyfile(candidate_archive, path / "current.tar.zst")
+            else:
+                release_check["fetch"](after, path / "current.tar.zst")
         stage = path / "scripts"
         stage.mkdir()
         for script in (SCRIPTS / "bench").glob("*"):
@@ -317,13 +320,88 @@ def review(data):
     for key in ("teams", "previous", "chrome", "teams-for-linux"):
         readings(current[key])
     issues = regressions(readings(current["previous"]), readings(current["teams"]))
-    for key, row in current.items():
-        if flags := unstable(row):
+    # Third-party browser idle jitter must not block native Teams releases.
+    for key in ("teams", "previous"):
+        if flags := unstable(current[key]):
             issues[f"unstable.{key}"] = flags
     stats = data["offline_ms"]
     for metric in release_check["slower"](stats["previous"], stats["teams"]):
         issues["offline." + metric] = "requires repeat"
     return issues
+
+
+def candidate_metadata(run_id):
+    workflow = api(f"actions/runs/{run_id}")
+    if (
+        workflow["path"] != ".github/workflows/build.yml"
+        or workflow["head_branch"] != "main"
+        or workflow["event"] != "push"
+        or workflow["conclusion"] != "success"
+    ):
+        raise ValueError(f"Expected a successful Build Teams push run on main, got run {run_id}")
+    commit = workflow["head_sha"]
+    if not re.fullmatch("[a-f0-9]{40}", commit):
+        raise ValueError(f"Unexpected commit SHA on run {run_id}")
+    cargo = tomllib.loads(git("show", commit + ":ui-rune/Cargo.toml"))
+    version = cargo["package"]["version"]
+    beta.version_tuple(version)
+    return {
+        "version": version,
+        "sequence": None,
+        "commit": commit,
+        "rune": cargo["dependencies"]["rune"]["rev"],
+        "workflow": int(run_id),
+        "archive_sha256": None,
+    }
+
+
+def download_candidate_archive(run_id, dest_dir):
+    subprocess.run(
+        ["gh", "run", "download", str(run_id), "-R", beta.REPOSITORY, "-n", "teams-linux-x64", "-D", str(dest_dir)],
+        check=True,
+    )
+    subprocess.run(["sha256sum", "--strict", "-c", "SHA256SUMS"], cwd=dest_dir, check=True)
+    archive = dest_dir / "teams-linux-x64.tar.zst"
+    if not archive.is_file():
+        raise ValueError(f"Missing teams-linux-x64.tar.zst in Build Teams run {run_id}")
+    return archive
+
+
+def gate_candidate(run_id, stage_site=None):
+    baseline = feed_at("HEAD")
+    current_live(baseline)
+    cand = candidate_metadata(run_id)
+    version = cand["version"]
+    if beta.version_tuple(version) <= beta.version_tuple(baseline["release"]["version"]):
+        raise ValueError(f"Candidate {version} must advance past live production {baseline['release']['version']}")
+    out_path = RESULTS / f"candidate-{version}-{run_id}.json"
+    if out_path.exists():
+        result = json.loads(out_path.read_bytes())
+        if result["release"]["commit"] != cand["commit"] or result["previous_release"]["version"] != baseline["release"]["version"]:
+            raise ValueError(f"Existing candidate report {out_path} belongs to a different commit or baseline")
+    else:
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = download_candidate_archive(run_id, Path(tmp))
+            cand["archive_sha256"] = beta.digest(archive)
+            samples = measure(baseline, None, candidate_archive=archive)
+        result = {**samples, "previous_release": metadata(baseline), "release": cand}
+        result["review"] = review(result)
+        result["method"] = json.loads((SCRIPTS / "bench/method.json").read_text())
+        out_path.with_suffix(".tmp").write_text(json.dumps(result, allow_nan=False))
+        out_path.with_suffix(".tmp").replace(out_path)
+    issues = review(result)
+    if issues:
+        out_path.with_suffix(".review").write_text(json.dumps(issues))
+        raise ValueError(f"Blocked production candidate v{version} (run {run_id}): {', '.join(issues)}")
+    if stage_site is not None:
+        stage_dir = Path(stage_site).resolve()
+        source = stage_dir / "site" / "stories" / f"linux-{version}.json"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
+        subprocess.run(["bun", str(stage_dir / "scripts/bench-site.mjs"), version], cwd=stage_dir, check=True)
+        subprocess.run(["bun", str(stage_dir / "scripts/bench-site.mjs"), "--check"], cwd=stage_dir, check=True)
+    print(f"Candidate v{version} (run {run_id}) passed L4 benchmark gate: {out_path}")
+    return result
 
 
 def report(samples, before, after):
@@ -417,6 +495,8 @@ def main():
     parser.add_argument("--smoke", action="store_true", help="Boot the lab VM, run remote.sh --check, and tear down")
     parser.add_argument("--no-publish", action="store_true", help="Measure and validate without pushing or deploying")
     parser.add_argument("--latest-only", action="store_true", help="Process only the newest promotion")
+    parser.add_argument("--candidate-run", type=int, help="Gate a pre-release Build Teams run ID against live production")
+    parser.add_argument("--stage-site", type=Path, help="With --candidate-run, stage site/stories and chart into this repo")
     args = parser.parse_args()
     os.umask(0o077)
     RESULTS.mkdir(exist_ok=True)
@@ -428,6 +508,9 @@ def main():
                 print("A release comparison is already running")
                 return
         sync()
+        if args.candidate_run is not None:
+            gate_candidate(args.candidate_run, stage_site=args.stage_site)
+            return
         history = list(promotions())
         if args.check:
             before, after = history[-1]

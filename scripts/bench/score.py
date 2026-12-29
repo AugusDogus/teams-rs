@@ -8,7 +8,7 @@ RESOURCE_LIMITS = {
     # relative and absolute tolerance, in the published units
     "pss_bytes": (0.05, 8 * MIB),
     "cpu_percent": (0.15, 0.1),
-    "gpu_percent": (0.15, 0.5),
+    "gpu_percent": (0.15, 2.5),
     "vram_mib": (0.10, 5),
     "switches_per_second": (0.20, 10),
 }

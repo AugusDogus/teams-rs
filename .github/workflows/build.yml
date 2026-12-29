@@ -29,11 +29,19 @@ jobs:
         with:
           persist-credentials: false
       - id: version
-        name: Identify clean builds for the next beta
+        name: Identify clean builds for the next beta or nightly
         run: |
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("ui-rune/Cargo.toml", "rb"))["package"]["version"])')
-          if [[ "$version" != "$(jq -er .release.version site/updates/teams-beta.json)" ]]; then
-            python3 -B scripts/beta.py sequence --tag "v$version"
+          if [[ "$version" == *-nightly.* ]]; then
+            channel=nightly
+            feed=site/updates/teams-nightly.json
+          else
+            channel=beta
+            feed=site/updates/teams-beta.json
+          fi
+          current=$(if [[ -f "$feed" ]]; then jq -er .release.version "$feed"; fi)
+          if [[ "$version" != "$current" ]]; then
+            python3 -B scripts/beta.py sequence --channel "$channel" --tag "v$version"
             echo "candidate=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Test packaging before building

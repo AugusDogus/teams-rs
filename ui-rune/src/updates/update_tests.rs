@@ -190,3 +190,22 @@ fn hover_shows_highlights_and_one_click_restarts_without_a_dialog() {
     assert!(!rt.elements().iter().any(|e| e.role == "dialog"));
     assert!(matches!(requests.try_recv(), Err(mpsc::TryRecvError::Empty)));
 }
+
+#[test]
+fn update_channel_defaults_from_version_and_switches_in_about() {
+    let mut prefs = crate::Prefs::default();
+    assert_eq!(prefs.effective_update_channel("0.1.68"), UpdateChannel::Beta);
+    assert_eq!(prefs.effective_update_channel("0.1.69-nightly.1"), UpdateChannel::Nightly);
+    prefs.update_channel = Some(UpdateChannel::Beta);
+    assert_eq!(prefs.effective_update_channel("0.1.69-nightly.1"), UpdateChannel::Beta);
+
+    let (sender, requests) = mpsc::channel();
+    let mut state = fixtures();
+    state.ui.settings.updater = Some(Status { notes: vec![], view: View::Idle, sender });
+    state.open_settings_at(crate::SettingsPage::About);
+    let mut rt = runtime(state);
+    settle(&mut rt);
+    tap(&mut rt, "update-channel-1");
+    assert_eq!(rt.state.m.read().prefs.update_channel, Some(UpdateChannel::Nightly));
+    assert!(matches!(requests.try_recv(), Ok(Event::SwitchChannel(UpdateChannel::Nightly))));
+}

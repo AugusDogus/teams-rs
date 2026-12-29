@@ -53,7 +53,7 @@ pub(super) fn hits(s: &Teams, query: &str) -> Vec<Hit> {
     for (page, key, label, aliases) in [
         #[cfg(not(target_arch = "wasm32"))]
         (Apps, "row-upload-app", "Upload an app", "manage submit zip app catalog organization org review"),
-        (About, "version-line", "About Teams", "version updates release"),
+        (About, "version-line", "About Teams", "version updates release nightly channel"),
         (Appearance, "row-appearance", "Color scheme", "light dark system theme"),
         (Appearance, "row-accent", "Accent color", "colour"),
         (Appearance, "palettes", "Theme palettes", "colors colours"),

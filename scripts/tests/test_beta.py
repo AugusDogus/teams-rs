@@ -138,3 +138,37 @@ class Beta(unittest.TestCase):
              patch.object(beta, "download", return_value=b"old"):
             with self.assertRaisesRegex(ValueError, "index.html still differs"):
                 beta.check_live()
+
+    def test_nightly_sequence_and_semver_ordering(self):
+        self.assertEqual(beta.next_sequence(None, "0.1.69-nightly.1", "v0.1.69-nightly.1", channel="nightly"), 1)
+        prev = feed("0.1.69-nightly.1", 1)
+        self.assertEqual(beta.next_sequence(prev, "0.1.69-nightly.2", "v0.1.69-nightly.2", channel="nightly"), 2)
+        self.assertEqual(beta.next_sequence(prev, "0.1.70-nightly.1", "v0.1.70-nightly.1", channel="nightly"), 2)
+        self.assertTrue(beta.semver_key("0.1.68") < beta.semver_key("0.1.69-nightly.1") < beta.semver_key("0.1.69-nightly.2") < beta.semver_key("0.1.69"))
+        for bad_v, bad_tag in [
+            ("0.1.69", "v0.1.69"),
+            ("0.1.69-nightly.0", "v0.1.69-nightly.0"),
+            ("0.1.69-nightly.1", "v0.1.69-nightly.1"),
+            ("0.1.68-nightly.5", "v0.1.68-nightly.5"),
+        ]:
+            with self.subTest(bad_v=bad_v), self.assertRaises(ValueError):
+                beta.next_sequence(prev, bad_v, bad_tag, channel="nightly")
+
+    def test_nightly_publish_marks_prerelease_and_not_latest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            file = Path(directory) / "nightly.json"
+            body = json.dumps({"release": {"notes": "Nightly highlight."}}).encode()
+            file.write_bytes(body)
+            draft = dict(id=77, tag_name="v0.1.69-nightly.1", prerelease=True, draft=True, assets=[])
+            asset = dict(name=file.name, state="uploaded", size=len(body), digest="sha256:" + beta.digest(file))
+            replies = [json.dumps(item) for item in [[[]], draft, dict(draft, assets=[asset])]]
+            with patch.object(beta.subprocess, "check_output", side_effect=replies) as api, \
+                 patch.object(beta.subprocess, "run") as run, \
+                 patch.object(beta, "download", return_value=body):
+                beta.publish("v0.1.69-nightly.1", "abc", {file.name: file}, channel="nightly")
+            create = api.call_args_list[1].args[0]
+            self.assertIn("prerelease=true", create)
+            self.assertIn("name=Teams v0.1.69-nightly.1 (Nightly)", create)
+            patch_call = run.call_args_list[1].args[0]
+            self.assertIn("prerelease=true", patch_call)
+            self.assertIn("make_latest=false", patch_call)

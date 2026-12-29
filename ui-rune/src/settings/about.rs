@@ -1,8 +1,10 @@
 //! Version and update state from the same build and worker that own installation.
 use anomaly_rune_ui::{AboutPane, Channel, UpdateStatus};
+#[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
+use anomaly_rune_ui::{Segmented, SettingsRow};
 use rune::{El, Pixels, SurfaceFit, el};
 
-use crate::{icons, look::Look, state::Teams};
+use crate::{icons, look::Look, prefs::UpdateChannel, state::Teams};
 
 fn mark() -> El {
     thread_local! {
@@ -20,12 +22,42 @@ fn mark() -> El {
 
 pub(super) fn view(s: &Teams, t: &Look) -> El {
     let packaged = cfg!(all(feature = "desktop-launch", not(feature = "canary")));
+    let version = env!("CARGO_PKG_VERSION");
     let name = if cfg!(target_arch = "wasm32") { "Teams web demo" } else { "Teams" };
-    let pane = AboutPane::new(name, env!("CARGO_PKG_VERSION"))
+    let pill = if !packaged {
+        Channel::Dev
+    } else if UpdateChannel::from_version(version) == UpdateChannel::Nightly {
+        Channel::Nightly
+    } else {
+        Channel::Beta
+    };
+    let pane = AboutPane::new(name, version)
         .mark(mark())
-        .channel(if packaged { Channel::Beta } else { Channel::Dev })
+        .channel(pill)
         .update_icon(&icons::DOWNLOAD)
         .copy_version(t.paint(), &s.ui.settings.version_copy, |s: &mut Teams| &mut s.ui.settings.version_copy, |_, _| {});
+    #[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
+    let pane = {
+        let selected = s.m.read().prefs.effective_update_channel(version);
+        let index = UpdateChannel::ALL.iter().position(|c| *c == selected);
+        let control = Segmented::new("update-channel", &UpdateChannel::ALL.map(UpdateChannel::label), index)
+            .label("Release channel")
+            .fit()
+            .on_pick(|s: &mut Teams, index, tx| {
+                let Some(&channel) = UpdateChannel::ALL.get(index) else { return };
+                tx.instant();
+                s.m.write().prefs.update_channel = Some(channel);
+                s.prefs_changed();
+                crate::updates::switch_channel(s, channel, tx);
+            })
+            .build(t.paint());
+        pane.update_row(
+            SettingsRow::new("update-channel-row", "Release channel")
+                .description("Stay on benchmarked production builds or opt into automated nightly builds.")
+                .control(control)
+                .build(t.paint()),
+        )
+    };
     #[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
     if let Some(updater) = &s.ui.settings.updater {
         return updater.show(pane, s).build(t.paint());

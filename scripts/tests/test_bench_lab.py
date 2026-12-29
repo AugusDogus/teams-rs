@@ -190,3 +190,79 @@ class Stability(unittest.TestCase):
         self.assertEqual(score["unstable"](row), [])
         row["scrolling"][0]["cpu_percent"] = 1
         self.assertEqual(score["unstable"](row), ["scrolling.cpu_percent"])
+
+    def test_l4_low_gpu_jitter_does_not_flag_while_real_gpu_regression_does(self):
+        old = ResourceLimits().baseline()
+        old["video_call.gpu_percent"] = 0.05
+        self.assertEqual(score["regressions"](old, {**old, "video_call.gpu_percent": 1.25}), {})
+        self.assertEqual(
+            set(score["regressions"](old, {**old, "video_call.gpu_percent": 3.5})),
+            {"video_call.gpu_percent"},
+        )
+
+    def test_review_ignores_chrome_instability_but_flags_teams_instability(self):
+        review = controller["review"]
+        stable_row = {
+            "launch_ms": [1000] * 5,
+            "switch_ms": [15] * 15,
+            "switch_rechecks_ms": [[15] * 15, [15] * 15],
+            "typing_ms": [8] * 15,
+            "wheel_ms": [12] * 15,
+            "scroll_bursts": [{"input_ms": list(range(0, 300, 50)), "update_ms": [16, 33, 50, 66, 83, 100, 116, 133]}] * 24,
+            "growth_pss_bytes": [100 * 2**20] * 121,
+        }
+        for workload in ("idle", "video_call", "scrolling"):
+            stable_row[workload] = [dict.fromkeys(score["RESOURCE_LIMITS"], 10) for _ in range(3)]
+        noisy_chrome = json.loads(json.dumps(stable_row))
+        noisy_chrome["idle"][0]["cpu_percent"] = 1
+        noisy_chrome["idle"][2]["cpu_percent"] = 100
+        offline = {k: {"p50": 5.0, "p95": 8.0} for k in ("short", "long", "typing", "wheel", "scrolled")}
+        data = {
+            "clients": {
+                "teams": stable_row,
+                "previous": stable_row,
+                "chrome": noisy_chrome,
+                "teams-for-linux": stable_row,
+            },
+            "offline_ms": {"previous": offline, "teams": offline},
+        }
+        self.assertEqual(review(data), {})
+        data["clients"]["teams"] = noisy_chrome
+        self.assertEqual(review(data), {"unstable.teams": ["idle.cpu_percent"]})
+
+    def test_gate_candidate_blocks_on_regression_and_passes_when_clean(self):
+        gate = controller["gate_candidate"]
+        baseline = {"sequence": 69, "release": {"version": "0.1.68"}}
+        cand = {
+            "version": "0.1.69", "sequence": None, "commit": "a" * 40,
+            "rune": "b" * 40, "workflow": 12345, "archive_sha256": None,
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            fake_archive = folder / "teams-linux-x64.tar.zst"
+            fake_archive.write_bytes(b"tar")
+            with patch.dict(
+                gate.__globals__,
+                RESULTS=folder,
+                feed_at=lambda _: baseline,
+                current_live=lambda _: None,
+                candidate_metadata=lambda _: dict(cand),
+                download_candidate_archive=lambda run_id, dest: fake_archive,
+                measure=lambda before, after, candidate_archive=None: {"clients": {}, "offline_ms": {}},
+                metadata=lambda release: release["release"],
+                review=lambda _: {"wheel_ms": [12, 25]},
+            ):
+                with self.assertRaisesRegex(ValueError, "Blocked production candidate v0.1.69"):
+                    gate(12345)
+                self.assertTrue((folder / "candidate-0.1.69-12345.review").is_file())
+            (folder / "candidate-0.1.69-12345.review").unlink()
+            with patch.dict(
+                gate.__globals__,
+                RESULTS=folder,
+                feed_at=lambda _: baseline,
+                current_live=lambda _: None,
+                candidate_metadata=lambda _: dict(cand),
+                review=lambda _: {},
+            ):
+                res = gate(12345)
+                self.assertEqual(res["release"]["version"], "0.1.69")

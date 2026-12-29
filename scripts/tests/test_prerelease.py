@@ -187,3 +187,22 @@ class Prerelease(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "receipt"):
             release.package(self.args)
         self.assertFalse(self.args.output.exists())
+
+    def test_nightly_channel_uses_nightly_manifest_receipt_and_signature_domain(self):
+        self.enterContext(patch.object(beta, "PUBLIC_KEY", release.PUBLIC_KEY))
+        self.args.channel = "nightly"
+        release.package(self.args)
+        out = self.args.output
+        self.assertTrue((out / "nightly.json").is_file())
+        self.assertFalse((out / "beta.json").exists())
+        manifest = json.loads((out / "nightly.json").read_bytes())
+        self.assertEqual(manifest["channel"], "nightly")
+        self.assertEqual(len(beta.verify(out, VERSION, 7, channel="nightly")), 11)
+        with self.assertRaises(FileNotFoundError):
+            beta.verify(out, VERSION, 7, channel="beta")
+        with self.assertRaises(InvalidSignature):
+            beta.verify_target(out / "teams.AppImage", manifest["release"]["targets"]["linux-x64-appimage"],
+                               VERSION, 7, "linux-x64-appimage", channel="beta")
+        with unpack(out / f"Teams-{VERSION}-linux-x64.tar.zst") as linux:
+            receipt = json.load(linux.extractfile("teams/install.json"))
+            self.assertEqual(receipt["channel"], "nightly")

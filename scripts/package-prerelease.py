@@ -76,7 +76,7 @@ def windows_bundle(source: Path, scratch: Path) -> Path:
     return root
 
 
-def assets(args, version: str, scratch: Path, out: Path) -> dict[str, Path]:
+def assets(args, version: str, scratch: Path, out: Path, *, channel: str = "beta") -> dict[str, Path]:
     prefix = f"Teams-{version}"
     paths = {}
     # The CI-tested AppImage is both the installer and the intact update.
@@ -100,7 +100,7 @@ def assets(args, version: str, scratch: Path, out: Path) -> dict[str, Path]:
     # Rune extracts directly into the new install root and carries the existing receipt forward.
     paths["linux-x64-zst"] = out / f"{prefix}-linux-x64-update.tar.zst"
     archive(linux, paths["linux-x64-zst"], include_root=False)
-    receipt = dict(schema=1, channel="beta", installed_at=0, xdg_registered=False)
+    receipt = dict(schema=1, channel=channel, installed_at=0, xdg_registered=False)
     (linux / "install.json").write_text(json.dumps(receipt) + "\n")
     paths["linux-x64-tar"] = out / f"{prefix}-linux-x64.tar.zst"
     archive(linux, paths["linux-x64-tar"])
@@ -134,6 +134,9 @@ def release_notes(version: str) -> str:
 
 def package(args) -> None:
     version = tomllib.loads((ROOT / "ui-rune/Cargo.toml").read_text())["package"]["version"]
+    channel = getattr(args, "channel", "beta")
+    if channel not in ("beta", "nightly"):
+        raise ValueError(f"Unsupported update channel {channel!r}")
     if not 0 < args.sequence < 2**64:
         raise ValueError("Use an increasing positive 64-bit sequence number")
     if args.output.exists() and any(args.output.iterdir()):
@@ -143,7 +146,7 @@ def package(args) -> None:
     with tempfile.TemporaryDirectory(dir=args.output.parent) as temp:
         out = Path(temp) / "release"
         out.mkdir()
-        paths = assets(args, version, Path(temp), out)
+        paths = assets(args, version, Path(temp), out, channel=channel)
         targets, sums = {}, {}
         for target, path in sorted(paths.items()):
             size = path.stat().st_size
@@ -151,17 +154,18 @@ def package(args) -> None:
                 raise ValueError(f"Empty release artifact {path.name}")
             digest = sums[path.name] = sha256(path)
             # rune_update::trust::target_signing_message, including the final NUL.
-            fields = ["rune-update-v1", "target", "teams-rune", "desktop", "beta",
+            fields = ["rune-update-v1", "target", "teams-rune", "desktop", channel,
                       str(args.sequence), version, target, str(size), "sha256:" + digest, ""]
             signature = key.sign("\0".join(fields).encode())
             targets[target] = dict(url=f"{RELEASES}/v{version}/{path.name}", size=size, sha256=digest,
                                    signature=base64.b64encode(signature).decode("ascii"))
-        feed = dict(schema=1, app="teams-rune", artifact="desktop", channel="beta", sequence=args.sequence,
+        feed = dict(schema=1, app="teams-rune", artifact="desktop", channel=channel, sequence=args.sequence,
                     release=dict(version=version, rollout_percent=100, targets=targets))
         if notes := release_notes(version):
             feed["release"]["notes"] = notes
-        (out / "beta.json").write_text(json.dumps(feed, indent=2) + "\n")
-        sums["beta.json"] = sha256(out / "beta.json")
+        manifest_name = f"{channel}.json"
+        (out / manifest_name).write_text(json.dumps(feed, indent=2) + "\n")
+        sums[manifest_name] = sha256(out / manifest_name)
         (out / "SHA256SUMS").write_text("".join(f"{sums[name]}  {name}\n" for name in sorted(sums)))
         out.replace(args.output)
 
@@ -175,6 +179,7 @@ if __name__ == "__main__":
     parser.add_argument("--windows", required=True, type=Path, help="x64 release ZIP")
     parser.add_argument("--key", required=True, type=Path, help="path to the private Ed25519 PEM outside the repository")
     parser.add_argument("--sequence", required=True, type=int)
+    parser.add_argument("--channel", choices=("beta", "nightly"), default="beta")
     parser.add_argument("--output", required=True, type=Path)
     try:
         package(parser.parse_args())

@@ -45,11 +45,12 @@ def resources(stage: Path, target: str, version: str) -> Path:
         data.extend(png)
     (stage / "teams.ico").write_bytes(entries + data)
     shutil.copy2(ROOT / "windows/teams-rune.manifest", stage / "teams.manifest")
+    numeric = version.split("-", 1)[0]
     (stage / "teams.rc").write_text(f'''1 ICON "teams.ico"
 1 24 "teams.manifest"
 1 VERSIONINFO
- FILEVERSION {version.replace(".", ",")},0
- PRODUCTVERSION {version.replace(".", ",")},0
+ FILEVERSION {numeric.replace(".", ",")},0
+ PRODUCTVERSION {numeric.replace(".", ",")},0
  FILEOS 0x40004
  FILETYPE 1
 BEGIN

@@ -252,15 +252,30 @@ For a rehearsal, run `gh workflow run release.yml --ref main -f mode=check -f bu
 while main still points at the tested commit. This signs with a disposable
 key and stops before publication.
 
-To publish, set `VERSION` to the numeric app version and `SHA` to the full
-tested commit. Check that no release or pending run already owns this version.
-Only admins can push release tags. A tag alone starts no jobs.
+To publish a **Production** release (`channel=beta`, GitHub **Latest**), first gate the candidate `Build Teams` run on the L4 benchmark before tagging so the live benchmark chart matches the published version and regressions block promotion:
+
+```sh
+python3 -B ~/.local/share/teams-bench/runner/scripts/bench/controller.py \
+  --candidate-run "$RUN_ID" --stage-site "$PWD"
+```
+
+Once the L4 gate passes and the staged benchmark commit (if any) is on `main`, set `VERSION` to the numeric app version (`X.Y.Z`) and `SHA` to the full tested commit. Check that no release or pending run already owns this version. Only admins can push release tags. A tag alone starts no jobs.
 
 ```sh
 git tag "v$VERSION" "$SHA"
 git push origin "refs/tags/v$VERSION"
-gh workflow run release.yml --ref "v$VERSION" -f mode=publish -f build_run="$RUN_ID"
+gh workflow run release.yml --ref "v$VERSION" -f mode=publish -f channel=beta -f build_run="$RUN_ID"
 ```
+
+To publish an automated or hotfix **Nightly** prerelease (`channel=nightly`, GitHub prerelease, `site/updates/teams-nightly.json`), use a SemVer prerelease version `NEXT_PATCH-nightly.N` (for example `0.1.69-nightly.1`) and dispatch with `-f channel=nightly`:
+
+```sh
+git tag "v$VERSION" "$SHA"
+git push origin "refs/tags/v$VERSION"
+gh workflow run release.yml --ref "v$VERSION" -f mode=publish -f channel=nightly -f build_run="$RUN_ID"
+```
+
+Nightly publication leaves GitHub **Latest**, `README.md`, `site/index.html`, the web demo, `site/updates/teams-beta.json` and the benchmark chart untouched.
 
 [Release Teams beta](../../.github/workflows/release.yml) requires a successful
 main push build whose commit matches the protected tag. It checks the version

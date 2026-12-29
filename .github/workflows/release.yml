@@ -13,6 +13,12 @@ on:
         description: Successful Build Teams push run on main for exactly this commit
         required: true
         type: string
+      channel:
+        description: Release channel (beta for production Latest, nightly for prerelease feed)
+        type: choice
+        options: [beta, nightly]
+        default: beta
+        required: true
 
 permissions:
   contents: read
@@ -38,6 +44,7 @@ jobs:
         env:
           BUILD_RUN: ${{ inputs.build_run }}
           MODE: ${{ inputs.mode }}
+          CHANNEL: ${{ inputs.channel }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -51,7 +58,7 @@ jobs:
             echo "sequence=1" >> "$GITHUB_OUTPUT"
           else
             [[ "$MODE" == publish && "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_PROTECTED" == true ]]
-            sequence=$(python3 -B scripts/beta.py sequence --tag "$GITHUB_REF_NAME")
+            sequence=$(python3 -B scripts/beta.py sequence --channel "$CHANNEL" --tag "$GITHUB_REF_NAME")
             echo "sequence=$sequence" >> "$GITHUB_OUTPUT"
           fi
 
@@ -80,6 +87,7 @@ jobs:
           SEQUENCE: ${{ needs.check.outputs.sequence }}
           BETA_SIGNING_KEY: ${{ secrets.BETA_SIGNING_KEY }}
           MODE: ${{ inputs.mode }}
+          CHANNEL: ${{ inputs.channel }}
         run: |
           set -euo pipefail
           key=$(mktemp)
@@ -91,7 +99,7 @@ jobs:
             printf '%s\n' "${BETA_SIGNING_KEY:?Missing beta signing key}" > "$key"
           fi
           unset BETA_SIGNING_KEY
-          PATH=/usr/bin:$PATH scripts/prepare-beta.sh "$RUNNER_TEMP/installers" "$RUNNER_TEMP/beta" "$key" "$SEQUENCE"
+          PATH=/usr/bin:$PATH scripts/prepare-beta.sh "$RUNNER_TEMP/installers" "$RUNNER_TEMP/beta" "$key" "$SEQUENCE" "$CHANNEL"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: inputs.mode == 'publish'
         with:
@@ -130,17 +138,24 @@ jobs:
         name: Publish verified downloads and advance the signed feed
         env:
           GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ inputs.channel }}
         run: |
           set -euo pipefail
           # Run only the publisher from the protected tag, even on a retry after main advanced.
           cp scripts/beta.py "$RUNNER_TEMP/beta.py"
           git diff --exit-code "$GITHUB_SHA" origin/main -- ui-rune/src/updates/beta.pub
           git switch --detach origin/main
-          /usr/bin/python3 -B "$RUNNER_TEMP/beta.py" publish --directory "$RUNNER_TEMP/beta" --tag "$GITHUB_REF_NAME" --sha "$GITHUB_SHA"
-          git add README.md site/index.html site/updates/teams-beta.json site/teams-demo.js site/teams-demo.wasm
+          /usr/bin/python3 -B "$RUNNER_TEMP/beta.py" publish --channel "$CHANNEL" --directory "$RUNNER_TEMP/beta" --tag "$GITHUB_REF_NAME" --sha "$GITHUB_SHA"
+          if [[ "$CHANNEL" == nightly ]]; then
+            git add site/updates/teams-nightly.json
+            msg="Publish $GITHUB_REF_NAME signed nightly feed"
+          else
+            git add README.md site/index.html site/updates/teams-beta.json site/teams-demo.js site/teams-demo.wasm
+            msg="Publish $GITHUB_REF_NAME downloads, demo and signed beta feed"
+          fi
           if ! git diff --cached --quiet; then
             git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-              commit -m "Publish $GITHUB_REF_NAME downloads, demo and signed beta feed"
+              commit -m "$msg"
             gh auth setup-git
             git push origin HEAD:main
           fi

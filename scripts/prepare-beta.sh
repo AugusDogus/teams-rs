@@ -17,10 +17,11 @@ test -s "$artifacts/teams-web/teams-demo.js"
 test -s "$artifacts/teams-web/teams-demo.wasm"
 mkdir -p "$2"
 cp "$artifacts/teams-web/teams-demo.js" "$artifacts/teams-web/teams-demo.wasm" "$2/"
+channel="${5:-beta}"
 python3 -B scripts/package-prerelease.py \
   --linux "$linux/teams/bin" --appimage "$linux/teams.AppImage" \
   --arm "$artifacts/teams-macos-arm64/Teams-$version-macos-arm64.dmg" \
   --intel "$artifacts/teams-macos-x64/Teams-$version-macos-x86_64.dmg" \
   --windows "$artifacts/teams-windows-x64/Teams-$version-windows-x64-release.zip" \
-  --key "$3" --sequence "$4" --output "$2/release"
-python3 -B scripts/beta.py verify --directory "$2/release" --sequence "$4"
+  --key "$3" --sequence "$4" --channel "$channel" --output "$2/release"
+python3 -B scripts/beta.py verify --directory "$2/release" --sequence "$4" --channel "$channel"
