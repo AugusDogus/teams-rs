@@ -1,4 +1,9 @@
 {
+  "0.1.66": [
+    "Updated Rune (47 commits) and Anomaly UI with faster batched layout queries, multi-line clicks below the last line snapping to end, and Thai/Lao mark fixes.",
+    "Fixes virtual-list focus retention, per-viewport scroll cancellation, macOS clipboard image decoding, Linux AT-SPI2 expanded states, and Vulkan Adreno glyphs.",
+    "Adds Linux NV12/P010 dmabuf direct sampling, Wayland Vulkan surface query caching, Linux video seek/pause fixes, and D3D12 shared-texture direct sampling."
+  ],
   "0.1.65": [
     "Updated Rune (35 commits) with updater fixes that supersede in-flight downloads on newer releases, activate macOS relaunches cleanly, and compress better.",
     "Preserves Linux Wayland/X11 input timestamps, keeps wheel glide and trackpad momentum in popups and overlays, and unmounts exiting children in parked memos.",

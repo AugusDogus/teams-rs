@@ -711,6 +711,30 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### 77ea54f, 2026-12-29
+
+[Rune dev](https://github.com/anomalyco/rune/compare/dcf0f6b...77ea54f)
+advanced 47 commits to `77ea54f3887f632b5294554c99e768e09ef33dd6`.
+Anomaly UI advanced to `e84ab5813b9c25181afac0296f9458588ece5047`
+(bumping its upstream Rune pin to `30b37e7fd39c003c5ee60ae46ae835366ab80976`),
+and `scripts/prepare-anomaly.sh` aligns its library and showcase with
+desktop and web. All six Linux patches apply cleanly with no changes.
+
+Rune adds `KeyIndex`-backed batched `Tx::read_layout` queries, snapping
+clicks below the last line of multi-line `text_input` to the end,
+preserved GPOS and Thai/Lao combining mark positions, virtual-list
+`focus_group` and `focus_return` fixes, `focus_highlight` stationary
+pointer and per-viewport `scroll_to_bottom` / focus-reveal scoping,
+pending animated size preservation and partial-abort layout cache
+cleanup, macOS non-PNG `public.png` clipboard decoding, Linux AT-SPI2
+`Expandable`/`Expanded` states, Linux Vulkan Adreno compact-glyph
+disablement, Lavapipe MRT command-buffer splitting, Wayland Vulkan
+surface query caching, Linux NV12/P010 dmabuf direct sampling, opt-in
+D3D12 `SharedTexture` direct sampling, Linux GStreamer `appsrc` /
+`StillDecoder` / paused-frame / seek-after-EOS fixes, and new
+`SubtitleOverlay`, per-range text stroke/shadow, `Player::tracks`, audio
+track switching, live stream, and HDR metadata APIs.
+
 ### dcf0f6b, 2026-12-29
 
 [Rune dev](https://github.com/anomalyco/rune/compare/d04aa42...dcf0f6b)
