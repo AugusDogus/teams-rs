@@ -1,4 +1,9 @@
 {
+  "0.1.67": [
+    "Updated Rune (38 commits) with Linux Vulkan ICD pinning to prevent exit crashes, faster scroll-only paints during reveals/holds, and core-and-rim gradients.",
+    "Improves macOS popup menus, intermediate IME commits, Metal pacing, and fullscreen monitor restore (macOS/X11), plus BT.709 video gamma and single-line paste.",
+    "Adds Windows native D3D12 zero-copy video decode with P010/HDR10, leaner WebAssembly builds without unused devtools/media code, and web canvas recovery fixes."
+  ],
   "0.1.66": [
     "Updated Rune (47 commits) and Anomaly UI with faster batched layout queries, multi-line clicks below the last line snapping to end, and Thai/Lao mark fixes.",
     "Fixes virtual-list focus retention, per-viewport scroll cancellation, macOS clipboard image decoding, Linux AT-SPI2 expanded states, and Vulkan Adreno glyphs.",

@@ -711,6 +711,27 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### ef8aafd, 2026-12-29
+
+[Rune dev](https://github.com/anomalyco/rune/compare/77ea54f...ef8aafd)
+advanced 38 commits to `ef8aafd3d218935f9fcfbe1bb697804f3c95f39a`.
+Anomaly UI remains at `e84ab5813b9c25181afac0296f9458588ece5047`, and
+`scripts/prepare-anomaly.sh` aligns its library and showcase with
+desktop and web. All six Linux patches apply cleanly with no changes.
+
+Rune adds Linux Vulkan ICD pinning to prevent post-exit SIGSEGV and
+teardown map-callback cycle cleanup, scroll-only paints while reveals
+or holds are active, core-and-rim shaders for pinned rects and
+two-colour gradients, single-line pasted-line joining with spaces,
+macOS point-anchored `popUpContextMenu`, intermediate IME commits during
+`keyDown:`, post-eviction Metal acquire pacing, macOS/X11 fullscreen
+restore on the target monitor, CoreMedia709 BT.709 SDR display gamma,
+Windows native D3D12 zero-copy Media Foundation decode with P010/HDR10
+and `D3d12Frame`, dead-stripping of `rune-devtools` (outside tooling
+features) and unused `PlayerGrader`/container parsers on WebAssembly,
+web canvas recovery/first-frame/anchor fixes, and `rune-update`
+`ready_refresh_interval`, quiet period, and `may_auto_install` hooks.
+
 ### 77ea54f, 2026-12-29
 
 [Rune dev](https://github.com/anomalyco/rune/compare/dcf0f6b...77ea54f)
