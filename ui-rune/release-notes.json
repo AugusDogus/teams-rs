@@ -1,4 +1,9 @@
 {
+  "0.1.65": [
+    "Updated Rune (35 commits) with updater fixes that supersede in-flight downloads on newer releases, activate macOS relaunches cleanly, and compress better.",
+    "Preserves Linux Wayland/X11 input timestamps, keeps wheel glide and trackpad momentum in popups and overlays, and unmounts exiting children in parked memos.",
+    "Accepts linux-dmabuf v6 GPUs, fixes Vulkan feature reporting and validation, keeps MPRIS rate while paused, and improves web file picker cancellation."
+  ],
   "0.1.64": [
     "Updated Rune (48 commits) and Anomaly UI with faster Vulkan shaders, core-and-rim fills, subtree reuse across scroll culls, and nested scroll fast paths.",
     "Enables Windows partial damage and Present1 dirty rects, DX12 16-bit norm textures, Windows transparent CPU fallback, and video loop timing fixes.",

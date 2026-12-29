@@ -711,6 +711,30 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### dcf0f6b, 2026-12-29
+
+[Rune dev](https://github.com/anomalyco/rune/compare/d04aa42...dcf0f6b)
+advanced 35 commits to `dcf0f6bbb4c4d3412c3cbb4b419f57413620ff95`
+(including `412e1d66c`, which exposes `PaintState::set_suppress_under_punch`
+unconditionally and unblocks `947f29f18`'s Wayland `El::native_view_under`
+support on Linux). Anomaly UI remains at
+`0ab44c8942752cc469b0911aea4eca15b08fddbb`, and `scripts/prepare-anomaly.sh`
+aligns its library and showcase with desktop and web. All six Linux
+patches apply cleanly with no changes.
+
+Rune adds `rune-update` improvements (superseding in-flight downloads on
+newer releases, activating macOS update relaunches once the first window
+is visible, libzstd-matching pure-Rust `.tar.zst` compression, and opt-in
+resumable downloads, idle timeout, macOS live window handover, macOS
+`SMAppService` helper, and Windows foreign-install adoption), preserved
+Wayland and X11 `Tx::input_time` timestamps, popup and overlay wheel
+glide and trackpad momentum fixes, exiting-child unmount fixes for parked
+memos, `linux-dmabuf` v6 sampling GPU support, Vulkan `Device::features()`
+and destroyed-buffer transition fixes, native MSL pack/unpack WGSL
+intrinsics, Linux MPRIS `Rate` retention while paused, web file-input
+`change`/`cancel` handling, `Table::row_version`, `set_caret_blink_rate`,
+event-driven native I/O sources, and opt-in `defer_first_present`.
+
 ### d04aa42, 2026-12-28
 
 [Rune dev](https://github.com/anomalyco/rune/compare/c736253...d04aa42)
