@@ -58,7 +58,7 @@ impl SettingsPage {
         (SettingsPage::General, "General", "general meetings window notifications receipts streamer"),
         (SettingsPage::Appearance, "Appearance", "appearance theme dark light system accent color palette layout zoom message text size message spacing bubbles sidebar font typography contrast glass opacity motion animation emoji gif"),
         (SettingsPage::Keybindings, "Keybindings", "keybindings keyboard shortcuts"),
-        (SettingsPage::Calls, "Calls", "calls meetings microphone speaker devices"),
+        (SettingsPage::Calls, "Calls", "calls meetings microphone speaker devices camera background keep object foreground"),
         (SettingsPage::Agents, "Agents", "agents mcp server claude codex opencode"),
         #[cfg(not(target_arch = "wasm32"))]
         (SettingsPage::Apps, "Apps", "apps manage upload submit organization app catalog zip"),

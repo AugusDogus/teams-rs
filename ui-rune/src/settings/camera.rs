@@ -151,8 +151,10 @@ pub(super) fn view(s: &Teams, t: &Look) -> El {
         setting_row(s, t, "row-camera-preview", "Preview", note, switch),
     ];
     #[cfg(feature = "calls")]
-    if held.is_none() {
-        rows.extend(crate::call::keep::controls(s, crate::call::keep::Preview::Settings, t));
+    if held.is_none()
+        && let Some((description, control)) = crate::call::keep::settings_controls(s, t)
+    {
+        rows.push(setting_row(s, t, "row-camera-keep", "Keep an object in view", description, control));
     }
     rows.extend(s.ui.settings.camera.as_ref().map(|camera| picture(s, camera, &background, t)));
     section(t, "Video", rows)

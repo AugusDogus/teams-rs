@@ -1087,3 +1087,24 @@ fn an_earlier_theme_search_does_not_answer_a_later_one() {
     s.on_theme_search("ember", Err(anyhow::anyhow!("a slower search")));
     assert_eq!(s.ui.settings.vsx, answered);
 }
+
+#[test]
+fn settings_close_sits_in_the_top_right_corner_and_sidebar_groups_and_footer_align() {
+    let mut s = fixtures();
+    s.m.write().me = teams_rune::Me { id: "8:orgid:theo".into(), name: "Theo Hartley".into() };
+    let mut rt = teams_rune::testing::runtime_sized(s, (1440.0, 900.0));
+    tap(&mut rt, "open-settings");
+    settle(&mut rt);
+    let dialog = element(&rt, "settings").rect;
+    let close = element(&rt, "settings-close").rect;
+    let search = element(&rt, "settings-search").rect;
+    let header = element(&rt, "pane-header").rect;
+    assert!((dialog[0] + dialog[2]) - (close[0] + close[2]) <= 20.0, "close pinned near top-right: dialog={dialog:?} close={close:?}");
+    assert!(close[1] - dialog[1] <= 20.0, "close pinned near top edge: dialog={dialog:?} close={close:?}");
+    assert!(((search[1] + search[3] / 2.0) - (header[1] + header[3] / 2.0)).abs() <= 2.0, "search and header share center line: search={search:?} header={header:?}");
+    assert!(rt.find("nav-group-workspace").is_some());
+    assert!(rt.find("settings-account").is_some());
+    let about = element(&rt, "settings-tab-about").rect;
+    let calls = element(&rt, "settings-tab-calls").rect;
+    assert!(about[1] > calls[1] + 100.0, "About pinned near footer: calls={calls:?} about={about:?}");
+}

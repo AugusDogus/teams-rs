@@ -37,14 +37,17 @@ pub fn page(s: &Teams, page: SettingsPage, [width, height]: [f32; 2], t: &Look) 
             .icon(&icons::INFO).role("status").build(p)),
     };
     let content = settings::page(p, "settings-page", note.into_iter().chain([body])).w_full().pt(16.0).pb(20.0);
-    let shell = SettingsShell::new(format!("Settings / {}", page.label()), content).style(ShellStyle::FlushHairline).sidebar_top(8.0);
+    let shell = SettingsShell::new(format!("Settings / {}", page.label()), content)
+        .style(ShellStyle::FlushHairline)
+        .header_full_width(true)
+        .sidebar_top(12.0);
     let k = &t.kit;
     let ui = &s.ui.settings;
     let query = ui.search.query().text.trim().to_lowercase();
     let mut search = TextInput::new(ui.search.query())
         .leading_icon(k.glyph.search)
         .label("Search settings")
-        .placeholder(if p.layout.compact_nav { "Search" } else { "Search settings" })
+        .placeholder("Search")
         .width(None)
         .on_edit(|s: &mut Teams| s.ui.settings.search.query_mut())
         .on_change(|s: &mut Teams, tx| {
@@ -61,6 +64,7 @@ pub fn page(s: &Teams, page: SettingsPage, [width, height]: [f32; 2], t: &Look) 
     let results = super::search::hits(s, &query);
     let selected = ui.search.selected(results.len());
     let has_results = !results.is_empty();
+    let grouped = !p.layout.compact_nav && query.is_empty() && !has_results;
     if !has_results && visible_pages(&query).next().is_none() {
         let clear = anomaly_rune_ui::Button::new("Clear search")
             .size(anomaly_rune_ui::ButtonSize::Small)
@@ -94,8 +98,8 @@ pub fn page(s: &Teams, page: SettingsPage, [width, height]: [f32; 2], t: &Look) 
         };
         pages.push(result.help(hit.label));
     }
-    for (target, label) in visible_pages(&query) {
-        let row = NavItem::new(format!("settings-tab-{}", label.to_lowercase()), target.icon(), label)
+    let build_tab = |target: SettingsPage, label: &'static str, trailing: Option<El>| {
+        let mut item = NavItem::new(format!("settings-tab-{}", label.to_lowercase()), target.icon(), label)
             .shell(ShellStyle::FlushHairline)
             .selected(!has_results && target == page)
             .on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
@@ -103,10 +107,26 @@ pub fn page(s: &Teams, page: SettingsPage, [width, height]: [f32; 2], t: &Look) 
                 s.ui.scrollbars.stop(crate::scrollbar::Surface::Settings);
                 tx.scroll_key_to("settings-scroll", 0.0);
                 s.show_settings_page(target);
-            })
-            .build(p)
-            .press_brightness(0.9);
-        pages.push(row);
+            });
+        if let Some(trailing) = trailing {
+            item = item.trailing(trailing);
+        }
+        item.build(p).press_brightness(0.9)
+    };
+    let mut foot_about = None;
+    for (target, label) in visible_pages(&query) {
+        if grouped && target == SettingsPage::Agents {
+            pages.push(settings::nav_group(p, "nav-group-workspace", "Workspace"));
+        }
+        if grouped && target == SettingsPage::About {
+            let version = text(format!("v{}", env!("CARGO_PKG_VERSION")))
+                .font(k.ty.small)
+                .color(k.c.text_faint)
+                .a11y_hidden();
+            foot_about = Some(build_tab(target, label, Some(version)));
+            continue;
+        }
+        pages.push(build_tab(target, label, None));
     }
     let close = IconButton::new(k.glyph.close)
         .variant(IconButtonVariant::GhostMuted)
@@ -119,11 +139,17 @@ pub fn page(s: &Teams, page: SettingsPage, [width, height]: [f32; 2], t: &Look) 
         .build(k)
         .key("settings-close")
         .press_brightness(0.9);
-    let shell = if p.layout.compact_nav {
+    let mut shell = if p.layout.compact_nav {
         shell.compact_head(search.w(260.0).shrink().min_w(0.0))
     } else {
-        shell.head(search.w_full().mb(8.0))
+        shell.head(search.w_full().mb(12.0))
     };
+    if !p.layout.compact_nav {
+        let footer = sidebar_footer(s, t, foot_about);
+        if let Some(footer) = footer {
+            shell = shell.foot(footer);
+        }
+    }
     let surface = crate::scrollbar::Surface::Settings;
     let panel = shell.action(close).nav(pages).build_with_viewport(p, "settings-sidebar", |viewport| {
         // Fading a switch at the bottom of the viewport makes it look disabled.
@@ -150,6 +176,30 @@ pub fn page(s: &Teams, page: SettingsPage, [width, height]: [f32; 2], t: &Look) 
 
 pub(super) fn card(t: &Look, rows: Vec<El>) -> El {
     SettingsCard::new("card").rows(rows).build(t.paint()).w_full()
+}
+
+fn sidebar_footer(s: &Teams, t: &Look, about: Option<El>) -> Option<El> {
+    let model = s.m.read();
+    let me = &model.me;
+    let account = (!me.name.is_empty()).then(|| {
+        let picture = model.media.picture(&crate::media::Pic::Avatar(me.id.clone()));
+        let face = crate::avatar::person(&me.name, &me.id, picture.as_ref(), 24.0).shrink_by(0.0);
+        let name = t.name(&me.name).font(t.kit.ty.ui_compact).color(t.kit.c.text_muted).truncate();
+        row()
+            .key("settings-account")
+            .w_full()
+            .px(8.0)
+            .py(6.0)
+            .gap(8.0)
+            .center_y()
+            .child(face)
+            .child(name)
+    });
+    if about.is_none() && account.is_none() {
+        return None;
+    }
+    let divider = el().key("settings-foot-rule").w_full().h(1.0).fill(t.kit.c.border_muted).opacity(0.6).mb(6.0).a11y_hidden();
+    Some(col().key("settings-foot").w_full().gap(4.0).child(divider).children(about).children(account))
 }
 
 pub(super) fn section(t: &Look, label: &str, rows: Vec<El>) -> El {

@@ -227,6 +227,31 @@ pub(crate) fn controls(s: &Teams, preview: Preview, t: &Look) -> Option<El> {
     Some(row().gap(6.0).px(6.0).py(4.0).child(pick).children(clear))
 }
 
+pub(crate) fn settings_controls(s: &Teams, t: &Look) -> Option<(String, El)> {
+    if !s.keep_available() {
+        return None;
+    }
+    let count = background::keep_state().0;
+    let label = if s.keep_open() { "Done" } else if count == 0 { "Keep an object" } else { "Keep more" };
+    let description = match count {
+        0 => "Pick something in front of you, like a microphone or mug, so background blur or pictures leave it sharp.".to_owned(),
+        1 => "1 object kept sharp in front of your background. Pick more in the camera preview or clear it.".to_owned(),
+        n => format!("{n} objects kept sharp in front of your background. Pick more in the camera preview or clear them."),
+    };
+    let pick = Button::new(label)
+        .on_press(|s: &mut Teams| s.toggle_keep(Preview::Settings))
+        .build(t.paint())
+        .key("camera-keep");
+    let clear = (count > 0).then(|| {
+        Button::new("Keep only me")
+            .tone(ButtonTone::Ghost)
+            .on_press(|_: &mut Teams| background::keep_clear())
+            .build(t.paint())
+            .key("camera-keep-clear")
+    });
+    Some((description, row().items_center().gap(6.0).children(clear).child(pick)))
+}
+
 pub(crate) fn overlay(s: &Teams, preview: Preview, t: &Look) -> Option<El> {
     let keep = &s.ui.call_here.keep;
     let pill = |p| row().pin(None, Some(8.0), Some(8.0), None).px(8.0).py(3.0).radius(6.0)

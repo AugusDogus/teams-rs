@@ -71,6 +71,8 @@ pub(super) fn hits(s: &Teams, query: &str) -> Vec<Hit> {
         (Calls, "row-camera", "Camera", "video device"),
         (Calls, "row-background", "Camera background", "blur video"),
         (Calls, "row-camera-preview", "Preview camera", "video"),
+        #[cfg(feature = "calls")]
+        (Calls, "row-camera-keep", "Keep an object in view", "keep object foreground microphone mug blur background"),
         (Agents, "connected-agents", "Connected agents", "revoke remove"),
         #[cfg(target_arch = "wasm32")]
         (Agents, "draft-feed-status", "Sample drafts", "suggested drafts draft feed review"),
