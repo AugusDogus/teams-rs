@@ -1,4 +1,9 @@
 {
+  "0.1.68": [
+    "Updated Rune (35 commits) and Anomaly UI with unhinted bundled Inter off macOS, faster macOS font loading, and Vulkan completed-work reaping on submit.",
+    "Improves virtual-list hit testing and tall-row retention, ancestor spatial scroll glide, right-aligned menu shortcuts, and scrolling segmented-control rings.",
+    "Adds Windows shared-texture Direct media reporting and opt-in RestartStyle::Handover, non-Latin menu mnemonics, SVG font fallback, and hover-enter fixes."
+  ],
   "0.1.67": [
     "Updated Rune (38 commits) with Linux Vulkan ICD pinning to prevent exit crashes, faster scroll-only paints during reveals/holds, and core-and-rim gradients.",
     "Improves macOS popup menus, intermediate IME commits, Metal pacing, and fullscreen monitor restore (macOS/X11), plus BT.709 video gamma and single-line paste.",

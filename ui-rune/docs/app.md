@@ -711,6 +711,32 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### bbbf8f0, 2026-12-29
+
+[Rune dev](https://github.com/anomalyco/rune/compare/ef8aafd...bbbf8f0)
+advanced 35 commits to `bbbf8f0dfab3c614bce4313426f2678d84707305`.
+Anomaly UI advanced to `305438003cf5aa693937a90515872eba1b53c4e8`
+(bumping its upstream Rune pin to `fae33333e03aef1b3c4aa2a9f8b656b482c37c19`),
+and `scripts/prepare-anomaly.sh` aligns its library and showcase with
+desktop and web. All six Linux patches apply cleanly with no changes.
+
+Rune uses unhinted bundled Inter off macOS, memory-maps macOS
+FontServices fonts while skipping full TTC descriptor scans, reaps
+completed Vulkan work on submit without running callbacks, passes
+ancestor spatial scroll glide state, keeps shrinking/tall virtual-list
+rows mounted and aligns virtual-list hit bounds past the scene origin,
+allows delayed hover enters during held `press_on_down`, right-aligns
+menu shortcuts when no row pairs a shortcut with a trailing accessory,
+falls back to US physical keys for non-Latin menu mnemonics, keeps
+selected segment rings visible in scrolling `SegmentedControl`, adds
+per-char/lazy system-font fallback for SVG text, reports Direct import
+for Windows `SharedTexture`, and adds opt-in Windows
+`RestartStyle::Handover`, `OffscreenPlacement::ClampToNearest`,
+`TabStrip::title_font`, `wrap_trailing_spaces`, `Markdown::drag_selection`,
+macOS launch-reason/windowless-at-login APIs, modal keymap timeouts,
+and Vulkan `SHADER_F16_ARITHMETIC`, multiview, 2x MSAA, fragment
+density map, and external device support.
+
 ### ef8aafd, 2026-12-29
 
 [Rune dev](https://github.com/anomalyco/rune/compare/77ea54f...ef8aafd)
