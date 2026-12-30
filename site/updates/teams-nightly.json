@@ -3,66 +3,66 @@
   "app": "teams-rune",
   "artifact": "desktop",
   "channel": "nightly",
-  "sequence": 1,
+  "sequence": 2,
   "release": {
-    "version": "0.1.69-nightly.1",
+    "version": "0.1.69-nightly.2",
     "rollout_percent": 100,
     "targets": {
       "linux-x64-appimage": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.69-nightly.1/teams.AppImage",
-        "size": 72337912,
-        "sha256": "6e30164fe705bc7c21707973d7eea295087632bb2b0d6b8d800b7b8f5ca3ca12",
-        "signature": "1EmibqIidJWvS1LM53GdssLRdKSlOwDhlXb+oieIShyzSy7qEUBI+1tZLu222WJP9lHaI87NhJ9IeuRoF5SPCQ=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.69-nightly.2/teams.AppImage",
+        "size": 72387064,
+        "sha256": "482e2576349ec84d92ea4d047c2d5993ff41aac9ab2e0918dd872cb6841c3025",
+        "signature": "/FfUB2QoVOjEzJNdALoBI3Xb03b8LFGku5J3D679GB71vgIp2cL50jrIjoHfpx9tHcw9fSeFBjbEMimYCASqBg=="
       },
       "linux-x64-tar": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.69-nightly.1/Teams-0.1.69-nightly.1-linux-x64.tar.zst",
-        "size": 56974636,
-        "sha256": "147805fcc6f2b93a0ae6f53402e96975fe62c2953f7ddc16551da673c4ac6781",
-        "signature": "7nwQcAu3Id02JcrvI4EI6oRfnBJTD2TkvvaAmBvlyx0/SNvdCkhLuVqDzlIDr0feTIstG9LYN8ynehes6NgMCA=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.69-nightly.2/Teams-0.1.69-nightly.2-linux-x64.tar.zst",
+        "size": 56992478,
+        "sha256": "d9252992540a676360c3b8a2828ff0c8e2d4aae8f3f00125436f18c4d73a2f72",
+        "signature": "TEXHwMIU6F22HwymGF94mQhpMs5HkeboVerYYiiHey8VI2vNvH7AB4UYNnJRj9BW0A9Ic/HS1Fcz60MjbSSbAg=="
       },
       "linux-x64-zst": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.69-nightly.1/Teams-0.1.69-nightly.1-linux-x64-update.tar.zst",
-        "size": 56966343,
-        "sha256": "3a111022c8659461fe640443a4a8e94b5e0336a4695195353ebdf7ef0de260b8",
-        "signature": "b6ZNvGYCyvOq9H2wRRQNCHg1erWsggFtOJG95n+w2FR8Lkx0S072IGLttJUpNLEVHr+7CmhyajFfNIBtP+vAAQ=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.69-nightly.2/Teams-0.1.69-nightly.2-linux-x64-update.tar.zst",
+        "size": 57000835,
+        "sha256": "a410abaf43a21a0a35fbee027a16c21be0d68ec3559c52ed850027ba17c922f1",
+        "signature": "PpmqPGUpu+SNo6unGCWpHlXMERVP5Mhg/FDrWKuOAlErJD9PJGAU3G9IpNfPHUdnB4LMucR8Xi6z5xmCH+NKDA=="
       },
       "macos-arm64-dmg": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.69-nightly.1/Teams-0.1.69-nightly.1-macos-arm64.dmg",
-        "size": 76373284,
-        "sha256": "18dc96d135e7e6e8e78aea4a565d59e203d6ab6dbfa9376d3d4dfbf7030a6b2d",
-        "signature": "siuWOBco2p8IBBx7hl9i4yvYpo6N5NzlE00/dgsL4JAZ6LpHAcVDivuFeIVm0ywCAseGwvIEYMrSiGZf9LFMCw=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.69-nightly.2/Teams-0.1.69-nightly.2-macos-arm64.dmg",
+        "size": 76366293,
+        "sha256": "8398cfa59fce3973b5afed6578c1b7f70cc9f5b3d1cd4b4ca1e23000f270b194",
+        "signature": "QwR2heTTMoXvdkE2j+9U+CUhXh0/GNn0AdQ+6RhWOBVq0xx+YE3s//9JoIin0JZIazH6GameFtFbTCmdjvWjDg=="
       },
       "macos-arm64-zst": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.69-nightly.1/Teams-0.1.69-nightly.1-macos-arm64.tar.zst",
-        "size": 49860958,
-        "sha256": "952a11872b9b4c8fda72fee9b35259af7e2ba7e9716efe0714184ee879bdf807",
-        "signature": "PBbwbA2gy0oRwfi1423nhDr5Uv2fWXvPjIoCO6DZy9NHV6tMmLCsHBeM3j2uyU6pB/+gMSinDnZAj+ikgtgJAA=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.69-nightly.2/Teams-0.1.69-nightly.2-macos-arm64.tar.zst",
+        "size": 49869860,
+        "sha256": "ae72bc610c7c782eedaf5624a5b25b91724915e89547ecf04c0793ae204d9206",
+        "signature": "koFsHCZqoHUkhrMYLAFzoT4RRHGvkxKQZTh719I/LPgQKIrd4abBQ/LCJvE6H7rh3ospE9V7phlHulmEAYv3CA=="
       },
       "macos-x64-dmg": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.69-nightly.1/Teams-0.1.69-nightly.1-macos-x64.dmg",
-        "size": 68189790,
-        "sha256": "7dbe5144ca897ed0bf872dd260d249f1e6d2ef28039ce6bc337d2dcb1f9093f9",
-        "signature": "r5ZhN7003VL8q+FhAYbSM77DB2r4V5BFJexTpN6lorEx7Tv6LVAQyPNGbDYXbw3wzMCls3ErCJVzqZHeI5KWCw=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.69-nightly.2/Teams-0.1.69-nightly.2-macos-x64.dmg",
+        "size": 67290956,
+        "sha256": "435a8e1cd08261e1288a143bdd204369c325122e066733be1f135365dc4ee928",
+        "signature": "7V9jeM+ZPu6TsOrpOURG9AwWxK96ln2SdVThUe0oWMyuBiSPJC+7t4qL5n3zUg+vhZGzVMT6Dr5kwx39zldCAw=="
       },
       "macos-x64-zst": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.69-nightly.1/Teams-0.1.69-nightly.1-macos-x64.tar.zst",
-        "size": 45087567,
-        "sha256": "718d8f39d33c96649d3af7a7899af4cdf62f5e48d4f691cfe7e6b4ea8c1fe781",
-        "signature": "6JHBWda3fN4b2+NTS35uZTQFTUpPoXKudltm7kleATyAWty/DBbmXrlaPsTzrolCz7wB8aBUiyMYRt11S+87Bg=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.69-nightly.2/Teams-0.1.69-nightly.2-macos-x64.tar.zst",
+        "size": 45091669,
+        "sha256": "c2b6d6ffd7cc0de3d1cdecf7d48653d518aa585ec96e128bb4a3585e1003359e",
+        "signature": "zJ45Y2GmZBKheUTEyk/lO5dRfNG0OX6Esl7oI3TTxc7lZe+XBWn+pOPMQPhTgS6ZMtpeWyZheKUa//tOr5F2Bw=="
       },
       "windows-x64-zip": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.69-nightly.1/Teams-0.1.69-nightly.1-windows-x64.zip",
-        "size": 70851788,
-        "sha256": "1d3e5556db24c30c83598ec46552da89f0121bd3408fbc60c6ff79b22e5adae2",
-        "signature": "Ypiovro1h4Kw2hBK2agCb+5CKe9i7vFxdDZhP/+pyhRB5Pikgms8E+qWvV9jXN7FeqEz06C+JYd7Ib2bzxrmBw=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.69-nightly.2/Teams-0.1.69-nightly.2-windows-x64.zip",
+        "size": 70864592,
+        "sha256": "040af934c94208e834cea5a0cbc66795adef5a586943295ed4ee38a25429c87c",
+        "signature": "j4gAXUCqQe5GalWqMLM6gMniZhy6L/b54RSQfBWZS61DhMtCFatiXDPp7w0zI8OBiFfmV1Wi4Z1m1a/roRNKCw=="
       },
       "windows-x64-zst": {
-        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.69-nightly.1/Teams-0.1.69-nightly.1-windows-x64.tar.zst",
-        "size": 53971817,
-        "sha256": "8e88c0678632c804b9368505fa1f720e5d2ea96d7895dfab32f95d17e425b827",
-        "signature": "aorZdQZMY3Mm0N+KJAXNGHBUgkO2Ua33CdycmM0zQHjC11190p6hyPIdrhf//RuscJmE3Sm7NSiPOo2lT+KBAA=="
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.69-nightly.2/Teams-0.1.69-nightly.2-windows-x64.tar.zst",
+        "size": 53987717,
+        "sha256": "388d1701b03c25dcaddfd23d60b9a9a3a8f2f3b53a12a90cc85d6ee5fed1cae9",
+        "signature": "Nq0F5zl29LJdg4JkLNidd+qarmzJjgPztptTVKqMwGGlj4UdilNkpsosILEuxb4Buq4LA5zAkCTirLdYSv2BCA=="
       }
     },
-    "notes": "Added Release channel switcher (Production / Nightly) in Settings > About for testing prerelease builds without replacing Production.\nPolished Settings with a top-right Close button, grouped sidebar and account footer, and a labelled Keep an object row in Calls.\nUpdated Rune (14 commits) with X11/XWayland wheel step and keyboard spelling menu fixes, spatial scroll fade-text fixes, and Myanmar script shaping."
+    "notes": "Updated Rune (14 commits) and Anomaly UI: keeps scroll offset on first text-input drag and follows pinned scroll edges during IME preedit wraps.\nSmoother closing growth-row animations and nested growth ordering, plus lone-Alt tap guard on unidentified keys and Linux gettid compatibility."
   }
 }
