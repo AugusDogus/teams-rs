@@ -711,6 +711,25 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### b364d12, 2026-12-30
+
+[Rune dev](https://github.com/anomalyco/rune/compare/be84251...b364d12)
+advanced 14 commits to `b364d12e885eff379de22f86daa11075059ec3bc`.
+Anomaly UI advanced to `a7de5af4c39d36d05ff629a656e1f5e962cce83d`
+(bumping its upstream Rune pin to `0fd8df2c22868b647138cae634ff9f9911ac6344`),
+and `scripts/prepare-anomaly.sh` aligns its library and showcase with
+desktop and web.
+
+Rune preserves scroll offset on the first drag in a scrolled
+`text_input`, follows pinned scroll edges on animated IME preedit
+wraps, orders nested growth stacks by depth and collapses closing
+growth rows on a bounded spring, disarms lone-Alt taps on
+unidentified key presses, uses `SYS_gettid` instead of `libc::gettid`
+on Linux, adds opt-in WebM VP9 alpha decoding via runtime libvpx,
+adds `rune-update` Linux `.deb` install support, honors Cargo target
+directories in `rune bundle`, and updates `node-graph` localization,
+passive read-only ports, and read-only canvas dragging.
+
 ### be84251, 2026-12-29
 
 [Rune dev](https://github.com/anomalyco/rune/compare/bbbf8f0...be84251)

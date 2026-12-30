@@ -128,12 +128,14 @@ class Beta(unittest.TestCase):
                 run.assert_not_called()
 
     def test_live_check_waits_for_a_consistent_deployment_and_stops_on_persistent_drift(self):
-        with patch.object(Path, "read_bytes", return_value=b"new"), patch.object(beta.time, "sleep") as sleep, \
-             patch.object(beta, "download", side_effect=[b"new", b"old"] + [b"new"] * 5) as fetch:
-            beta.check_live()
-            sleep.assert_called_once_with(2)
-            self.assertEqual(fetch.call_args_list[0], fetch.call_args_list[2])
-            self.assertEqual(fetch.call_args.args[0], beta.SITE + "/updates/beta.json")
+        for has_nightly, count, last in [(False, 5, "/updates/beta.json"), (True, 6, "/updates/teams-nightly.json")]:
+            with self.subTest(has_nightly=has_nightly), patch.object(Path, "is_file", return_value=has_nightly), \
+                 patch.object(Path, "read_bytes", return_value=b"new"), patch.object(beta.time, "sleep") as sleep, \
+                 patch.object(beta, "download", side_effect=[b"new", b"old"] + [b"new"] * count) as fetch:
+                beta.check_live()
+                sleep.assert_called_once_with(2)
+                self.assertEqual(fetch.call_args_list[0], fetch.call_args_list[2])
+                self.assertEqual(fetch.call_args.args[0], beta.SITE + last)
         with patch.object(Path, "read_bytes", return_value=b"new"), patch.object(beta.time, "sleep"), \
              patch.object(beta, "download", return_value=b"old"):
             with self.assertRaisesRegex(ValueError, "index.html still differs"):

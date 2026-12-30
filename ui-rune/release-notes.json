@@ -1,4 +1,8 @@
 {
+  "0.1.69-nightly.2": [
+    "Updated Rune (14 commits) and Anomaly UI: keeps scroll offset on first text-input drag and follows pinned scroll edges during IME preedit wraps.",
+    "Smoother closing growth-row animations and nested growth ordering, plus lone-Alt tap guard on unidentified keys and Linux gettid compatibility."
+  ],
   "0.1.69-nightly.1": [
     "Added Release channel switcher (Production / Nightly) in Settings > About for testing prerelease builds without replacing Production.",
     "Polished Settings with a top-right Close button, grouped sidebar and account footer, and a labelled Keep an object row in Calls.",
