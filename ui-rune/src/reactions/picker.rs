@@ -86,6 +86,7 @@ impl Teams {
         let mine = match &open.target {
             PickerFor::Message(msg) => self.my_reactions(open.pane, msg),
             PickerFor::Composer => Vec::new(),
+            PickerFor::QuickReaction(_) => self.m.read().prefs.quick_reactions_pinned.clone(),
         };
         let key = RowsKey { query: self.ui.reacts.picker.search.text.clone(), rev: self.m.read().emoji.rev, mine };
         let mut cached = self.ui.reacts.picker.rows.borrow_mut();
@@ -120,6 +121,8 @@ impl Teams {
                 let typed = self.m.read().emoji.typed(key);
                 self.insert_emoji_into_composer(open.pane, key, &typed);
             }
+            PickerFor::QuickReaction(Some(slot)) => self.set_pinned_quick_reaction_at(slot, key),
+            PickerFor::QuickReaction(None) => self.toggle_pinned_quick_reaction(key),
         }
     }
 
@@ -131,6 +134,7 @@ impl Teams {
         let mine = self.ui.layers.reaction_picker.as_ref().map(|p| match &p.target {
             PickerFor::Message(msg) => self.my_reactions(p.pane, msg),
             PickerFor::Composer => Vec::new(),
+            PickerFor::QuickReaction(_) => self.m.read().prefs.quick_reactions_pinned.clone(),
         });
         let rows = self.picker_rows();
         let first = rows.iter().find_map(|r| match r {
@@ -232,7 +236,7 @@ pub fn view(s: &Teams, _size: [f32; 2]) -> Option<El> {
     let panel = if local { rune_kit::popover::raised(k, panel, k.radius.lg) } else { popup::surface(&t, panel, k.radius.lg) };
     let panel = panel.child(header).child(rune_kit::Divider::horizontal().build(k)).child(grid);
     let panel = popup::raised_at(&t, panel, &open.anchor, Side::Bottom, Align::Start, 4.0);
-    let modal = s.ui.forward.is_some() || s.ui.layers.modal_open();
+    let modal = s.settings_open() || s.ui.forward.is_some() || s.ui.layers.modal_open();
     let popover = popup::picker_backdrop("reaction-picker-scrim", Layer::ReactionPicker, panel, modal);
     // Opened at a point: the point it hangs from, drawn before it.
     match s.ui.reacts.picker.at.filter(|_| open.anchor == AT_POINT) {
@@ -246,6 +250,7 @@ fn teams_grid(s: &Teams, open: &ReactionPicker) -> El {
     let mine = match &open.target {
         PickerFor::Message(msg) => s.my_reactions(open.pane, msg),
         PickerFor::Composer => Vec::new(),
+        PickerFor::QuickReaction(_) => s.m.read().prefs.quick_reactions_pinned.clone(),
     };
     let version = (s.ui.reacts.picker.search.text.clone(), s.m.read().emoji.rev, matches!(open.target, PickerFor::Composer), mine);
     let grid_rows = col()
@@ -274,6 +279,7 @@ fn grid_row(s: &Teams, i: usize) -> El {
             let mine = s.ui.layers.reaction_picker.as_ref().and_then(|p| match &p.target {
                 PickerFor::Message(msg) => Some(s.my_reactions(p.pane, msg)),
                 PickerFor::Composer => None,
+                PickerFor::QuickReaction(_) => Some(s.m.read().prefs.quick_reactions_pinned.clone()),
             });
             let mut r = row().h(PICKER_ROW).gap(2.0).items_center();
             for key in keys {

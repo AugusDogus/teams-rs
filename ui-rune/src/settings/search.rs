@@ -54,6 +54,7 @@ pub(super) fn hits(s: &Teams, query: &str) -> Vec<Hit> {
         #[cfg(not(target_arch = "wasm32"))]
         (Apps, "row-upload-app", "Upload an app", "manage submit zip app catalog organization org review"),
         (About, "version-line", "About Teams", "version updates release nightly channel"),
+        (General, "row-quick-reactions-list", "Quick reactions", "emoji hover bar custom pin reorder reactions"),
         (Appearance, "row-appearance", "Color scheme", "light dark system theme"),
         (Appearance, "row-accent", "Accent color", "colour"),
         (Appearance, "palettes", "Theme palettes", "colors colours"),

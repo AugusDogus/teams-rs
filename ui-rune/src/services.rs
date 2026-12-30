@@ -275,6 +275,20 @@ impl Cache {
             Cache::Fixtures(_) => None,
         }
     }
+
+    /// Separate directory for public Fluent CDN emoji art (`emoji/`), kept
+    /// apart from private avatars, chat images, and tenant custom emoji in
+    /// `img/`. Fixtures never read `img/`, but can opt into a public emoji
+    /// cache via `TEAMS_EMOJI_CACHE` for offline testing.
+    pub fn emoji_dir(&self) -> Option<PathBuf> {
+        if let Some(dir) = std::env::var_os("TEAMS_EMOJI_CACHE").filter(|v| !v.is_empty()) {
+            return Some(PathBuf::from(dir));
+        }
+        match self {
+            Cache::Disk(dir) => Some(dir.join("emoji")),
+            Cache::Fixtures(_) => None,
+        }
+    }
 }
 
 /// Why a cache file wasn't written.

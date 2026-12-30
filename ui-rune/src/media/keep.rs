@@ -59,6 +59,28 @@ impl Keeper {
         }
     }
 
+    fn emoji_image(&self, key: &str, bytes: &[u8]) {
+        match self {
+            Keeper::Store => {
+                if !store::persists() {
+                    return;
+                }
+                let dir = store::cache_dir().join("emoji");
+                if let Err(e) = std::fs::create_dir_all(&dir) {
+                    log::warn!("emoji cache dir not created: {e}");
+                    return;
+                }
+                let path = dir.join(store::conv_key(key));
+                if let Err(e) = std::fs::write(&path, bytes) {
+                    log::warn!("emoji cache write failed: {e}");
+                }
+            }
+            Keeper::Memory(files) => {
+                files.borrow_mut().insert(format!("emoji/{key}"), bytes.to_vec());
+            }
+        }
+    }
+
     fn json<T: Serialize>(&self, name: &str, value: &T) {
         match self {
             // `store::save` itself writes nothing where the store doesn't
@@ -100,7 +122,11 @@ impl Teams {
             return;
         }
         if let Some(name) = pic.cache_name() {
-            self.m.read().media.keep.image(&name, bytes);
+            if pic.is_public_emoji() {
+                self.m.read().media.keep.emoji_image(&name, bytes);
+            } else {
+                self.m.read().media.keep.image(&name, bytes);
+            }
         }
     }
 

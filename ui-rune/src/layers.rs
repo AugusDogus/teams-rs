@@ -120,6 +120,8 @@ pub enum PickerFor {
     Message(String),
     /// The composer, at its caret.
     Composer,
+    /// Pin or replace a quick reaction in Settings (`None` appends, `Some(i)` replaces slot `i`).
+    QuickReaction(Option<usize>),
 }
 
 pub use crate::video::VideoPlayer;

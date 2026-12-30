@@ -1,5 +1,6 @@
 {
   "0.1.69": [
+    "Added customizable Quick reactions in Settings > General > Messages: pin up to 8 reactions, drag to reorder, click to replace, or hover to remove.",
     "Added Release channel switcher (Production / Nightly) in Settings > About so you can test Nightly builds or return to Production in-app.",
     "Redesigned Settings: top-right Close button in a full-width header, grouped sidebar with About and profile footer, and a labelled Keep an object row.",
     "Updated Rune (46 commits) and Anomaly UI: press-drag-release menu commands, keyboard field-menu spelling suggestions, and faster scroll/blur handling.",

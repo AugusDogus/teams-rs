@@ -59,6 +59,20 @@ pub struct PeopleHover {
 /// Teams', nor a custom emoji's key). A Fluent reaction's character (the
 /// catalog's, `book`) stays in it, unseen, as what the face says.
 pub fn face(key: &str, size: f32, book: &EmojiBook, media: &Media) -> El {
+    face_with_fallback(key, size, book, media, Color::TRANSPARENT)
+}
+
+/// Like [`face`], but shows the Unicode emoji glyph in `fallback` instead of an
+/// empty box when Fluent art is unavailable (offline or failed fetch). While a
+/// CDN download is pending online, it stays transparent so the OS emoji font
+/// never flashes before Fluent art arrives.
+pub fn face_or_glyph(key: &str, size: f32, book: &EmojiBook, media: &Media, fallback: Color) -> El {
+    let pic = reaction_pic(key);
+    let color = if media.pending(&pic) { Color::TRANSPARENT } else { fallback };
+    face_with_fallback(key, size, book, media, color)
+}
+
+fn face_with_fallback(key: &str, size: f32, book: &EmojiBook, media: &Media, fallback: Color) -> El {
     let slot = col().size(size, size).center().clip_x();
     let glyph = || text(book.glyph(key)).font(TextStyle::new(size * 0.94, 400.0).lh(size));
     match media.picture(&reaction_pic(key)) {
@@ -67,7 +81,7 @@ pub fn face(key: &str, size: f32, book: &EmojiBook, media: &Media) -> El {
         }
         Some(art) => slot.role("image").label(key).pixels_fit(art.pixels(), SurfaceFit::Fit).child(glyph().color(Color::TRANSPARENT)),
         None if key.contains(';') => slot,
-        None => slot.child(glyph().color(Color::TRANSPARENT)),
+        None => slot.child(glyph().color(fallback)),
     }
 }
 

@@ -322,7 +322,7 @@ fn general(s: &Teams, t: &Look) -> El {
         toggle(s, Toggle::NotificationSound, t, "Play a sound with each notification."),
         toggle(s, Toggle::AlwaysActive, t, "You stay active while the computer is idle, so notifications keep coming here."),
     ];
-    let messages = vec![
+    let mut messages = vec![
         toggle(s, Toggle::ReadReceipts, t, "Tell people when you've read their messages, and keep your other Teams apps in step."),
         toggle(s, Toggle::RichText, t, if cfg!(target_os = "macos") {
             "Formatting shows as you type (⌘B, ⌘I, ⌘U)."
@@ -337,6 +337,7 @@ fn general(s: &Teams, t: &Look) -> El {
             "Ask before a message is deleted. Hold Shift while clicking Delete message to skip the question.",
         ),
     ];
+    messages.extend(super::reactions::rows(s, t));
     let meetings = vec![
         // (Its words are this window's own, not the GPUI app's "A
         // notification with Join and Dismiss": the reminder is a card in

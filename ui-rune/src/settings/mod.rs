@@ -20,6 +20,7 @@ mod appearance;
 mod camera;
 mod controls;
 mod keybindings;
+mod reactions;
 mod search;
 pub mod scenes;
 mod view;
@@ -33,6 +34,7 @@ pub use add_theme::{AddThemeDialog, ThemeSearch, view as add_theme_view};
 pub use agents::{Agent, Agents};
 pub use camera::{CameraHeld, SettingsCamera};
 pub use controls::{Dial, Toggle};
+pub use reactions::ghost as pin_drag_ghost;
 pub use view::page;
 
 use crate::prefs::PrefsFile;
@@ -117,6 +119,8 @@ pub struct SettingsUi {
     pub mono_font: ComboboxState,
     pub(super) zoom_open: bool,
     pub(super) recording_open: bool,
+    pin_drag: Option<reactions::PinDrag>,
+    pin_hover: Option<String>,
     pub(super) accent_edit: Option<rune_kit::Hsv>,
     pub(super) accent_hex: TextEdit,
     /// The font families fontconfig lists, read when Appearance first
@@ -240,6 +244,8 @@ impl Teams {
         ui.mono_font.close();
         ui.zoom_open = false;
         ui.recording_open = false;
+        ui.pin_drag = None;
+        ui.pin_hover = None;
         ui.accent_edit = None;
         if page != SettingsPage::Calls {
             ui.camera = None;
@@ -299,6 +305,8 @@ impl Teams {
         ui.mono_font.close();
         ui.zoom_open = false;
         ui.recording_open = false;
+        ui.pin_drag = None;
+        ui.pin_hover = None;
         ui.accent_edit = None;
         ui.camera = None;
     }

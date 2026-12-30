@@ -191,6 +191,9 @@ pub struct Prefs {
     /// Release channel for automatic desktop updates (`None`: inferred from build version).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub update_channel: Option<UpdateChannel>,
+    /// User-pinned quick reaction keys, in display order (empty uses classic six).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub quick_reactions_pinned: Vec<String>,
     /// Every other field of the file, as it was read.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
@@ -343,6 +346,7 @@ impl Default for Prefs {
             camera_background: teams_model::call::Background::Off,
             camera_pictures: Vec::new(),
             update_channel: None,
+            quick_reactions_pinned: Vec::new(),
             extra: serde_json::Map::new(),
         }
     }

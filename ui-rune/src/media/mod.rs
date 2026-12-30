@@ -104,6 +104,12 @@ impl Pic {
         }
     }
 
+    /// Whether `self` is a public Microsoft CDN Fluent emoji (never private
+    /// avatars, messages, or tenant custom emoji).
+    pub fn is_public_emoji(&self) -> bool {
+        matches!(self, Pic::Reaction(_) | Pic::Emoji(_))
+    }
+
     /// The name the GPUI app keeps it under in its image cache, when it
     /// keeps one (`store::save_image`'s keys).
     pub fn cache_name(&self) -> Option<String> {
@@ -279,6 +285,8 @@ pub struct Media {
     cache: ImageCache,
     /// The GPUI app's image cache, when this window reads one.
     dir: Option<PathBuf>,
+    /// Separate public Fluent emoji cache (`emoji/` or `TEAMS_EMOJI_CACHE`).
+    emoji_dir: Option<PathBuf>,
     entries: HashMap<Pic, Entry>,
     /// The entries handed to the decoder, in the order they went.
     decoding: Vec<Pic>,
@@ -364,6 +372,7 @@ impl Media {
         Media {
             cache: ImageCache::new(wake.clone()),
             dir,
+            emoji_dir: None,
             entries: HashMap::new(),
             decoding: Vec::new(),
             in_view: HashMap::new(),
@@ -379,6 +388,13 @@ impl Media {
             keep: keep::Keeper::Store,
             bundled: HashSet::new(),
         }
+    }
+
+    /// Attach a separate directory for public Fluent CDN emoji art (never used
+    /// for private avatars, message images, or tenant custom emoji).
+    pub fn with_emoji_dir(mut self, emoji_dir: Option<PathBuf>) -> Media {
+        self.emoji_dir = emoji_dir;
+        self
     }
 
     /// `pictures` in hand from the start, decoded now and kept whatever
@@ -476,6 +492,13 @@ impl Media {
     fn disk_path(&self, pic: &Pic) -> Option<PathBuf> {
         match pic {
             Pic::Local(path) => Some(PathBuf::from(path)),
+            _ if pic.is_public_emoji() => {
+                let file = teams_core::store::conv_key(&pic.cache_name()?);
+                if let Some(path) = self.emoji_dir.as_ref().map(|d| d.join(&file)).filter(|p| p.is_file()) {
+                    return Some(path);
+                }
+                self.dir.as_ref().map(|d| d.join(file))
+            }
             _ => self.dir.as_ref().zip(pic.cache_name()).map(|(dir, name)| dir.join(teams_core::store::conv_key(&name))),
         }
     }

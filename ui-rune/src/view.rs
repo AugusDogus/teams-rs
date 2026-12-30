@@ -262,6 +262,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .children(crate::call::view::ringing(s))
         .children(crate::mcp::approval_card(s))
         .children(crate::sidebar_drag::ghost(s, cx))
+        .children(crate::settings::pin_drag_ghost(s, cx))
         .children(crate::autoscroll::overlay(s));
     window_frame::wrap(s, cx, &t, content)
 }

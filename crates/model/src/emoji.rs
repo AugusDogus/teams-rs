@@ -17,6 +17,10 @@ pub const PICKER_ROW: f32 = 34.;
 pub const ADD_CUSTOM_EMOJI: &str = "+custom";
 /// How many reactions the recent list keeps.
 pub const RECENT_KEPT: usize = 48;
+/// Default number of quick reactions on the message hover bar and menu.
+pub const DEFAULT_QUICK_REACTIONS: usize = 6;
+/// Maximum configurable pinned quick reaction slots.
+pub const MAX_QUICK_REACTIONS: usize = 8;
 
 /// The CDN's static 40 px frame of a Fluent emoji. A reaction's `like` is
 /// drawn as the plain thumb (`yes`, what a message's thumbs up is): the
@@ -88,13 +92,42 @@ pub fn distinct_by_glyph<'a>(keys: impl Iterator<Item = &'a str>, glyph: impl Fn
     out
 }
 
-/// The three reactions a message's hover bar offers: the official
-/// client's `recent` list, topped up from local `usage`; each a different
-/// picture (the recent list can hold "like" and "yes", both a thumbs up).
+/// Quick reactions for the message hover bar and menu: the user's pinned
+/// reactions in order (up to [`MAX_QUICK_REACTIONS`], deduplicated by glyph),
+/// or the classic six when none are pinned yet.
+pub fn quick_reactions(catalog: &[EmojiCategory], pinned: &[String]) -> Vec<String> {
+    let keys = distinct_by_glyph(
+        pinned.iter().map(String::as_str),
+        |k| reaction_glyph(catalog, k),
+        MAX_QUICK_REACTIONS,
+    );
+    if !keys.is_empty() {
+        return keys;
+    }
+    default_pinned_reactions()
+}
+
+/// The classic six reactions shown when the user has not customized pins yet.
+pub fn default_pinned_reactions() -> Vec<String> {
+    REACTION_SET
+        .iter()
+        .take(DEFAULT_QUICK_REACTIONS)
+        .map(|(k, _)| (*k).to_string())
+        .collect()
+}
+
+/// The three reactions a message's hover bar offers by default in legacy
+/// callers: the official client's `recent` list, topped up from local
+/// `usage`; each a different picture (the recent list can hold "like" and
+/// "yes", both a thumbs up).
 pub fn top_reactions(catalog: &[EmojiCategory], recent: &[String], usage: &HashMap<String, u32>) -> Vec<String> {
     let mut fallback: Vec<&'static str> = REACTION_SET.iter().map(|(k, _)| *k).collect();
     fallback.sort_by_key(|k| std::cmp::Reverse(usage.get(*k).copied().unwrap_or(0)));
-    distinct_by_glyph(recent.iter().map(String::as_str).chain(fallback), |k| reaction_glyph(catalog, k), 3)
+    distinct_by_glyph(
+        recent.iter().map(String::as_str).chain(fallback),
+        |k| reaction_glyph(catalog, k),
+        3,
+    )
 }
 
 /// `key` used just now: first in `recent`, which keeps [`RECENT_KEPT`].
@@ -271,6 +304,18 @@ mod tests {
         let mut recent = vec!["a".to_string(), "b".to_string()];
         note_recent(&mut recent, "b");
         assert_eq!(recent, ["b", "a"]);
+    }
+
+    #[test]
+    fn quick_reactions_defaults_to_classic_six_and_preserves_pinned_order() {
+        assert_eq!(
+            quick_reactions(&[], &[]),
+            ["like", "heart", "laugh", "surprised", "sad", "angry"]
+        );
+        let pinned = vec!["fire".to_string(), "like".to_string()];
+        assert_eq!(quick_reactions(&[], &pinned), ["fire", "like"]);
+        let nine: Vec<String> = (0..9).map(|i| format!("k{i}")).collect();
+        assert_eq!(quick_reactions(&[], &nine).len(), MAX_QUICK_REACTIONS);
     }
 
     #[test]

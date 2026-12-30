@@ -15,7 +15,7 @@ use rune_kit::{ControlSize, IconButton, IconButtonVariant};
 use teams_model::MessageVm;
 
 use super::EmojiBook;
-use super::chips::face;
+use super::chips::face_or_glyph;
 use crate::chrome;
 use crate::icons;
 use crate::layers::{Layer, PickerFor};
@@ -42,6 +42,8 @@ pub struct MsgHover {
 pub struct Bar {
     /// The reactions offered, and whether each is ours on the message.
     pub faces: Vec<(String, bool)>,
+    /// Bitmask of each face's decoded/pending art state so late CDN loads redraw the open bar.
+    pub art_mask: u16,
     /// The message is ours: it can be edited.
     pub own: bool,
     /// A right-aligned bubble can always overhang to its left.
@@ -62,8 +64,22 @@ impl Teams {
             return None;
         }
         let top = self.quick_reactions();
-        let right_bubble = m.from_me && self.m.read().prefs.own_bubbles.unwrap_or(false)
-            && !(pane == Pane::Main && m.thread_root.as_deref() == Some(m.id.as_str()));
+        let (right_bubble, art_mask) = {
+            let model = self.m.read();
+            let right_bubble = m.from_me && model.prefs.own_bubbles.unwrap_or(false)
+                && !(pane == Pane::Main && m.thread_root.as_deref() == Some(m.id.as_str()));
+            let mut mask = 0u16;
+            for (i, key) in top.iter().take(8).enumerate() {
+                let pic = super::reaction_pic(key);
+                if model.media.picture(&pic).is_some() {
+                    mask |= 1u16 << i;
+                }
+                if model.media.pending(&pic) {
+                    mask |= 1u16 << (i + 8);
+                }
+            }
+            (right_bubble, mask)
+        };
         let faces = top
             .into_iter()
             .map(|k| {
@@ -71,7 +87,7 @@ impl Teams {
                 (k, mine)
             })
             .collect();
-        Some(Bar { faces, own: m.from_me, right_bubble, under_layer: self.ui.layers.top().is_some() })
+        Some(Bar { faces, art_mask, own: m.from_me, right_bubble, under_layer: self.ui.layers.top().is_some() || self.settings_open() })
     }
 
     /// Whether a layer the bar opened for `msg` is open over it.
@@ -194,7 +210,7 @@ fn view(pane: Pane, msg: &str, bar: &Bar, book: &EmojiBook, media: &Media, t: &L
     r = chrome::transcript_chip(t, r);
     for (i, (key, mine)) in bar.faces.iter().enumerate() {
         let (m, kk, on_now) = (msg.to_owned(), key.clone(), *mine);
-        let cell = IconButton::from_el(face(key, 16.0, book, media))
+        let cell = IconButton::from_el(face_or_glyph(key, 16.0, book, media, t.text))
             .variant(IconButtonVariant::Ghost).label(super::emoji_name(key)).pressed(*mine)
             .on_press(move |s: &mut Teams, tx: &mut Tx| {
                 tx.instant();

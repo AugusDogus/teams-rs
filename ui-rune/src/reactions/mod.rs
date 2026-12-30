@@ -59,6 +59,7 @@ const CATALOG_FRESH: Duration = Duration::from_secs(7 * 86_400);
 
 /// The bundled picture of reaction `key`.
 pub fn bundled(key: &str) -> Option<&'static [u8]> {
+    let key = if key == "clappinghands" { "applause" } else { key };
     BUNDLED.iter().find(|(k, _)| *k == key).map(|(_, png)| *png)
 }
 
@@ -190,7 +191,12 @@ impl EmojiBook {
         }
     }
 
-    /// The three reactions the hover bar offers.
+    /// The pinned quick reactions configured for the hover bar and message menu.
+    pub fn quick(&self, pinned: &[String]) -> Vec<String> {
+        emoji::quick_reactions(&self.catalog, pinned)
+    }
+
+    /// The three reactions the hover bar offers by default.
     pub fn top(&self) -> Vec<String> {
         emoji::top_reactions(&self.catalog, &self.recent, &self.usage)
     }
@@ -230,37 +236,105 @@ fn age(cache: &Cache, name: &str) -> Option<Duration> {
 }
 
 impl Teams {
-    /// The recent list can arrive after the visible rows have settled.
-    /// Keep these three pictures warm independently of the scroll range.
+    /// Keep the pinned quick reaction pictures warm independently of the scroll range.
     pub(crate) fn want_quick_reactions(&mut self) {
-        let pics: Vec<_> = self.m.read().emoji.top().iter().map(|key| reaction_pic(key)).collect();
+        let pics: Vec<_> = {
+            let m = self.m.read();
+            m.emoji
+                .quick(&m.prefs.quick_reactions_pinned)
+                .into_iter()
+                .map(|key| reaction_pic(&key))
+                .collect()
+        };
         for pic in &pics {
             self.want_picture(pic);
         }
         self.m.write().media.show(Region::QuickReactions, pics);
     }
 
-    /// Keep the other buttons in place while a face is loading or unavailable.
-    /// The visible choice also supplies the label, pressed state and action.
+    /// The pinned quick reactions for message hover bars and context menus,
+    /// always in the user's fixed order (classic six until customized).
     pub(crate) fn quick_reactions(&self) -> Vec<String> {
         let model = self.m.read();
-        let mut keys = model.emoji.top();
-        let ready = |key: &str| model.media.picture(&reaction_pic(key)).is_some();
-        if keys.iter().all(|k| ready(k)) {
-            return keys;
+        model.emoji.quick(&model.prefs.quick_reactions_pinned)
+    }
+
+    /// Ensure `prefs.quick_reactions_pinned` is materialized before mutating it.
+    fn ensure_pinned_quick_reactions(pinned: &mut Vec<String>) {
+        if pinned.is_empty() {
+            *pinned = emoji::default_pinned_reactions();
         }
-        let choices = emoji::distinct_by_glyph(
-            keys.iter().map(String::as_str).chain(BUNDLED.iter().map(|(key, _)| *key).filter(|key| ready(key))),
-            |key| emoji::reaction_glyph(&model.emoji.catalog, key),
-            keys.len() * 2,
-        );
-        let mut spare = choices.into_iter().skip(keys.len());
-        for key in &mut keys {
-            if !ready(key) && let Some(replacement) = spare.next() {
-                *key = replacement;
+    }
+
+    /// Add (or remove if already pinned) an emoji in the user's pinned quick reactions.
+    pub fn toggle_pinned_quick_reaction(&mut self, key: &str) {
+        {
+            let mut m = self.m.write();
+            let pinned = &mut m.prefs.quick_reactions_pinned;
+            Self::ensure_pinned_quick_reactions(pinned);
+            if let Some(pos) = pinned.iter().position(|k| k == key) {
+                if pinned.len() > 1 {
+                    pinned.remove(pos);
+                }
+            } else if pinned.len() < emoji::MAX_QUICK_REACTIONS {
+                pinned.push(key.to_owned());
             }
         }
-        keys
+        self.want_quick_reactions();
+        self.prefs_changed();
+    }
+
+    /// Replace pinned slot `index` with `key` (or swap if `key` is already pinned elsewhere).
+    pub fn set_pinned_quick_reaction_at(&mut self, index: usize, key: &str) {
+        {
+            let mut m = self.m.write();
+            let pinned = &mut m.prefs.quick_reactions_pinned;
+            Self::ensure_pinned_quick_reactions(pinned);
+            if index >= pinned.len() {
+                if pinned.len() < emoji::MAX_QUICK_REACTIONS && !pinned.iter().any(|k| k == key) {
+                    pinned.push(key.to_owned());
+                }
+            } else if let Some(existing) = pinned.iter().position(|k| k == key) {
+                pinned.swap(index, existing);
+            } else {
+                pinned[index] = key.to_owned();
+            }
+        }
+        self.want_quick_reactions();
+        self.prefs_changed();
+    }
+
+    /// Move a pinned quick reaction from slot `from` to slot `to` in memory (without saving yet).
+    pub(crate) fn reorder_pinned_quick_reaction_live(&mut self, from: usize, to: usize) -> bool {
+        let mut m = self.m.write();
+        let pinned = &mut m.prefs.quick_reactions_pinned;
+        Self::ensure_pinned_quick_reactions(pinned);
+        if from >= pinned.len() || to >= pinned.len() || from == to {
+            return false;
+        }
+        let item = pinned.remove(from);
+        pinned.insert(to, item);
+        true
+    }
+
+    /// Reorder a pinned quick reaction by one slot (`delta`: `-1` left, `1` right).
+    pub fn move_pinned_quick_reaction(&mut self, index: usize, delta: isize) {
+        {
+            let mut m = self.m.write();
+            let pinned = &mut m.prefs.quick_reactions_pinned;
+            Self::ensure_pinned_quick_reactions(pinned);
+            let len = pinned.len();
+            let Some(next) = index.checked_add_signed(delta).filter(|&n| n < len) else { return };
+            pinned.swap(index, next);
+        }
+        self.prefs_changed();
+    }
+
+    /// Reset pinned quick reactions back to the classic six.
+    pub fn reset_pinned_quick_reactions(&mut self) {
+        self.m.write().prefs.quick_reactions_pinned.clear();
+        self.want_quick_reactions();
+        self.prefs_changed();
     }
 
     /// React to message `msg_id` of `pane`'s conversation with `key`, or

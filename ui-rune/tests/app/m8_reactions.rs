@@ -49,9 +49,10 @@ fn recent_like(rt: &mut Runtime<Teams>) {
     });
 }
 
-fn late_recents(rt: &mut Runtime<Teams>) {
+fn late_pinned_party(rt: &mut Runtime<Teams>) {
     rt.update(|s, _| {
-        s.on_user_properties(Ok(json!({ "recentReactions": r#"["heart","laugh","party"]"# })));
+        s.m.write().prefs.quick_reactions_pinned = vec!["heart".into(), "laugh".into()];
+        s.toggle_pinned_quick_reaction("party");
     });
     settle(rt);
 }
@@ -71,14 +72,14 @@ fn late_recents_request_their_art_without_scrolling() {
     let mut rt = shown(notes());
     let party = Pic::Reaction("party".to_owned());
     assert!(!rt.state.m.read().media.holds(&party));
-    late_recents(&mut rt);
+    late_pinned_party(&mut rt);
     assert!(rt.state.m.read().media.pending(&party));
 }
 
 #[test]
 fn late_reaction_art_updates_the_open_bar_without_a_second_hover() {
     let mut rt = shown(notes());
-    late_recents(&mut rt);
+    late_pinned_party(&mut rt);
     hover(&mut rt, PLAIN);
     let slot = element(&rt, "bar-rx2").rect;
     rt.update(|s, _| {
@@ -96,18 +97,19 @@ fn late_reaction_art_updates_the_open_bar_without_a_second_hover() {
 #[test]
 fn unavailable_quick_reactions_use_the_same_visible_choices_in_both_menus() {
     let mut rt = shown(notes());
-    late_recents(&mut rt);
+    late_pinned_party(&mut rt);
     hover(&mut rt, PLAIN);
-    assert_eq!(quick_faces(&rt), ["heart", "laugh", "like"]);
     rt.update(|s, _| {
         s.on_picture(&Pic::Reaction("party".to_owned()), Err(anyhow::anyhow!("offline")));
         s.open_msg_menu(Pane::Main, PLAIN, (320.0, 300.0), None);
     });
     settle(&mut rt);
-    assert_eq!(quick_faces(&rt), ["heart", "laugh", "like"]);
-    assert!(rt.find("msg-menu-react-party").is_none());
-    tap(&mut rt, "msg-menu-react-like");
-    assert_eq!(reactions(&rt, PLAIN), [("like".to_owned(), 1, true)]);
+    assert_eq!(element(&rt, "bar-rx0").label.as_deref(), Some("heart"));
+    assert_eq!(element(&rt, "bar-rx1").label.as_deref(), Some("laugh"));
+    assert_eq!(element(&rt, "bar-rx2").label.as_deref(), Some("party"));
+    assert!(rt.find("msg-menu-react-party").is_some(), "pinned reaction stays consistent in message menu");
+    tap(&mut rt, "msg-menu-react-party");
+    assert_eq!(reactions(&rt, PLAIN), [("party".to_owned(), 1, true)]);
 }
 
 fn typed(rt: &mut Runtime<Teams>, text: &str) {
@@ -421,4 +423,112 @@ fn a_failed_gif_search_says_so() {
     settle(&mut rt);
     let words: Vec<String> = rt.elements().into_iter().filter(|e| e.path.contains("gif-")).filter_map(|e| e.text).collect();
     assert!(!words.iter().any(|w| w.starts_with("Loading")), "{words:?}");
+}
+
+#[test]
+fn pinned_quick_reactions_drag_replace_add_and_remove_in_settings_and_hover_bar() {
+    let mut rt = shown(notes());
+    // Default is the classic 6 pinned quick reactions.
+    hover(&mut rt, PLAIN);
+    for i in 0..6 {
+        assert!(rt.find(&format!("bar-rx{i}")).is_some(), "default bar has slot {i}");
+    }
+    assert!(rt.find("bar-rx6").is_none());
+
+    // Open Settings > General and verify the single Quick reactions dock.
+    rt.update(|s, _| s.show_settings_page(teams_rune::SettingsPage::General));
+    settle(&mut rt);
+    assert!(rt.find("row-quick-reactions-list").is_some());
+    assert!(rt.find("quick-react-add").is_some());
+    rt.update(|_, tx| tx.scroll_into_view("quick-react-strip"));
+    settle(&mut rt);
+
+    // Inline + tile opens the emoji picker over Settings and appends a pinned reaction.
+    tap(&mut rt, "quick-react-add");
+    assert!(rt.find("reaction-picker").is_some(), "emoji picker opens over Settings");
+    typed(&mut rt, "fire");
+    press(&mut rt, Key::Enter, Mods::default());
+    assert!(rt.find("reaction-picker").is_none(), "picker closes after pick");
+    assert!(rt.state.settings_open(), "Settings stays open after picking");
+    assert_eq!(rt.state.m.read().prefs.quick_reactions_pinned.len(), 7);
+
+    // Start from 3 known pins for deterministic drag, replace, and remove checks.
+    rt.update(|s, _| {
+        s.m.write().prefs.quick_reactions_pinned = vec!["like".into(), "heart".into(), "laugh".into()];
+    });
+    settle(&mut rt);
+
+    // Drag "laugh" (slot 2) left across 2 slots to slot 0.
+    let start = element(&rt, "quick-react-pin-laugh").rect;
+    let cx = start[0] + start[2] * 0.5;
+    let cy = start[1] + start[3] * 0.5;
+    rt.pointer_down(cx, cy);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_move(cx - 92.0, cy);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("quick-pin-drag-ghost").is_some(), "lifted drag ghost appears while dragging");
+    rt.pointer_up(cx - 92.0, cy);
+    settle(&mut rt);
+    assert!(rt.find("quick-pin-drag-ghost").is_none(), "drag ghost clears on release");
+    assert_eq!(
+        rt.state.m.read().prefs.quick_reactions_pinned,
+        vec!["laugh".to_owned(), "like".to_owned(), "heart".to_owned()],
+        "drag-and-drop reorders pinned reactions live"
+    );
+
+    // Click slot 1 ("like") without dragging to replace it in place with "clappinghands".
+    tap(&mut rt, "quick-react-pin-like");
+    assert!(rt.find("reaction-picker").is_some(), "clicking a pinned tile opens picker to replace it");
+    typed(&mut rt, "applause");
+    press(&mut rt, Key::Enter, Mods::default());
+    assert!(rt.find("reaction-picker").is_none());
+    assert_eq!(
+        rt.state.m.read().prefs.quick_reactions_pinned,
+        vec!["laugh".to_owned(), "clappinghands".to_owned(), "heart".to_owned()],
+        "picking from a slot replaces that slot in place"
+    );
+
+    // Hover slot 2 ("heart") to reveal its corner remove badge, then tap it.
+    let heart = element(&rt, "quick-react-pin-heart").rect;
+    rt.pointer_move(heart[0] + heart[2] * 0.5, heart[1] + heart[3] * 0.5);
+    settle(&mut rt);
+    assert!(rt.find("quick-react-remove-2").is_some(), "hovering a tile reveals its remove badge");
+    tap(&mut rt, "quick-react-remove-2");
+    assert_eq!(
+        rt.state.m.read().prefs.quick_reactions_pinned,
+        vec!["laugh".to_owned(), "clappinghands".to_owned()],
+    );
+
+    rt.update(|s, _| s.close_settings());
+    settle(&mut rt);
+    hover(&mut rt, PLAIN);
+    assert_eq!(element(&rt, "bar-rx0").label.as_deref(), Some("laugh"));
+    assert_eq!(element(&rt, "bar-rx1").label.as_deref(), Some("clappinghands"));
+    assert!(rt.find("bar-rx2").is_none(), "hover bar shows only pinned reactions in fixed order");
+}
+
+#[test]
+fn public_emoji_cache_dir_serves_fluent_reactions_without_reading_private_images() {
+    let dir = std::env::temp_dir().join(format!("teams-emoji-cache-test-{}", std::process::id()));
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir).unwrap_or_else(|e| panic!("clean emoji dir: {e}"));
+    }
+    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("emoji dir: {e}"));
+    let png = art::emoji(40);
+    let react_pic = Pic::Reaction("fire".to_owned());
+    let avatar_pic = Pic::Avatar("fx-private".to_owned());
+    let custom_pic = Pic::CustomEmoji("custom;doc-1".to_owned());
+    for pic in [&react_pic, &avatar_pic, &custom_pic] {
+        let name = pic.cache_name().unwrap_or_default();
+        let file = dir.join(teams_core::store::conv_key(&name));
+        std::fs::write(&file, &png).unwrap_or_else(|e| panic!("write {name}: {e}"));
+    }
+    let mut media = teams_rune::Media::quiet(None, teams_rune::Limits::DEFAULT).with_emoji_dir(Some(dir.clone()));
+    assert_eq!(media.want(&react_pic, 0.0), teams_rune::media::Want::Nothing, "public emoji decodes from emoji_dir");
+    media.wait_decoding();
+    let (changed, _) = media.take_decoded(0.0);
+    assert!(changed && media.picture(&react_pic).is_some(), "public Fluent reaction loaded from emoji_dir");
+    assert_eq!(media.want(&avatar_pic, 0.0), teams_rune::media::Want::Fetch, "private avatar never reads emoji_dir");
+    assert_eq!(media.want(&custom_pic, 0.0), teams_rune::media::Want::Fetch, "tenant custom emoji never reads emoji_dir");
+    std::fs::remove_dir_all(&dir).unwrap_or_else(|e| panic!("remove emoji dir: {e}"));
 }
