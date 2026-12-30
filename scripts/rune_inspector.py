@@ -10,8 +10,9 @@ from time import perf_counter_ns
 
 
 class Inspector:
-    def __init__(self, app):
+    def __init__(self, app, started_ns=None):
         self.app = app
+        self.started_ns = started_ns
         self.request = 0
 
     def call(self, method, **params):
@@ -67,9 +68,10 @@ def fixture(binary, scene):
         env = dict(HOME=home, XDG_RUNTIME_DIR=home, PATH=os.defpath, TEAMS_OFFLINE="1",
                    TEAMS_NO_PERSIST="1", TEAMS_OBSERVER="1", TEAMS_NO_NOTIFY="1")
         command = [binary, "--scene", scene, "--realtime", "--inspect-socket", "stdin", "--max-duration", "60"]
+        started_ns = perf_counter_ns()
         with subprocess.Popen(command, cwd=home, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as app:
             try:
-                ui = Inspector(app)
+                ui = Inspector(app, started_ns=started_ns)
                 hello = ui.call("hello")
                 if hello["protocol"] != "rune-inspect" or hello["version"] != 2:
                     raise RuntimeError(f"Expected rune-inspect v2, received {hello}")

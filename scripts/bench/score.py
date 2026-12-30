@@ -12,8 +12,10 @@ RESOURCE_LIMITS = {
     "vram_mib": (0.10, 5),
     "switches_per_second": (0.20, 10),
 }
+# Live warm launch includes Microsoft Teams server round-trips, so it is
+# validated for the cross-client chart but excluded from native regression
+# and stability gates (startup is gated offline in offline_ms.launch).
 CHAT_LIMITS = {
-    "launch_ms": (0.15, 250),
     "switch_ms": (0.15, 4),
     "typing_ms": (0.15, 3),
     "wheel_ms": (0.15, 4),
@@ -55,11 +57,12 @@ def readings(row):
             if counter == "pss_bytes" and min(series) == 0:
                 raise ValueError("Empty process")
             values[f"{workload}.{counter}"] = median(series)
+    values["launch_ms"] = median(positive(row["launch_ms"], 5))
     for metric in CHAT_LIMITS:
         if metric == "gaps_ms":
             values[metric] = gap(row["scroll_bursts"])
         else:
-            values[metric] = median(positive(row[metric], 5 if metric == "launch_ms" else 15))
+            values[metric] = median(positive(row[metric], 15))
     if "switch_rechecks_ms" in row:
         trials = row["switch_ms"] + [v for batch in row["switch_rechecks_ms"] for v in batch]
         values["switch_p95_ms"] = sorted(positive(trials, 45))[ceil(.95 * 45) - 1]

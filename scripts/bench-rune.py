@@ -46,6 +46,12 @@ def exercise(ui):
     return dict(short=short, long=long, typing=typing, wheel=wheel, scrolled=scrolled)
 
 
+def measure_launch(binary):
+    with fixture(binary, "chat") as ui:
+        ui.expect("composer-input")
+        return (perf_counter_ns() - ui.started_ns) / 1_000_000
+
+
 def measure(binary, count):
     with fixture(binary, "default") as ui:
         for _ in range(3):
@@ -58,12 +64,20 @@ def main():
     parser.add_argument("binaries", nargs="+", type=Path, help="release binaries to interleave")
     parser.add_argument("--rounds", type=int, default=4)
     parser.add_argument("--samples", type=int, default=20, help="samples per interaction per round")
+    parser.add_argument("--launch-rounds", type=int, default=5, help="interleaved offline warm launches per binary")
     args = parser.parse_args()
-    if args.rounds < 1 or args.samples < 2:
-        parser.error("Use at least one round and two samples")
+    if args.rounds < 1 or args.samples < 2 or args.launch_rounds < 2:
+        parser.error("Use at least one round, two samples and two launch rounds")
     binaries = [path.resolve(strict=True) for path in args.binaries]
     if len(set(binaries)) != len(binaries):
         parser.error("Give each binary only once")
+    for path in binaries:
+        measure_launch(path)
+    launches = {str(path): [] for path in binaries}
+    for _ in range(args.launch_rounds):
+        for path in binaries:
+            launches[str(path)].append(measure_launch(path))
+        binaries.reverse()
     runs = {str(path): [] for path in binaries}
     for _ in range(args.rounds):
         for path in binaries:
@@ -71,11 +85,17 @@ def main():
         binaries.reverse()
     report = {}
     for path, rounds in runs.items():
-        summary = {}
+        launch_values = launches[path]
+        summary = {
+            "launch": dict(
+                p50=median(launch_values),
+                p95=quantiles(launch_values, n=20, method="inclusive")[18],
+            )
+        }
         for key in rounds[0][0]:
             values = [sample[key] for batch in rounds for sample in batch]
             summary[key] = dict(p50=median(values), p95=quantiles(values, n=20, method="inclusive")[18])
-        report[path] = dict(ms=summary, rounds_ms=rounds)
+        report[path] = dict(ms=summary, launch_ms=launch_values, rounds_ms=rounds)
     print(json.dumps(report, indent=2))
 
 

@@ -4,10 +4,12 @@ Every new Linux candidate runs `scripts/bench-release.py` in Build Teams. It ver
 
 | Offline statistic | Relative | Absolute |
 | --- | ---: | ---: |
-| Median | 20% | 0.5 ms |
-| p95 | 35% | 1 ms |
+| Interaction median (`short`, `long`, `typing`, `wheel`, `scrolled`) | 20% | 0.5 ms |
+| Interaction p95 | 35% | 1 ms |
+| Launch median (`launch`) | 20% | 40 ms |
+| Launch p95 | 35% | 80 ms |
 
-These checks cover two chat switches, edits before and after a scroll, and the first wheel frame through Rune's inspector. They include IPC. The signed-in Xwayland measurements run separately after promotion.
+These checks cover cold-process offline startup to a mounted composer, two chat switches, edits before and after a scroll, and the first wheel frame through Rune's inspector with no network. They include IPC. The signed-in Xwayland measurements run separately.
 
 ## Private lab
 
@@ -34,7 +36,7 @@ The gate downloads `teams-linux-x64` from that verified `Build Teams` push run o
 
 Run `python3 -B scripts/bench/controller.py --check` to verify the latest promotion without measuring or publishing. Inspect `journalctl --user -u teams-bench.service` for errors. Inspect `~/.local/share/teams-bench/reports/` for numeric samples and review flags. A service failure requests a desktop notification. The local service and the remote job both lock against overlapping runs. Strobe locks its own recordings.
 
-Each complete report compares two adjacent signed packages in the same run. [score.py](score.py) holds separate relative and absolute tolerances for memory, CPU, GPU, VRAM, context switches, launch, interaction latency, scroll gaps and two-hour memory change. Changes within these tolerances can still affect individual users. A median isolated from the other readings, a missing counter or a regression candidate prevents unattended publication. Preserve the samples when investigating a flag. Repeat the same workload under quiet conditions and correct confirmed regressions before releasing another build.
+Each complete report compares two adjacent signed packages in the same run. [score.py](score.py) holds separate relative and absolute tolerances for memory, CPU, GPU, VRAM, context switches, interaction latency, scroll gaps and two-hour memory change. Live warm launch (`launch_ms`) is recorded for the cross-client chart comparison, while native startup regressions are gated offline via `offline_ms.launch` so Microsoft Teams server latency does not block releases. Changes within these tolerances can still affect individual users. A median isolated from the other readings, a missing counter or a regression candidate prevents unattended publication. Preserve the samples when investigating a flag. Repeat the same workload under quiet conditions and correct confirmed regressions before releasing another build.
 
 The 60 Hz lab also flags scrolling above 60% of one CPU core (on the 2.2 GHz `g2-standard-4` vCPU) or a 95th percentile gap above 25 ms (one and a half refresh intervals). These ceilings apply even if both signed builds have the same problem. Revisit them if the lab hardware or refresh rate changes.
 

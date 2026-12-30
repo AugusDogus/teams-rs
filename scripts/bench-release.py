@@ -23,15 +23,26 @@ def fetch(feed, path):
     beta.verify_target(path, feed["release"]["targets"][target], version, sequence, target)
 
 
+INTERACTION_BUDGETS = (("p50", 0.5, 0.20), ("p95", 1.0, 0.35))
+LAUNCH_BUDGETS = (("p50", 40.0, 0.20), ("p95", 80.0, 0.35))
+
+
 def slower(previous, candidate):
     # Ignore sub-millisecond runner jitter. Require a second, independent
     # interleaved run before stopping a build on noisy shared hardware.
-    return {
+    flagged = {
         f"{key}.{stat}"
         for key in ("short", "long", "typing", "wheel", "scrolled")
-        for stat, floor, ratio in (("p50", 0.5, 0.20), ("p95", 1.0, 0.35))
+        for stat, floor, ratio in INTERACTION_BUDGETS
         if candidate[key][stat] - previous[key][stat] > max(floor, ratio * previous[key][stat])
     }
+    if "launch" in previous and "launch" in candidate:
+        flagged |= {
+            f"launch.{stat}"
+            for stat, floor, ratio in LAUNCH_BUDGETS
+            if candidate["launch"][stat] - previous["launch"][stat] > max(floor, ratio * previous["launch"][stat])
+        }
+    return flagged
 
 
 def compare(old, new):

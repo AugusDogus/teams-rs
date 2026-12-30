@@ -69,7 +69,7 @@ def client(key, growth):
 
 def offline():
     report = json.loads(Path("offline.json").read_text())
-    metrics = ("short", "long", "typing", "wheel", "scrolled")
+    metrics = ("launch", "short", "long", "typing", "wheel", "scrolled")
     return {
         key: {name: numbers(report[path]["ms"][name], ("p50", "p95")) for name in metrics}
         for key, path in (("teams", "/new/teams"), ("previous", "/old/teams"))

@@ -24,6 +24,16 @@ class BenchRelease(unittest.TestCase):
         slower_typing["typing"] = {"p50": 2.6, "p95": 3.1}
         self.assertEqual(slower(metrics(2), slower_typing), {"typing.p50", "typing.p95"})
 
+    def test_offline_launch_uses_startup_budgets(self):
+        base = {
+            "launch": {"p50": 250.0, "p95": 290.0},
+            **{key: {"p50": 5.0, "p95": 8.0} for key in ("short", "long", "typing", "wheel", "scrolled")},
+        }
+        within = {**base, "launch": {"p50": 285.0, "p95": 360.0}}
+        regressed = {**base, "launch": {"p50": 310.0, "p95": 400.0}}
+        self.assertEqual(release["slower"](base, within), set())
+        self.assertEqual(release["slower"](base, regressed), {"launch.p50", "launch.p95"})
+
     def test_only_reproduced_slowdowns_block(self):
         guard = release["guard"]
         with (

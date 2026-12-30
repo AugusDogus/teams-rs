@@ -230,6 +230,47 @@ class Stability(unittest.TestCase):
         data["clients"]["teams"] = noisy_chrome
         self.assertEqual(review(data), {"unstable.teams": ["idle.cpu_percent"]})
 
+    def test_live_launch_network_jitter_does_not_block_while_offline_launch_does(self):
+        review = controller["review"]
+        stable_row = {
+            "launch_ms": [1250] * 5,
+            "switch_ms": [15] * 15,
+            "switch_rechecks_ms": [[15] * 15, [15] * 15],
+            "typing_ms": [8] * 15,
+            "wheel_ms": [12] * 15,
+            "scroll_bursts": [{"input_ms": list(range(0, 300, 50)), "update_ms": [16, 33, 50, 66, 83, 100, 116, 133]}] * 24,
+            "growth_pss_bytes": [100 * 2**20] * 121,
+        }
+        for workload in ("idle", "video_call", "scrolling"):
+            stable_row[workload] = [dict.fromkeys(score["RESOURCE_LIMITS"], 10) for _ in range(3)]
+        slow_cloud_launch = json.loads(json.dumps(stable_row))
+        slow_cloud_launch["launch_ms"] = [1257, 2050, 2281, 1851, 1241]
+        offline_prev = {
+            "launch": {"p50": 270.0, "p95": 300.0},
+            **{k: {"p50": 5.0, "p95": 8.0} for k in ("short", "long", "typing", "wheel", "scrolled")},
+        }
+        offline_ok = json.loads(json.dumps(offline_prev))
+        offline_ok["launch"] = {"p50": 285.0, "p95": 320.0}
+        data = {
+            "clients": {
+                "teams": slow_cloud_launch,
+                "previous": stable_row,
+                "chrome": stable_row,
+                "teams-for-linux": stable_row,
+            },
+            "offline_ms": {"previous": offline_prev, "teams": offline_ok},
+        }
+        self.assertEqual(review(data), {})
+        data["offline_ms"]["teams"]["launch"] = {"p50": 350.0, "p95": 420.0}
+        self.assertEqual(
+            review(data),
+            {"offline.launch.p50": "requires repeat", "offline.launch.p95": "requires repeat"},
+        )
+        bad_launch = json.loads(json.dumps(stable_row))
+        bad_launch["launch_ms"] = [1000] * 4
+        with self.assertRaises(ValueError):
+            score["readings"](bad_launch)
+
     def test_gate_candidate_blocks_on_regression_and_passes_when_clean(self):
         gate = controller["gate_candidate"]
         baseline = {"sequence": 69, "release": {"version": "0.1.68"}}
