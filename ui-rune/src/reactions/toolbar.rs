@@ -239,7 +239,10 @@ fn view(pane: Pane, msg: &str, bar: &Bar, book: &EmojiBook, media: &Media, t: &L
     }
     r = r.child(button(&icons::MORE_HORIZONTAL, "More options", format!("bar-more-{msg}"), Box::new(on(msg, Teams::more_from_bar))));
     if bar.right_bubble {
-        return r.pin(None, Some(-22.0), Some(0.0), None);
+        // Anchor to the bubble's top-right edge so a wider bar (e.g. 6–8
+        // pinned reactions on a short message) overhangs left without
+        // triggering a horizontal escape warning when unraised under a layer.
+        return row().w(0.0).pin(None, Some(-22.0), Some(0.0), None).justify_end().child(r.shrink_by(0.0));
     }
     // The spacer takes only the width left over after the real buttons.
     // A short message starts the bar at its left edge on the first layout.
