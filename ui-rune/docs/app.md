@@ -711,6 +711,25 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### be84251, 2026-12-29
+
+[Rune dev](https://github.com/anomalyco/rune/compare/bbbf8f0...be84251)
+advanced 14 commits to `be84251591743838fc59975c4c485aaaffef9f29`.
+Anomaly UI remains at `305438003cf5aa693937a90515872eba1b53c4e8`, and
+`scripts/prepare-anomaly.sh` aligns its library and showcase with
+desktop and web.
+
+Rune preserves the first X11/XWayland wheel step across pointer moves
+and enters, offers spelling suggestions for keyboard field menus at
+the caret, avoids freezing fading text reveals in the spatial scroll
+cache, falls back to `CpuPainter` for transparent X11 windows on
+software Vulkan without DRI3, registers Myanmar script fallback with
+preserved mark positions, refreshes stale video and grade WGSL
+sentinels, adds Linux `on_device_uuid` media-surface notifications,
+adds a 24 pt desktop hit-slop floor and `chip_hit_slop` to `Combobox`,
+and adds `zoom_to_rect` / box-zoom and unmirrored RTL physical layers
+for node-graph/zoom-pan.
+
 ### bbbf8f0, 2026-12-29
 
 [Rune dev](https://github.com/anomalyco/rune/compare/ef8aafd...bbbf8f0)

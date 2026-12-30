@@ -1,4 +1,9 @@
 {
+  "0.1.69-nightly.1": [
+    "Added Release channel switcher (Production / Nightly) in Settings > About for testing prerelease builds without replacing Production.",
+    "Polished Settings with a top-right Close button, grouped sidebar and account footer, and a labelled Keep an object row in Calls.",
+    "Updated Rune (14 commits) with X11/XWayland wheel step and keyboard spelling menu fixes, spatial scroll fade-text fixes, and Myanmar script shaping."
+  ],
   "0.1.68": [
     "Updated Rune (35 commits) and Anomaly UI with unhinted bundled Inter off macOS, faster macOS font loading, and Vulkan completed-work reaping on submit.",
     "Improves virtual-list hit testing and tall-row retention, ancestor spatial scroll glide, right-aligned menu shortcuts, and scrolling segmented-control rings.",

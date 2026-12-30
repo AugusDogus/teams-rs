@@ -13,7 +13,9 @@ if [[ "$init" != *'<ggml_cpu_init>:'* ]] || grep -Eq '^[[:space:]]*[[:xdigit:]]+
     exit 1
 fi
 version=$(python3 -c 'import tomllib; print(tomllib.load(open("ui-rune/Cargo.toml", "rb"))["package"]["version"])')
-expected="teams $version (beta)"
+channel=beta
+[[ "$version" == *-nightly.* ]] && channel=nightly
+expected="teams $version ($channel)"
 # A missing version handler must fail the probe without opening a window,
 # reaching a running instance or loading an account.
 probe_version() {
@@ -40,7 +42,7 @@ install -m644 ui-rune/target/release/libwebgpu_dawn.so "$work/teams/bin/"
 strip --strip-all "$work/teams/bin/teams"
 strip --strip-unneeded "$work/teams/bin/libwebgpu_dawn.so"
 install -m644 LICENSE "$work/teams/"
-printf '%s\n' '{"schema":1,"channel":"beta","installed_at":0,"xdg_registered":false}' > "$work/teams/install.json"
+printf '{"schema":1,"channel":"%s","installed_at":0,"xdg_registered":false}\n' "$channel" > "$work/teams/install.json"
 tar --zstd -cf "$out/teams-linux-x64.tar.zst" -C "$work" teams
 
 # Same Type 2 runtime as OpenCode. Verify before concatenating or running it.
