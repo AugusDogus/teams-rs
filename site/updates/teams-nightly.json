@@ -1,0 +1,68 @@
+{
+  "schema": 1,
+  "app": "teams-rune",
+  "artifact": "desktop",
+  "channel": "nightly",
+  "sequence": 1,
+  "release": {
+    "version": "0.1.69-nightly.1",
+    "rollout_percent": 100,
+    "targets": {
+      "linux-x64-appimage": {
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.69-nightly.1/teams.AppImage",
+        "size": 72337912,
+        "sha256": "6e30164fe705bc7c21707973d7eea295087632bb2b0d6b8d800b7b8f5ca3ca12",
+        "signature": "1EmibqIidJWvS1LM53GdssLRdKSlOwDhlXb+oieIShyzSy7qEUBI+1tZLu222WJP9lHaI87NhJ9IeuRoF5SPCQ=="
+      },
+      "linux-x64-tar": {
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.69-nightly.1/Teams-0.1.69-nightly.1-linux-x64.tar.zst",
+        "size": 56974636,
+        "sha256": "147805fcc6f2b93a0ae6f53402e96975fe62c2953f7ddc16551da673c4ac6781",
+        "signature": "7nwQcAu3Id02JcrvI4EI6oRfnBJTD2TkvvaAmBvlyx0/SNvdCkhLuVqDzlIDr0feTIstG9LYN8ynehes6NgMCA=="
+      },
+      "linux-x64-zst": {
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.69-nightly.1/Teams-0.1.69-nightly.1-linux-x64-update.tar.zst",
+        "size": 56966343,
+        "sha256": "3a111022c8659461fe640443a4a8e94b5e0336a4695195353ebdf7ef0de260b8",
+        "signature": "b6ZNvGYCyvOq9H2wRRQNCHg1erWsggFtOJG95n+w2FR8Lkx0S072IGLttJUpNLEVHr+7CmhyajFfNIBtP+vAAQ=="
+      },
+      "macos-arm64-dmg": {
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.69-nightly.1/Teams-0.1.69-nightly.1-macos-arm64.dmg",
+        "size": 76373284,
+        "sha256": "18dc96d135e7e6e8e78aea4a565d59e203d6ab6dbfa9376d3d4dfbf7030a6b2d",
+        "signature": "siuWOBco2p8IBBx7hl9i4yvYpo6N5NzlE00/dgsL4JAZ6LpHAcVDivuFeIVm0ywCAseGwvIEYMrSiGZf9LFMCw=="
+      },
+      "macos-arm64-zst": {
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.69-nightly.1/Teams-0.1.69-nightly.1-macos-arm64.tar.zst",
+        "size": 49860958,
+        "sha256": "952a11872b9b4c8fda72fee9b35259af7e2ba7e9716efe0714184ee879bdf807",
+        "signature": "PBbwbA2gy0oRwfi1423nhDr5Uv2fWXvPjIoCO6DZy9NHV6tMmLCsHBeM3j2uyU6pB/+gMSinDnZAj+ikgtgJAA=="
+      },
+      "macos-x64-dmg": {
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.69-nightly.1/Teams-0.1.69-nightly.1-macos-x64.dmg",
+        "size": 68189790,
+        "sha256": "7dbe5144ca897ed0bf872dd260d249f1e6d2ef28039ce6bc337d2dcb1f9093f9",
+        "signature": "r5ZhN7003VL8q+FhAYbSM77DB2r4V5BFJexTpN6lorEx7Tv6LVAQyPNGbDYXbw3wzMCls3ErCJVzqZHeI5KWCw=="
+      },
+      "macos-x64-zst": {
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.69-nightly.1/Teams-0.1.69-nightly.1-macos-x64.tar.zst",
+        "size": 45087567,
+        "sha256": "718d8f39d33c96649d3af7a7899af4cdf62f5e48d4f691cfe7e6b4ea8c1fe781",
+        "signature": "6JHBWda3fN4b2+NTS35uZTQFTUpPoXKudltm7kleATyAWty/DBbmXrlaPsTzrolCz7wB8aBUiyMYRt11S+87Bg=="
+      },
+      "windows-x64-zip": {
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.69-nightly.1/Teams-0.1.69-nightly.1-windows-x64.zip",
+        "size": 70851788,
+        "sha256": "1d3e5556db24c30c83598ec46552da89f0121bd3408fbc60c6ff79b22e5adae2",
+        "signature": "Ypiovro1h4Kw2hBK2agCb+5CKe9i7vFxdDZhP/+pyhRB5Pikgms8E+qWvV9jXN7FeqEz06C+JYd7Ib2bzxrmBw=="
+      },
+      "windows-x64-zst": {
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.69-nightly.1/Teams-0.1.69-nightly.1-windows-x64.tar.zst",
+        "size": 53971817,
+        "sha256": "8e88c0678632c804b9368505fa1f720e5d2ea96d7895dfab32f95d17e425b827",
+        "signature": "aorZdQZMY3Mm0N+KJAXNGHBUgkO2Ua33CdycmM0zQHjC11190p6hyPIdrhf//RuscJmE3Sm7NSiPOo2lT+KBAA=="
+      }
+    },
+    "notes": "Added Release channel switcher (Production / Nightly) in Settings > About for testing prerelease builds without replacing Production.\nPolished Settings with a top-right Close button, grouped sidebar and account footer, and a labelled Keep an object row in Calls.\nUpdated Rune (14 commits) with X11/XWayland wheel step and keyboard spelling menu fixes, spatial scroll fade-text fixes, and Myanmar script shaping."
+  }
+}
