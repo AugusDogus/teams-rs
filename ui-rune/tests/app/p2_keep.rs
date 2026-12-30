@@ -1,8 +1,8 @@
 //! What the live copy keeps of what it fetches, where the GPUI app keeps
-//! it (`media::keep`): pictures under the GPUI app's names in `img/`, the
-//! emoji catalog, the custom emoji and the reactions' use counts; an
-//! observer, and an offline window on teams-core's store, keep nothing.
-//! Judged as the live copy offline, into a keeper in memory.
+//! it (`media::keep`): private pictures under `img/`, public Fluent emoji
+//! under `emoji/`, the emoji catalog, the custom emoji and the reactions'
+//! use counts; an observer, and an offline window on teams-core's store,
+//! keep nothing. Judged as the live copy offline, into a keeper in memory.
 
 use teams_rune::media::keep::Keeper;
 use teams_rune::testing::{self, art, fixture_me, fixtures};
@@ -22,7 +22,8 @@ fn the_live_copy_keeps_what_it_fetches_and_an_observer_nothing() {
         (Pic::Message("fx-kept".to_owned()), "img/msgimg-fx-kept"),
         (Pic::FullMessage("fx-kept".to_owned()), "img/msgimg-full-fx-kept"),
         (Pic::Avatar("fx-lena".to_owned()), "img/avatar-fx-lena"),
-        (Pic::Reaction("fire".to_owned()), "img/reaction-fire"),
+        (Pic::Reaction("fire".to_owned()), "emoji/reaction-fire"),
+        (Pic::CustomEmoji("party;doc1".to_owned()), "img/reaction-party;doc1"),
         (Pic::RecordingThumb("fx-rec".to_owned()), "img/msgimg-fx-rec"),
     ] {
         s.on_picture(&pic, Ok(Some(png.clone())));
