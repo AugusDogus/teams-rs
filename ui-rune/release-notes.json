@@ -1,4 +1,8 @@
 {
+  "0.1.69-nightly.3": [
+    "Updated Rune (18 commits): runs menu commands on press-drag-release, restores text hits when fades reverse, and prewarms backdrop blur.",
+    "Fixes plain-text edit pristine tracking on undo/redo, X11 XIM persistence across IME toggles, macOS app-menu labels, and web wheel targeting."
+  ],
   "0.1.69-nightly.2": [
     "Updated Rune (14 commits) and Anomaly UI: keeps scroll offset on first text-input drag and follows pinned scroll edges during IME preedit wraps.",
     "Smoother closing growth-row animations and nested growth ordering, plus lone-Alt tap guard on unidentified keys and Linux gettid compatibility."

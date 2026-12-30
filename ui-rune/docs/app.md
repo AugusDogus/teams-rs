@@ -711,6 +711,28 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### 8812eb0, 2026-12-30
+
+[Rune dev](https://github.com/anomalyco/rune/compare/b364d12...8812eb0)
+advanced 18 commits to `8812eb0d0e43ea8137fbe9e44a1f02f47059c0ee`.
+Anomaly UI remains at `a7de5af4c39d36d05ff629a656e1f5e962cce83d`, and
+`scripts/prepare-anomaly.sh` aligns its library and showcase with
+desktop and web. Refreshed context in `build/rune/x11-state.patch` for
+the new `locked_cursor_pos` field in `X11WindowState`; the other five
+Linux patches apply unchanged.
+
+Rune runs menu commands on press-drag-release, restores text hit
+testing when an enclosing fade-out reverses, clears `is_pristine` on
+plain-text edits and undo/redo, prewarms `BackdropFilterGpu` under
+`PrewarmEffects::BACKDROP_BLUR`, keeps non-callback X11 XIM contexts
+across IME toggles, honors `set_labels` for all default macOS app menu
+items, routes web wheel events at their own canvas coordinates,
+preserves `ScaleFactorChanged` on hidden overlays and exposes raw
+handles, reports `pointer_lock` motion on X11 and Windows RDP, and
+adds `Device::create_empty_pipeline_cache`, texture binding arrays,
+multi-draw indirect, Metal/Vulkan subgroups, and in-app auth session
+APIs.
+
 ### b364d12, 2026-12-30
 
 [Rune dev](https://github.com/anomalyco/rune/compare/be84251...b364d12)

@@ -9,8 +9,9 @@ diff --git a/crates/rune-window/src/unix/x11/window/inner.rs b/crates/rune-windo
      pub(crate) hidden_state: AtomicU8,
      pub(crate) redraw_requested: AtomicBool,
      pub(crate) dnd_feedback_managed: AtomicBool,
-@@ -292,6 +293,7 @@ impl X11WindowInner {
+@@ -292,7 +293,8 @@ impl X11WindowInner {
                  cursor_grab: CursorGrabMode::None,
+                 locked_cursor_pos: None,
              }),
              wm_state_changed: AtomicBool::new(false),
 +            net_wm_state: Mutex::new(None),
