@@ -711,6 +711,28 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### cfcd734, 2026-12-31
+
+[Rune dev](https://github.com/anomalyco/rune/compare/c273722...cfcd734)
+advanced 27 commits to `cfcd7341715c25f9fa37d0cba4e827f35cba1b4a`.
+Anomaly UI remains at `34908b5ed4428339cae353e20965cc760109625f`, and
+`scripts/prepare-anomaly.sh` aligns its library and showcase with
+desktop and web.
+
+Rune prunes pinned Vulkan SPIR-V variants and builds slots on demand,
+deduplicates Unix/Fontconfig font paths by inode and defers Linux color
+emoji fallback until requested, snaps resting 1:1 image crops to whole
+texels, fixes rigid-translate `PaintKeep` and spatial `snap_phase_exact`
+scroll glides, prevents X11 XIM commit drops and macOS non-Rust thread
+stack-overflow spins, routes Windows DX12 WARP draws onto pinned
+pipelines from frame 1, hit-tests queued pointer input against presented
+stall poses, notifies `on_any_press` when ending autoscroll, keeps held
+lone-Alt taps armed across `ModifiersChanged`, lets unconsumed
+Ctrl/Cmd+Shift+A reach browser tab search, routes Wayland touch to
+native popups, and adds GStreamer thumbnail support on Linux,
+`App::on_stall`, `SelectionStyle::radius`, and app-state/simulated
+`PopupHost` backends.
+
 ### c273722, 2026-12-31
 
 [Rune dev](https://github.com/anomalyco/rune/compare/8812eb0...c273722)

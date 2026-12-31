@@ -1,4 +1,8 @@
 {
+  "0.1.70-nightly.2": [
+    "Updated Rune (27 commits): on-demand Vulkan shaders, deferred Linux emoji fallback and font deduplication, sharper 1:1 image crops, and stall hit-testing.",
+    "Fixes X11 XIM commit drops, macOS non-Rust stack-overflow spins, DX12 WARP frame-1 pipelines, scroll glide and autoscroll clicks, and web Ctrl+Shift+A."
+  ],
   "0.1.70-nightly.1": [
     "Updated Rune (46 commits) and Anomaly UI: faster scroll/shadow paints, deferred Linux GPU prewarm, reduced-size JPEG decodes, and macOS stall animations.",
     "Fixes X11 popup grabs and parent moves, Linux BMP/dmabuf handling, macOS drag and Paste menu flash, fractional hit_slop, and web a11y/caret behavior."
