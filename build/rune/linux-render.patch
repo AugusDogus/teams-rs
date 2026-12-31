@@ -1,6 +1,6 @@
 --- a/crates/rune-host/src/window/surface/setup.rs
 +++ b/crates/rune-host/src/window/surface/setup.rs
-@@ -101,10 +101,14 @@
+@@ -103,10 +103,14 @@
      }
      renderer.attach_gpu(gpu);
      if params.retain_large_damage {
@@ -18,7 +18,7 @@
 +        renderer.core.set_retained_damage_policy(policy);
      }
      renderer.set_srgb_blend(effective_srgb_blend);
-     renderer.core.set_prewarm_effects_if_hooked(host_prewarm_effects(
+     if let Some(bytes) = params.layer_cache_budget {
 --- a/crates/rune-gpu/src/vulkan/allocator.rs
 +++ b/crates/rune-gpu/src/vulkan/allocator.rs
 @@ -429,7 +429,7 @@
@@ -388,9 +388,10 @@
                      #[cfg(any(test, feature = "test-hooks"))]
 --- a/crates/rune-render-core/src/instance.rs
 +++ b/crates/rune-render-core/src/instance.rs
-@@ -330,11 +330,47 @@
+@@ -337,12 +337,48 @@
      let primitives = instances.len() - start - 1;
      let videos = surfaces.len() - surface_start;
+     let empty = primitives == 0 && videos == 0;
      let scope = instances[start];
 +    let scope_corners_clear = |bounds: Option<[f32; 4]>| -> bool {
 +        if scope.fade[3] == 0 {
@@ -436,12 +437,12 @@
          true
      };
      let transfer_clip = scope.fade[3] == 0 && unmasked;
-@@ -355,7 +361,7 @@
+@@ -369,7 +405,7 @@
                  && (scope.is_affine_layer()
                      || scope.is_perspective_layer()
                      || scope.layer_fade_stops().is_some())))
--        && (transfer_clip || (scope.clip == NO_CLIP && scope.fade == [0; 4]))
-+        && (transfer_clip || rect_intersect || (scope.clip == NO_CLIP && scope.fade == [0; 4]))
+-        && (empty || transfer_clip || (scope.clip == NO_CLIP && scope.fade == [0; 4]))
++        && (empty || transfer_clip || rect_intersect || (scope.clip == NO_CLIP && scope.fade == [0; 4]))
      {
          let opacity = if scope.fill[3].is_finite() && scope.fill[3] > 0.0 {
              scope.fill[3].min(1.0)

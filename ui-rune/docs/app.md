@@ -711,6 +711,31 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### f99fdb1, 2026-12-31
+
+[Rune dev](https://github.com/anomalyco/rune/compare/cfcd734...f99fdb1)
+advanced 31 commits to `f99fdb1c4e383c1b7ab2674b01d3658fdec36f57`.
+Anomaly UI advanced to `8f4532108d502917eb7a7fc72d3b8fe900b855e3`
+(bumping its upstream Rune pin to `8191e98219572b0879b935e8fc6b8501154db007`),
+and `scripts/prepare-anomaly.sh` aligns its library and showcase with
+desktop and web. Refreshed context in `build/rune/linux-render.patch`
+for `layer_cache_budget` in `setup.rs` and empty-scope folding in
+`instance.rs`; the other five Linux patches apply unchanged.
+
+Rune folds empty layer scopes under rounded clips, keeps splicing
+retained regions during unrelated exits, splices active live shapes
+under turned ancestor layers, draws plain `DstOut` shape groups directly
+into their parent target, reuses recurring image bursts in CPU boot,
+rebases spatial scroll scopes past 131,072 pt, seeds dropped fill,
+border, text, and brightness interaction transitions smoothly, tries the
+Linux OpenURI portal before `xdg-open`, falls back to core X11 pointer
+and focus events without XI2, keeps grabbing Wayland popups open across
+parent focus loss, confines macOS `NSPasteboard` access to the main
+thread, ignores Windows fullscreen window drags and titlebar
+double-clicks, and adds `SurfaceFit::ScaleDown`, `El::private_input`,
+`El::on_sequence_end`, `El::calibrate_baseline`, `layer_cache_budget`,
+shared-state popup IME/focus, and declarative SVG animation.
+
 ### cfcd734, 2026-12-31
 
 [Rune dev](https://github.com/anomalyco/rune/compare/c273722...cfcd734)

@@ -1,4 +1,8 @@
 {
+  "0.1.70-nightly.3": [
+    "Updated Rune (31 commits) and Anomaly UI: faster retained-region splicing, rounded-clip layer folding, direct DstOut shapes, and CPU-boot image reuse.",
+    "Fixes long spatial scroll rebasing, Linux OpenURI portal and X11 core fallback, Wayland popups, macOS pasteboard threading, and Windows fullscreen drags."
+  ],
   "0.1.70-nightly.2": [
     "Updated Rune (27 commits): on-demand Vulkan shaders, deferred Linux emoji fallback and font deduplication, sharper 1:1 image crops, and stall hit-testing.",
     "Fixes X11 XIM commit drops, macOS non-Rust stack-overflow spins, DX12 WARP frame-1 pipelines, scroll glide and autoscroll clicks, and web Ctrl+Shift+A."
