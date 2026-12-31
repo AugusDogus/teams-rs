@@ -177,6 +177,7 @@ async function mountDemo() {
   }
   function presented(page, fullVideo = false) {
     if (!canvas.isConnected) return;
+    bindLinkPress();
     if (sandbox.ariaBusy === 'true') {
       finishWaiting();
       if (selection !== initial) {
@@ -210,12 +211,129 @@ async function mountDemo() {
       return;
     }
     demo = app;
+    bindLinkPress();
     resizeDemo();
     if (sandbox.ariaBusy === 'false') syncSelection();
   } catch (error) {
     console.error('Starting the Rune demo failed', error);
     fallback('The interactive demo couldn’t load. Explore the previews or reload the page to retry.');
   }
+}
+
+let linkPressBound = false;
+function bindLinkPress() {
+  if (linkPressBound) return;
+  const a11y = sandbox.querySelector('[data-rune-a11y]');
+  if (!a11y) return;
+  linkPressBound = true;
+  let active = null;
+  let suppressClickUntil = 0;
+
+  function forward(type, src, overrides = null) {
+    const init = {
+      pointerId: src.pointerId ?? 1,
+      pointerType: src.pointerType ?? 'mouse',
+      isPrimary: src.isPrimary ?? true,
+      button: src.button ?? (type === 'pointermove' ? -1 : 0),
+      buttons: src.buttons ?? 0,
+      pressure: src.pressure ?? 0,
+      clientX: src.clientX ?? 0,
+      clientY: src.clientY ?? 0,
+      screenX: src.screenX ?? 0,
+      screenY: src.screenY ?? 0,
+      shiftKey: !!src.shiftKey,
+      ctrlKey: !!src.ctrlKey,
+      altKey: !!src.altKey,
+      metaKey: !!src.metaKey,
+      bubbles: false,
+      cancelable: true,
+      ...overrides,
+    };
+    const event = new PointerEvent(type, init);
+    if (typeof src.timeStamp === 'number' && Number.isFinite(src.timeStamp) && event.timeStamp !== src.timeStamp) {
+      Object.defineProperty(event, 'timeStamp', { value: src.timeStamp });
+    }
+    const rect = canvas.getBoundingClientRect();
+    Object.defineProperty(event, 'offsetX', { value: init.clientX - rect.left - (canvas.clientLeft || 0), configurable: true });
+    Object.defineProperty(event, 'offsetY', { value: init.clientY - rect.top - (canvas.clientTop || 0), configurable: true });
+    if (type === 'pointermove') {
+      Object.defineProperty(event, 'getCoalescedEvents', { value: () => [event] });
+    }
+    canvas.dispatchEvent(event);
+  }
+
+  function restoreLink(press) {
+    if (press.pointerEventsBefore !== null) {
+      press.link.style.pointerEvents = press.pointerEventsBefore;
+      press.pointerEventsBefore = null;
+    }
+  }
+
+  a11y.addEventListener('pointerdown', event => {
+    if (!canvas.isConnected || event.defaultPrevented || event.pointerType === 'touch') return;
+    if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
+    if (!link || !a11y.contains(link) || link.getAttribute('aria-disabled') === 'true') return;
+    if (!examples.hidden) showExamples(false);
+    // Rune's web bridge defers plain primary pointerdown on armed a[href]
+    // mirrors until >4px drag, so press-hold without dragging never reaches
+    // Rune's pressed LinkPaint. Forward immediately and suppress the trailing
+    // anchor click so Rune owns pressed paint, link activation, and drag.
+    event.stopPropagation();
+    suppressClickUntil = 0;
+    active = {
+      pointerId: event.pointerId,
+      link,
+      startX: event.clientX,
+      startY: event.clientY,
+      dragged: false,
+      pointerEventsBefore: null,
+    };
+    forward('pointerdown', event);
+  }, true);
+
+  window.addEventListener('pointermove', event => {
+    if (!canvas.isConnected || !active || event.pointerId !== active.pointerId) return;
+    if (!active.dragged) {
+      if (Math.hypot(event.clientX - active.startX, event.clientY - active.startY) <= 4) {
+        if (event.target !== canvas) forward('pointermove', event, { button: -1 });
+        return;
+      }
+      active.dragged = true;
+      suppressClickUntil = performance.now() + 500;
+      active.link.dispatchEvent(new PointerEvent('pointerleave', { bubbles: false }));
+      if (active.link.style.pointerEvents !== 'none') {
+        active.pointerEventsBefore = active.link.style.pointerEvents;
+        active.link.style.pointerEvents = 'none';
+      }
+    }
+    if (event.target !== canvas) forward('pointermove', event, { button: -1 });
+  }, { capture: true, passive: true });
+
+  function finish(type, event) {
+    if (!canvas.isConnected || !active || event.pointerId !== active.pointerId) return;
+    const press = active;
+    active = null;
+    restoreLink(press);
+    suppressClickUntil = performance.now() + 500;
+    if (event.target !== canvas) forward(type, event);
+  }
+
+  window.addEventListener('pointerup', event => finish('pointerup', event), { capture: true, passive: true });
+  window.addEventListener('pointercancel', event => finish('pointercancel', event), { capture: true, passive: true });
+  a11y.addEventListener('click', event => {
+    if (suppressClickUntil > performance.now()) {
+      suppressClickUntil = 0;
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }, true);
+  window.addEventListener('blur', () => {
+    if (!active) return;
+    const press = active;
+    active = null;
+    restoreLink(press);
+  });
 }
 
 // Keep the same canvas mounted on entry and exit. Fixed positioning also

@@ -227,6 +227,68 @@ fn send_and_join_fade_under_the_pointer() {
     assert_ne!(paint(&rt, join), rest, "Join fades under the pointer");
 }
 
+#[test]
+fn an_inline_message_link_paints_hover_then_pressed_while_held() {
+    let mut s = testing::fixtures();
+    s.svc.offline_mode = teams_core::api::Mode::Live;
+    s.m.write().me = testing::fixture_me();
+    s.open(teams_rune::Pane::Main, testing::DESIGN_REVIEW, None);
+    s.focus_composer(teams_rune::Pane::Main);
+    let mut rt = testing::runtime(s);
+    settle(&mut rt);
+
+    let url = "https://larkspur.example/design/checklist.pdf";
+    let note = format!("First line\nSee [Design guidelines]({url})");
+    rt.update(move |s, _| s.composer_mut(teams_rune::Pane::Main).set_text(&note));
+    settle(&mut rt);
+    testing::press(&mut rt, rune::Key::Enter, rune::Mods::default());
+    settle(&mut rt);
+    let pending = rt
+        .state
+        .m
+        .read()
+        .panes[teams_rune::Pane::Main.ix()]
+        .conv
+        .as_ref()
+        .and_then(|c| c.messages().iter().rev().find(|m| m.pending).map(|m| m.id.clone()));
+    if let Some(id) = pending {
+        rt.update_if(move |s, _| s.on_sent(teams_rune::Pane::Main, &id, Ok(testing::DESIGN_REVIEW.to_owned())));
+        settle(&mut rt);
+    }
+
+    let link = element(&rt, url);
+    assert_eq!(link.role, "link");
+    let [x, y, w, h] = link.rect;
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    // Include the 2 pt rounded background pad behind the inline link glyphs.
+    let box_rect = [x - 3.0, y - 3.0, w + 6.0, h + 6.0];
+
+    let rest = paint_in(&rt, box_rect);
+    rt.pointer_move(cx, cy);
+    settle(&mut rt);
+    let hovered_el = element(&rt, url);
+    assert!(hovered_el.hover > 0.99 && hovered_el.press == 0.0, "link is hovered, not pressed");
+    let hovered = paint_in(&rt, box_rect);
+    assert_ne!(hovered, rest, "hover paints the link highlight");
+
+    rt.pointer_down(cx, cy);
+    rt.frame(0.3);
+    assert!(element(&rt, url).press > 0.99, "link stays pressed at 300 ms");
+    let held_short = paint_in(&rt, box_rect);
+    assert_ne!(held_short, hovered, "pressed link highlight differs from hover");
+    rt.frame(1.2);
+    assert!(element(&rt, url).press > 0.99, "link stays pressed at 1.5 s");
+    let held_long = paint_in(&rt, box_rect);
+    assert_eq!(held_long, held_short, "pressed highlight holds steady while held");
+
+    // Dragging past click slop drops pressed state without activating the link.
+    rt.pointer_move(cx + 12.0, cy);
+    settle(&mut rt);
+    assert_eq!(element(&rt, url).press, 0.0, "dragging drops pressed state");
+    rt.pointer_up(cx + 12.0, cy);
+    settle(&mut rt);
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn raised_controls_keep_the_window_corners_only_where_their_clip_reaches_them() {

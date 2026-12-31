@@ -139,6 +139,84 @@ try {
     await button('Open original message from Clara Whitmore').waitFor();
     await message('For the next review');
 
+    if (!mobile) {
+      // Holding primary mouse button on an inline message link without dragging
+      // must paint Rune's pressed highlight (0.20 alpha) over hover (0.12 alpha)
+      // while keeping link accessibility and drag-to-select intact.
+      await page.keyboard.type('Check the spec');
+      await page.keyboard.press('Shift+Enter');
+      await page.keyboard.type('See [Design guidelines](https://larkspur.example/design/checklist.pdf)');
+      await page.keyboard.press('Enter');
+      const link = sandbox.getByRole('link', { name: 'Design guidelines' });
+      await link.waitFor({ state: 'attached' });
+      assert.equal(await link.getAttribute('href'), 'https://larkspur.example/design/checklist.pdf');
+      // Scroll the transcript to the bottom so the new note sits clear of the composer.
+      const sbox = await sandbox.boundingBox();
+      assert(sbox);
+      await page.mouse.move(sbox.x + sbox.width * 0.65, sbox.y + sbox.height * 0.5);
+      await page.mouse.wheel(0, 600);
+      await page.waitForTimeout(150);
+      const linkRect = await link.boundingBox();
+      assert(linkRect && linkRect.width > 0 && linkRect.height > 0);
+      const clip = {
+        x: Math.floor(linkRect.x),
+        y: Math.floor(linkRect.y),
+        width: Math.ceil(linkRect.width),
+        height: Math.ceil(linkRect.height),
+      };
+      async function linkPixels() {
+        const png = await page.screenshot({ clip });
+        return page.evaluate(async bytes => {
+          const img = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: 'image/png' }));
+          const { width, height } = img;
+          const ctx = new OffscreenCanvas(width, height).getContext('2d');
+          ctx.drawImage(img, 0, 0);
+          img.close();
+          return Array.from(ctx.getImageData(0, 0, width, height).data);
+        }, Array.from(png));
+      }
+      function pixelDiff(a, b) {
+        let max = 0;
+        let sum = 0;
+        for (let i = 0; i < a.length; i += 4) {
+          const d = Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2]));
+          if (d > max) max = d;
+          sum += d;
+        }
+        return { max, sum };
+      }
+      const lx = linkRect.x + linkRect.width / 2;
+      const ly = linkRect.y + linkRect.height / 2;
+      const restPx = await linkPixels();
+      await page.mouse.move(lx - 1, ly);
+      await page.waitForTimeout(80);
+      await page.mouse.move(lx, ly);
+      await page.waitForTimeout(80);
+      const hoverPx = await linkPixels();
+      const hoverDiff = pixelDiff(hoverPx, restPx);
+      assert(hoverDiff.max > 0, `the ${renderer} link should paint a hover highlight (rect ${JSON.stringify(linkRect)})`);
+      let dragPopups = 0;
+      const onPopup = popup => { dragPopups++; popup.close().catch(() => {}); };
+      page.on('popup', onPopup);
+      try {
+        await page.mouse.down();
+        await page.waitForTimeout(300);
+        const held300 = await linkPixels();
+        assert(pixelDiff(held300, hoverPx).max > 0, `the ${renderer} link should paint a pressed highlight at 300ms`);
+        assert(pixelDiff(held300, restPx).sum > hoverDiff.sum, `expected stronger pressed tint on ${renderer}`);
+        await page.waitForTimeout(1200);
+        const held1500 = await linkPixels();
+        assert.equal(pixelDiff(held1500, held300).max, 0, `the ${renderer} link pressed highlight should hold at 1.5s`);
+        // Drag past click slop and release without opening a popup.
+        await page.mouse.move(linkRect.x + linkRect.width - 4, ly, { steps: 4 });
+        await page.mouse.up();
+        await page.waitForTimeout(100);
+        assert.equal(dragPopups, 0, 'dragging across a link must not open it');
+      } finally {
+        page.off('popup', onPopup);
+      }
+    }
+
     const chooser = page.waitForEvent('filechooser');
     await hit(button('Attach files'));
     const content = Buffer.from('# Launch checklist\nTest the invite on a phone.');
