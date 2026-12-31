@@ -119,7 +119,8 @@ fn the_prejoin_screen_chooses_devices_and_joins_with_them() {
     assert_eq!(target, &JoinTarget::Link(MEETING_URL.to_owned()));
     assert_eq!((choice.muted, choice.mic.as_deref(), choice.camera.is_some()), (false, Some("fx-headset-mic"), true));
     assert!(rt.find("call-surface").is_some() && rt.find("prejoin-card").is_none());
-    assert_eq!(element(&rt, "call-clock").text.as_deref(), Some("Connecting…"));
+    assert_eq!(element(&rt, "call-clock").text.as_deref(), Some("Connecting"));
+    assert!(rt.find("call-connecting").is_some());
     // Every preview was let go before the join (the camera free for the
     // call to open), its picture's pump with it.
     assert_eq!(dialer.held_at_join.lock().map(|h| h.clone()).unwrap_or_default(), vec![0]);

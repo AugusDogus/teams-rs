@@ -1,3 +1,150 @@
+diff --git a/crates/anomaly-rune-ui/src/about.rs b/crates/anomaly-rune-ui/src/about.rs
+--- a/crates/anomaly-rune-ui/src/about.rs
++++ b/crates/anomaly-rune-ui/src/about.rs
+@@ -273,6 +273,7 @@ pub struct AboutPane {
+     update: Option<UpdateStatus>,
+     update_detail: Option<String>,
+     update_action_label: Option<String>,
++    update_action_busy: bool,
+     on_update: Option<TxHandler>,
+     update_rows: Vec<El>,
+     version_copy: Option<El>,
+@@ -295,6 +296,7 @@ impl AboutPane {
+             update: None,
+             update_detail: None,
+             update_action_label: None,
++            update_action_busy: false,
+             on_update: None,
+             update_rows: Vec::new(),
+             version_copy: None,
+@@ -351,6 +353,12 @@ impl AboutPane {
+         self
+     }
+ 
++    /// Shows a spinner in the update action button while keeping its width and accessible name.
++    pub fn update_action_busy(mut self, busy: bool) -> Self {
++        self.update_action_busy = busy;
++        self
++    }
++
+     pub fn on_update<S: 'static>(mut self, check: impl Fn(&mut S, &mut Tx) + 'static) -> Self {
+         self.on_update = Some(TxHandler::new(check));
+         self
+@@ -457,7 +465,8 @@ impl AboutPane {
+             let (default_label, primary, enabled) = update.action();
+             let label = self.update_action_label.take().unwrap_or_else(|| default_label.to_owned());
+             let tone = if primary { ButtonTone::Primary } else { ButtonTone::Neutral };
+-            let mut button = Button::new(label).tone(tone).key("update-action").disabled(!enabled);
++            let busy = self.update_action_busy || matches!(update, UpdateStatus::Checking | UpdateStatus::Downloading);
++            let mut button = Button::new(label).tone(tone).key("update-action").disabled(!enabled).busy(busy);
+             if enabled && let Some(check) = self.on_update.take() {
+                 button = button.on_press_handler(check);
+             }
+diff --git a/crates/anomaly-rune-ui/src/button.rs b/crates/anomaly-rune-ui/src/button.rs
+--- a/crates/anomaly-rune-ui/src/button.rs
++++ b/crates/anomaly-rune-ui/src/button.rs
+@@ -28,9 +28,9 @@
+ //!     .build(p)
+ //! ```
+ 
+-use rune::{Color, El, Icon, IntoPressHandler, Shadow, Tx, TxHandler, icon, row, text};
++use rune::{Color, Cycle, El, Icon, IntoPressHandler, LoopSpec, Shadow, Tx, TxHandler, icon, row, text};
+ use rune_headless::format_shortcut;
+-use rune_kit::{ButtonMetrics, ControlSize, RollingText};
++use rune_kit::{ButtonMetrics, ControlSize, Loader, RollingText};
+ 
+ use crate::color::{mix_srgb, srgb};
+ use crate::motion;
+@@ -331,6 +331,7 @@ pub struct Button {
+     size: ButtonSize,
+     icon: Option<&'static Icon>,
+     disabled: bool,
++    busy: bool,
+     min_width: Option<f32>,
+     press: Option<TxHandler>,
+     rolling: Option<String>,
+@@ -349,6 +350,7 @@ impl Button {
+             size: ButtonSize::Regular,
+             icon: None,
+             disabled: false,
++            busy: false,
+             min_width: None,
+             press: None,
+             rolling: None,
+@@ -379,6 +381,13 @@ impl Button {
+         self
+     }
+ 
++    /// Replaces the label with a centred spinner while keeping the button's width,
++    /// surface and accessible name. Stops interaction while busy.
++    pub fn busy(mut self, busy: bool) -> Self {
++        self.busy = busy;
++        self
++    }
++
+     /// The narrowest the button gets; its label centres in any extra width (a column of
+     /// buttons as wide as the widest).
+     pub fn min_width(mut self, width: f32) -> Self {
+@@ -472,14 +481,16 @@ impl Button {
+         if let Some(width) = self.min_width {
+             el = el.min_w(width);
+         }
+-        let live = !self.disabled;
++        let disabled = self.disabled || self.busy;
++        let live = !disabled;
+         let lit = m.lit.filter(|_| live);
+         let brighten = |el: El| match lit {
+             Some(ink) => el.group_color(ink),
+             None => el,
+         };
++        let hide = |el: El| if self.busy { el.opacity(0.0) } else { el };
+         if let Some(glyph) = self.icon {
+-            el = el.child(brighten(icon(glyph, size.glyph()).key("icon").color(m.icon).a11y_hidden()));
++            el = el.child(hide(brighten(icon(glyph, size.glyph()).key("icon").color(m.icon).a11y_hidden())));
+         }
+         el = match self.rolling {
+             Some(key) => {
+@@ -491,15 +502,38 @@ impl Button {
+                     .a11y_hidden();
+                 // The edges spring on the label's own curve, so the padding holds as it rolls.
+                 let el = if p.reduced_motion { el } else { el.motion(RollingText::SPRING).width_leads() };
+-                el.child(brighten(label))
++                el.child(hide(brighten(label)))
+             }
+-            None => el.child(brighten(text(self.label).key("label").font(font).color(m.ink).a11y_hidden())),
++            None => el.child(hide(brighten(text(self.label).key("label").font(font).color(m.ink).a11y_hidden()))),
+         };
++        if self.busy {
++            let mut loader = Loader::new()
++                .size(size.glyph())
++                .color(m.ink)
++                .paused(p.reduced_motion)
++                .build(p.k)
++                .key("busy-spinner")
++                .a11y_hidden();
++            if p.reduced_motion {
++                let pulse = Cycle {
++                    period: 1.4,
++                    phase: 0.0,
++                    stops: &[(0.0, 0.35), (0.5, 1.0), (1.0, 0.35)],
++                    still: 1.0,
++                    fps: 30.0,
++                };
++                loader = loader.looping(LoopSpec::cycle(pulse).essential(true));
++            }
++            el = el.child(row().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).center().child(loader));
++        }
+         if let Some(ink) = lit {
+             el = el.hover_group().press_color(ink);
+         }
+ 
+         let el = dress(el, p, self.tone, size.radius(p), live);
++        if self.busy {
++            return el.disabled(true);
++        }
+         if self.disabled {
+             return el.disabled(true).layer_opacity(DISABLED_ALPHA);
+         }
 diff --git a/crates/anomaly-rune-ui/src/button_tests.rs b/crates/anomaly-rune-ui/src/button_tests.rs
 index 6d8c847..9efd159 100644
 --- a/crates/anomaly-rune-ui/src/button_tests.rs

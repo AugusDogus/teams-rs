@@ -164,6 +164,8 @@ impl Teams {
         };
         let properties = teams_core::util::edit_properties(&message.kept_properties, message.links_raw.as_deref(), &body, mentions);
         let (source, message_id) = (conversation.clone(), message_id.to_owned());
+        let applied_body = body.clone();
+        let (done_conv, done_msg) = (source.clone(), message_id.clone());
         let pending = edit.id.clone();
         if !self.m.write().compose.suggested.applying.insert(pending.clone()) {
             return;
@@ -178,6 +180,7 @@ impl Teams {
             move |s, result, _| {
                 s.m.write().compose.suggested.applying.remove(&done);
                 if result.is_ok() {
+                    s.update_message_html(&done_conv, &done_msg, applied_body);
                     s.m.write().compose.suggested.settled.insert(done.clone());
                     s.report_suggestion(done, Outcome::Done, Told::default(), false, pane);
                     s.refresh_sidebar();
@@ -192,18 +195,26 @@ impl Teams {
     }
 }
 
-pub fn view(pane: Pane, message: &MessageVm, proposal: &Proposal, t: &Look) -> El {
+pub fn view(s: &Teams, pane: Pane, message: &MessageVm, proposal: &Proposal, t: &Look) -> El {
     let id = proposal.id.clone();
     let message_id = message.id.clone();
     let k = &t.kit;
-    let apply = IconButton::new(&icons::CHECK).side(26.0)
-        .skin(chrome::filled_skin(k, t.success))
-        .label("Apply the suggested edit to your message")
-        .help("Change your message to this now. Everyone in the chat sees the change.")
-        .disabled(proposal.applying)
-        .on_press(move |s: &mut Teams| s.apply_edit_proposal(pane, &message_id, &id))
-        .build(k).key("apply-edit");
-    let apply = chrome::keeps_focus(apply);
+    let apply = if proposal.applying {
+        let ink = chrome::ink_on(k, t.success);
+        chrome::keeps_focus(
+            chrome::busy_icon(s, t, "apply-edit", "apply-edit-spinner", (26.0, 14.0), "Applying suggested edit", Some(ink))
+                .radius(k.radius.sm)
+                .fill(t.success),
+        )
+    } else {
+        let apply = IconButton::new(&icons::CHECK).side(26.0)
+            .skin(chrome::filled_skin(k, t.success))
+            .label("Apply the suggested edit to your message")
+            .help("Change your message to this now. Everyone in the chat sees the change.")
+            .on_press(move |s: &mut Teams| s.apply_edit_proposal(pane, &message_id, &id))
+            .build(k).key("apply-edit");
+        chrome::keeps_focus(apply)
+    };
     let id = proposal.id.clone();
     let dismiss = IconButton::new(&icons::X).variant(IconButtonVariant::GhostMuted)
         .side(26.0).label("Dismiss the suggested edit for good")
@@ -224,7 +235,7 @@ pub fn view(pane: Pane, message: &MessageVm, proposal: &Proposal, t: &Look) -> E
         let changes = added_ranges(&old, &new).into_iter().map(|range| Span::new(range.start, range.end).bg(t.success.alpha(0.18), 1.0)).collect();
         rune::rich(new, changes).key("suggested-edit-words").font(font).color(t.text).wrap()
     };
-    let label = if proposal.applying { "Applying edit…" } else { "Suggested edit" };
+    let label = "Suggested edit";
     // Who the edit tells again: the people the message names (scrambled
     // while the screen is shown, where the GPUI app's line names them).
     let named: Vec<String> = teams_model::html::lift_mentions(&message.html, &message.mentions).1.iter().map(|mention| t.shown(mention.name.trim_start_matches('@')).into_owned()).collect();

@@ -478,6 +478,7 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         let mut videos = 0usize;
         for f in &m.files {
+            s.is_downloading(&crate::downloads::shared_key(&f.url)).hash(&mut h);
             if crate::video::is_video(&f.ext) {
                 videos += 1;
                 let copied = s.ui.layers.video_player.as_ref().is_some_and(|v| v.error_copy.is_copied());
@@ -556,14 +557,14 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
                 teams_core::util::html_to_text(&m.html)
             };
             c = c.role("article").label(format!("{author}, {}. {spoken}", m.display_time()));
-            let edit = proposal.as_ref().map(|proposal| crate::composer::suggested::edits::view(pane, m, proposal, &t));
+            let edit = proposal.as_ref().map(|proposal| crate::composer::suggested::edits::view(s, pane, m, proposal, &t));
             c = c.child(col().w_full().max_w(MAX_W)
                 .child(message(s, pane, m, replies, flash, &receipt, bar.as_ref(), known_slice, &t, run, followed, local_time, edit, &proposed_reactions, pane_w, call.clone())));
         }
         if let Some((after, loading)) = gap {
-            let more = Button::new(if loading { "Loading messages…" } else { "Load messages in between" })
+            let more = Button::new("Load messages in between")
                 .size(ButtonSize::Small)
-                .disabled(loading)
+                .busy(loading)
                 .on_press(move |s: &mut Teams| s.fill_history_gap(pane, after))
                 .build(t.paint()).key(format!("history-gap-{}-{after}", pane.key()));
             c = c.child(col().py(8.0).child(more));

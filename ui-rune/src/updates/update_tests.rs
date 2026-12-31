@@ -75,7 +75,9 @@ fn sidebar_offers_a_single_restart_only_for_a_ready_update() {
     tap(&mut rt, "sidebar-update");
     assert!(matches!(requests.try_recv(), Ok(Event::Restart(version)) if version == "1.2.3"));
     settle(&mut rt);
-    assert!(rt.find("sidebar-update").is_none());
+    assert!(element(&rt, "sidebar-update").disabled);
+    assert!(rt.find("sidebar-update-loading").is_some());
+    tap(&mut rt, "sidebar-update");
     assert!(matches!(requests.try_recv(), Err(mpsc::TryRecvError::Empty)));
 }
 

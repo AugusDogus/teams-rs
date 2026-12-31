@@ -77,8 +77,16 @@ impl Teams {
         }
         let name = self.shown_person(object_id).unwrap_or_else(|| "them".to_owned());
         let (c, who) = (conv.to_owned(), object_id.to_owned());
+        let (c_done, who_done) = (c.clone(), who.clone());
         let what = if leaving { "Leaving a chat" } else { "Removing someone from a chat" };
         let went = self.write(what, Change::Other, move |client| async move { client.remove_member(&c, &who).await }, move |s: &mut Teams, result, _| {
+            if !leaving && result.is_err() {
+                s.update_local_group(&c_done, |chat| {
+                    if !chat.member_ids.contains(&who_done) {
+                        chat.member_ids.push(who_done);
+                    }
+                });
+            }
             s.membership_changed(
                 result,
                 if leaving { "You left the chat".to_owned() } else { format!("Removed {name}") },
@@ -86,8 +94,13 @@ impl Teams {
             );
             true
         });
-        if went && leaving {
-            self.take_off_sidebar(conv);
+        if went {
+            if leaving {
+                self.take_off_sidebar(conv);
+            } else {
+                let id = object_id.to_owned();
+                self.update_local_group(conv, |chat| chat.member_ids.retain(|member| member != &id));
+            }
         }
     }
 

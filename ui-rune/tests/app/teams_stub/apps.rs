@@ -50,7 +50,9 @@ async fn choosing_a_zip_stays_local_until_submit_and_sends_the_reviewed_bytes_on
     assert!(rt.find("app-name").is_some());
     std::fs::write(file, b"replacement").unwrap();
     tap(&mut rt, "app-submit");
-    assert!(rt.find("app-submit").is_none());
+    settle(&mut rt);
+    assert!(testing::element(&rt, "app-submit").disabled);
+    assert!(rt.find("busy-spinner").is_some());
     let sent = service.drive(&mut rt, &handle, |path, req| {
         assert_eq!(path, SUBMIT);
         assert_eq!(req.method, "POST");

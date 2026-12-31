@@ -44,9 +44,9 @@ pub struct MenusUi {
     pub status_note: TextEdit,
     /// Where the pointer is for a person's card.
     pub profile_hover: crate::profile::ProfileHover,
-    /// How many saves to Downloads are on their way: the notice saying
-    /// so stays up until they are done (`downloads.rs`).
-    pub downloads_active: usize,
+    /// Keys of saves to Downloads currently on their way: each download button
+    /// checks its own key and the notice stays up until empty (`downloads.rs`).
+    pub downloads_in_flight: std::collections::HashSet<String>,
     /// A text field's menu (`field.rs`).
     pub field_menu: Option<field::FieldMenu>,
     pub(crate) native_field_menu: Option<rune::PopupMenu>,
@@ -62,7 +62,7 @@ impl Default for MenusUi {
             history_days: rune_kit::NumberFieldState::new(Some(f64::from(dialogs::DEFAULT_HISTORY_DAYS))),
             status_note: TextEdit::new(""),
             profile_hover: Default::default(),
-            downloads_active: 0,
+            downloads_in_flight: Default::default(),
             field_menu: None,
             native_field_menu: None,
         }

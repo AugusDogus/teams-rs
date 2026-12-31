@@ -162,7 +162,7 @@ pub(crate) fn view(s: &Teams, pane: Pane, proposal: &Proposal<'_>, line: &str, t
             .control_size(ControlSize::Mini)
             .disabled(proposal.applying)
             .label(format!("{label} suggested {key} reaction"))
-            .help(if proposal.applying { "Saving…" } else { help })
+            .help(help)
             .on_press(move |s: &mut Teams| s.review_reaction(pane, &choice, outcome))
             .build(&t.kit)
             .key(format!("{}-reaction-{}-{}", label.to_lowercase(), pane.key(), item.id))
@@ -178,9 +178,23 @@ pub(crate) fn view(s: &Teams, pane: Pane, proposal: &Proposal<'_>, line: &str, t
         Some(reason) if !t.streamer => format!("Approve reaction\n{reason}"),
         _ => "Approve reaction".to_owned(),
     };
-    let approve = IconButton::from_el(chips::face(key, chips::FACE, &model.emoji, &model.media))
-        .variant(IconButtonVariant::Ghost)
-        .size_px(26.0, chips::HEIGHT);
+    let approve = if proposal.applying {
+        crate::chrome::busy_icon(
+            s,
+            t,
+            format!("approve-reaction-{}-{}", pane.key(), item.id),
+            &format!("reaction-saving-{}-{}", pane.key(), item.id),
+            (26.0, 13.0),
+            format!("Saving suggested {key} reaction"),
+            None,
+        )
+        .h(chips::HEIGHT)
+    } else {
+        let approve = IconButton::from_el(chips::face(key, chips::FACE, &model.emoji, &model.media))
+            .variant(IconButtonVariant::Ghost)
+            .size_px(26.0, chips::HEIGHT);
+        action(approve, Outcome::Done, "Approve", &help)
+    };
     let dismiss = IconButton::new(&icons::X).variant(IconButtonVariant::GhostMuted).side(chips::HEIGHT);
     row()
         .key(format!("suggested-reaction-{}-{}", pane.key(), item.id))
@@ -192,6 +206,6 @@ pub(crate) fn view(s: &Teams, pane: Pane, proposal: &Proposal<'_>, line: &str, t
         .border(1.0, t.accent_edge.alpha(0.75))
         .border_dash(3.0, 2.0)
         .fill(t.accent.alpha(0.06))
-        .child(action(approve, Outcome::Done, "Approve", &help))
+        .child(approve)
         .child(action(dismiss, Outcome::Dismissed, "Dismiss", "Dismiss suggestion"))
 }

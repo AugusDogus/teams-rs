@@ -32,14 +32,10 @@ pub fn card(s: &Teams, pane: Pane, msg: &str, n: usize, file: &FileCard, room: f
     let tile_w = card_w - 2.0 * CARD_PAD - 2.0;
     let size = (tile_w, TILE.1 * tile_w / TILE.0);
     let state = s.video_card_state(file);
-    let kind = match &state {
-        CardState::Fetching => "Fetching the video…".to_owned(),
-        _ if file.ext.is_empty() => "File".to_owned(),
-        _ => file.ext.to_uppercase(),
-    };
+    let kind = if file.ext.is_empty() { "File".to_owned() } else { file.ext.to_uppercase() };
     let k = &t.kit;
     // Space after a download must still control playback.
-    let download = chrome::keeps_focus(crate::viewers::card::download(file, msg, n, t));
+    let download = chrome::keeps_focus(crate::viewers::card::download(s, file, msg, n, t));
     let played = file.clone();
     let msg_id = msg.to_owned();
     let play = move |s: &mut Teams, tx: &mut rune::Tx| {
@@ -167,9 +163,19 @@ pub(crate) fn picture(v: &VideoPlayer, media: &Media, t: &Look) -> El {
     if v.shown.pictured {
         p = p.child(el().key("video-surface").role("image").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).native_surface(&v.surface, SurfaceFit::Fit));
     }
+    let loading_circle = |key: &str| {
+        col()
+            .key(key)
+            .size(56.0, 56.0)
+            .radius(28.0)
+            .fill(Color::BLACK.alpha(0.55))
+            .border(2.0, Color::WHITE.alpha(0.9))
+            .center()
+            .child(crate::sidebar::loader_with(media.reduced_motion(), "video-loading", 22.0, Some(Color::WHITE), t).label("Loading video"))
+    };
     let note = || col().key("video-status").px(14.0).py(8.0).radius(t.kit.radius.lg).max_w(340.0).fill(Color::BLACK.alpha(0.7));
     match &v.phase {
-        Phase::Fetching => p = p.child(note().child(text("Fetching the video…").font(look::NOTE).color(Color::WHITE).wrap())),
+        Phase::Fetching => p = p.child(loading_circle("video-status")),
         Phase::Failed(why) => {
             let why = if t.streamer { "Video playback failed. Details hidden in streamer mode." } else { why.as_str() };
             // The reason can be longer than the tile. Keep Copy in reach
@@ -183,7 +189,14 @@ pub(crate) fn picture(v: &VideoPlayer, media: &Media, t: &Look) -> El {
             let error = row().w_full().min_h(0.0).shrink().gap(8.0).child(words).child(chrome::keeps_focus(copy));
             p = p.child(col().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).center().child(note().w_full().min_h(0.0).shrink().child(error)));
         }
-        Phase::Ready(_) => {
+        Phase::Ready(_player) => {
+            #[cfg(target_arch = "wasm32")]
+            let has_frame = v.shown.pictured || _player.pixels().is_some();
+            #[cfg(not(target_arch = "wasm32"))]
+            let has_frame = v.shown.pictured;
+            if !has_frame {
+                p = p.child(loading_circle("video-starting"));
+            }
             let label = if v.shown.playing { "Pause" } else { "Play" };
             p = playback_surface(p.role("button").label(label), v, t);
         }
@@ -201,7 +214,7 @@ pub fn controls(v: &VideoPlayer, width: f32, volume: f32, t: &Look) -> El {
     #[cfg(target_arch = "wasm32")]
     {
         let narrow = width < 520.0;
-        let actions = video_actions(v, false, narrow, &t.kit);
+        let actions = video_actions(None, v, false, narrow, t);
         control_strip(v, false, volume, t, Some(actions), narrow)
     }
     #[cfg(feature = "calls")]
@@ -305,7 +318,8 @@ pub fn clock(ms: u64) -> String {
 }
 
 /// File actions share the transport bar and never take Space from playback.
-fn video_actions(v: &VideoPlayer, window_full: bool, narrow: bool, k: &rune_kit::Kit) -> El {
+fn video_actions(s: Option<&Teams>, v: &VideoPlayer, window_full: bool, narrow: bool, t: &Look) -> El {
+    let k = &t.kit;
     let button = |key: &str, glyph, label: &str| {
         chrome::keeps_focus(IconButton::new(glyph).variant(IconButtonVariant::Ghost)
             .control_size(if narrow { ControlSize::Large } else { ControlSize::ExtraLarge }).label(label).help(label).build(k).key(key))
@@ -314,13 +328,17 @@ fn video_actions(v: &VideoPlayer, window_full: bool, narrow: bool, k: &rune_kit:
     if let super::Source::Share { url, .. } = &v.source {
         let open = url.clone();
         let file = FileCard { name: v.title.clone(), ext: String::new(), url: url.clone() };
+        let download = match s.filter(|s| s.is_downloading(&crate::downloads::shared_key(url))) {
+            Some(s) => chrome::keeps_focus(chrome::busy_icon(s, t, "video-dl", "video-dl-loading", (if narrow { 28.0 } else { 32.0 }, 15.0), "Downloading", None)),
+            None => button("video-dl", &icons::DOWNLOAD, "Download").on_press(move |s: &mut Teams| s.download_shared_file(&file)),
+        };
         actions = actions
             .child(button("video-open", &icons::GLOBE, "Open in browser").on_press(move |_: &mut Teams, tx: &mut Tx| {
                 if let Err(e) = tx.open_url(&open) {
                     log::warn!("a video's link didn't open: {e}");
                 }
             }))
-            .child(button("video-dl", &icons::DOWNLOAD, "Download").on_press(move |s: &mut Teams| s.download_shared_file(&file)));
+            .child(download);
     }
     let (glyph, label) = match v.presentation {
         Presentation::FullScreen { .. } => (&icons::MINIMIZE_2, "Exit full screen"),
@@ -338,7 +356,7 @@ pub fn layer_view(s: &Teams, size: [f32; 2], window_full: bool) -> Option<El> {
         .child(picture(v, &s.m.read().media, &t));
     let volume = s.m.read().prefs.video_volume;
     let narrow = size[0] < 620.0;
-    let actions = video_actions(v, window_full, narrow, &t.kit);
+    let actions = video_actions(Some(s), v, window_full, narrow, &t);
     let controls = control_strip(v, false, volume, &t, Some(actions), narrow);
     if full {
         return Some(col().key("video-fullscreen-panel").role("dialog").label(t.shown(&v.title))

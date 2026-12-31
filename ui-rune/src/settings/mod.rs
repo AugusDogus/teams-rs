@@ -96,6 +96,8 @@ pub fn visible_pages(query: &str) -> impl Iterator<Item = (SettingsPage, &'stati
 pub struct SettingsUi {
     #[cfg(not(target_arch = "wasm32"))]
     submission: apps::Submission,
+    #[cfg(not(target_arch = "wasm32"))]
+    choosing_app: bool,
     key_edit: Option<keybindings::Edit>,
     /// The page showing; `None` while the settings are closed.
     pub page: Option<SettingsPage>,
@@ -149,7 +151,7 @@ pub struct SettingsUi {
 impl SettingsUi {
     #[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
     pub(crate) fn submitting_app(&self) -> bool {
-        matches!(self.submission, apps::Submission::Sending)
+        matches!(self.submission, apps::Submission::Sending(_))
     }
 
     pub(crate) fn tick(&mut self, now: f64) -> bool {

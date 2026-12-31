@@ -312,7 +312,7 @@ fn interface(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
     let font_row = |key: &str, title: &str, description: &str, chosen: &Option<String>, control: El| {
         use anomaly_rune_ui::Tone;
         if ui.fonts_loading {
-            return setting_row(s, t, key, title, "Loading installed fonts…", crate::sidebar::loader(s, &format!("{key}-loading"), 16.0, t));
+            return setting_row(s, t, key, title, description, crate::sidebar::loader(s, &format!("{key}-loading"), 16.0, t).label("Loading installed fonts"));
         }
         if let Some(name) = chosen.as_ref().filter(|name| !fonts.contains(name)) {
             let why = format!("{} isn’t installed. Using the fallback font until you install it or choose another.", t.shown(name));

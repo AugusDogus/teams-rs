@@ -34,8 +34,9 @@ use crate::timers::Timer;
 pub enum Sending {
     /// What went, and what the box held in case we quit before confirmation.
     Message { outgoing: Outgoing, unsent: Unsent, suggestion: Option<super::suggested::Submission> },
-    /// An edit of our message `id` in `conv`, and what the box held.
-    Edit { conv: String, id: String, unsent: Unsent },
+    /// An edit of our message `id` in `conv`, what the box held, and the
+    /// previous row for rollback if the edit fails.
+    Edit { conv: String, id: String, unsent: Unsent, previous: Option<Box<teams_model::MessageVm>> },
 }
 
 /// What the line under the box says to a send while one that failed is
@@ -178,13 +179,22 @@ impl Teams {
         let images: Vec<OutgoingImage> = std::mem::take(&mut c.staged.images).iter().map(|i| (i.bytes.to_vec(), i.name.upload().to_owned(), i.dims)).collect();
         let html = match std::mem::take(&mut c.context) {
             Context::Edit(Editing { id, images: kept, .. }) => {
-                c.sending = Some(Sending::Edit { conv: conv.clone(), id: id.clone(), unsent });
-                self.restyle_composer(pane);
-                self.show_staged(pane);
                 let message = self.message_in(pane, &id);
                 let mut body = body;
                 if let Some(reply) = message.as_ref().and_then(|message| message.reply.as_ref()).filter(|reply| !reply.quote.is_empty()) {
                     body = format!("{}\r\n{body}", reply.quote);
+                }
+                let previous = if kept.is_empty() && images.is_empty() {
+                    message.clone().map(Box::new)
+                } else {
+                    None
+                };
+                let optimistic = previous.is_some();
+                self.composer_mut(pane).sending = Some(Sending::Edit { conv: conv.clone(), id: id.clone(), unsent, previous });
+                self.restyle_composer(pane);
+                self.show_staged(pane);
+                if optimistic {
+                    self.update_message_html(&conv, &id, body.clone());
                 }
                 let properties = message.as_ref().map_or_else(
                     || teams_core::util::edit_properties(&Default::default(), None, &body, mentions.clone()),
@@ -264,7 +274,7 @@ impl Teams {
     /// Put the message just sent into `pane`'s transcript at once, marked
     /// pending (the GPUI app's `show_pending_message`), its pictures
     /// handed to the image loader under their pending ids. Its id.
-    fn show_pending(&mut self, pane: Pane, html: &str, images: &[OutgoingImage], files: &[(Vec<u8>, String)]) -> String {
+    pub(crate) fn show_pending(&mut self, pane: Pane, html: &str, images: &[OutgoingImage], files: &[(Vec<u8>, String)]) -> String {
         let now = chrono::Utc::now();
         let id = pending_id(now.timestamp_millis());
         let dims: Vec<Option<(f32, f32)>> = images.iter().map(|(_, _, d)| *d).collect();
@@ -563,13 +573,40 @@ impl Teams {
         over
     }
 
-    fn drop_pending(&mut self, pane: Pane, pending: &str) {
+    pub(crate) fn drop_pending(&mut self, pane: Pane, pending: &str) {
         if let Some(conv) = self.m.write().conv_mut(pane)
             && let History::Known(messages) = &mut conv.history
         {
             messages.retain(|m| m.id != pending);
         }
         self.m.write().panes[pane.ix()].rev += 1;
+    }
+
+    /// Replace message `id`'s HTML locally across open panes for `conv_id`.
+    pub(crate) fn update_message_html(&mut self, conv_id: &str, id: &str, html: String) {
+        let mut g = self.m.write();
+        for pane in Pane::ALL {
+            if let Some(conv) = g.conv_mut(pane).filter(|c| c.id == conv_id)
+                && let History::Known(rows) = &mut conv.history
+                && let Some(row) = rows.iter_mut().find(|r| r.id == id)
+            {
+                row.html.clone_from(&html);
+                g.panes[pane.ix()].rev += 1;
+            }
+        }
+    }
+
+    fn restore_message(&mut self, conv_id: &str, previous: teams_model::MessageVm) {
+        let mut g = self.m.write();
+        for pane in Pane::ALL {
+            if let Some(conv) = g.conv_mut(pane).filter(|c| c.id == conv_id)
+                && let History::Known(rows) = &mut conv.history
+                && let Some(row) = rows.iter_mut().find(|r| r.id == previous.id)
+            {
+                *row = previous.clone();
+                g.panes[pane.ix()].rev += 1;
+            }
+        }
     }
 
     /// A poll may already have saved the emptied box. Return unconfirmed
@@ -685,22 +722,22 @@ impl Teams {
     pub fn on_edited(&mut self, pane: Pane, id: &str, result: anyhow::Result<()>) -> bool {
         let c = self.composer_mut(pane);
         let active = c.sending.take_if(|s| matches!(s, Sending::Edit { id: sent, .. } if sent == id));
-        let (conv, unsent, is_active) = match active {
-            Some(Sending::Edit { conv, unsent, .. }) => (conv, unsent, true),
+        let (conv, unsent, previous, is_active) = match active {
+            Some(Sending::Edit { conv, unsent, previous, .. }) => (conv, unsent, previous, true),
             _ => {
                 let key = c.in_flight.iter().find_map(|(k, f)| {
                     matches!(&f.sending, Some(Sending::Edit { id: sent, .. }) if sent == id).then(|| k.clone())
                 });
                 let Some(conv_key) = key else { return false };
                 let Some(mut flight) = c.in_flight.remove(&conv_key) else { return false };
-                let Some(Sending::Edit { conv, unsent, .. }) = flight.sending.take() else {
+                let Some(Sending::Edit { conv, unsent, previous, .. }) = flight.sending.take() else {
                     c.in_flight.insert(conv_key, flight);
                     return false;
                 };
                 if !flight.is_empty() {
                     c.in_flight.insert(conv_key, flight);
                 }
-                (conv, unsent, false)
+                (conv, unsent, previous, false)
             }
         };
         if is_active {
@@ -719,6 +756,9 @@ impl Teams {
                 }
             }
             Err(e) => {
+                if let Some(prev) = previous {
+                    self.restore_message(&conv, *prev);
+                }
                 let (back, kept) = self.keep_failed_edit(pane, &conv, unsent);
                 if is_active {
                     self.edit_over(pane);

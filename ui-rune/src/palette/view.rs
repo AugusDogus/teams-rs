@@ -53,7 +53,7 @@ pub fn view(s: &Teams) -> Option<El> {
     }
     let people_mode = matches!(p.mode, SearchMode::People | SearchMode::AddMember(_) | SearchMode::AddToCall | SearchMode::NewGroup);
     if total == 0 && p.in_flight > 0 {
-        rows = rows.child(row().key("palette-searching").padding(16.0).gap(8.0).items_center().child(crate::sidebar::loader(s, "palette-searching-spinner", 13.0, &t)).child(text("Searching…").font(t.kit.ty.ui).color(t.tertiary)));
+        rows = rows.child(row().key("palette-searching").padding(16.0).center().child(crate::sidebar::loader(s, "palette-searching-spinner", 14.0, &t).label("Searching")));
     } else if total == 0 {
         let note = match (people_mode, query.is_empty()) {
             (true, true) => "Type a name to find someone",

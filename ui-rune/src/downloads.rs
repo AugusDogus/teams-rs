@@ -4,17 +4,24 @@
 //! computer, so only the live copy does it; an observer or an offline
 //! window says so in the notice and fetches nothing.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::future::Future;
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::Arc;
 
+#[cfg(not(target_arch = "wasm32"))]
 use teams_core::api::{Change, TeamsClient};
+#[cfg(not(target_arch = "wasm32"))]
 use teams_core::util::FileCard;
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::notice::Held;
 use crate::state::Teams;
 
 /// Use the system's Downloads folder, including redirected Windows folders.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn downloads_dir() -> anyhow::Result<PathBuf> {
     let dir = if let Some(dirs) = rune::dirs::AppDirs::new("teams-client").filter(|d| d.is_rooted()) {
         dirs.downloads().ok_or_else(|| anyhow::anyhow!("isolated Downloads folder unavailable"))?.to_owned()
@@ -25,6 +32,7 @@ pub(crate) fn downloads_dir() -> anyhow::Result<PathBuf> {
     Ok(dir)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn start_download() -> anyhow::Result<tempfile::TempPath> {
     let dir = downloads_dir()?;
     std::fs::create_dir_all(&dir)?;
@@ -51,6 +59,7 @@ fn supports_zone(path: &Path) -> std::io::Result<bool> {
 
 // Publish only a completed file. Preserve the Windows Internet zone across
 // the rename and never overwrite a file that appeared during the download.
+#[cfg(not(target_arch = "wasm32"))]
 fn finish_download(temp: tempfile::TempPath, name: &str) -> anyhow::Result<PathBuf> {
     #[cfg(windows)]
     {
@@ -77,6 +86,7 @@ pub(crate) fn titled(title: &str, ext: &str) -> String {
 }
 
 /// `name` in `dir`, or `name (2)`, `name (3)`… when it is taken.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn unique_path(dir: &Path, name: &str) -> PathBuf {
     // An attachment name is untrusted. Never interpret it as a path, a
     // Windows drive or stream, or a DOS device (including CON.txt).
@@ -103,6 +113,7 @@ pub fn unique_path(dir: &Path, name: &str) -> PathBuf {
 }
 
 /// What the notice says of saving `name` where this copy writes no files.
+#[cfg(not(target_arch = "wasm32"))]
 fn not_here(name: &str, why: Held) -> String {
     match why {
         Held::Offline => format!("{name} wasn't saved: this window is offline, so nothing was fetched. Save it from the live app."),
@@ -112,6 +123,34 @@ fn not_here(name: &str, why: Held) -> String {
     }
 }
 
+/// Per-file tracking key for a shared file download.
+pub(crate) fn shared_key(url: &str) -> String {
+    format!("file:{url}")
+}
+
+/// Per-file tracking key for a meeting recording video download.
+pub(crate) fn recording_key(href: &str) -> String {
+    format!("rec-video:{href}")
+}
+
+/// Per-file tracking key for a meeting recording transcript download.
+pub(crate) fn transcript_key(href: &str) -> String {
+    format!("rec-vtt:{href}")
+}
+
+impl Teams {
+    /// Whether the download identified by `key` is currently in progress.
+    pub fn is_downloading(&self, key: &str) -> bool {
+        self.ui.menus.downloads_in_flight.contains(key)
+    }
+
+    /// Whether any save to Downloads is currently in progress.
+    pub fn has_downloads(&self) -> bool {
+        !self.ui.menus.downloads_in_flight.is_empty()
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 impl Teams {
     /// Save what `fetch` writes to a free path for `name` in Downloads,
     /// the notice saying how it went (the GPUI app's status line). Only
@@ -120,34 +159,64 @@ impl Teams {
     where
         F: Future<Output = anyhow::Result<PathBuf>> + Send + 'static,
     {
+        self.save_to_downloads_key(name.clone(), name, fetch);
+    }
+
+    /// Like [`Self::save_to_downloads`], keyed by `key` so each button tracks its
+    /// own in-flight state and ignores duplicate clicks.
+    pub fn save_to_downloads_key<F>(&mut self, key: String, name: String, fetch: impl FnOnce(Arc<TeamsClient>, PathBuf) -> F + Send + 'static)
+    where
+        F: Future<Output = anyhow::Result<PathBuf>> + Send + 'static,
+    {
+        if self.is_downloading(&key) {
+            return;
+        }
         if !self.svc.live() {
             let why = self.held(Change::Other).unwrap_or(Held::Observer);
             log::info!("download held ({why:?})");
             return self.notify_private(not_here(&name, why), not_here("The file", why));
         }
-        self.download_started(&name);
+        self.download_key_started(&key, &name);
+        let done_key = key.clone();
         let went = self.svc.spawn(move |client| async move {
             let temp = tokio::task::spawn_blocking(start_download).await??;
             fetch(client, temp.to_path_buf()).await?;
             tokio::task::spawn_blocking(move || finish_download(temp, &name)).await?
-        }, |s: &mut Teams, result: anyhow::Result<PathBuf>, _| s.download_finished(result));
+        }, move |s: &mut Teams, result: anyhow::Result<PathBuf>, _| s.download_key_finished(&done_key, result));
         if !went {
-            self.download_finished(Err(anyhow::anyhow!("the network isn't running")));
+            self.download_key_finished(&key, Err(anyhow::anyhow!("the network isn't running")));
         }
     }
 
-    /// A save of `name` to Downloads went: the notice says so, and stays
-    /// up until it is done (`Teams::notice_over`).
+    /// A save of `name` to Downloads went: the notice says so with a spinner,
+    /// and stays up until it is done (`Teams::notice_over`).
     pub fn download_started(&mut self, name: &str) {
-        self.ui.menus.downloads_active += 1;
-        self.notify_private(format!("Downloading {name}…"), "Downloading file…");
+        self.download_key_started(name, name);
+    }
+
+    /// Start tracking a download under `key`.
+    pub(crate) fn download_key_started(&mut self, key: &str, name: &str) {
+        self.ui.menus.downloads_in_flight.insert(key.to_owned());
+        self.notify_loading(format!("Downloading {name}"), "Downloading file");
     }
 
     /// A save to Downloads ended, at `result`'s path or not: the notice
     /// says which, and goes in its own time once no other save is on its
     /// way.
     pub fn download_finished(&mut self, result: anyhow::Result<PathBuf>) -> bool {
-        self.ui.menus.downloads_active = self.ui.menus.downloads_active.saturating_sub(1);
+        if let Some(any) = self.ui.menus.downloads_in_flight.iter().next().cloned() {
+            self.ui.menus.downloads_in_flight.remove(&any);
+        }
+        self.finish_download_notice(result)
+    }
+
+    /// End tracking for `key` and update the notice.
+    pub(crate) fn download_key_finished(&mut self, key: &str, result: anyhow::Result<PathBuf>) -> bool {
+        self.ui.menus.downloads_in_flight.remove(key);
+        self.finish_download_notice(result)
+    }
+
+    fn finish_download_notice(&mut self, result: anyhow::Result<PathBuf>) -> bool {
         match result {
             Ok(path) => self.notify_private(format!("Saved {}", path.display()), "Saved to Downloads"),
             Err(e) => {
@@ -165,7 +234,8 @@ impl Teams {
     /// link's own permissions apply.
     pub fn download_shared_file(&mut self, file: &FileCard) {
         let url = file.url.clone();
-        self.save_to_downloads(file.name.clone(), move |client, path| async move {
+        let key = shared_key(&url);
+        self.save_to_downloads_key(key, file.name.clone(), move |client, path| async move {
             let (_, _, info) = client.share_link_item(&url).await?;
             client.download_to_file(&info.download_url, &path).await?;
             Ok(path)
@@ -173,7 +243,7 @@ impl Teams {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
 

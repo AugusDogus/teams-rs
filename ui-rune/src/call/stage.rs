@@ -96,7 +96,7 @@ pub fn view(s: &Teams, call: &ActiveCall, size: [f32; 2], panel_w: f32, t: &Look
     if let Some(slot) = stage {
         col_ = col_.child(share(s, call, slot, layout.w, size, panel_w, t));
     } else if call.sharing {
-        col_ = col_.child(text("Starting your screen share…").key("call-share-starting").font(look::SMALL).color(t.secondary));
+        col_ = col_.child(crate::sidebar::loader(s, "call-share-starting", 20.0, t).label("Starting screen share"));
     }
     let rows = layout.rows(tiles.len());
     let mut tiles = tiles.into_iter();

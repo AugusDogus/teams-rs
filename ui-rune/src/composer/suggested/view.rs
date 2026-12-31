@@ -160,9 +160,9 @@ fn summary(draft: &SuggestedDraft, t: &Look) -> String {
 fn waiting_on(s: &Teams, pane: Pane, draft: &SuggestedDraft) -> Option<&'static str> {
     let composer = s.composer(pane);
     if composer.fetching_suggestion.as_deref() == Some(draft.id.as_str()) {
-        Some("Getting its files…")
+        Some("Getting files for suggested draft")
     } else if composer.pending_suggestion.as_ref().is_some_and(|pending| pending.draft.id == draft.id) {
-        Some("Finding the message…")
+        Some("Finding target message for suggested draft")
     } else {
         None
     }
@@ -170,16 +170,21 @@ fn waiting_on(s: &Teams, pane: Pane, draft: &SuggestedDraft) -> Option<&'static 
 
 /// A draft's Insert: it puts the draft in the box and sends nothing,
 /// which its tip says; while its message is being found or its files
-/// fetched it says so, dimmed, and a press does nothing.
+/// fetched it shows a spinner and a press does nothing.
 fn insert_button(s: &Teams, pane: Pane, draft: &SuggestedDraft, t: &Look) -> El {
     let waiting = waiting_on(s, pane, draft);
     let id = draft.id.clone();
-    let button = Action::new(waiting.unwrap_or("Insert"))
+    let said = match waiting {
+        Some(reason) => format!("{reason}: {}", summary(draft, t)),
+        None => format!("Insert the suggested draft into your message: {}", summary(draft, t)),
+    };
+    let button = Action::new("Insert")
         .size(ButtonSize::Small)
-        .disabled(waiting.is_some() || s.composer(pane).sending.is_some())
+        .disabled(s.composer(pane).sending.is_some())
+        .busy(waiting.is_some())
         .help("Put this draft in your message to read and edit. Nothing is sent until you send it.")
         .on_press(move |s: &mut Teams| s.insert_suggestion(pane, &id))
-        .label(format!("Insert the suggested draft into your message: {}", summary(draft, t)))
+        .label(said)
         .build(t.paint());
     chrome::keeps_focus(button).key(format!("suggestion-insert-{}", draft.id))
 }
@@ -569,10 +574,11 @@ fn feedback_row(pane: Pane, note: &super::Feedback, edit: &TextEdit, source: &st
         .build(k)
         .key("draft-feedback-text")
         .min_w(0.0);
-    let submit = Action::new(if note.sending { "Sending…" } else { "Send feedback" })
+    let submit = Action::new("Send feedback")
         .tone(ButtonTone::GhostMuted)
         .size(ButtonSize::Small)
         .disabled(!ready)
+        .busy(note.sending)
         .help(format!("Send this note to {source}. Nothing is posted in the chat."))
         .on_press(move |s: &mut Teams| s.send_draft_feedback(pane))
         .label(format!("Send your feedback on this {subject} to {source}"))

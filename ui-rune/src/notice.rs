@@ -46,6 +46,7 @@ pub enum NoticeKind {
     #[default]
     General,
     UpdatesFailed,
+    Downloading,
 }
 
 /// The notice showing.
@@ -220,6 +221,11 @@ impl Teams {
         self.show_notice(text, Some(masked.into()), NoticeKind::General);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn notify_loading(&mut self, text: String, masked: impl Into<String>) {
+        self.show_notice(text, Some(masked.into()), NoticeKind::Downloading);
+    }
+
     pub(crate) fn notify_updates_failed(&mut self, text: String, masked: impl Into<String>) {
         self.show_notice(text, Some(masked.into()), NoticeKind::UpdatesFailed);
     }
@@ -301,7 +307,7 @@ impl Teams {
     /// While a save to Downloads is on its way the notice stays, as the
     /// GPUI app holds its toast: what the save ends with replaces it.
     pub(crate) fn notice_over(&mut self, now: f64) -> bool {
-        let over = self.ui.menus.downloads_active == 0 && self.ui.menus.notice.as_ref().is_some_and(|n| n.until <= now + 0.001);
+        let over = !self.has_downloads() && self.ui.menus.notice.as_ref().is_some_and(|n| n.until <= now + 0.001);
         if over {
             self.ui.menus.notice = None;
         }
@@ -359,7 +365,9 @@ pub(crate) fn view_in(s: &Teams, bottom: f32, right: f32) -> Option<El> {
         copy_button(shown, &notice.copy, |s| s.ui.menus.notice.as_mut().map(|n| &mut n.copy))
             .build(k).key("notice-copy")
     });
-    let pill = chrome::notice_pill(&t, "notice", row().gap(10.0).items_center().max_w(560.0).child(words).children(action).children(copy).child(close));
+    let spinner = (notice.kind == NoticeKind::Downloading)
+        .then(|| crate::sidebar::loader(s, "notice-loading", 14.0, &t).a11y_hidden());
+    let pill = chrome::notice_pill(&t, "notice", row().gap(10.0).items_center().max_w(560.0).children(spinner).child(words).children(action).children(copy).child(close));
     Some(row().key("notice-row").pin(Some(0.0), None, Some(right), Some(bottom)).px(16.0).justify_center().transition(chrome::rise()).child(pill))
 }
 

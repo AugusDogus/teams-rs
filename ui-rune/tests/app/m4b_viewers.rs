@@ -264,7 +264,8 @@ fn the_file_header_opens_from_the_keyboard_and_loading_reserves_the_preview_heig
     settle(&mut rt);
     let h = element(&rt, &card_key(0)).rect[3];
     assert!(element(&rt, "preview-loading").rect[3] > 200.0);
-    assert!(texts_under(&rt, &card_key(0)).iter().any(|t| t == "Loading preview…"));
+    assert_eq!(element(&rt, "preview-loading").label.as_deref(), Some("Loading preview"));
+    assert!(!texts_under(&rt, &card_key(0)).iter().any(|t| t == "Loading preview…"));
     rt.update(|s, _| s.m.write().previews.insert(PLAN_URL, FilePreview::Unavailable("Too big".into())));
     settle(&mut rt);
     assert!(rt.find("preview-loading").is_none());

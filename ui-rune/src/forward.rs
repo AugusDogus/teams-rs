@@ -405,9 +405,10 @@ pub fn view(s: &Teams, t: &Look, height: f32) -> Option<El> {
         col().key("forward-failure").px(20.0).pt(10.0).child(alert)
     });
 
-    let submit = Button::new(if state.sending { "Forwarding…" } else { "Forward" })
+    let submit = Button::new("Forward")
         .tone(ButtonTone::Primary)
-        .disabled(state.sending || !ready)
+        .disabled(!ready)
+        .busy(state.sending)
         .on_press(|s: &mut Teams, tx: &mut rune::Tx| s.submit_forward(tx))
         .build(t.paint())
         .key("forward-send");

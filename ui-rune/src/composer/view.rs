@@ -280,12 +280,16 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
     let can_send = c.sending.is_none() && c.has_content();
     // The kit's buttons, kept from the keyboard: a press on one leaves the
     // box typing (`chrome::keeps_focus`).
-    let send = IconButton::new(&icons::SEND).variant(IconButtonVariant::Submit).control_size(ControlSize::Large).side(32.0)
-        .label("Send").help("Send (Enter) · Shift+Enter for a new line")
-        .disabled(!can_send)
-        .on_press(move |s: &mut Teams, tx: &mut Tx| s.send(pane, tx))
-        .build(k);
-    let send = chrome::keeps_focus(send.key("composer-send"));
+    let send = if sending {
+        chrome::keeps_focus(chrome::busy_icon(s, t, "composer-send", "composer-send-loading", (32.0, 15.0), "Sending", None))
+    } else {
+        let send = IconButton::new(&icons::SEND).variant(IconButtonVariant::Submit).control_size(ControlSize::Large).side(32.0)
+            .label("Send").help("Send (Enter) · Shift+Enter for a new line")
+            .disabled(!can_send)
+            .on_press(move |s: &mut Teams, tx: &mut Tx| s.send(pane, tx))
+            .build(k);
+        chrome::keeps_focus(send.key("composer-send"))
+    };
     let gif_open = s.ui.layers.gif_picker.as_ref().is_some_and(|g| g.pane == pane);
     let gif = IconButton::from_el_with(|ink| {
         el().h(15.0).px(3.5).center().radius(4.0).border(1.0, ink)

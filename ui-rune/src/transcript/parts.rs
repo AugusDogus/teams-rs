@@ -161,20 +161,21 @@ pub fn file_chip(file: &FileCard, room: f32, look: &Look) -> El {
 }
 
 /// A file of a message on its way, the `n`th of its files (the GPUI app's
-/// pending card): its name over how its upload stands, "Uploading… N%"
+/// pending card): its name over how its upload stands, "Uploading N%"
 /// over rune-kit's Progress bar while it goes up (`progress`, 0 to 1),
-/// "Uploaded, sharing…" once it is up and its link is being made, plain
-/// "Uploading…" before its upload counts. Nothing to press or save yet.
+/// "Sharing" with an indeterminate bar once it is up and its link is
+/// being made, or "Uploading" with an indeterminate bar before its upload
+/// counts. Nothing to press or save yet.
 pub fn uploading(file: &FileCard, progress: Option<f32>, n: usize, msg: &str, room: f32, look: &Look) -> El {
     let k = &look.kit;
-    let label = match progress {
-        Some(f) if f >= 1.0 => "Uploaded, sharing…".to_owned(),
-        Some(f) => format!("Uploading… {}%", (f * 100.0) as u32),
-        None => "Uploading…".to_owned(),
+    let (label, bar_value) = match progress {
+        Some(f) if f >= 1.0 => ("Sharing".to_owned(), None),
+        Some(f) => (format!("Uploading {}%", (f * 100.0) as u32), Some(f)),
+        None => ("Uploading".to_owned(), None),
     };
     let header = crate::viewers::card::header(file, label.clone(), look)
         .key(format!("upload-{msg}-{n}")).build(k);
-    let bar = progress.map(|f| rune_kit::Progress::new(Some(f)).build(k).key(format!("upload-bar-{msg}-{n}")).label(label));
+    let bar = rune_kit::Progress::new(bar_value).build(k).key(format!("upload-bar-{msg}-{n}")).label(label);
     col()
         .key(format!("file-{msg}-{n}"))
         .mt(6.0)
@@ -185,7 +186,7 @@ pub fn uploading(file: &FileCard, progress: Option<f32>, n: usize, msg: &str, ro
         .fill(k.c.layer_01)
         .border(1.0, k.c.border_base)
         .child(header)
-        .children(bar.map(|bar| col().w_full().px(10.0).pb(8.0).child(bar)))
+        .child(col().w_full().px(10.0).pb(8.0).child(bar))
 }
 
 /// Who has answered a post, the latest first, each once: up to three, by

@@ -371,11 +371,15 @@ fn the_mute_submenu_mutes_the_row_it_was_opened_on() {
 fn the_download_notice_stays_while_the_download_runs() {
     let mut rt = shown(chat(DESIGN_REVIEW));
     rt.update(|s, _| s.download_started("plan.txt"));
-    assert_eq!(rt.state.notice_text(), Some("Downloading plan.txt…"));
+    settle(&mut rt);
+    assert_eq!(rt.state.notice_text(), Some("Downloading plan.txt"));
+    assert!(rt.find("notice-loading").is_some(), "download notice shows a spinner");
     wait(&mut rt, 9.0);
-    assert_eq!(rt.state.notice_text(), Some("Downloading plan.txt…"), "held past its eight seconds");
+    assert_eq!(rt.state.notice_text(), Some("Downloading plan.txt"), "held past its eight seconds");
     rt.update_if(|s, _| s.download_finished(Ok("/fx/Downloads/plan.txt".into())));
+    settle(&mut rt);
     assert_eq!(rt.state.notice_text(), Some("Saved /fx/Downloads/plan.txt"));
+    assert!(rt.find("notice-loading").is_none());
     wait(&mut rt, 8.2);
     assert_eq!(rt.state.notice_text(), None, "then it goes in its own time");
     rt.update(|s, _| s.download_started("notes.vtt"));

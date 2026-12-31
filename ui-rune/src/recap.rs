@@ -132,8 +132,9 @@ impl Teams {
     #[cfg(not(target_arch = "wasm32"))]
     fn download_recording(&mut self, card: &RecordingCard) {
         let href = card.href.clone();
+        let key = crate::downloads::recording_key(&href);
         let name = card.file_name.clone().unwrap_or_else(|| crate::downloads::titled(&card.title, "mp4"));
-        self.save_to_downloads(name, move |client, path| async move {
+        self.save_to_downloads_key(key, name, move |client, path| async move {
             let (_, _, info) = client.share_link_item(&href).await?;
             client.download_to_file(&info.download_url, &path).await?;
             Ok(path)
@@ -144,7 +145,8 @@ impl Teams {
     #[cfg(not(target_arch = "wasm32"))]
     fn download_transcript(&mut self, card: &RecordingCard) {
         let href = card.href.clone();
-        self.save_to_downloads(crate::downloads::titled(&card.title, "vtt"), move |client, path| async move {
+        let key = crate::downloads::transcript_key(&href);
+        self.save_to_downloads_key(key, crate::downloads::titled(&card.title, "vtt"), move |client, path| async move {
             let vtt = client.recording_transcript(&href).await?;
             tokio::fs::write(&path, vtt).await.map_err(|e| anyhow::anyhow!("writing {}: {e}", path.display()))?;
             Ok(path)
@@ -273,7 +275,8 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
         .child(Action::new("Play here").icon(&icons::PLAY).tone(ButtonTone::Primary).on_press(move |s: &mut Teams| s.play_recap_here(&c_here)).build(t.paint()).key("recap-play"));
     #[cfg(not(target_arch = "wasm32"))]
     let actions = actions.child(Action::new("Watch in browser").icon(&icons::GLOBE).on_press(open_in_browser).build(t.paint()).key("recap-watch"));
-    let actions = actions.child(Action::new("Download video").icon(&icons::DOWNLOAD).on_press(move |s: &mut Teams| s.download_recording(&c_video)).build(t.paint()).key("recap-dl-video"));
+    let dl_video_busy = s.is_downloading(&crate::downloads::recording_key(&card.href));
+    let actions = actions.child(Action::new("Download video").icon(&icons::DOWNLOAD).busy(dl_video_busy).on_press(move |s: &mut Teams| s.download_recording(&c_video)).build(t.paint()).key("recap-dl-video"));
     let video_side = if stacked { col().w_full() } else { col().h_full().grow(1.0).shrink() };
     let video_side = video_side
         .min_w(0.0)
@@ -283,9 +286,20 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
         .child(text(note).font(look::META).color(t.tertiary).wrap().w_full());
     let query = s.ui.recaps.search.text.trim().to_lowercase();
     let mut list = col().key("recap-transcript").w_full().px(14.0).py(10.0).gap(12.0);
-    let line = |what: &str, color: Color| text(what).font(look::NOTE).color(color).wrap().w_full();
     match (&r.transcript, s.ui.recaps.transcripts.get(&card.href)) {
-        (Load::Loading, _) => list = list.child(line("Loading the transcript…", t.tertiary)),
+        (Load::Loading, _) => {
+            let mut rows = col().key("recap-loading").role("status").label("Loading transcript").w_full().gap(14.0);
+            for i in 0..4 {
+                let head = row().gap(8.0).items_center()
+                    .child(rune_kit::Skeleton::new().circle(22.0).build(k))
+                    .child(rune_kit::Skeleton::new().size(96.0 + (i % 2) as f32 * 28.0, 12.0).build(k))
+                    .child(rune_kit::Skeleton::new().size(40.0, 10.0).build(k));
+                let body = col().w_full().pl(30.0)
+                    .child(rune_kit::Skeleton::new().height(12.0).lines(2).build(k));
+                rows = rows.child(col().key(format!("recap-skel-{i}")).w_full().gap(6.0).child(head).child(body));
+            }
+            list = list.child(rows);
+        }
         (Load::Failed(why), _) => {
             let why = if t.streamer && why != OFFLINE { "Could not load this transcript. Details hidden in streamer mode." } else { why };
             list = list.child(crate::notice::error_callout(s, why, "recap-error", "recap-error-copy", &t));
@@ -323,7 +337,7 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
                 .items_center()
                 .justify_between()
                 .child(text("Transcript").font(look::TITLE).color(t.text))
-                .child(Action::new("Download").icon(&icons::DOWNLOAD).tone(ButtonTone::GhostMuted).size(ButtonSize::Small).on_press(move |s: &mut Teams| s.download_transcript(&c_vtt)).build(t.paint()).key("recap-dl-vtt")),
+                .child(Action::new("Download").icon(&icons::DOWNLOAD).tone(ButtonTone::GhostMuted).size(ButtonSize::Small).busy(s.is_downloading(&crate::downloads::transcript_key(&card.href))).on_press(move |s: &mut Teams| s.download_transcript(&c_vtt)).build(t.paint()).key("recap-dl-vtt")),
         )
         .child(search);
     let transcript_side = if stacked {

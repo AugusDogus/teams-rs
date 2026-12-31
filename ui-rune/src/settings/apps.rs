@@ -16,14 +16,14 @@ pub(super) enum Submission {
     Idle,
     Reading(Uuid),
     Review(Package),
-    Sending,
+    Sending(Package),
     Submitted,
     Failed(String),
 }
 
 impl Submission {
     pub(super) fn close(&mut self) {
-        if !matches!(self, Self::Sending) {
+        if !matches!(self, Self::Sending(_)) {
             *self = Self::Idle;
         }
     }
@@ -82,13 +82,18 @@ fn blocked(s: &Teams) -> Option<&'static str> {
 }
 
 fn choose(s: &mut Teams, tx: &mut Tx) {
-    if blocked(s).is_some() || matches!(s.ui.settings.submission, Submission::Sending | Submission::Reading(_)) {
+    if blocked(s).is_some()
+        || s.ui.settings.choosing_app
+        || matches!(s.ui.settings.submission, Submission::Sending(_) | Submission::Reading(_))
+    {
         return;
     }
+    s.ui.settings.choosing_app = true;
     let options = FileDialogOptions::new().filter("Teams app package", &["zip"]).confirm_label("Review");
     tx.open_file(options, |s: &mut Teams, result, _| {
+        s.ui.settings.choosing_app = false;
         if s.ui.settings.page != Some(super::SettingsPage::Apps) || blocked(s).is_some()
-            || matches!(s.ui.settings.submission, Submission::Sending | Submission::Reading(_)) {
+            || matches!(s.ui.settings.submission, Submission::Sending(_) | Submission::Reading(_)) {
             return;
         }
         let path = match result {
@@ -120,9 +125,12 @@ fn submit(s: &mut Teams) {
         || !matches!(s.ui.settings.submission, Submission::Review(_)) {
         return;
     }
-    let Submission::Review(package) = std::mem::replace(&mut s.ui.settings.submission, Submission::Sending) else { return };
+    let Submission::Review(mut package) = std::mem::replace(&mut s.ui.settings.submission, Submission::Idle) else { return };
+    let id = package.id;
+    let bytes = std::mem::take(&mut package.bytes);
+    s.ui.settings.submission = Submission::Sending(package);
     s.svc.spawn(move |client| async move {
-        client.submit_app_for_review(package.id, package.bytes).await
+        client.submit_app_for_review(id, bytes).await
     }, |s, result, _| {
         let visible = s.ui.settings.page == Some(super::SettingsPage::Apps);
         s.ui.settings.submission = match result {
@@ -143,19 +151,20 @@ pub(super) fn view(s: &Teams, t: &Look) -> El {
     let p = t.paint();
     let state = &s.ui.settings.submission;
     let permission = blocked(s);
-    let sending = matches!(state, Submission::Sending);
-    let control = if sending || matches!(state, Submission::Reading(_)) {
-        crate::sidebar::loader(s, "app-progress", 16.0, t).role("status")
-            .label(if sending { "Submitting for review" } else { "Checking package" })
-    } else {
-        Button::new("Choose ZIP").icon(&crate::icons::UPLOAD).key("app-choose")
-            .disabled(permission.is_some()).on_press_tx(choose).build(p)
-    };
+    let sending = matches!(state, Submission::Sending(_));
+    let choosing_or_reading = s.ui.settings.choosing_app || matches!(state, Submission::Reading(_));
+    let control = Button::new("Choose ZIP")
+        .icon(&crate::icons::UPLOAD)
+        .key("app-choose")
+        .disabled(permission.is_some() || sending)
+        .busy(choosing_or_reading)
+        .on_press_tx(choose)
+        .build(p);
     let description = permission.unwrap_or("Review a new Teams app package locally, then send it to your organization’s admins for approval.");
     let upload = setting_row(s, t, "row-upload-app", "Submit an app to your org", description, control);
     let section = SettingsSection::new("manage-apps", "Manage your apps").row(upload);
     let section = match state {
-        Submission::Review(package) if permission.is_none() => {
+        Submission::Review(package) | Submission::Sending(package) if permission.is_none() => {
             let fields = [
                 ("app-name", "App", package.name.clone()),
                 ("app-version", "Version", package.version.clone()),
@@ -163,8 +172,8 @@ pub(super) fn view(s: &Teams, t: &Look) -> El {
             ];
             let facts = fields.into_iter().map(|(key, label, value)| FactRow::new(key, label, value).wrap(true).build(p));
             let actions = row().w_full().px(16.0).py(12.0).justify_end().gap(8.0)
-                .child(Button::new("Cancel").key("app-cancel").on_press(|s: &mut Teams| s.ui.settings.submission.close()).build(p))
-                .child(Button::new("Submit for review").key("app-submit").tone(ButtonTone::Primary).on_press(submit).build(p));
+                .child(Button::new("Cancel").key("app-cancel").disabled(sending).on_press(|s: &mut Teams| s.ui.settings.submission.close()).build(p))
+                .child(Button::new("Submit for review").key("app-submit").tone(ButtonTone::Primary).busy(sending).on_press(submit).build(p));
             section.rows(facts).row(actions)
         }
         Submission::Submitted => section.below(Callout::success("app-submitted", "Submitted for admin review")

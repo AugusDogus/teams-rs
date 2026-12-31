@@ -73,10 +73,11 @@ pub fn view(s: &Teams, v: &TextViewer, size: [f32; 2]) -> El {
     if v.truncated {
         actions = actions.child(text("first 256 KB").font(k.ty.text_xsmall).color(k.c.text_faint));
     }
+    let downloading = s.is_downloading(&crate::downloads::shared_key(&file.url));
     let actions = actions
         .child(el().grow(1.0))
         .children((!cfg!(target_arch = "wasm32")).then(|| button("Open in browser", &icons::GLOBE).on_press(move |_: &mut Teams, tx: &mut Tx| open_in_browser(&url, tx)).build(t.paint()).key("text-viewer-open")))
-        .child(button("Download", &icons::DOWNLOAD).on_press(move |s: &mut Teams| s.download_shared_file(&file)).build(t.paint()).key("text-viewer-dl"));
+        .child(button("Download", &icons::DOWNLOAD).busy(downloading).on_press(move |s: &mut Teams| s.download_shared_file(&file)).build(t.paint()).key("text-viewer-dl"));
     let (w, h) = (900.0f32.min(size[0] - 48.0), 700.0f32.min(size[1] - 48.0));
     let content = col().key("text-viewer").w_full().h(h - DIALOG_HEADER).px(16.0).pb(16.0).gap(12.0).child(actions).child(body);
     Dialog::private_title("text-viewer", &v.title, &t, Teams::dismiss_top_layer).width(w).child(content).build(&t)

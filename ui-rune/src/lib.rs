@@ -26,7 +26,6 @@ pub mod desktop;
 #[cfg(target_arch = "wasm32")]
 #[path = "../web/src/desktop.rs"]
 pub mod desktop;
-#[cfg(not(target_arch = "wasm32"))]
 mod downloads;
 mod escape;
 pub mod files;

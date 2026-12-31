@@ -15,8 +15,21 @@ use crate::view::PANE_PAD;
 
 /// Under reduced motion only the opacity cycle runs. Keep the arc still.
 pub fn loader(s: &Teams, key: &str, size: f32, t: &Look) -> El {
-    let reduced = s.m.read().media.reduced_motion();
-    let loader = Loader::new().size(size).paused(reduced).build(&t.kit).key(key);
+    loader_colored(s, key, size, None, t)
+}
+
+/// [`loader`] in a specific ink (white over video, or a filled button's ink).
+pub fn loader_colored(s: &Teams, key: &str, size: f32, color: Option<rune::Color>, t: &Look) -> El {
+    loader_with(s.m.read().media.reduced_motion(), key, size, color, t)
+}
+
+/// [`loader_colored`] when the caller already holds the reduced-motion flag.
+pub fn loader_with(reduced: bool, key: &str, size: f32, color: Option<rune::Color>, t: &Look) -> El {
+    let mut loader = Loader::new().size(size).paused(reduced);
+    if let Some(color) = color {
+        loader = loader.color(color);
+    }
+    let loader = loader.build(&t.kit).key(key);
     if !reduced {
         return loader;
     }
@@ -91,17 +104,20 @@ pub(crate) fn caption(key: &'static str, label: &'static str, t: &Look) -> El {
 /// has the reason). Left empty, it was a black column over the foot's
 /// avatar for the five seconds the first list took (Augie, 2026-12-09).
 fn first_load(s: &Teams, on_its_way: bool, t: &Look) -> El {
-    let note = if on_its_way { "Loading your chats…" } else { "Your chats didn't load. Trying again shortly." };
-    col()
+    let mut area = col()
         .key("sidebar-first-load")
         .w_full()
         .grow(1.0)
         .px(16.0)
         .gap(10.0)
         .items_center()
-        .justify_center()
-        .children(on_its_way.then(|| loader(s, "sidebar-first-loader", 16.0, t)))
-        .child(text(note).key("sidebar-first-load-note").font(look::NOTE).color(t.tertiary).wrap())
+        .justify_center();
+    if on_its_way {
+        area = area.child(loader(s, "sidebar-first-loader", 16.0, t).label("Loading your chats"));
+    } else {
+        area = area.child(text("Your chats didn't load. Trying again shortly.").key("sidebar-first-load-note").font(look::NOTE).color(t.tertiary).wrap());
+    }
+    area
 }
 
 /// A kit icon button: ghost and muted, 24 points, labelled, its tooltip

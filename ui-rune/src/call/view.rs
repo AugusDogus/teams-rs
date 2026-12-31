@@ -62,6 +62,8 @@ fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look, cx: &Cx<Teams
     // A box for the clock as it reads now, room for it to grow (the view
     // runs again when the state changes the words).
     let clock = text(call.clock.get().to_string()).key("call-clock").font(look::META).color(t.tertiary).min_w(72.0).live_text(&call.clock);
+    let connecting = (!matches!(call.status, super::CallStatus::Connected))
+        .then(|| crate::sidebar::loader(s, "call-connecting", 13.0, t).a11y_hidden());
     let pane = s.ui.call_here.pane;
     let side = s.m.read().call.ui.side.map(|which| side::view(s, call, which, t, floating));
     let stage = || {
@@ -93,7 +95,11 @@ fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look, cx: &Cx<Teams
     // 10, painted and hit over its modal overlays, which are ordinary
     // children; rune lets what follows the topmost modal take input.
     floating.extend(popovers::view(s, call, t));
-    let mut toolbar = Toolbar::new().leading(title).leading(clock);
+    let mut toolbar = Toolbar::new().leading(title);
+    if let Some(loader) = connecting {
+        toolbar = toolbar.leading(loader);
+    }
+    toolbar = toolbar.leading(clock);
     let (label, tone) = match call.recording {
         Recording::Off => ("Recording off", StatusTone::Muted),
         Recording::Starting => ("Starting recording…", StatusTone::Muted),

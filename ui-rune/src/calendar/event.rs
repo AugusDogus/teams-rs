@@ -194,9 +194,8 @@ impl Teams {
         if !self.svc.online() {
             return;
         }
-        // (A read already on its way was made before the answer.)
+        // Keep the existing detail visible while the updated roster loads.
         self.m.write().calendar.details_asked.remove(id);
-        self.m.write().calendar.details.remove(id);
         self.ensure_event_detail(id);
     }
 

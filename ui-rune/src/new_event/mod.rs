@@ -17,7 +17,7 @@ mod details;
 mod pickers;
 mod scheduler;
 
-use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
+use chrono::{Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
 use rune::{El, TextEdit};
 use rune_kit::DatePickerState;
 use teams_core::api::Change;
@@ -420,6 +420,10 @@ impl Teams {
             return self.save_sample_event(draft, subject, location, details);
         }
         let body_html = if details.is_empty() { String::new() } else { teams_core::util::compose_html(&details) };
+        let preview_draft = draft.clone();
+        let preview_subject = subject.clone();
+        let preview_location = location.clone();
+        let preview_details = details.clone();
         let fields = EventFields { subject, location, body_html, time_zone: ne::local_time_zone() };
         let what = if draft.invites() { "Sending an invitation" } else { "Saving an event" };
         let went = self.write(
@@ -430,11 +434,12 @@ impl Teams {
                 let optional = resolve(&client, &draft.optional).await?;
                 client.create_event(&draft.to_new_event(fields, required, optional)).await
             },
-            |s: &mut Teams, result, _| {
+            move |s: &mut Teams, result, _| {
                 if let Some(f) = s.ui.layers.new_event_form.as_mut() {
                     f.sending = false;
                 }
-                if result.is_ok() {
+                if let Ok(id) = result {
+                    s.insert_created_event(id, &preview_draft, &preview_subject, &preview_location, &preview_details);
                     s.close_layer(Layer::NewEventForm);
                     s.notify("Event saved");
                     s.calendar_changed();
@@ -449,6 +454,44 @@ impl Teams {
             self.ui.layers.event_picker = None;
             self.ui.new_event.attendee_seq += 1;
         }
+    }
+
+    /// Insert a newly created event locally so the calendar grid updates
+    /// immediately while the background refresh catches up.
+    fn insert_created_event(&mut self, id: String, draft: &NewEventDraft<String>, subject: &str, location: &str, details: &str) {
+        let local_dt = |dt: NaiveDateTime| Local.from_local_datetime(&dt).earliest().or_else(|| Local.from_local_datetime(&dt).latest());
+        let (Some(start), Some(end)) = (local_dt(draft.start), local_dt(draft.end)) else { return };
+        let organizer = self.m.read().me.name.clone();
+        let mut event = teams_model::EventVm {
+            id,
+            subject: subject.to_owned(),
+            location: location.to_owned(),
+            organizer,
+            online: draft.online,
+            start: Some(start),
+            end: Some(end),
+            all_day: draft.all_day,
+            cancelled: false,
+            join_url: None,
+            series: draft.repeat != ne::Repeat::Never,
+            response: Some("Organizer".to_owned()),
+            chat_id: None,
+            body_preview: details.to_owned(),
+            calendar: None,
+            calendar_id: None,
+        };
+        {
+            let c = &mut self.m.write().calendar;
+            let shared = c.calendars.iter().find(|cal| Some(&cal.id) == draft.calendar.as_ref() && !cal.is_default_calendar).cloned();
+            if let Some(cal) = shared {
+                event.calendar = Some(cal.name);
+                event.calendar_id = Some(cal.id);
+                c.shared.push(event);
+            } else {
+                c.own.push(event);
+            }
+        }
+        self.merge_events();
     }
 
     /// The form closed: its fields let the keyboard go.

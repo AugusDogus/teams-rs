@@ -174,7 +174,7 @@ fn picture(s: &Teams, _camera: &SettingsCamera, background: &teams_model::call::
         Some(video) => frame.child(video.key("settings-camera-video")),
         #[cfg(not(target_arch = "wasm32"))]
         Some(surface) => frame.child(rune::el().key("settings-camera-video").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).native_surface(&surface, rune::SurfaceFit::Fill)),
-        None => frame.child(text("Starting the camera…").key("settings-camera-starting").font(look::SMALL).color(t.tertiary)),
+        None => frame.child(crate::sidebar::loader(s, "settings-camera-starting", 20.0, t).label("Starting camera")),
     };
     frame = frame.children(crate::call::prejoin::background_pill(s, background, false, t));
     #[cfg(feature = "calls")]

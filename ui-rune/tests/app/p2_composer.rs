@@ -287,11 +287,11 @@ fn a_file_going_up_shows_how_far_then_that_it_is_being_shared() {
     let mut rt = scene("upload");
     let id = rt.state.m.read().panes[Pane::Main.ix()].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.pending).map(|m| m.id.clone())).unwrap_or_default();
     let label = format!("upload-{id}-0");
-    assert_eq!(element(&rt, &label).description.as_deref(), Some("Uploading… 40%"));
-    assert!(texts_in(&rt, &label).iter().any(|line| line == "Uploading… 40%"));
+    assert_eq!(element(&rt, &label).description.as_deref(), Some("Uploading 40%"));
+    assert!(texts_in(&rt, &label).iter().any(|line| line == "Uploading 40%"));
     // rune-kit's Progress, 40% of the way along its track, saying so.
     let bar = element(&rt, &format!("upload-bar-{id}-0"));
-    assert_eq!((bar.role, bar.label.as_deref()), ("progressbar", Some("Uploading… 40%")));
+    assert_eq!((bar.role, bar.label.as_deref()), ("progressbar", Some("Uploading 40%")));
     let in_bar = |key: &str| {
         rt.elements().into_iter().find(|e| e.path.starts_with(&format!("{}/", bar.path)) && e.key.as_deref() == Some(key)).map(|e| e.rect).unwrap_or_else(|| panic!("no {key} in the bar"))
     };
@@ -302,8 +302,10 @@ fn a_file_going_up_shows_how_far_then_that_it_is_being_shared() {
     done.store(total, Ordering::Relaxed);
     rt.frame(0.2);
     rt.frame(1.0 / 60.0);
-    assert_eq!(element(&rt, &label).description.as_deref(), Some("Uploaded, sharing…"));
-    assert!(texts_in(&rt, &label).iter().any(|line| line == "Uploaded, sharing…"));
+    assert_eq!(element(&rt, &label).description.as_deref(), Some("Sharing"));
+    assert!(texts_in(&rt, &label).iter().any(|line| line == "Sharing"));
+    let sharing_bar = element(&rt, &format!("upload-bar-{id}-0"));
+    assert_eq!((sharing_bar.role, sharing_bar.label.as_deref()), ("progressbar", Some("Sharing")));
     assert!(rt.find(&format!("file-dl-{id}-0")).is_none(), "nothing to save yet");
     let sent = id.clone();
     rt.update_if(move |s, _| s.on_sent(Pane::Main, &sent, Ok(DESIGN_REVIEW.to_owned())));
@@ -342,8 +344,8 @@ fn switching_chats_mid_upload_preserves_the_pending_message_and_live_progress() 
     let label = format!("upload-{id}-0");
     assert!(rt.state.composer(Pane::Main).sending.is_some(), "in-flight send restored");
     assert!(!rt.state.composer(Pane::Main).uploads.is_empty(), "upload counter restored");
-    assert_eq!(element(&rt, &label).description.as_deref(), Some("Uploading… 75%"));
-    assert!(texts_in(&rt, &label).iter().any(|line| line == "Uploading… 75%"));
+    assert_eq!(element(&rt, &label).description.as_deref(), Some("Uploading 75%"));
+    assert!(texts_in(&rt, &label).iter().any(|line| line == "Uploading 75%"));
 
     let sent = id.clone();
     rt.update_if(move |s, _| s.on_sent(Pane::Main, &sent, Ok(DESIGN_REVIEW.to_owned())));

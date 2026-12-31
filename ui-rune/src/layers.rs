@@ -260,6 +260,12 @@ impl Teams {
         if layer == Layer::NewEventForm && self.ui.layers.new_event_form.as_ref().is_some_and(|f| f.sending) {
             return;
         }
+        if layer == Layer::NewSectionDialog && self.ui.layers.new_section_dialog.as_ref().is_some_and(|d| d.creating) {
+            return;
+        }
+        if layer == Layer::AddMemberDialog && self.ui.layers.add_member_dialog.as_ref().is_some_and(|d| d.adding) {
+            return;
+        }
         #[cfg(target_arch = "wasm32")]
         if layer == Layer::VideoPlayer && self.return_to_recording() {
             return;

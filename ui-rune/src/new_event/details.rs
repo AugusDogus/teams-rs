@@ -150,13 +150,7 @@ pub fn menu_button(s: &Teams, key: &str, glyph: Option<&'static rune::Icon>, lab
 /// The same Save or Send action in the compact form, details and scheduler.
 pub fn primary_button(form: &NewEventForm, t: &Look) -> El {
     let invites = !cfg!(target_arch = "wasm32") && form.draft.invites();
-    let label = if form.sending {
-        if invites { "Sending…" } else { "Saving…" }
-    } else if invites {
-        "Send"
-    } else {
-        "Save"
-    };
+    let label = if invites { "Send" } else { "Save" };
     let mut button = Action::new(label);
     if invites {
         button = button.icon(&icons::SEND);
@@ -165,7 +159,7 @@ pub fn primary_button(form: &NewEventForm, t: &Look) -> El {
     }
     button
         .tone(ButtonTone::Primary)
-        .disabled(form.sending)
+        .busy(form.sending)
         .rolling("ev-send-label")
         .on_press(|s: &mut Teams| s.send_new_event())
         .build(t.paint())

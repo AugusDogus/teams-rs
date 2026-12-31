@@ -230,10 +230,9 @@ impl Teams {
     }
 }
 
-/// A kit button with its glyph, dimmed and pressing nothing while
-/// `busy`.
+/// A button with its glyph, showing a spinner while `busy`.
 fn button(glyph: &'static rune::Icon, label: &str, busy: bool) -> Button {
-    Button::new(label).icon(glyph).disabled(busy)
+    Button::new(label).icon(glyph).busy(busy)
 }
 
 const HIDDEN_IMPORT_ERROR: &str = "Could not import the theme. Details hidden in streamer mode.";
@@ -247,7 +246,7 @@ pub fn view(s: &Teams, d: &AddThemeDialog) -> El {
         Keep::Saved => "Import a VS Code theme or find one on Open VSX. Themes are saved with your preferences.",
         Keep::ThisWindow(_) => "Import a VS Code theme or find one on Open VSX. Themes added here last as long as this window: it doesn't save preferences.",
     };
-    let import = button(&icons::UPLOAD, if d.importing { "Importing…" } else { "Import VS Code theme" }, d.importing)
+    let import = button(&icons::UPLOAD, "Import VS Code theme", d.importing)
         .on_press(|s: &mut Teams, tx: &mut Tx| s.import_theme_file(tx))
         .build(t.paint())
         .key("import-theme");
@@ -259,10 +258,10 @@ pub fn view(s: &Teams, d: &AddThemeDialog) -> El {
         Some(_) if t.streamer => field_error(t.paint(), "add-theme-message", Some(HIDDEN_IMPORT_ERROR)),
         why => field_error(t.paint(), "add-theme-message", why.as_deref()),
     };
-    let status = |key: &str, words: &str, color: rune::Color| col().key(key).py(6.0).child(text(words).font(k.ty.ui).color(color).wrap().w_full());
+    let searching = matches!(s.ui.settings.vsx, ThemeSearch::Loading);
     let results: Vec<El> = match &s.ui.settings.vsx {
         ThemeSearch::Idle => Vec::new(),
-        ThemeSearch::Loading => vec![status("vsx-loading", "Searching Open VSX…", c.text_faint)],
+        ThemeSearch::Loading => vec![row().key("vsx-loading").w_full().py(16.0).center().child(crate::sidebar::loader(s, "vsx-loading-spinner", 16.0, &t).label("Searching Open VSX"))],
         ThemeSearch::Error(e) => vec![field_error(t.paint(), "vsx-error", Some(if t.streamer { "Theme search failed. Try again." } else { e }))],
         ThemeSearch::Ready(list) if list.is_empty() => vec![anomaly_rune_ui::EmptyState::new("vsx-none", k.glyph.search, "No theme extensions match that.").build(t.paint())],
         ThemeSearch::Ready(list) => list.iter().map(|ext| extension_row(&t, d, ext)).collect(),
@@ -281,7 +280,7 @@ pub fn view(s: &Teams, d: &AddThemeDialog) -> El {
         .key("vsx-field")
         .grow(1.0)
         .min_w(0.0);
-    let search = button(&icons::SEARCH, "Search", false).on_press(|s: &mut Teams| s.search_themes()).build(t.paint()).key("vsx-search");
+    let search = button(&icons::SEARCH, "Search", searching).on_press(|s: &mut Teams| s.search_themes()).build(t.paint()).key("vsx-search");
     let community = col()
         .w_full()
         .gap(8.0)
@@ -300,6 +299,7 @@ fn extension_row(t: &Look, d: &AddThemeDialog, ext: &Extension) -> El {
     let k = &t.kit;
     let key = format!("{}/{}", ext.namespace, ext.name);
     let busy = d.installing.as_deref() == Some(key.as_str());
+    let other_busy = d.installing.is_some() && !busy;
     let title = if ext.display_name.is_empty() { ext.name.clone() } else { ext.display_name.clone() };
     let mut details = format!("{key} · {} downloads", ext.downloads);
     if !ext.description.is_empty() {
@@ -307,10 +307,11 @@ fn extension_row(t: &Look, d: &AddThemeDialog, ext: &Extension) -> El {
         details.push_str(&ext.description);
     }
     let pick = ext.clone();
-    let add = Button::new(if busy { "Adding…" } else { "Add" })
+    let add = Button::new("Add")
         .icon(&icons::PLUS)
         .size(ButtonSize::Small)
-        .disabled(busy)
+        .disabled(other_busy)
+        .busy(busy)
         .on_press(move |s: &mut Teams| s.install_extension(pick.clone()))
         .build(t.paint())
         .key(format!("vsx-add-{key}"));

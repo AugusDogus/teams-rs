@@ -178,7 +178,7 @@ pub fn view(s: &Teams, m: &OrgModal, height: f32) -> El {
     let body = match (m.tab, card) {
         (OrgTab::Organization, _) => chart(s, m, &t),
         (OrgTab::Overview, Some(c)) => col().px(2.0).py(10.0).child(super::card_body(s, &uid, c, &t)),
-        (OrgTab::Overview, None) => loading(s, m, model.cards.loading.contains(&uid), "Looking them up…", &t),
+        (OrgTab::Overview, None) => loading(s, m, model.cards.loading.contains(&uid), "Loading profile", &t),
     };
     // The room the window leaves under the dialog's head, the person and
     // the tabs.
@@ -204,9 +204,9 @@ fn set_tab(s: &mut Teams, tab: OrgTab) {
 /// while it is on its way; once nothing is (offline, or it failed, which
 /// the log has), that it didn't load.
 fn loading(s: &Teams, m: &OrgModal, waiting: bool, note: &str, t: &Look) -> El {
-    let r = row().key("org-loading").px(28.0).py(28.0).gap(8.0).items_center();
+    let r = row().key("org-loading").px(28.0).py(28.0).center();
     if waiting {
-        r.child(crate::sidebar::loader(s, "org-spinner", 13.0, t)).child(text(note).font(LINE).color(t.tertiary))
+        r.child(crate::sidebar::loader(s, "org-spinner", 16.0, t).label(note))
     } else {
         super::unavailable(s, &m.person.0, &m.person.1, m.tab, t)
     }
@@ -235,7 +235,7 @@ fn chart(s: &Teams, m: &OrgModal, t: &Look) -> El {
     let nav_row = row().px(16.0).py(10.0).gap(4.0).child(home).child(back).child(forward);
     let Some(org) = model.cards.orgs.get(&m.person.0) else {
         let waiting = model.cards.loading.contains(&format!("org:{}", m.person.0));
-        return col().w_full().child(nav_row).child(loading(s, m, waiting, "Loading the org chart…", t));
+        return col().w_full().child(nav_row).child(loading(s, m, waiting, "Loading organization chart", t));
     };
     let connector = || el().w(1.0).h(16.0).fill(t.border_strong);
     let mut column = col().w_full().items_center().px(16.0).pb(8.0);

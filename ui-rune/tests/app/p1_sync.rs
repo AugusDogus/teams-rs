@@ -383,8 +383,8 @@ fn an_empty_sidebar_says_why_only_offline() {
     rt.update(|s, _| s.load_updates(false));
     rt.frame(1.0 / 60.0);
     assert!(rt.find("sidebar-note").is_none());
-    assert_eq!(testing::element(&rt, "sidebar-first-load-note").text.as_deref(), Some("Loading your chats…"));
-    assert!(rt.find("sidebar-first-loader").is_some());
+    assert!(rt.find("sidebar-first-load-note").is_none());
+    assert_eq!(testing::element(&rt, "sidebar-first-loader").label.as_deref(), Some("Loading your chats"));
     rt.frame(0.3);
     rt.frame(1.0 / 60.0);
     assert!(rt.find("sidebar-loading").is_none(), "one loader, not the header's too");

@@ -85,6 +85,7 @@ impl Teams {
         let Some(version) = self.folders_version("Moving a chat to a section") else { return };
         let current = self.section_of(id);
         let Some(actions) = teams_model::folders::move_actions(current.as_deref(), section.as_deref(), id) else { return };
+        self.move_chat_row(id, section.as_deref(), 0);
         self.folder_actions("Moving a chat to a section", version, actions);
     }
 
@@ -92,35 +93,45 @@ impl Teams {
     /// its chat inside, taken out of the section it was in (the GPUI app's
     /// `create_section`).
     pub fn create_section(&mut self) {
+        let Some((conv, creating)) = self.ui.layers.new_section_dialog.as_ref().map(|d| (d.conv.clone(), d.creating)) else { return };
+        if creating {
+            return;
+        }
         let name = self.ui.menus.section.text.trim().to_owned();
         if name.is_empty() {
             return self.notify("Give the section a name first.".to_owned());
         }
-        let Some(conv) = self.ui.layers.new_section_dialog.as_ref().map(|d| d.conv.clone()) else { return };
         // Before the tree has come the dialog stays, the name in it kept,
-        // as the GPUI app's does; it closes once the request goes or the
+        // as the GPUI app's does; it closes once the section lands or the
         // gate holds it.
         if self.held(Change::Other).is_none() && self.m.read().folders.is_none() {
             return self.notify(NOT_LOADED);
         }
-        self.close_layer(crate::layers::Layer::NewSectionDialog);
         #[cfg(target_arch = "wasm32")]
         if !self.svc.online() {
+            self.close_layer(crate::layers::Layer::NewSectionDialog);
             let id = format!("fx-section-{}", self.m.read().sidebar.folders.len());
             self.m.write().sidebar.folders.push(teams_model::FolderVm { id: id.clone(), name, chats: Vec::new() });
             return self.move_chat_row(&conv, Some(&id), 0);
         }
-        let Some(version) = self.folders_version("Making a section") else { return };
+        let Some(version) = self.folders_version("Making a section") else {
+            self.close_layer(crate::layers::Layer::NewSectionDialog);
+            return;
+        };
         let previous = self.section_of(&conv);
         let asked = conv.clone();
-        self.write(
+        let went = self.write(
             "Making a section",
             Change::Other,
             move |client| async move { client.create_folder(version, &name, &asked).await },
             move |s: &mut Teams, result, _| {
+                if let Some(d) = s.ui.layers.new_section_dialog.as_mut() {
+                    d.creating = false;
+                }
                 let Ok(made) = result else { return true };
                 let version = made.folder_hierarchy_version;
                 s.merge_folders(made);
+                s.close_layer(crate::layers::Layer::NewSectionDialog);
                 match previous {
                     Some(from) => {
                         let out = vec![serde_json::json!({ "action": "RemoveItem", "folderId": from, "itemId": conv })];
@@ -131,6 +142,13 @@ impl Teams {
                 true
             },
         );
+        if went {
+            if let Some(d) = self.ui.layers.new_section_dialog.as_mut() {
+                d.creating = true;
+            }
+        } else {
+            self.close_layer(crate::layers::Layer::NewSectionDialog);
+        }
     }
 
     /// A chat dragged onto a row (the GPUI app's `drop_chat`): reordered

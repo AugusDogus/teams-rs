@@ -196,6 +196,10 @@ pub fn view(s: &Teams, t: &Look) -> El {
             button.variant(ButtonVariant::GhostMuted).control_size(ControlSize::Regular).on_press(move |s: &mut Teams| s.open_files_folder(depth + 1, None)).build(k).key(key)
         });
     }
+    let loading = matches!(panel.listing, Listing::Loading);
+    if loading && !panel.entries.is_empty() {
+        crumbs = crumbs.child(crate::sidebar::loader(s, "files-loading", 14.0, t).ml(6.0));
+    }
     let mut list = col().key("files-list").role("list").label("Files and folders").w_full().px(8.0).py(6.0);
     match &panel.listing {
         // What failed, whole (the service's answer with it), wrapped and
@@ -207,7 +211,7 @@ pub fn view(s: &Teams, t: &Look) -> El {
         }
         Listing::Loading if panel.entries.is_empty() => {
             let spinner = crate::sidebar::loader(s, "files-loading", 13.0, t);
-            list = list.child(row().px(10.0).py(12.0).gap(8.0).items_center().child(spinner).child(text("Listing files…").font(k.ty.ui).color(k.c.text_faint)));
+            list = list.child(row().px(10.0).py(12.0).items_center().child(spinner));
         }
         Listing::Listed if panel.entries.is_empty() => {
             list = list.child(anomaly_rune_ui::EmptyState::new("files-note", &icons::FOLDER, "This folder is empty.").build(t.paint()));
@@ -219,6 +223,7 @@ pub fn view(s: &Teams, t: &Look) -> El {
             list = list.child(entry_row(entry, t));
         }
     }
+    let list = if loading && !panel.entries.is_empty() { list.inert() } else { list };
     let scroller = col().key("files-scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(list);
     let scroller = crate::scrollbar::watch(s, crate::scrollbar::Surface::Plain(crate::scrollbar::Plain::Files), scroller);
     col().key("files").w_full().grow(1.0).min_h(0.0).child(crumbs).child(rune_kit::Divider::horizontal().build(k)).child(scroller)

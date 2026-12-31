@@ -26,7 +26,7 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use rune::{El, GrowthSpec, ScrollSpec, Tx, col, row as hrow, text};
+use rune::{El, GrowthSpec, ScrollSpec, Tx, col, row as hrow};
 
 pub use copy::CopyBook;
 pub use jump::{CONTEXT as JUMP_CONTEXT, Flash, Jump};
@@ -34,7 +34,7 @@ pub use parts::{reaction_face, repliers};
 pub use receipts::{Reads, Receipt, SeenHover, receipt};
 pub use typing::{Typing, TypingLine};
 
-use crate::look::{self, Look};
+use crate::look::Look;
 use crate::state::{History, Pane, Teams};
 use crate::sync::OLDER_WITHIN;
 
@@ -260,7 +260,6 @@ pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
     let typing = s.m.read().typing.line(&conv.id, s.ui.clock.now());
     let body = match &conv.history {
         History::NotCached => {
-            let note = |words: String| text(words).font(look::NOTE).color(t.tertiary).wrap().selectable(true).selection_color(t.selection);
             let words = match (&conv.net.failed, s.svc.online()) {
                 (Some(failed), _) => {
                     let message = if t.streamer {
@@ -276,7 +275,7 @@ pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
                     };
                     crate::notice::error_callout(s, &message, "messages-error", key, &t)
                 }
-                (None, true) => note("Loading messages…".into()),
+                (None, true) => crate::sidebar::loader(s, "transcript-loading", 20.0, &t).label("Loading messages"),
                 (None, false) => anomaly_rune_ui::EmptyState::new("uncached-chat", &crate::icons::MESSAGE_SQUARE, "No messages cached for this chat.")
                     .description("Open it in the live app to load messages.").build(t.paint()),
             };

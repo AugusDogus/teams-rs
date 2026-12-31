@@ -130,7 +130,7 @@ fn video_panel(s: &Teams, call: &ActiveCall, _panel: &VideoPanel, t: &Look) -> E
         Some(frame) => picture.child(frame.key("call-video-surface")),
         #[cfg(not(target_arch = "wasm32"))]
         Some(surface) => picture.child(rune::el().key("call-video-surface").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).native_surface(&surface, rune::SurfaceFit::Fill)),
-        None => picture.child(text("Starting the camera…").key("call-video-starting").font(look::SMALL).color(t.tertiary)),
+        None => picture.child(crate::sidebar::loader(s, "call-video-starting", 18.0, t).label("Starting camera")),
     };
     picture = picture.children(crate::call::prejoin::background_pill(s, &s.camera_background(), false, t));
     if !sending {

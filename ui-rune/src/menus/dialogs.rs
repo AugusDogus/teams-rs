@@ -27,6 +27,7 @@ pub struct RenameDialog {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewSectionDialog {
     pub conv: String,
+    pub creating: bool,
 }
 
 pub(super) const DEFAULT_HISTORY_DAYS: u32 = 7;
@@ -39,6 +40,7 @@ pub struct AddMemberDialog {
     pub conv: String,
     pub person: Person,
     pub history: HistoryShare,
+    pub adding: bool,
 }
 
 /// The official client's choice when adding people: none of the chat's
@@ -88,6 +90,27 @@ impl Teams {
         self.ui.layers.rename_dialog = Some(RenameDialog { conv: conv.to_owned(), inline });
     }
 
+    /// Update a group's local title or member list across sidebar and open panes.
+    pub(crate) fn update_local_group(&mut self, conv: &str, update: impl FnOnce(&mut teams_model::ChatVm)) {
+        let mut model = self.m.write();
+        let sidebar = &mut model.sidebar;
+        let Some(chat) = sidebar.folders.iter_mut().flat_map(|f| &mut f.chats).chain(&mut sidebar.recent).find(|c| c.id == conv) else { return };
+        update(chat);
+        chat.members_label = teams_model::vm::members_label(&chat.member_ids, &sidebar.names).unwrap_or_default();
+        if !chat.titled {
+            chat.title = if chat.members_label.is_empty() { "Group chat".into() } else { chat.members_label.clone() };
+        }
+        let title = chat.title.clone();
+        for p in &mut model.panes {
+            if let Some(open) = p.conv.as_mut().filter(|c| c.id == conv) {
+                open.title.clone_from(&title);
+                p.rev += 1;
+            }
+        }
+        drop(model);
+        self.refresh_sidebar();
+    }
+
     /// Save the dialog's name (empty takes the name away).
     pub fn rename_group(&mut self) {
         let Some(RenameDialog { conv, .. }) = self.ui.layers.rename_dialog.take() else { return };
@@ -99,24 +122,44 @@ impl Teams {
                 chat.title = topic;
             });
         }
-        self.write("Naming a group", Change::Other, move |client| async move { client.set_topic(&conv, &topic).await }, |s: &mut Teams, _, _| {
+        let previous = self.m.read().sidebar.find(&conv).map(|c| (c.titled, c.title.clone()));
+        let (conv_req, conv_done, topic_req) = (conv.clone(), conv.clone(), topic.clone());
+        let went = self.write("Naming a group", Change::Other, move |client| async move { client.set_topic(&conv_req, &topic_req).await }, move |s: &mut Teams, result, _| {
+            if result.is_err()
+                && let Some((titled, title)) = previous
+            {
+                s.update_local_group(&conv_done, |chat| {
+                    chat.titled = titled;
+                    chat.title = title;
+                });
+            }
             s.after_membership_change();
             true
         });
+        if went {
+            self.update_local_group(&conv, |chat| {
+                chat.titled = !topic.is_empty();
+                chat.title = topic;
+            });
+        }
     }
 
     /// Ask how much history `person` is to see before adding them to
     /// `conv` (the palette's pick in its Add people mode).
     pub fn open_add_member_dialog(&mut self, conv: String, person: Person) {
         self.ui.menus.history_days = NumberFieldState::new(Some(f64::from(DEFAULT_HISTORY_DAYS)));
-        self.ui.layers.add_member_dialog = Some(AddMemberDialog { conv, person, history: HistoryShare::None });
+        self.ui.layers.add_member_dialog = Some(AddMemberDialog { conv, person, history: HistoryShare::None, adding: false });
     }
 
     /// Add the dialog's person with the history chosen.
     pub fn add_member(&mut self) {
-        let Some(AddMemberDialog { conv, person, history }) = self.ui.layers.add_member_dialog.take() else { return };
+        let Some((conv, person, history, adding)) = self.ui.layers.add_member_dialog.as_ref().map(|d| (d.conv.clone(), d.person.clone(), d.history, d.adding)) else { return };
+        if adding {
+            return;
+        }
         #[cfg(target_arch = "wasm32")]
         if !self.svc.online() {
+            self.ui.layers.add_member_dialog = None;
             return self.update_sample_group(&conv, |chat| {
                 if !chat.member_ids.contains(&person.object_id) {
                     chat.member_ids.push(person.object_id);
@@ -125,11 +168,36 @@ impl Teams {
         }
         let share = history.share_history_time();
         let name = if self.m.read().prefs.streamer_mode { teams_model::streamer::scramble(&person.display_name) } else { person.display_name.clone() };
+        let person_id = person.object_id.clone();
         let ids = vec![person.object_id];
-        self.write("Adding someone to a chat", Change::Other, move |client| async move { client.add_members(&conv, &ids, share).await }, move |s: &mut Teams, result, _| {
+        let (conv_req, conv_done) = (conv.clone(), conv);
+        let went = self.write("Adding someone to a chat", Change::Other, move |client| async move { client.add_members(&conv_req, &ids, share).await }, move |s: &mut Teams, result, _| {
+            let close = result.is_ok() || result.as_ref().is_err_and(|e| e.downcast_ref::<teams_core::api::Refused>().is_some());
+            if result.is_ok() {
+                s.update_local_group(&conv_done, |chat| {
+                    if !chat.member_ids.contains(&person_id) {
+                        chat.member_ids.push(person_id);
+                    }
+                });
+            }
+            if close {
+                if let Some(d) = s.ui.layers.add_member_dialog.as_mut() {
+                    d.adding = false;
+                }
+                s.close_layer(Layer::AddMemberDialog);
+            } else if let Some(d) = s.ui.layers.add_member_dialog.as_mut() {
+                d.adding = false;
+            }
             s.membership_changed(result, format!("Added {name}"), || format!("Couldn't add {name}"));
             true
         });
+        if went {
+            if let Some(d) = self.ui.layers.add_member_dialog.as_mut() {
+                d.adding = true;
+            }
+        } else {
+            self.ui.layers.add_member_dialog = None;
+        }
     }
 
     fn set_history(&mut self, history: HistoryShare) {
@@ -145,7 +213,7 @@ impl Teams {
     pub fn open_new_section_dialog(&mut self, conv: &str) {
         self.ui.menus.section = rune::TextEdit::new("");
         self.ui.menus.section.focused = true;
-        self.ui.layers.new_section_dialog = Some(NewSectionDialog { conv: conv.to_owned() });
+        self.ui.layers.new_section_dialog = Some(NewSectionDialog { conv: conv.to_owned(), creating: false });
     }
 
 }
@@ -165,9 +233,9 @@ fn field(edit: &rune::TextEdit, key: &str, placeholder: &str, lens: fn(&mut Team
     col().w_full().px(16.0).child(input)
 }
 
-fn cancel_and(panel: ModalPanel, t: &Look, key: &str, primary: &str, label: &str, act: fn(&mut Teams)) -> ModalPanel {
-    let cancel = Button::new("Cancel").tone(ButtonTone::Ghost).on_press(Teams::dismiss_top_layer).build(t.paint()).key(format!("{key}-cancel"));
-    let go = Button::new(label).tone(ButtonTone::Primary).on_press(act).build(t.paint()).key(format!("{key}-{primary}"));
+fn cancel_and(panel: ModalPanel, t: &Look, key: &str, primary: &str, label: &str, act: fn(&mut Teams), busy: bool) -> ModalPanel {
+    let cancel = Button::new("Cancel").tone(ButtonTone::Ghost).disabled(busy).on_press(Teams::dismiss_top_layer).build(t.paint()).key(format!("{key}-cancel"));
+    let go = Button::new(label).tone(ButtonTone::Primary).busy(busy).on_press(act).build(t.paint()).key(format!("{key}-{primary}"));
     panel.button(cancel).button(go)
 }
 
@@ -206,7 +274,7 @@ pub fn rename_view(s: &Teams) -> El {
     let panel = ModalPanel::new("rename-dialog", "Name the group", ModalWidth::Narrow)
         .description(note)
         .body(field(&s.ui.menus.rename, "rename-field", "Group name", |s| &mut s.ui.menus.rename, Teams::rename_group, &t));
-    chrome::form(&t, "rename", cancel_and(panel, &t, "rename", "save", "Save", Teams::rename_group))
+    chrome::form(&t, "rename", cancel_and(panel, &t, "rename", "save", "Save", Teams::rename_group, false))
 }
 
 /// "New section".
@@ -214,10 +282,11 @@ pub fn new_section_view(s: &Teams, d: &NewSectionDialog) -> El {
     let model = s.m.read();
     let t = Look::current();
     let title = model.sidebar.title_of(&d.conv).unwrap_or_default();
+    let body = field(&s.ui.menus.section, "section-field", "Section name", |s| &mut s.ui.menus.section, Teams::create_section, &t);
     let panel = ModalPanel::new("new-section-dialog", "New section", ModalWidth::Narrow)
         .description(format!("{} will be the first chat in it.", t.shown(title)))
-        .body(field(&s.ui.menus.section, "section-field", "Section name", |s| &mut s.ui.menus.section, Teams::create_section, &t));
-    chrome::form(&t, "new-section", cancel_and(panel, &t, "section", "create", "Create", Teams::create_section))
+        .body(if d.creating { body.inert() } else { body });
+    chrome::form_busy(&t, "new-section", cancel_and(panel, &t, "section", "create", "Create", Teams::create_section, d.creating), d.creating)
 }
 
 /// "Add … to the chat": how much of its history they see. The three
@@ -255,8 +324,9 @@ pub fn add_member_view(d: &AddMemberDialog, history_days: &NumberFieldState) -> 
         .build(k)
         .key("hist-count");
     let days_label = text("Days of chat history").font(k.ty.ui).color(k.c.text_base);
+    let body = col().px(16.0).gap(8.0).child(history).child(row().gap(10.0).items_center().child(days_label).child(count));
     let panel = ModalPanel::new("add-member-dialog", format!("Add {} to the chat", t.shown(&d.person.display_name)), ModalWidth::Narrow)
         .description("How much of the chat's history should they see?")
-        .body(col().px(16.0).gap(8.0).child(history).child(row().gap(10.0).items_center().child(days_label).child(count)));
-    chrome::form(&t, "add-member", cancel_and(panel, &t, "add-member", "add", "Add", Teams::add_member))
+        .body(if d.adding { body.inert() } else { body });
+    chrome::form_busy(&t, "add-member", cancel_and(panel, &t, "add-member", "add", "Add", Teams::add_member, d.adding), d.adding)
 }

@@ -327,9 +327,9 @@ pub fn view(s: &Teams) -> Option<El> {
         }
         _ => None,
     };
-    let cancel = Button::new("Cancel").tone(ButtonTone::Ghost).on_press(Teams::cancel_new_custom_emoji).build(t.paint());
-    let add = Button::new(if new.busy { "Adding…" } else if preview { "Upload to org" } else { "Add" })
-        .tone(ButtonTone::Primary).disabled(new.busy || name_error.is_some())
+    let cancel = Button::new("Cancel").tone(ButtonTone::Ghost).disabled(new.busy).on_press(Teams::cancel_new_custom_emoji).build(t.paint());
+    let add = Button::new(if preview { "Upload to org" } else { "Add" })
+        .tone(ButtonTone::Primary).disabled(name_error.is_some()).busy(new.busy)
         .on_press(|s: &mut Teams| s.add_custom_emoji()).build(t.paint());
     let warning = if preview {
         "Everyone in your organization will see this emoji. You may need an admin to delete it."

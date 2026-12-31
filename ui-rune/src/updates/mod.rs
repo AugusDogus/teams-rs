@@ -125,13 +125,15 @@ impl Status {
             }
         };
         let status = match &self.view {
-            View::Starting | View::Checking => UpdateStatus::Checking,
+            View::Starting | View::Checking => return pane.update(UpdateStatus::Checking)
+                .update_detail("Checking for updates").on_update(check),
             View::Idle => return pane.update(UpdateStatus::UpToDate).update_detail("Automatic checks enabled").on_update(check),
             View::Disabled => UpdateStatus::Disabled { reason: "Unavailable for this installation".into() },
             View::UpToDate | View::Installed(_) => UpdateStatus::UpToDate,
-            View::Downloading(_) => UpdateStatus::Downloading,
+            View::Downloading(_) => return pane.update(UpdateStatus::Downloading)
+                .update_detail("Downloading update").update_action_label("Update").on_update(check),
             View::Installing(version) => return pane.update(UpdateStatus::Disabled { reason: format!("Installing version {version}") })
-                .update_action_label("Restarting…"),
+                .update_action_label(RESTART).update_action_busy(true),
             View::Ready(version) => {
                 if let Some(reason) = restart_hold(s) {
                     return pane.update(UpdateStatus::Disabled { reason: reason.into() }).update_action_label(RESTART);
@@ -164,7 +166,7 @@ fn restart_hold(s: &crate::Teams) -> Option<&'static str> {
     if s.ui.settings.submitting_app() {
         return Some("Wait for the app submission to finish.");
     }
-    if s.ui.menus.downloads_active > 0 {
+    if s.has_downloads() {
         return Some("Wait for the download to finish.");
     }
     for composer in &s.ui.composer {
@@ -188,6 +190,15 @@ fn restart_hold(s: &crate::Teams) -> Option<&'static str> {
 
 pub(crate) fn sidebar(s: &crate::Teams, t: &crate::look::Look, side: f32) -> Option<rune::El> {
     let status = s.ui.settings.updater.as_ref()?;
+    if let View::Installing(version) = &status.view {
+        let tip = format!("Installing Teams {version}");
+        return Some(
+            crate::chrome::busy_icon(s, t, "sidebar-update", "sidebar-update-loading", (side, 16.0), tip.clone(), None)
+                .shrink_by(0.0)
+                .help(tip)
+                .help_above(),
+        );
+    }
     let View::Ready(version) = &status.view else { return None };
     let button = rune_kit::IconButton::new(&crate::icons::CIRCLE_ARROW_UP)
         .variant(rune_kit::IconButtonVariant::Ghost)

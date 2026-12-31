@@ -206,6 +206,13 @@ pub(crate) fn form(t: &Look, key: &str, panel: anomaly_rune_ui::ModalPanel) -> E
     form_with(t, key, panel, Teams::dismiss_top_layer)
 }
 
+pub(crate) fn form_busy(t: &Look, key: &str, mut panel: anomaly_rune_ui::ModalPanel, busy: bool) -> El {
+    if !busy {
+        panel = panel.close_button(Teams::dismiss_top_layer);
+    }
+    mount_sheet(t, key, panel.build(t.paint()), Teams::dismiss_top_layer, !busy, busy)
+}
+
 pub(crate) fn form_with(t: &Look, key: &str, panel: anomaly_rune_ui::ModalPanel, close: fn(&mut Teams)) -> El {
     sheet(t, key, panel.close_button(close).build(t.paint()), close)
 }
@@ -411,6 +418,19 @@ pub fn filled(k: &Kit, label: impl Into<String>, glyph: Option<&'static Icon>, t
         button = button.icon(glyph);
     }
     keeps_focus(button.build(k))
+}
+
+/// A disabled icon-button slot holding a centred spinner while work runs,
+/// preserving footprint and accessible name.
+pub(crate) fn busy_icon(s: &Teams, t: &Look, key: impl rune::memo::IntoMemoKey, spinner_key: &str, (side, spinner): (f32, f32), label: impl Into<String>, color: Option<Color>) -> El {
+    row()
+        .key(key)
+        .size(side, side)
+        .center()
+        .role("button")
+        .label(label)
+        .disabled(true)
+        .child(crate::sidebar::loader_colored(s, spinner_key, spinner, color, t).a11y_hidden())
 }
 
 /// A solid state colour for both text and icon actions.

@@ -100,7 +100,9 @@ fn the_plus_cell_makes_a_custom_emoji_from_a_picture_and_its_name() {
     tap(&mut rt, "new-emoji-add");
     settle(&mut rt);
     assert!(rt.state.ui.reacts.new_emoji.as_ref().is_some_and(|n| n.busy && n.error.is_none()));
-    assert!(rt.elements().into_iter().any(|e| e.text.as_deref() == Some("Adding…")));
+    assert!(element(&rt, "new-emoji-add").disabled);
+    assert!(rt.find("busy-spinner").is_some());
+    assert!(!rt.elements().into_iter().any(|e| e.text.as_deref() == Some("Adding…")));
     rt.pointer_move(4.0, 4.0);
     rt.pointer_down(4.0, 4.0);
     rt.pointer_up(4.0, 4.0);

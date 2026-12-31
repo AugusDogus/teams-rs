@@ -160,16 +160,23 @@ impl Teams {
         if !self.svc.online() {
             return self.send_sample_gif(pane, &conv, &gif);
         }
-        self.svc.spawn(
+        let html = format!(r#"<img src="{}" width="{}" height="{}" alt="{}">"#, gif.url, gif.width, gif.height, gif.title);
+        let pending = self.show_pending(pane, &html, &[], &[]);
+        let pending_done = pending.clone();
+        let went = self.svc.spawn(
             move |client| async move { client.send_gif(&conv, &gif).await },
             move |s: &mut Teams, result, _| {
                 if let Err(e) = result {
+                    s.drop_pending(pane, &pending_done);
                     s.notify_private(format!("GIF not sent: {e:#}"), "GIF not sent. Try again.");
                 }
                 s.load_messages(pane, true);
                 true
             },
         );
+        if !went {
+            self.drop_pending(pane, &pending);
+        }
     }
 
     /// A key in the focused search: Escape goes down the window's chain,

@@ -41,7 +41,11 @@ pub(crate) fn header(file: &FileCard, detail: String, t: &Look) -> ListRow {
         .leading(icon(&icons::FILE, 22.0).color(t.kit.c.icon_accent))
 }
 
-pub(crate) fn download(file: &FileCard, msg: &str, n: usize, t: &Look) -> El {
+pub(crate) fn download(s: &Teams, file: &FileCard, msg: &str, n: usize, t: &Look) -> El {
+    let key = format!("file-dl-{msg}-{n}");
+    if s.is_downloading(&crate::downloads::shared_key(&file.url)) {
+        return crate::chrome::busy_icon(s, t, key, &format!("file-dl-loading-{msg}-{n}"), (28.0, 14.0), "Saving to Downloads", None);
+    }
     let saved = file.clone();
     IconButton::new(&icons::DOWNLOAD)
         .variant(IconButtonVariant::GhostMuted)
@@ -50,7 +54,7 @@ pub(crate) fn download(file: &FileCard, msg: &str, n: usize, t: &Look) -> El {
         .help("Save to Downloads")
         .on_press(move |s: &mut Teams| s.download_shared_file(&saved))
         .build(&t.kit)
-        .key(format!("file-dl-{msg}-{n}"))
+        .key(key)
 }
 
 pub(crate) const CARD_PAD: f32 = 10.0;
@@ -78,7 +82,6 @@ pub fn card(s: &Teams, pane: Pane, file: &FileCard, n: usize, msg: &str, room: f
     };
     let ext = file.ext.to_uppercase();
     let kind = match &preview {
-        Some(FilePreview::Loading) => "Loading preview…".to_owned(),
         Some(FilePreview::Unavailable(why)) => format!("{ext} · {why}"),
         _ if file.ext.is_empty() => "File".to_owned(),
         _ => ext,
@@ -87,7 +90,7 @@ pub fn card(s: &Teams, pane: Pane, file: &FileCard, n: usize, msg: &str, room: f
     let opened = file.clone();
     let open = move |s: &mut Teams, tx: &mut rune::Tx| s.open_file_card(&opened, tx);
     let header = header(file, kind, t).key("file-header")
-        .on_press(open.clone()).trailing(download(file, msg, n, t)).build(k);
+        .on_press(open.clone()).trailing(download(s, file, msg, n, t)).build(k);
     let picture = super::is_picture(file);
     // What the card's padding and edge leave a picture's box.
     let inner = (400.0f32.min(room) - 2.0 * CARD_PAD - 2.0).max(60.0);
@@ -100,7 +103,7 @@ pub fn card(s: &Teams, pane: Pane, file: &FileCard, n: usize, msg: &str, room: f
         FilePreview::Unavailable(why) => preview_box(picture, inner, t)
             .center().child(text(why).font(NOTE).color(t.tertiary).wrap().px(12.0)),
         FilePreview::Loading => preview_box(picture, inner, t)
-            .child(Skeleton::new().build(k).key("preview-loading").h_full()),
+            .child(Skeleton::new().build(k).key("preview-loading").label("Loading preview").h_full()),
     });
     col()
         .key(format!("file-{msg}-{n}"))

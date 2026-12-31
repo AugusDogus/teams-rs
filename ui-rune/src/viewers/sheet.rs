@@ -138,6 +138,7 @@ pub fn view(s: &Teams, v: &SheetViewer, size: [f32; 2]) -> El {
     let note = if v.book.truncated() { format!("first {ROW_CAP} rows") } else { format!("{} rows · {} columns", sheet.rows.len(), sheet.width) };
     let url = v.url.clone();
     let file = FileCard { name: v.title.clone(), ext: v.ext.clone(), url: v.url.clone() };
+    let downloading = s.is_downloading(&crate::downloads::shared_key(&file.url));
     let actions = row()
         .w_full()
         .px(16.0)
@@ -148,7 +149,7 @@ pub fn view(s: &Teams, v: &SheetViewer, size: [f32; 2]) -> El {
         .child(text(note).key("sheet-viewer-note").font(k.ty.text_xsmall).color(k.c.text_faint))
         .child(el().grow(1.0))
         .children((!cfg!(target_arch = "wasm32")).then(|| button("Edit in browser", &icons::GLOBE).on_press(move |_: &mut Teams, tx: &mut Tx| open_in_browser(&url, tx)).build(t.paint()).key("sheet-viewer-open")))
-        .child(button("Download", &icons::DOWNLOAD).on_press(move |s: &mut Teams| s.download_shared_file(&file)).build(t.paint()).key("sheet-viewer-dl"));
+        .child(button("Download", &icons::DOWNLOAD).busy(downloading).on_press(move |s: &mut Teams| s.download_shared_file(&file)).build(t.paint()).key("sheet-viewer-dl"));
     let rule = || rune_kit::Divider::horizontal().build(k);
     let content = col().key("sheet-viewer").w_full().h(size[1] - 48.0 - DIALOG_HEADER).child(actions).children(tabs).child(rule()).child(grid);
     Dialog::private_title("sheet-viewer", &v.title, &t, Teams::dismiss_top_layer).width(size[0] - 48.0).child(content).build(&t)

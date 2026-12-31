@@ -350,7 +350,8 @@ fn streamer_mode_masks_filenames_in_open_viewers_and_download_notices() {
     assert!(element(&rt, "notice-text").text.unwrap().contains(name));
     rt.update(|s, _| s.m.write().prefs.streamer_mode = true);
     frames(&mut rt);
-    assert_eq!(element(&rt, "notice-text").text.as_deref(), Some("Downloading file…"));
+    assert_eq!(element(&rt, "notice-text").text.as_deref(), Some("Downloading file"));
+    assert!(rt.find("notice-loading").is_some());
     rt.update_if(|s, _| s.download_finished(Ok(format!("/Downloads/{name}").into())));
     frames(&mut rt);
     assert_eq!(element(&rt, "notice-text").text.as_deref(), Some("Saved to Downloads"));

@@ -238,6 +238,7 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
     let now = s.ui.cal.now;
     let words = find.edit.text.trim();
     let asked = !words.is_empty();
+    let searching_remote = asked && find.remote.is_none() && words.chars().count() >= 2 && s.svc.online();
     // What the field looked through, in the GPUI app's words
     // (`cal_find_scope`).
     let scope = match &find.remote {
@@ -247,7 +248,7 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
         }
         Some(Err(_)) => "Only the weeks loaded so far were searched: the search of the whole calendar failed.".to_owned(),
         None if words.chars().count() < 2 => "Only the weeks loaded so far are searched for a single letter.".to_owned(),
-        None if s.svc.online() => "From the weeks loaded so far; searching the whole calendar…".to_owned(),
+        None if s.svc.online() => "Showing loaded weeks".to_owned(),
         // (This window's own: offline, nothing more is asked for.)
         None => "Only the weeks loaded so far are searched: this window is offline.".to_owned(),
     };
@@ -327,6 +328,8 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
     let mut body = col().gap(8.0).w_full().child(field);
     if !asked {
         body = body.child(note("calendar-find-scope", "Type a date to go to it (nov 20, 11/20, friday, tomorrow), or part of a meeting's name to find it in your calendar, from three months back to a year on."));
+    } else if nothing && searching_remote {
+        body = body.child(row().key("calendar-find-loading").w_full().py(24.0).center().child(crate::sidebar::loader(s, "calendar-find-spinner", 16.0, t).label("Searching your calendar")));
     } else if nothing {
         body = body.child(anomaly_rune_ui::EmptyState::new("calendar-find-none", k.glyph.search,
             "That isn't a date, and no meeting has that in its name.").build(t.paint()));
@@ -336,7 +339,13 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
     // What was looked through, always said: a meeting not listed is then
     // known to be absent from that, not from everywhere.
     if searched {
-        body = body.child(rune_kit::Divider::horizontal().build(&t.kit)).child(text(scope).key("calendar-find-scope").font(k.ty.text_xsmall).color(t.tertiary).wrap().w_full());
+        let scope_text = text(scope).key("calendar-find-scope").font(k.ty.text_xsmall).color(t.tertiary).wrap().w_full();
+        let foot = if searching_remote {
+            row().w_full().gap(6.0).items_center().child(crate::sidebar::loader(s, "calendar-find-scope-spinner", 12.0, t).a11y_hidden()).child(scope_text)
+        } else {
+            scope_text
+        };
+        body = body.child(rune_kit::Divider::horizontal().build(&t.kit)).child(foot);
     }
     let panel = anomaly_rune_ui::ModalPanel::new("calendar-find-dialog", "Find in calendar", anomaly_rune_ui::ModalWidth::Medium).body(body);
     Some(chrome::form_with(t, "calendar-find", panel, |s| s.ui.cal.find.open = false))

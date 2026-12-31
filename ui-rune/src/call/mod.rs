@@ -900,9 +900,9 @@ fn default_title(target: &JoinTarget) -> String {
 /// the clock once connected.
 pub fn status_line(status: &CallStatus, is_meeting: bool, connected_for: Option<u64>) -> String {
     match status {
-        CallStatus::Connecting if is_meeting => "Connecting…".into(),
-        CallStatus::Connecting => "Calling…".into(),
-        CallStatus::Ringing => "Ringing…".into(),
+        CallStatus::Connecting if is_meeting => "Connecting".into(),
+        CallStatus::Connecting => "Calling".into(),
+        CallStatus::Ringing => "Ringing".into(),
         CallStatus::Connected => connected_for.map(teams_model::call::clock).unwrap_or_else(|| "Connected".into()),
         CallStatus::Ended => "Call ended".into(),
         CallStatus::Failed(e) => format!("Call failed: {e}"),
