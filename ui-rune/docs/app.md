@@ -711,6 +711,29 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### c273722, 2026-12-31
+
+[Rune dev](https://github.com/anomalyco/rune/compare/8812eb0...c273722)
+advanced 46 commits to `c273722088c16852889a8c9355e4f05594d1220f`.
+Anomaly UI advanced to `34908b5ed4428339cae353e20965cc760109625f`
+(bumping its upstream Rune pin to `0fe0c2272b7d25f808baeb7409f02b2cfe317e42`),
+and `scripts/prepare-anomaly.sh` aligns its library and showcase with
+desktop and web.
+
+Rune defers Linux GPU prewarm until after `EventLoop::build`, speeds up
+spatial CPU boot tiles/scroll shifts, skips hidden interiors of large
+circular and pill shadows, supports reduced-size JPEG IDCT and embedded
+HEIF thumbnails, keeps moving text and presence overlays animating during
+macOS stalls, keeps fallback macOS window drags smooth and skips NSMenu
+flash on repeated Paste key-down, fixes X11 popup grabs, outside-press
+replay, parent-move repositioning, Linux dmabuf `GstVideoMeta`, Linux BMP
+under `image/png`, Wayland dual `drag_out` MIMEs and tablet-v2 stylus
+input, Windows `TYMED_ISTORAGE` promised-file drops, fractional-scale
+`hit_slop` on shifted subtrees, rigid glide recovery on same-frame paint
+retry, growing row widths, hard caret blink under reduced motion, popup
+host clipboard and OS accessibility, web semantic a11y mirroring, and
+adds `Dialog::body_scroll_edge_fade` and peer shared-window parity.
+
 ### 8812eb0, 2026-12-30
 
 [Rune dev](https://github.com/anomalyco/rune/compare/b364d12...8812eb0)
