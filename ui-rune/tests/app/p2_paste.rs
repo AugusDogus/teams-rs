@@ -68,3 +68,27 @@ fn a_clipboard_of_text_and_a_picture_pastes_as_gpui_reads_it() {
     settle(&mut rt);
     assert_eq!(rt.state.composer(Pane::Main).staged.images.len(), 2);
 }
+
+#[test]
+fn formatted_paste_preserves_css_pre_wrap_whitespace_while_normal_html_collapses() {
+    let mut rt = composing();
+    let pre_wrap = rune::ClipboardContent::new("Design  review\tchecklist")
+        .with_html("<div style=\"white-space: pre-wrap\"><strong>Design  review\tchecklist</strong></div>");
+    rt.paste_content(pre_wrap);
+    settle(&mut rt);
+    assert_eq!(rt.state.composer(Pane::Main).edit.text, "**Design  review\tchecklist**");
+
+    rt.update(|s, _| s.composer_mut(Pane::Main).set_text(""));
+    settle(&mut rt);
+    let normal = rune::ClipboardContent::new("Design  review\tchecklist")
+        .with_html("<div><strong>Design  review\tchecklist</strong></div>");
+    rt.paste_content(normal);
+    settle(&mut rt);
+    assert_eq!(rt.state.composer(Pane::Main).edit.text, "**Design review checklist**");
+
+    rt.update(|s, _| s.composer_mut(Pane::Main).set_text(""));
+    settle(&mut rt);
+    rt.paste_content(rune::ClipboardContent::new("Design  review\tchecklist"));
+    settle(&mut rt);
+    assert_eq!(rt.state.composer(Pane::Main).edit.text, "Design  review\tchecklist");
+}

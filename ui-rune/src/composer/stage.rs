@@ -324,7 +324,7 @@ impl Teams {
                 self.composer_changed(pane);
                 return true;
             }
-            if let Some(markdown) = content.html().filter(|h| html_has_markup(h)).map(teams_core::util::html_to_markdown).filter(|md| !md.trim().is_empty()) {
+            if let Some(markdown) = content.html().filter(|h| html_has_markup(h)).map(teams_core::util::paste_html_to_markdown).filter(|md| !md.trim().is_empty()) {
                 c.edit.insert(&markdown);
                 self.note_named_mentions(pane, &markdown);
                 self.composer_changed(pane);

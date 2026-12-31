@@ -2554,7 +2554,16 @@ mod recording_tests {
 /// placeholder.
 pub fn html_to_markdown(html: &str) -> String {
     // At most one blank line in a row, and none at the edges.
-    let mut lines = markdown_lines(html);
+    let mut lines = markdown_lines_with(html, false);
+    lines.dedup_by(|a, b| a.is_empty() && b.is_empty());
+    lines.join("\n")
+}
+
+/// Pasted clipboard HTML as markdown for the composer: preserves CSS
+/// `white-space` (`pre`, `pre-wrap`, `break-spaces`) spaces and tabs while
+/// collapsing normal HTML whitespace as usual.
+pub fn paste_html_to_markdown(html: &str) -> String {
+    let mut lines = markdown_lines_with(html, true);
     lines.dedup_by(|a, b| a.is_empty() && b.is_empty());
     lines.join("\n")
 }
@@ -2564,12 +2573,12 @@ pub fn html_to_markdown(html: &str) -> String {
 /// paragraph), so the box shows what the message shows; only the edges are
 /// trimmed.
 pub fn message_markdown(html: &str) -> String {
-    markdown_lines(html).join("\n")
+    markdown_lines_with(html, false).join("\n")
 }
 
 /// The markdown lines of `html`, trailing blank lines and leading ones
 /// dropped.
-fn markdown_lines(html: &str) -> Vec<String> {
+fn markdown_lines_with(html: &str, preserve_css_ws: bool) -> Vec<String> {
     let mut out = String::new();
     for segment in split_code_blocks(html) {
         match segment {
@@ -2582,7 +2591,7 @@ fn markdown_lines(html: &str) -> Vec<String> {
                 out.push_str(&code);
                 out.push_str("\n```\n");
             }
-            BodySegment::Html(h) => out.push_str(&markdown_with_quotes(&collapse_html_whitespace(&h))),
+            BodySegment::Html(h) => out.push_str(&markdown_with_quotes(&collapse_html_whitespace(&h, preserve_css_ws), preserve_css_ws)),
         }
     }
     let mut lines: Vec<String> = out.lines().map(|l| l.trim_end().to_string()).collect();
@@ -2595,12 +2604,118 @@ fn markdown_lines(html: &str) -> Vec<String> {
     lines
 }
 
+/// Value of a tag's `style` attribute, supporting single or double quotes
+/// and ASCII case-insensitive attribute names.
+fn tag_style_attr(tag: &str) -> Option<&str> {
+    let bytes = tag.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if matches!(bytes[i], b'"' | b'\'') {
+            let quote = bytes[i];
+            i += 1;
+            while i < bytes.len() && bytes[i] != quote {
+                i += 1;
+            }
+            i = (i + 1).min(bytes.len());
+            continue;
+        }
+        if bytes[i].is_ascii_whitespace() {
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if bytes.get(i..i + 5).is_some_and(|s| s.eq_ignore_ascii_case(b"style")) {
+                let mut j = i + 5;
+                while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                if bytes.get(j) == Some(&b'=') {
+                    j += 1;
+                    while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                        j += 1;
+                    }
+                    if let Some(&quote @ (b'"' | b'\'')) = bytes.get(j) {
+                        let start = j + 1;
+                        let end = bytes[start..].iter().position(|&b| b == quote)? + start;
+                        return tag.get(start..end);
+                    }
+                }
+            }
+            continue;
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Whether a tag's inline CSS `white-space` (or `white-space-collapse`)
+/// declaration preserves spaces and tabs (`pre`, `pre-wrap`, `break-spaces`),
+/// explicitly resets to collapsing, or inherits (`None`).
+fn css_preserves_whitespace(tag: &str) -> Option<bool> {
+    let style = tag_style_attr(tag)?;
+    let mut result = None;
+    for decl in style.split(';') {
+        let Some((name, raw)) = decl.split_once(':') else { continue };
+        let prop = name.trim();
+        let val = raw.trim();
+        let val = val
+            .rsplit_once('!')
+            .filter(|(_, tail)| tail.trim().eq_ignore_ascii_case("important"))
+            .map_or(val, |(head, _)| head.trim());
+        if prop.eq_ignore_ascii_case("white-space") {
+            let lower = val.to_ascii_lowercase();
+            match lower.as_str() {
+                "pre" | "pre-wrap" | "break-spaces" => result = Some(true),
+                "normal" | "nowrap" | "pre-line" | "initial" | "unset" | "revert" => result = Some(false),
+                _ => {}
+            }
+        } else if prop.eq_ignore_ascii_case("white-space-collapse") {
+            let lower = val.to_ascii_lowercase();
+            match lower.as_str() {
+                "preserve" | "break-spaces" => result = Some(true),
+                "collapse" | "preserve-breaks" | "initial" | "unset" | "revert" => result = Some(false),
+                _ => {}
+            }
+        }
+    }
+    result
+}
+
+/// Track inherited CSS whitespace preservation across opening and closing tags.
+fn update_ws_stack(stack: &mut Vec<(String, bool)>, tag: &str) {
+    const VOIDS: [&str; 14] = ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"];
+    let inner = tag.trim_start_matches('<').trim_end_matches('>').trim();
+    if inner.is_empty() || inner.starts_with(['!', '?']) || inner.ends_with('/') {
+        return;
+    }
+    let closing = inner.starts_with('/');
+    let name = inner
+        .trim_start_matches('/')
+        .split(|c: char| c == '/' || c.is_whitespace())
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if name.is_empty() || VOIDS.contains(&name.as_str()) {
+        return;
+    }
+    if closing {
+        if let Some(pos) = stack.iter().rposition(|(n, _)| *n == name) {
+            stack.truncate(pos);
+        }
+    } else {
+        let inherited = stack.last().is_some_and(|(_, p)| *p);
+        let preserves = css_preserves_whitespace(tag).unwrap_or(inherited || name == "pre");
+        stack.push((name, preserves));
+    }
+}
+
 /// `html` with its whitespace as a browser reads it: line breaks and tabs
 /// are spaces, a run of them one space, and whitespace touching a block
 /// tag (the newlines the official client puts between `<p>`s) is nothing.
-/// `&nbsp;` is an entity, not whitespace, and stays.
-fn collapse_html_whitespace(html: &str) -> String {
-    const BLOCKS: [&str; 12] = ["p", "div", "blockquote", "br", "ul", "ol", "li", "pre", "h1", "h2", "h3", "h4"];
+/// `&nbsp;` is an entity, not whitespace, and stays. When `preserve_css_ws`
+/// is set, text inside elements inheriting CSS `white-space: pre`,
+/// `pre-wrap`, or `break-spaces` keeps its spaces, tabs, and line breaks.
+fn collapse_html_whitespace(html: &str, preserve_css_ws: bool) -> String {
+    const BLOCKS: [&str; 14] = ["html", "body", "p", "div", "blockquote", "br", "ul", "ol", "li", "pre", "h1", "h2", "h3", "h4"];
     let tag_name = |tag: &str| {
         tag.trim_start_matches('<')
             .trim_start_matches('/')
@@ -2612,6 +2727,7 @@ fn collapse_html_whitespace(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut rest = html;
     let mut after_block = true;
+    let mut ws_stack: Vec<(String, bool)> = Vec::new();
     while !rest.is_empty() {
         let (text, tag, after) = match rest.find('<') {
             Some(i) => match rest[i..].find('>') {
@@ -2620,29 +2736,39 @@ fn collapse_html_whitespace(html: &str) -> String {
             },
             None => (rest, "", ""),
         };
+        let is_comment = tag.starts_with("<!--");
         let before_block = !tag.is_empty() && BLOCKS.contains(&tag_name(tag).as_str());
-        // Whitespace right after a block tag goes; the rest is one space,
-        // unless it runs into a block tag.
-        let mut space = false;
-        let mut seen = false;
-        for c in text.chars() {
-            if c.is_ascii_whitespace() {
-                space = true;
-            } else {
-                if space && (seen || !after_block) {
-                    out.push(' ');
+        if preserve_css_ws && ws_stack.last().is_some_and(|(_, p)| *p) {
+            out.push_str(text);
+        } else {
+            // Whitespace right after a block tag goes; the rest is one space,
+            // unless it runs into a block tag.
+            let mut space = false;
+            let mut seen = false;
+            for c in text.chars() {
+                if c.is_ascii_whitespace() {
+                    space = true;
+                } else {
+                    if space && (seen || !after_block) {
+                        out.push(' ');
+                    }
+                    space = false;
+                    seen = true;
+                    out.push(c);
                 }
-                space = false;
-                seen = true;
-                out.push(c);
             }
-        }
-        if space && (seen || !after_block) && !before_block {
-            out.push(' ');
+            if space && (seen || !after_block) && !before_block {
+                out.push(' ');
+            }
         }
         out.push_str(tag);
         if !tag.is_empty() {
-            after_block = before_block;
+            if !is_comment {
+                after_block = before_block;
+            }
+            if preserve_css_ws {
+                update_ws_stack(&mut ws_stack, tag);
+            }
         }
         rest = after;
     }
@@ -2650,15 +2776,15 @@ fn collapse_html_whitespace(html: &str) -> String {
 }
 
 /// Inline markdown for `html`, its `<blockquote>`s as `> ` lines.
-fn markdown_with_quotes(html: &str) -> String {
+fn markdown_with_quotes(html: &str, preserve_css_ws: bool) -> String {
     let mut out = String::new();
     let mut rest = html;
     while let Some(start) = rest.find("<blockquote") {
         let Some(open_end) = rest[start..].find('>') else { break };
         let inner_start = start + open_end + 1;
         let Some(close) = rest[inner_start..].find("</blockquote>") else { break };
-        out.push_str(&inline_markdown(&rest[..start]));
-        let quoted = inline_markdown(&rest[inner_start..inner_start + close]);
+        out.push_str(&inline_markdown(&rest[..start], preserve_css_ws));
+        let quoted = inline_markdown(&rest[inner_start..inner_start + close], preserve_css_ws);
         if !out.is_empty() && !out.ends_with('\n') {
             out.push('\n');
         }
@@ -2669,11 +2795,11 @@ fn markdown_with_quotes(html: &str) -> String {
         }
         rest = &rest[inner_start + close + "</blockquote>".len()..];
     }
-    out.push_str(&inline_markdown(rest));
+    out.push_str(&inline_markdown(rest, preserve_css_ws));
     out
 }
 
-fn inline_markdown(html: &str) -> String {
+fn inline_markdown(html: &str, preserve_css_ws: bool) -> String {
     // A mark stands against its words (`wrap_pairs`): blanks at either end
     // of what it was on go outside it, and around nothing there is none.
     // `marks` is where each one open began.
@@ -2688,7 +2814,7 @@ fn inline_markdown(html: &str) -> String {
             out.push_str(&marked);
             return out.push_str(delim);
         };
-        let blank = [' ', '\n'];
+        let blank = [' ', '\t', '\n'];
         let words = inner.trim_matches(blank);
         if words.is_empty() {
             return out.push_str(inner);
@@ -2707,6 +2833,7 @@ fn inline_markdown(html: &str) -> String {
     // The lists open, outermost first: whether each is numbered, and the
     // number of its last item.
     let mut lists: Vec<(bool, usize)> = Vec::new();
+    let mut ws_stack: Vec<(String, bool)> = Vec::new();
     let mut chars = html.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
@@ -2717,6 +2844,9 @@ fn inline_markdown(html: &str) -> String {
                         break;
                     }
                     tag.push(t);
+                }
+                if preserve_css_ws {
+                    update_ws_stack(&mut ws_stack, &format!("<{tag}>"));
                 }
                 let closing = tag.starts_with('/');
                 let name = tag.trim_start_matches('/').split([' ', '/']).next().unwrap_or("").to_lowercase();
@@ -2815,8 +2945,12 @@ fn inline_markdown(html: &str) -> String {
                     _ => {}
                 }
             }
-            // (Between words, a line's end in the markup is a space.)
-            '&' => out.extend(entity(&mut chars).map(|c| if matches!(c, '\n' | '\t') { ' ' } else { c })),
+            // (Between words, a line's end in the markup is a space unless
+            // CSS white-space preserves tabs and line breaks on paste.)
+            '&' => {
+                let preserved = preserve_css_ws && ws_stack.last().is_some_and(|(_, p)| *p);
+                out.extend(entity(&mut chars).map(|c| if !preserved && matches!(c, '\n' | '\t') { ' ' } else { c }));
+            }
             '\r' => {}
             _ => out.push(c),
         }
@@ -2892,6 +3026,33 @@ mod markdown_copy_tests {
     fn code_blocks_become_fences() {
         let html = "<p>run</p><pre class=\"language-bash\"><code>echo hi<br>ls&nbsp;-la</code></pre>";
         assert_eq!(html_to_markdown(html), "run\n\n```bash\necho hi\nls -la\n```");
+    }
+
+    #[test]
+    fn paste_html_preserves_css_pre_whitespace_while_normal_html_collapses() {
+        let pre_wrap = "<div style=\"white-space: pre-wrap\"><strong>Design  review\tchecklist</strong></div>";
+        assert_eq!(paste_html_to_markdown(pre_wrap), "**Design  review\tchecklist**");
+        // Received messages retain normal HTML whitespace collapsing.
+        assert_eq!(html_to_markdown(pre_wrap), "**Design review checklist**");
+        assert_eq!(message_markdown(pre_wrap), "**Design review checklist**");
+
+        // Other CSS pre values, single quotes, !important, entities, and Chrome clipboard wrappers.
+        let pre = "<div style='color: #333; white-space: pre !important'><em>A  B\tC</em></div>";
+        assert_eq!(paste_html_to_markdown(pre), "*A  B\tC*");
+        let break_spaces = "<span style=\"white-space: break-spaces\"><strong>One  two&#9;three</strong></span>";
+        assert_eq!(paste_html_to_markdown(break_spaces), "**One  two\tthree**");
+        let chrome_wrap = "<html>\r\n<body>\r\n<!--StartFragment--><div style=\"white-space: pre-wrap\"><strong>Design  review\tchecklist</strong></div><!--EndFragment-->\r\n</body>\r\n</html>";
+        assert_eq!(paste_html_to_markdown(chrome_wrap), "**Design  review\tchecklist**");
+
+        // Nested white-space: normal restores collapsing inside a pre-wrap parent.
+        let overridden = "<div style=\"white-space: pre-wrap\"><strong>a  b</strong> <span style=\"white-space: normal\">c  \td</span>  e</div>";
+        assert_eq!(paste_html_to_markdown(overridden), "**a  b** c d  e");
+
+        // Normal HTML without white-space: pre/pre-wrap/break-spaces still collapses.
+        let normal = "<div><strong>Design  review\tchecklist</strong></div>";
+        assert_eq!(paste_html_to_markdown(normal), "**Design review checklist**");
+        let fake_attr = "<div data-style=\"white-space: pre-wrap\" title=\"style='white-space: pre'\"><strong>Design  review\tchecklist</strong></div>";
+        assert_eq!(paste_html_to_markdown(fake_attr), "**Design review checklist**");
     }
 }
 
