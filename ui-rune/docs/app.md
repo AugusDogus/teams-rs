@@ -711,6 +711,31 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### 857334e, 2027-01-01
+
+[Rune dev](https://github.com/anomalyco/rune/compare/442b3b8...857334e)
+advanced 19 commits to `857334e0c18d221bdcca9affd4f5537a2368f729`.
+Anomaly UI advanced to `ca52c87ac67aa18938b793e7a7f8959540d228ff`
+(bumping its upstream Rune pin to `43e2e37e6f8414d668d487ba6b7d4f499924f653`),
+and `scripts/prepare-anomaly.sh` aligns its library and showcase with
+desktop and web. Retired the local `rune-gpu` Vulkan slab-sizing hunk
+from `build/rune/linux-render.patch` and removed `rune-gpu` from
+`scripts/rune_patches.py` now that upstream `#13972` grows Tier-1 slabs
+geometrically from 256 KiB and honors `MemoryHints`.
+
+Rune honors Vulkan `force_fallback_adapter` and enables
+`robustBufferAccess`, keeps active SVG mask edges sorted across rows and
+inherits styles into masks/patterns/markers, waits on Linux GPU
+completions instead of polling in `rune-media-surface` while retaining
+pending frames until submit and holding Linux dmabuf `on_read` until GPU
+completion, includes `Cx::zoom` in web `platform_face` font sizing, fixes
+shared popup `Tx::focus`/`Tx::blur` and immediate `on_modifiers`
+delivery, forwards Wayland overlay keyboard focus to accessibility and
+schedules frames on modifier lock changes, keeps markdown frame/card
+outlines above sticky first columns, keeps per-syllable contextual GSUB
+inside one syllable, and adds `PopupHost` file drag-and-drop and
+`popup_scene` test helpers.
+
 ### 442b3b8, 2027-01-01
 
 [Rune dev](https://github.com/anomalyco/rune/compare/c314992...442b3b8)
