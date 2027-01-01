@@ -1,4 +1,8 @@
 {
+  "0.1.70-nightly.6": [
+    "Updated Rune (21 commits): evicts off-screen cached layers, faster Lottie strokes, OS selection drag images, and PopupHost testing APIs.",
+    "Fixes macOS 1x/2x scale window sizing, Windows video pause clicks and loop audio gaps, focus retention on text edits, and web HiDPI text and kerning."
+  ],
   "0.1.70-nightly.5": [
     "Updated Rune (8 commits) and Anomaly UI: faster large keymap lookups, opaque round stroke fast path, Sidebar scrollbars, and GPU handle interop.",
     "Fixes Windows popup file drops, single logical focus when peer modals yield, and Lottie parity, turned images, and paint performance."

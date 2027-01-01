@@ -711,6 +711,27 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### 442b3b8, 2027-01-01
+
+[Rune dev](https://github.com/anomalyco/rune/compare/c314992...442b3b8)
+advanced 21 commits to `442b3b8913880ac8859a3058eeba4f67e2f8189f`.
+Anomaly UI remains at `ec700cc12c83980e697c991629ae4bbe6259b5e7`, and
+`scripts/prepare-anomaly.sh` aligns its library and showcase with
+desktop and web.
+
+Rune evicts active `El::cache` layers once out of sight, refreshes
+translated layer projections on kept-layer re-renders, marks layer
+isolation for opacity-only shape groups and `Cx::default_transition`,
+speeds up Lottie strokes and fixes miter corners, skips sliver AAA masks
+while fill outlines change, keeps macOS logical window size across
+1x/2x scale changes, prevents Windows video loop audio gaps and fades
+out PCM on pause, keeps focus when a `text_input` gains `on_edit`, drops
+stale queued press focus, syncs popup idle clocks and adds `PopupHost`
+clock/clipboard/a11y helpers, adds `El::selection_drag_image`, stops
+merging selection highlights across layers, and fixes web HiDPI font
+sizing, LTR Latin kerning attribution, and `aria-activedescendant`
+targeting.
+
 ### c314992, 2027-01-01
 
 [Rune dev](https://github.com/anomalyco/rune/compare/7b80028...c314992)
