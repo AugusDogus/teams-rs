@@ -1,4 +1,8 @@
 {
+  "0.1.70-nightly.5": [
+    "Updated Rune (8 commits) and Anomaly UI: faster large keymap lookups, opaque round stroke fast path, Sidebar scrollbars, and GPU handle interop.",
+    "Fixes Windows popup file drops, single logical focus when peer modals yield, and Lottie parity, turned images, and paint performance."
+  ],
   "0.1.70-nightly.4": [
     "Replaced static loading text with busy buttons, inline spinners, skeletons, and instant optimistic message edits and section renames.",
     "Fixed calls releasing the camera on leave, keeping chosen devices and backgrounds across sessions, and expiring tokens properly after sleep.",
