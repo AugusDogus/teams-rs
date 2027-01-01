@@ -711,6 +711,27 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### 7b80028, 2026-12-31
+
+[Rune dev](https://github.com/anomalyco/rune/compare/f99fdb1...7b80028)
+advanced 15 commits to `7b80028ff3a78118bdfdd6095c747c17173f478b`.
+Anomaly UI remains at `8f4532108d502917eb7a7fc72d3b8fe900b855e3`, and
+`scripts/prepare-anomaly.sh` aligns its library and showcase with
+desktop and web.
+
+Rune speeds up SVG mask scan conversion by grouping row edges and
+skipping untouched spans, keeps `Tx::focus` on text inputs inside reused
+regions, preserves stationary rounded ancestor clips across inset
+`PaintKeep` shifts, probes cross-GPU Wayland dmabuf imports before
+swapchain setup, forwards `xdg_activation_v1` tokens for Linux
+`reveal_path`/`open_path`, applies Linux clip rotation with upright
+`natural_size`, accepts dropped files in popups across macOS/X11/Wayland,
+routes focus/scroll and screen-reader logical focus to shared popups,
+ignores `wgpu-metal-fallback` in Apple GPU checks, reports actual
+Windows foreground state in inspect, applies outer Lottie fills/strokes
+to nested groups, ignores sealed bidi isolates in debug region checks,
+and adds pending crash report peek/acknowledge APIs.
+
 ### f99fdb1, 2026-12-31
 
 [Rune dev](https://github.com/anomalyco/rune/compare/cfcd734...f99fdb1)

@@ -1,4 +1,12 @@
 {
+  "0.1.70-nightly.4": [
+    "Replaced static loading text with busy buttons, inline spinners, skeletons, and instant optimistic message edits and section renames.",
+    "Fixed calls releasing the camera on leave, keeping chosen devices and backgrounds across sessions, and expiring tokens properly after sleep.",
+    "Fixed meeting notes staying locked until reloaded after disconnects, recovering failed thread unfollows and read marks, and full chat resync.",
+    "Preserved spaces and tabs when pasting preformatted HTML into the composer, and fixed held link press highlights in the web demo.",
+    "Updated Rune (15 commits): faster SVG mask scan conversion, Wayland activation and dmabuf probing, upright Linux video, and shared popup focus.",
+    "Fixes text-input focus in reused regions, rounded ancestor clips on paint shifts, popup file drops, Apple GPU fallback checks, and Lottie fills."
+  ],
   "0.1.70-nightly.3": [
     "Updated Rune (31 commits) and Anomaly UI: faster retained-region splicing, rounded-clip layer folding, direct DstOut shapes, and CPU-boot image reuse.",
     "Fixes long spatial scroll rebasing, Linux OpenURI portal and X11 core fallback, Wayland popups, macOS pasteboard threading, and Windows fullscreen drags."
