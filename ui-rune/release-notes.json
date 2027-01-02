@@ -1,4 +1,12 @@
 {
+  "0.1.70": [
+    "Added multi-account switching in the profile menu and Manage accounts modal, keeping all signed-in accounts live for instant switching and notifications.",
+    "Added org-labeled desktop notifications, combined unread dock badges, live Add account sign-in, and multi-account MCP and draft feed targeting.",
+    "Fixed Release channel switching (Production / Nightly) on Linux and Windows so installs can switch tracks cleanly in place.",
+    "Replaced static loading text with busy buttons, inline spinners, skeletons, and instant optimistic edits and section renames.",
+    "Fixed camera release on leaving calls, expired tokens after sleep, meeting notes reconnection, failed thread unfollows, and pasted code whitespace.",
+    "Updated Rune (190+ commits) and Anomaly UI with faster scroll, blur, SVG, and text shaping, plus popup, Wayland, macOS, Windows, and web fixes."
+  ],
   "0.1.70-nightly.8": [
     "Added multi-account switching in the profile menu and Manage accounts modal, keeping all signed-in accounts live for instant switching and notifications.",
     "Added org-labeled desktop notifications, combined unread dock badges, live Add account sign-in, and multi-account MCP and draft feed targeting.",
