@@ -8,18 +8,23 @@ use tokio::{
     process::Command,
 };
 
-use super::Session;
+use super::{Session, SessionLocation};
 
 pub fn interactive_login() -> Result<Session> {
+    interactive_login_to(&Session::default_location()?)
+}
+
+pub fn interactive_login_to(location: &SessionLocation) -> Result<Session> {
     let scratch = super::cookies::login_scratch()?;
     let path = scratch.path().join("cookies.txt");
+    let target_cookies = location.cookies.clone();
     let mut command = Command::from(crate::macos::helper());
     command.arg("login").arg(&path);
     let runtime =
         tokio::runtime::Runtime::new().context("creating the runtime for macOS cookie sign-in")?;
     let (session, renewal) = runtime.block_on(login_with_helper(command, || async {
         let jar = std::fs::read_to_string(&path).context("reading the pending sign-in")?;
-        super::tokens::bootstrap_from_cookies(Some(jar)).await
+        super::tokens::bootstrap_from_cookies_at(target_cookies.clone(), Some(jar)).await
     }))?;
     renewal.save()?;
     Ok(session)
@@ -114,6 +119,8 @@ mod tests {
                     tenant_id: "test-tenant".into(),
                     user_id: "test-user".into(),
                     display_name: None,
+                    email: None,
+                    org_name: None,
                 })
             };
             std::future::ready(result)

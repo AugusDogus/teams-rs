@@ -62,7 +62,7 @@ fn meeting_chat() -> ChatVm {
 /// `role`'s client (the live copy's, or an observer's), its tokens fixed
 /// and every request on the stub at `port`.
 fn client(role: &Role, port: u16) -> TeamsClient {
-    let session = Session { refresh_token: "fx-not-a-token".into(), tenant_id: "fx-tenant".into(), user_id: "fx-me".into(), display_name: Some("Theo Hartley".into()) };
+    let session = Session { refresh_token: "fx-not-a-token".into(), tenant_id: "fx-tenant".into(), user_id: "fx-me".into(), display_name: Some("Theo Hartley".into()), email: None, org_name: None };
     let tokens = Arc::new(TokenManager::fixed(session, "fx-token"));
     let client = match role {
         Role::Live => TeamsClient::new(tokens),

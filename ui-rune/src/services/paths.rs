@@ -11,7 +11,7 @@ const DATA: &[&str] = &[
     "suggested-placed.json", "suggested-targets.json", "suggested-sent.json", STASH, "stash",
 ];
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Paths {
     cache: PathBuf,
     config: PathBuf,
@@ -24,9 +24,37 @@ impl Cache {
     pub fn disk(dir: PathBuf) -> Self {
         Self::Disk(Paths { cache: dir.clone(), config: dir.clone(), data: dir, legacy_reads: false }.into())
     }
+
+    /// Derive a per-account cache/data view while keeping app preferences in the
+    /// shared root config directory.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn for_account(&self, account_id: &str, is_primary: bool, live: bool) -> std::io::Result<Self> {
+        match self {
+            Self::Disk(paths) => Ok(Self::Disk(paths.for_account(account_id, is_primary, live)?.into())),
+            Self::Fixtures(fx) => Ok(Self::Fixtures(fx.clone())),
+        }
+    }
 }
 
 impl Paths {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn for_account(&self, account_id: &str, is_primary: bool, live: bool) -> std::io::Result<Self> {
+        if is_primary {
+            return Ok(self.clone());
+        }
+        let paths = Self {
+            cache: self.cache.join("accounts").join(account_id),
+            config: self.config.clone(),
+            data: self.data.join("accounts").join(account_id),
+            legacy_reads: false,
+        };
+        if live {
+            std::fs::create_dir_all(&paths.cache)?;
+            std::fs::create_dir_all(&paths.data)?;
+        }
+        Ok(paths)
+    }
+
     pub(crate) fn join(&self, name: &str) -> PathBuf {
         let root = if name == PREFS { &self.config } else if DATA.contains(&name) || name == "window.json" { &self.data } else { &self.cache };
         root.join(name)

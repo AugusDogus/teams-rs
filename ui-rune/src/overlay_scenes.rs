@@ -79,6 +79,22 @@ pub fn presence_menu(s: &mut Teams) {
     s.ui.layers.presence_menu = Some(PresenceMenu { sub: Some(PresenceSub::Status), ..PresenceMenu::default() });
 }
 
+/// Multi-account profile menu with Switch accounts submenu open.
+pub fn accounts_menu(s: &mut Teams) {
+    *s = base();
+    s.m.write().people.my_note = Some("Reviewing release checklist".to_owned());
+    s.m.write().people.my_location = Some("Remote".to_owned());
+    s.seed_demo_accounts();
+    s.ui.layers.presence_menu = Some(PresenceMenu { sub: Some(PresenceSub::Accounts), ..PresenceMenu::default() });
+}
+
+/// Multi-account Manage accounts modal dialog.
+pub fn accounts_manage(s: &mut Teams) {
+    *s = base();
+    s.seed_demo_accounts();
+    s.open_manage_accounts();
+}
+
 /// The presence menu writing a status message, its field empty.
 pub fn presence_status(s: &mut Teams) {
     *s = base();

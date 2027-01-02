@@ -5,7 +5,8 @@
 use rmcp::{handler::server::wrapper::Parameters, model::CallToolResult, schemars, tool, tool_router, ErrorData as McpError};
 use serde::{Deserialize, Serialize};
 
-use super::{failed, json_result, TeamsMcp};
+use super::{failed, json_result, AccountArgs, TeamsMcp};
+use crate::api::client::TeamsClient;
 use crate::api::mail_rules::{MessageRule, NewRule, RuleActions, RuleDisposition, RuleEdit, RulePredicates, RuleProblem};
 
 /// What a message is matched by. A message matches when it meets every
@@ -53,6 +54,9 @@ pub struct MailCreateRuleArgs {
     pub sequence: Option<i32>,
     /// On from the start (default true); false saves it switched off.
     pub enabled: Option<bool>,
+    /// Optional account id, org name, email, or tenant_id from list_accounts (default: the active account).
+    #[serde(default)]
+    pub account: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -71,12 +75,18 @@ pub struct MailUpdateRuleArgs {
     pub exceptions: Option<RulePredicatesArg>,
     /// Replaces the actions whole, as mail_create_rule takes them.
     pub actions: Option<RuleActionsArg>,
+    /// Optional account id, org name, email, or tenant_id from list_accounts (default: the active account).
+    #[serde(default)]
+    pub account: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct MailDeleteRuleArgs {
     /// The rule's id from mail_rules.
     pub rule_id: String,
+    /// Optional account id, org name, email, or tenant_id from list_accounts (default: the active account).
+    #[serde(default)]
+    pub account: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -85,6 +95,9 @@ pub struct MailCreateFolderArgs {
     pub name: String,
     /// Make it inside this folder (an id from mail_folders, a well-known name such as inbox, or a top-level folder's name); left out, it is made at the top level.
     pub parent: Option<String>,
+    /// Optional account id, org name, email, or tenant_id from list_accounts (default: the active account).
+    #[serde(default)]
+    pub account: Option<String>,
 }
 
 /// A rule as the tools give it: its conditions, exceptions and actions in
@@ -250,10 +263,10 @@ fn rule_edit(args: MailUpdateRuleArgs) -> Result<(String, RuleEdit), McpError> {
 
 impl TeamsMcp {
     /// The rule as the tools give it, its move folder named.
-    async fn rule_out_named(&self, rule: MessageRule) -> RuleOut {
+    async fn rule_out_named(&self, client: &TeamsClient, rule: MessageRule) -> RuleOut {
         let folder = rule.actions.get("moveToFolder").and_then(|v| v.as_str()).map(String::from);
         let name = match folder {
-            Some(id) => self.client.mail_folder_name(&id).await.ok(),
+            Some(id) => client.mail_folder_name(&id).await.ok(),
             None => None,
         };
         rule_out(rule, name)
@@ -263,44 +276,49 @@ impl TeamsMcp {
 #[tool_router(router = rules_router, vis = "pub(super)")]
 impl TeamsMcp {
     #[tool(description = "The inbox rules Outlook files arriving mail by, in the order they run: each one's id, name, sequence, whether it is on, its conditions, exceptions and actions (in the words mail_create_rule takes; a move's folder by id, with its name).")]
-    async fn mail_rules(&self) -> Result<CallToolResult, McpError> {
-        let rules = self.client.mail_rules().await.map_err(|e| failed("listing the inbox rules", e))?;
+    async fn mail_rules(&self, Parameters(args): Parameters<AccountArgs>) -> Result<CallToolResult, McpError> {
+        let client = self.client_for(args.account.as_deref())?;
+        let rules = client.mail_rules().await.map_err(|e| failed("listing the inbox rules", e))?;
         let mut out = Vec::with_capacity(rules.len());
         for rule in rules {
-            out.push(self.rule_out_named(rule).await);
+            out.push(self.rule_out_named(&client, rule).await);
         }
         json_result(&out)
     }
 
     #[tool(description = "Make an inbox rule, which acts on mail as it arrives from now on (not on mail already in the inbox). conditions say what mail (at least one field; senders, words in the sender, subject, body or headers), exceptions what to leave alone, actions what to do (move_to_folder or delete, mark_as_read, stop_processing_rules). It runs after every other rule unless sequence says otherwise, and is on unless enabled is false. Nothing is sent. Returns the rule as mail_rules lists it.")]
     async fn mail_create_rule(&self, Parameters(args): Parameters<MailCreateRuleArgs>) -> Result<CallToolResult, McpError> {
+        let client = self.client_for(args.account.as_deref())?;
         let rule = new_rule(args)?;
-        let made = self.client.mail_create_rule(&rule).await.map_err(|e| failed("making the rule", e))?;
-        json_result(&self.rule_out_named(made).await)
+        let made = client.mail_create_rule(&rule).await.map_err(|e| failed("making the rule", e))?;
+        json_result(&self.rule_out_named(&client, made).await)
     }
 
     #[tool(description = "Change an inbox rule: rename it, move it in the order, switch it on or off (enabled), or replace its conditions, exceptions or actions, each whole. What isn't given stays. Returns the rule as mail_rules lists it.")]
     async fn mail_update_rule(&self, Parameters(args): Parameters<MailUpdateRuleArgs>) -> Result<CallToolResult, McpError> {
+        let client = self.client_for(args.account.as_deref())?;
         let (id, edit) = rule_edit(args)?;
-        let changed = self.client.mail_update_rule(&id, &edit).await.map_err(|e| failed("updating the rule", e))?;
-        json_result(&self.rule_out_named(changed).await)
+        let changed = client.mail_update_rule(&id, &edit).await.map_err(|e| failed("updating the rule", e))?;
+        json_result(&self.rule_out_named(&client, changed).await)
     }
 
     #[tool(description = "Delete an inbox rule by its id from mail_rules. Mail it already moved stays where it went.")]
     async fn mail_delete_rule(&self, Parameters(args): Parameters<MailDeleteRuleArgs>) -> Result<CallToolResult, McpError> {
+        let client = self.client_for(args.account.as_deref())?;
         let id = args.rule_id.trim();
         if id.is_empty() {
             return Err(invalid("rule_id is empty; no rule was deleted".into()));
         }
-        self.client.mail_delete_rule(id).await.map_err(|e| failed("deleting the rule", e))?;
+        client.mail_delete_rule(id).await.map_err(|e| failed("deleting the rule", e))?;
         json_result(&serde_json::json!({ "deleted": id }))
     }
 
     #[tool(description = "Make a mail folder, at the top level or inside parent, for a rule or mail_move to file mail into. Returns its id and name. A folder of that name already under the same parent is refused.")]
     async fn mail_create_folder(&self, Parameters(args): Parameters<MailCreateFolderArgs>) -> Result<CallToolResult, McpError> {
+        let client = self.client_for(args.account.as_deref())?;
         let folder_name = name(&args.name, "no folder was made")?;
         let parent = args.parent.map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
-        let folder = self.client.mail_create_folder(&folder_name, parent.as_deref()).await.map_err(|e| failed("making the folder", e))?;
+        let folder = client.mail_create_folder(&folder_name, parent.as_deref()).await.map_err(|e| failed("making the folder", e))?;
         json_result(&folder)
     }
 }

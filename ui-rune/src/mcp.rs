@@ -137,7 +137,10 @@ impl Teams {
             }
         });
         let port = place.port;
-        self.svc.mcp.server = Some(teams_mcp::serve_at(place, &online.rt, online.client.clone(), queries, approvals, share_frame()).map_err(|e| {
+        let clients = self
+            .mcp_account_clients()
+            .unwrap_or_else(|| teams_mcp::AccountClients::single(online.client.clone()));
+        self.svc.mcp.server = Some(teams_mcp::serve_accounts_at(place, &online.rt, clients, queries, approvals, share_frame()).map_err(|e| {
             log::warn!("mcp: cannot listen on port {port}: {e}");
             format!("Couldn’t listen on port {port} ({e}). Check that the port is free, then turn the server off and on again.")
         }));
@@ -160,9 +163,62 @@ impl Teams {
         self.svc.mcp.server.as_ref().map(|result| result.as_ref().map(|server| server.port).map_err(String::as_str))
     }
 
-    /// The question answered from the sidebar, as teams-mcp answers it
-    /// for either app.
+    /// The question answered from the active or a parked account's sidebar,
+    /// without switching the user's UI.
     pub fn answer_mcp(&self, query: AppQuery) {
+        if let AppQuery::ListAccounts { reply } = query {
+            let m = self.m.read();
+            let accounts: Vec<teams_mcp::AccountInfo> = if m.accounts.entries.is_empty() {
+                vec![teams_mcp::AccountInfo {
+                    id: if self.svc.accounts.active_id.is_empty() { "primary".into() } else { self.svc.accounts.active_id.clone() },
+                    org: String::new(),
+                    email: String::new(),
+                    name: m.me.name.clone(),
+                    tenant_id: m.tenant.clone(),
+                    active: true,
+                    unread: self.unread_badge_count() as usize,
+                }]
+            } else {
+                m.accounts
+                    .entries
+                    .iter()
+                    .enumerate()
+                    .map(|(ix, a)| teams_mcp::AccountInfo {
+                        id: a.id.clone(),
+                        org: a.org.clone(),
+                        email: a.email.clone(),
+                        name: a.name.clone(),
+                        tenant_id: a.tenant_id.clone(),
+                        active: ix == m.accounts.active,
+                        unread: if ix == m.accounts.active { self.unread_badge_count() as usize } else { a.unread },
+                    })
+                    .collect()
+            };
+            let _client_may_have_disconnected = reply.send(accounts);
+            return;
+        }
+        let target_account = match &query {
+            AppQuery::ListChats { account, .. }
+            | AppQuery::ListTeams { account, .. }
+            | AppQuery::ChannelGroup { account, .. } => account.as_deref(),
+            AppQuery::ListAccounts { .. } => None,
+        };
+        if let Some(acct_id) = target_account
+            && acct_id != self.svc.accounts.active_id
+            && let Some(slot) = self.svc.accounts.slots.get(acct_id)
+        {
+            let prefs = &self.m.read().prefs;
+            let now = chrono::Utc::now().timestamp();
+            let bar = &slot.model.sidebar;
+            let muted = |id: &str| {
+                !prefs.mutes.is_empty()
+                    && (prefs.muted_at(id, now)
+                        || bar.team_of(id).is_some_and(|team| prefs.muted_at(&crate::prefs::Prefs::team_key(team), now)))
+            };
+            let sidebar = teams_mcp::answers::Sidebar { folders: &bar.folders, recent: &bar.recent, teams: &bar.teams, locally_muted: &muted };
+            teams_mcp::answers::answer(query, &sidebar);
+            return;
+        }
         let muted = |id: &str| self.muted_here(id);
         let bar = &self.m.read().sidebar;
         let sidebar = teams_mcp::answers::Sidebar { folders: &bar.folders, recent: &bar.recent, teams: &bar.teams, locally_muted: &muted };

@@ -96,10 +96,10 @@ pub struct Desktop {
     /// can't say, and presence follows the window's focus.
     pub machine_idle: Option<Duration>,
     /// Channels' own notification settings, by channel, when fetched.
-    channel_settings: HashMap<String, (Instant, ChannelNotifySettings)>,
+    pub(crate) channel_settings: HashMap<String, (Instant, ChannelNotifySettings)>,
     /// The channels whose settings are on their way, with the posts that
     /// came since they were asked for.
-    settings_pending: HashMap<String, Vec<PushMessage>>,
+    pub(crate) settings_pending: HashMap<String, Vec<PushMessage>>,
 }
 
 impl NotifyLevel {
@@ -240,16 +240,32 @@ impl Teams {
     /// sound when that is on. In streamer mode the banner uses scrambled
     /// names, the app's icon and no message text.
     fn show_notification(&mut self, conv: &str, msg: &PushMessage) {
+        let mounted_id = self
+            .svc
+            .accounts
+            .in_background_for
+            .clone()
+            .unwrap_or_else(|| self.svc.accounts.active_id.clone());
         let model = self.m.read();
         let streamer = model.prefs.streamer_mode;
         let chat = model.sidebar.find(conv);
-        let (title, body) = if streamer {
+        let (mut title, body) = if streamer {
             let (title, _) = teams_model::notify::text_shown(chat, msg, teams_model::streamer::scramble);
             (title, "New message".to_owned())
         } else {
             teams_model::notify::text(chat, msg)
         };
+        let multi = model.accounts.has_multiple() && !mounted_id.is_empty();
+        let org_suffix = multi
+            .then(|| model.accounts.by_id(&mounted_id).map(|a| a.org.clone()))
+            .flatten()
+            .filter(|o| !o.is_empty());
         drop(model);
+        if let Some(org) = org_suffix {
+            let org_shown = if streamer { teams_model::streamer::scramble(&org) } else { org };
+            title = format!("{title} · {org_shown}");
+        }
+        let tag = if multi { format!("acct:{mounted_id}:{conv}") } else { conv.to_owned() };
         // GNOME draws the entry's icon desaturated in the banner's header;
         // only a picture given with the notification shows in colour.
         #[cfg(not(target_os = "linux"))]
@@ -264,8 +280,8 @@ impl Teams {
             .map(Picture::Rgba)
             .or_else(|| store::installed_icon_path().filter(|p| p.exists()).map(Picture::Path));
         let Some(notifier) = &self.svc.desktop.notifier else { return };
-        log::info!("notification shown for {conv}");
-        notifier.show(Notification { tag: conv.to_owned(), title, body, image });
+        log::info!("notification shown for {tag}");
+        notifier.show(Notification { tag, title, body, image });
         if self.m.read().prefs.notification_sound
             && let Some(sound) = &self.svc.desktop.sound
         {
@@ -286,6 +302,15 @@ impl Teams {
         }
         if let Some(notifier) = &self.svc.desktop.notifier {
             notifier.dismiss(conv);
+            let acct = self
+                .svc
+                .accounts
+                .in_background_for
+                .as_deref()
+                .unwrap_or(&self.svc.accounts.active_id);
+            if !acct.is_empty() {
+                notifier.dismiss(&format!("acct:{acct}:{conv}"));
+            }
         }
     }
 
@@ -296,6 +321,12 @@ impl Teams {
         self.m.write().windows.main_closed = false;
         if let Some(event) = clicked.tag.strip_prefix("reminder:") {
             self.open_meeting_alert(event);
+        } else if let Some(rest) = clicked.tag.strip_prefix("acct:")
+            && let Some((acct_id, conv)) = rest.split_once(':')
+        {
+            self.switch_account_tx(acct_id, tx);
+            self.show_view(AppView::Chat);
+            self.select_titled(Pane::Main, conv, Some("Chat".to_owned()), tx);
         } else {
             self.show_view(AppView::Chat);
             self.select_titled(Pane::Main, &clicked.tag, Some("Chat".to_owned()), tx);
@@ -329,7 +360,7 @@ impl Teams {
             return;
         }
         let Backend::Online(online) = &self.svc.backend else { return };
-        let count = self.unread_badge_count();
+        let count = self.total_unread_badge_count();
         if self.svc.desktop.badge_shown == Some(count) {
             return;
         }

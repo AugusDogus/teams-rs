@@ -3,6 +3,24 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
+/// Where one account's credentials and temporary sign-in profile live.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionLocation {
+    pub session: PathBuf,
+    pub cookies: PathBuf,
+    pub browser: PathBuf,
+}
+
+impl SessionLocation {
+    pub fn in_dir(dir: &Path) -> Self {
+        Self {
+            session: dir.join("session.json"),
+            cookies: dir.join("cookies.txt"),
+            browser: dir.join("login-webkit"),
+        }
+    }
+}
+
 /// Persisted login state. The refresh token is the master credential: with it we
 /// can mint per-resource access tokens indefinitely (until it expires or is revoked).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -15,6 +33,12 @@ pub struct Session {
     pub user_id: String,
     /// Display name, if known.
     pub display_name: Option<String>,
+    /// User principal name / work email from the ID token, if known.
+    #[serde(default)]
+    pub email: Option<String>,
+    /// Organization display name, if known.
+    #[serde(default)]
+    pub org_name: Option<String>,
 }
 
 impl Session {
@@ -22,7 +46,7 @@ impl Session {
         Ok(Self::config_dir()?.join("session.json"))
     }
 
-    fn config_dir() -> Result<PathBuf> {
+    pub fn config_dir() -> Result<PathBuf> {
         if let Some(config) = crate::store::profile_config() {
             return Ok(config.to_owned());
         }
@@ -30,6 +54,11 @@ impl Session {
             .context("could not determine a config directory for this platform")?;
         // Windows' roaming profile must not carry the session to another machine.
         Ok(dirs.config_local_dir().to_path_buf())
+    }
+
+    /// Default (primary) credential paths.
+    pub fn default_location() -> Result<SessionLocation> {
+        Ok(SessionLocation::in_dir(&Self::config_dir()?))
     }
 
     /// Netscape-format cookie jar the login window persists auth cookies to, and
@@ -67,8 +96,12 @@ impl Session {
 
     /// Load a saved session, returning `Ok(None)` if none exists yet.
     pub fn load() -> Result<Option<Session>> {
-        let path = Self::path()?;
-        match std::fs::read(&path) {
+        Self::load_from(&Self::path()?)
+    }
+
+    /// Load a saved session from `path`, returning `Ok(None)` if missing.
+    pub fn load_from(path: &Path) -> Result<Option<Session>> {
+        match std::fs::read(path) {
             Ok(bytes) => {
                 let session = serde_json::from_slice(&bytes)
                     .with_context(|| format!("session file at {} is corrupt", path.display()))?;
@@ -85,6 +118,15 @@ impl Session {
     /// read-only copy, or a test copy run with `TEAMS_NO_PERSIST=1`).
     pub fn delete() -> Result<()> {
         Self::delete_at(&Self::path()?, Self::cookie_path().as_deref(), &Self::browser_leftovers())
+    }
+
+    /// Forget one account's session, cookies, and login browser profile.
+    pub fn delete_location(location: &SessionLocation) -> Result<()> {
+        let mut leftovers = vec![location.browser.clone()];
+        if Self::path().ok().is_some_and(|p| p == location.session) {
+            leftovers = Self::browser_leftovers();
+        }
+        Self::delete_at(&location.session, Some(&location.cookies), &leftovers)
     }
 
     /// [`Session::delete`] of the files at these paths.
@@ -119,7 +161,7 @@ impl Session {
     }
 
     /// [`Session::save`] to `path`.
-    fn save_to(&self, path: &Path) -> Result<()> {
+    pub fn save_to(&self, path: &Path) -> Result<()> {
         refuse_unless_persisting("saving the session", "session.json is left as that app wrote it")?;
         self.write_to(path)
     }
@@ -138,7 +180,7 @@ impl Session {
 /// `Ok` when this process writes the state it shares with the app the
 /// user runs (`store::persists`); otherwise the refusal of `what`, saying
 /// which copy this is and what is `kept`.
-fn refuse_unless_persisting(what: &str, kept: &str) -> Result<()> {
+pub(super) fn refuse_unless_persisting(what: &str, kept: &str) -> Result<()> {
     if crate::store::persists() {
         return Ok(());
     }
@@ -151,7 +193,7 @@ mod tests {
     use super::*;
 
     fn session(rt: &str) -> Session {
-        Session { refresh_token: rt.into(), tenant_id: "t".into(), user_id: "u".into(), display_name: Some("N".into()) }
+        Session { refresh_token: rt.into(), tenant_id: "t".into(), user_id: "u".into(), display_name: Some("N".into()), email: None, org_name: None }
     }
 
     fn scratch(name: &str) -> PathBuf {

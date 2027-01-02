@@ -42,11 +42,13 @@ use teams_model::sheet;
 
 use crate::api::client::TeamsClient;
 
+pub mod accounts;
 pub mod answers;
 pub mod auth;
 mod files;
 mod filing;
 mod rules;
+pub use accounts::{AccountClients, AccountEntry, AccountInfo};
 pub use auth::{ApprovalRequest, AuthStore, LinkedAgent};
 
 /// The port the server listens on, unless `TEAMS_MCP_PORT` says otherwise.
@@ -76,11 +78,19 @@ pub struct TeamInfo {
 
 /// A question for the app's own state, answered on the UI thread.
 pub enum AppQuery {
-    ListChats { reply: oneshot::Sender<Vec<ChatInfo>> },
-    ListTeams { reply: oneshot::Sender<Vec<TeamInfo>> },
+    ListAccounts { reply: oneshot::Sender<Vec<AccountInfo>> },
+    ListChats { account: Option<String>, reply: oneshot::Sender<Vec<ChatInfo>> },
+    ListTeams { account: Option<String>, reply: oneshot::Sender<Vec<TeamInfo>> },
     /// The Microsoft 365 group (the team) a channel belongs to, which its
     /// files are found by; `None` for an id that isn't a known channel.
-    ChannelGroup { channel_id: String, reply: oneshot::Sender<Option<String>> },
+    ChannelGroup { account: Option<String>, channel_id: String, reply: oneshot::Sender<Option<String>> },
+}
+
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+pub struct AccountArgs {
+    /// Optional account id, org name, email, or tenant_id from list_accounts (default: the active account).
+    #[serde(default)]
+    pub account: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -89,6 +99,9 @@ pub struct ListChatsArgs {
     pub limit: Option<usize>,
     /// Only chats with unread messages.
     pub unread_only: Option<bool>,
+    /// Optional account id, org name, email, or tenant_id from list_accounts (default: the active account).
+    #[serde(default)]
+    pub account: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -97,18 +110,27 @@ pub struct ReadMessagesArgs {
     pub conversation_id: String,
     /// How many messages, newest first (default 30, at most 100).
     pub limit: Option<u32>,
+    /// Optional account id, org name, email, or tenant_id from list_accounts (default: the active account).
+    #[serde(default)]
+    pub account: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct SearchArgs {
     /// Words to look for across every chat and channel.
     pub query: String,
+    /// Optional account id, org name, email, or tenant_id from list_accounts (default: the active account).
+    #[serde(default)]
+    pub account: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ImageArgs {
     /// An image id from a message's `images`.
     pub object_id: String,
+    /// Optional account id, org name, email, or tenant_id from list_accounts (default: the active account).
+    #[serde(default)]
+    pub account: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -140,6 +162,9 @@ pub struct CalendarArgs {
     pub start: Option<String>,
     /// End of the range, RFC 3339 (default: a week from the start).
     pub end: Option<String>,
+    /// Optional account id, org name, email, or tenant_id from list_accounts (default: the active account).
+    #[serde(default)]
+    pub account: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -150,6 +175,9 @@ pub struct MailListArgs {
     pub limit: Option<u32>,
     /// Only unread messages.
     pub unread_only: Option<bool>,
+    /// Optional account id, org name, email, or tenant_id from list_accounts (default: the active account).
+    #[serde(default)]
+    pub account: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -158,12 +186,18 @@ pub struct MailSearchArgs {
     pub query: String,
     /// How many hits (default 25, at most 100).
     pub limit: Option<u32>,
+    /// Optional account id, org name, email, or tenant_id from list_accounts (default: the active account).
+    #[serde(default)]
+    pub account: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct MailReadArgs {
     /// A message id from mail_list or mail_search.
     pub message_id: String,
+    /// Optional account id, org name, email, or tenant_id from list_accounts (default: the active account).
+    #[serde(default)]
+    pub account: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -172,6 +206,9 @@ pub struct MailAttachmentArgs {
     pub message_id: String,
     /// The attachment's id from mail_read.
     pub attachment_id: String,
+    /// Optional account id, org name, email, or tenant_id from list_accounts (default: the active account).
+    #[serde(default)]
+    pub account: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -194,6 +231,9 @@ pub struct MailDraftArgs {
     pub attachments: Option<Vec<String>>,
     /// Pictures shown in the body rather than listed as attachments (a screenshot, say): each a local image and the content id the HTML body shows it by, as <img src="cid:CONTENT_ID">. Needs body_format "html"; every one must be shown in the body, and every cid: in the body must be one of these.
     pub inline_images: Option<Vec<InlineImageArg>>,
+    /// Optional account id, org name, email, or tenant_id from list_accounts (default: the active account).
+    #[serde(default)]
+    pub account: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -216,6 +256,9 @@ pub struct MailUpdateDraftArgs {
     pub inline_images: Option<Vec<InlineImageArg>>,
     /// Attachments to take off, by their id from mail_read (the pictures in the body among them; one the body still shows can't be taken off unless an inline image with its content_id replaces it).
     pub remove_attachments: Option<Vec<String>>,
+    /// Optional account id, org name, email, or tenant_id from list_accounts (default: the active account).
+    #[serde(default)]
+    pub account: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -533,7 +576,7 @@ pub type ShareFrame = fn(&std::path::Path, u64) -> Option<Vec<u8>>;
 
 #[derive(Clone)]
 struct TeamsMcp {
-    client: Arc<TeamsClient>,
+    accounts: AccountClients,
     app: mpsc::UnboundedSender<AppQuery>,
     share_frame: Option<ShareFrame>,
 }
@@ -542,6 +585,17 @@ impl TeamsMcp {
     /// Every tool: the Teams ones, the mail ones, the filing ones and the rule ones, one router.
     fn routers(&self) -> rmcp::handler::server::router::tool::ToolRouter<Self> {
         Self::tool_router() + Self::mail_router() + Self::files_router() + Self::filing_router() + Self::rules_router()
+    }
+
+    pub(crate) fn client_for(&self, account: Option<&str>) -> Result<Arc<TeamsClient>, McpError> {
+        self.accounts.resolve(account).map(|(_, c)| c).map_err(|m| McpError::invalid_params(m, None))
+    }
+
+    pub(crate) fn resolve_account_id(&self, account: Option<&str>) -> Result<Option<String>, McpError> {
+        match account.map(str::trim).filter(|s| !s.is_empty()) {
+            None => Ok(None),
+            Some(q) => self.accounts.resolve(Some(q)).map(|(id, _)| Some(id)).map_err(|m| McpError::invalid_params(m, None)),
+        }
     }
 }
 
@@ -587,10 +641,19 @@ fn image_ids(html: &str) -> Vec<String> {
 
 #[tool_router]
 impl TeamsMcp {
+    #[tool(description = "All signed-in Microsoft Teams accounts in the running app, with each account's id, org, email, active state, and unread count. Pass an account's id, org, email, or tenant_id as the optional account parameter on other tools to target a specific account (default: the active account).")]
+    async fn list_accounts(&self) -> Result<CallToolResult, McpError> {
+        let (reply, rx) = oneshot::channel();
+        self.app.send(AppQuery::ListAccounts { reply }).map_err(|_| McpError::internal_error("the app is closing", None))?;
+        let accounts = rx.await.map_err(|_| McpError::internal_error("the app did not answer", None))?;
+        json_result(&accounts)
+    }
+
     #[tool(description = "The chats the sidebar lists (1:1s, groups and meeting chats), newest first, with each one's last message and unread state.")]
     async fn list_chats(&self, Parameters(args): Parameters<ListChatsArgs>) -> Result<CallToolResult, McpError> {
+        let account = self.resolve_account_id(args.account.as_deref())?;
         let (reply, rx) = oneshot::channel();
-        self.app.send(AppQuery::ListChats { reply }).map_err(|_| McpError::internal_error("the app is closing", None))?;
+        self.app.send(AppQuery::ListChats { account, reply }).map_err(|_| McpError::internal_error("the app is closing", None))?;
         let chats = rx.await.map_err(|_| McpError::internal_error("the app did not answer", None))?;
         let limit = args.limit.unwrap_or(50).min(500);
         let unread_only = args.unread_only.unwrap_or(false);
@@ -599,17 +662,19 @@ impl TeamsMcp {
     }
 
     #[tool(description = "The teams I belong to and their channels.")]
-    async fn list_teams(&self) -> Result<CallToolResult, McpError> {
+    async fn list_teams(&self, Parameters(args): Parameters<AccountArgs>) -> Result<CallToolResult, McpError> {
+        let account = self.resolve_account_id(args.account.as_deref())?;
         let (reply, rx) = oneshot::channel();
-        self.app.send(AppQuery::ListTeams { reply }).map_err(|_| McpError::internal_error("the app is closing", None))?;
+        self.app.send(AppQuery::ListTeams { account, reply }).map_err(|_| McpError::internal_error("the app is closing", None))?;
         let teams = rx.await.map_err(|_| McpError::internal_error("the app did not answer", None))?;
         json_result(&teams)
     }
 
     #[tool(description = "The latest messages of a chat or channel, newest first, as markdown (code blocks fenced, links as [text](url)) with the ids of any pictures and the links of any attached files.")]
     async fn read_messages(&self, Parameters(args): Parameters<ReadMessagesArgs>) -> Result<CallToolResult, McpError> {
+        let client = self.client_for(args.account.as_deref())?;
         let limit = args.limit.unwrap_or(30).clamp(1, 100);
-        let messages = self.client.get_messages(&args.conversation_id, limit).await.map_err(|e| failed("reading messages", e))?;
+        let messages = client.get_messages(&args.conversation_id, limit).await.map_err(|e| failed("reading messages", e))?;
         let out: Vec<MessageOut> = messages
             .into_iter()
             .filter(|m| !m.id.is_empty())
@@ -643,13 +708,15 @@ impl TeamsMcp {
 
     #[tool(description = "Search messages across every chat and channel; each hit names its chat, sender, time and the matching passage.")]
     async fn search_messages(&self, Parameters(args): Parameters<SearchArgs>) -> Result<CallToolResult, McpError> {
-        let hits = self.client.search_messages(&args.query).await.map_err(|e| failed("searching", e))?;
+        let client = self.client_for(args.account.as_deref())?;
+        let hits = client.search_messages(&args.query).await.map_err(|e| failed("searching", e))?;
         json_result(&hits)
     }
 
     #[tool(description = "A picture from a message, by the id read_messages gave for it.")]
     async fn get_image(&self, Parameters(args): Parameters<ImageArgs>) -> Result<CallToolResult, McpError> {
-        let bytes = self.client.fetch_object_image(&args.object_id).await.map_err(|e| failed("fetching the picture", e))?;
+        let client = self.client_for(args.account.as_deref())?;
+        let bytes = client.fetch_object_image(&args.object_id).await.map_err(|e| failed("fetching the picture", e))?;
         let Some(bytes) = bytes else {
             return Err(McpError::invalid_params("no picture with that id", None));
         };
@@ -696,6 +763,7 @@ impl TeamsMcp {
 
     #[tool(description = "My calendar's events in a time range (default: the coming week).")]
     async fn calendar_view(&self, Parameters(args): Parameters<CalendarArgs>) -> Result<CallToolResult, McpError> {
+        let client = self.client_for(args.account.as_deref())?;
         let start = match args.start {
             Some(s) => chrono::DateTime::parse_from_rfc3339(&s).map_err(|e| McpError::invalid_params(format!("start: {e}"), None))?.with_timezone(&chrono::Utc),
             None => chrono::Utc::now(),
@@ -704,11 +772,11 @@ impl TeamsMcp {
             Some(s) => chrono::DateTime::parse_from_rfc3339(&s).map_err(|e| McpError::invalid_params(format!("end: {e}"), None))?.with_timezone(&chrono::Utc),
             None => start + chrono::Duration::days(7),
         };
-        let calendars = self.client.graph_calendars().await.map_err(|e| failed("listing calendars", e))?;
+        let calendars = client.graph_calendars().await.map_err(|e| failed("listing calendars", e))?;
         let Some(cal) = calendars.iter().find(|c| c.is_default_calendar).or(calendars.first()) else {
             return Err(McpError::internal_error("no calendar on this account", None));
         };
-        let events = self.client.graph_calendar_view(&cal.id, &start.to_rfc3339(), &end.to_rfc3339()).await.map_err(|e| failed("reading the calendar", e))?;
+        let events = client.graph_calendar_view(&cal.id, &start.to_rfc3339(), &end.to_rfc3339()).await.map_err(|e| failed("reading the calendar", e))?;
         let out: Vec<EventOut> = events
             .into_iter()
             .map(|e| EventOut {
@@ -731,34 +799,38 @@ impl TeamsMcp {
 #[tool_router(router = mail_router)]
 impl TeamsMcp {
     #[tool(description = "The mailbox's folders with their unread and total counts.")]
-    async fn mail_folders(&self) -> Result<CallToolResult, McpError> {
-        let folders = self.client.mail_folders().await.map_err(|e| failed("listing mail folders", e))?;
+    async fn mail_folders(&self, Parameters(args): Parameters<AccountArgs>) -> Result<CallToolResult, McpError> {
+        let client = self.client_for(args.account.as_deref())?;
+        let folders = client.mail_folders().await.map_err(|e| failed("listing mail folders", e))?;
         json_result(&folders)
     }
 
     #[tool(description = "A mail folder's newest messages (the inbox unless told otherwise) without bodies; mail_read gives one whole.")]
     async fn mail_list(&self, Parameters(args): Parameters<MailListArgs>) -> Result<CallToolResult, McpError> {
+        let client = self.client_for(args.account.as_deref())?;
         let folder = args.folder.unwrap_or_else(|| "inbox".into());
         let limit = args.limit.unwrap_or(25).clamp(1, 100);
-        let messages = self.client.mail_list(&folder, limit, args.unread_only.unwrap_or(false)).await.map_err(|e| failed("listing mail", e))?;
+        let messages = client.mail_list(&folder, limit, args.unread_only.unwrap_or(false)).await.map_err(|e| failed("listing mail", e))?;
         let out: Vec<MailOut> = messages.into_iter().map(mail_out).collect();
         json_result(&out)
     }
 
     #[tool(description = "Search the mailbox, drafts included (a hit with draft true was never sent); hits come as mail_list lists them, best match first.")]
     async fn mail_search(&self, Parameters(args): Parameters<MailSearchArgs>) -> Result<CallToolResult, McpError> {
+        let client = self.client_for(args.account.as_deref())?;
         let limit = args.limit.unwrap_or(25).clamp(1, 100);
-        let messages = self.client.mail_search(&args.query, limit).await.map_err(|e| failed("searching mail", e))?;
+        let messages = client.mail_search(&args.query, limit).await.map_err(|e| failed("searching mail", e))?;
         let out: Vec<MailOut> = messages.into_iter().map(mail_out).collect();
         json_result(&out)
     }
 
     #[tool(description = "One mail message whole: its people, its body as plain text, and its attachments, the pictures in the body among them (an inline one is marked [image: name] where it sits in the text; fetch any attachment with mail_attachment by its id, not its name).")]
     async fn mail_read(&self, Parameters(args): Parameters<MailReadArgs>) -> Result<CallToolResult, McpError> {
-        let m = self.client.mail_message(&args.message_id).await.map_err(|e| failed("reading the message", e))?;
+        let client = self.client_for(args.account.as_deref())?;
+        let m = client.mail_message(&args.message_id).await.map_err(|e| failed("reading the message", e))?;
         // Always listed: the message's flag is false when its only
         // attachments are the pictures in its body.
-        let attachments = self.client.mail_attachments(&args.message_id).await.map_err(|e| failed("listing the attachments", e))?;
+        let attachments = client.mail_attachments(&args.message_id).await.map_err(|e| failed("listing the attachments", e))?;
         let text = match m.body {
             Some(b) if b.content_type.eq_ignore_ascii_case("html") => crate::util::html_to_text(&crate::api::mail::name_inline_pictures(&b.content, &attachments)),
             Some(b) => b.content,
@@ -785,24 +857,27 @@ impl TeamsMcp {
 
     #[tool(description = "Save an email to the Drafts folder for the user to review and send themselves; it is never sent. A new message (to and subject required), or with reply_to a reply (reply_all for everyone) threaded with that message and quoting it below the body, as Outlook replies. Files attach from absolute local paths; inline_images put pictures in the body instead, shown where an HTML body has <img src=\"cid:CONTENT_ID\">. Returns the draft's id and its Outlook on the web link.")]
     async fn mail_create_draft(&self, Parameters(args): Parameters<MailDraftArgs>) -> Result<CallToolResult, McpError> {
+        let client = self.client_for(args.account.as_deref())?;
         let request = draft_request(args).await?;
-        let draft = self.client.mail_create_draft(&request).await.map_err(|e| failed("saving the draft", e))?;
+        let draft = client.mail_create_draft(&request).await.map_err(|e| failed("saving the draft", e))?;
         json_result(&DraftOut { id: draft.id, web_link: draft.web_link, sent: false })
     }
 
     #[tool(description = "Change a draft in place, as Graph updates one; it is never sent. Fields given replace the draft's (to, cc, subject, and body, which on a reply replaces only the text above the quoted original); attachments and inline_images are added; remove_attachments takes attachments off by their mail_read ids. Anything that isn't a draft is refused. Returns the draft's id and its Outlook on the web link.")]
     async fn mail_update_draft(&self, Parameters(args): Parameters<MailUpdateDraftArgs>) -> Result<CallToolResult, McpError> {
+        let client = self.client_for(args.account.as_deref())?;
         let (draft_id, edit) = draft_edit(args).await?;
-        let current = self.client.mail_message(&draft_id).await.map_err(|e| failed("reading the draft", e))?;
-        let attachments = self.client.mail_attachments(&draft_id).await.map_err(|e| failed("listing the draft's attachments", e))?;
+        let current = client.mail_message(&draft_id).await.map_err(|e| failed("reading the draft", e))?;
+        let attachments = client.mail_attachments(&draft_id).await.map_err(|e| failed("listing the draft's attachments", e))?;
         let update = edit.check(&current, &attachments).map_err(|m| McpError::invalid_params(m, None))?;
-        let draft = self.client.mail_update_draft(&update).await.map_err(|e| failed("updating the draft", e))?;
+        let draft = client.mail_update_draft(&update).await.map_err(|e| failed("updating the draft", e))?;
         json_result(&DraftOut { id: draft.id, web_link: draft.web_link, sent: false })
     }
 
     #[tool(description = "A mail attachment: a spreadsheet (xlsx, xls, ods) comes as each sheet's cells, a picture as an image, a text file as its text, anything else as its name, type and size.")]
     async fn mail_attachment(&self, Parameters(args): Parameters<MailAttachmentArgs>) -> Result<CallToolResult, McpError> {
-        let a = self.client.mail_attachment(&args.message_id, &args.attachment_id).await.map_err(|e| failed("fetching the attachment", e))?;
+        let client = self.client_for(args.account.as_deref())?;
+        let a = client.mail_attachment(&args.message_id, &args.attachment_id).await.map_err(|e| failed("fetching the attachment", e))?;
         let Some(b64) = a.content_bytes else {
             return Err(McpError::invalid_params("that attachment is not a file (an attached item or a link)", None));
         };
@@ -823,7 +898,9 @@ impl ServerHandler for TeamsMcp {
         let mut info = ServerConfig::new(ServerCapabilities::builder().enable_tools().build());
         info.server_info = rmcp::model::Implementation::new("teams-client", env!("CARGO_PKG_VERSION"));
         info.with_instructions(
-            "The signed-in Microsoft Teams account, read through the running Teams app. \
+            "The signed-in Microsoft Teams accounts, read through the running Teams app. \
+             Call list_accounts to see all connected accounts; pass an account's id, org, email, or tenant_id \
+             as the optional account parameter on any account-scoped tool (omitting it targets the active account). \
              Start with list_chats or list_teams for conversation ids, read_messages for a conversation's text, \
              search_messages to find something across all of them, get_image for a picture a message holds, \
              calendar_view for upcoming events, channel_files for what a channel's Files tab holds, read_file \
@@ -851,6 +928,7 @@ fn plain(status: StatusCode, text: &'static str) -> Response<BoxBody<Bytes, Infa
 pub struct McpServer {
     pub port: u16,
     pub store: Arc<Mutex<AuthStore>>,
+    pub accounts: AccountClients,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -868,10 +946,16 @@ pub struct Place {
     pub store: std::path::PathBuf,
 }
 
+/// Start serving on the runtime for a single client (convenience wrapper over
+/// [`serve_accounts_at`]).
+pub fn serve_at(place: Place, rt: &tokio::runtime::Handle, client: Arc<TeamsClient>, app: mpsc::UnboundedSender<AppQuery>, approvals: mpsc::UnboundedSender<ApprovalRequest>, share_frame: Option<ShareFrame>) -> std::io::Result<McpServer> {
+    serve_accounts_at(place, rt, AccountClients::single(client), app, approvals, share_frame)
+}
+
 /// Start serving on the runtime: a listener on loopback at `place`, the
 /// sign-in routes open to all, `/mcp` to a signed-in agent. Only return a
 /// server after its listener owns the port advertised to agents.
-pub fn serve_at(place: Place, rt: &tokio::runtime::Handle, client: Arc<TeamsClient>, app: mpsc::UnboundedSender<AppQuery>, approvals: mpsc::UnboundedSender<ApprovalRequest>, share_frame: Option<ShareFrame>) -> std::io::Result<McpServer> {
+pub fn serve_accounts_at(place: Place, rt: &tokio::runtime::Handle, accounts: AccountClients, app: mpsc::UnboundedSender<AppQuery>, approvals: mpsc::UnboundedSender<ApprovalRequest>, share_frame: Option<ShareFrame>) -> std::io::Result<McpServer> {
     let listener = {
         let _runtime = rt.enter();
         let socket = tokio::net::TcpSocket::new_v4()?;
@@ -883,8 +967,9 @@ pub fn serve_at(place: Place, rt: &tokio::runtime::Handle, client: Arc<TeamsClie
     let port = listener.local_addr()?.port();
     let store = Arc::new(Mutex::new(AuthStore::load_from(place.store)));
     let base: Arc<str> = format!("http://127.0.0.1:{port}").into();
+    let accounts_for_service = accounts.clone();
     let service = Arc::new(StreamableHttpService::new(
-        move || Ok(TeamsMcp { client: client.clone(), app: app.clone(), share_frame }),
+        move || Ok(TeamsMcp { accounts: accounts_for_service.clone(), app: app.clone(), share_frame }),
         LocalSessionManager::default().into(),
         StreamableHttpServerConfig::default(),
     ));
@@ -928,7 +1013,7 @@ pub fn serve_at(place: Place, rt: &tokio::runtime::Handle, client: Arc<TeamsClie
             });
         }
     });
-    Ok(McpServer { port, store, task })
+    Ok(McpServer { port, store, accounts, task })
 }
 
 #[cfg(test)]

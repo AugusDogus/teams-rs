@@ -54,6 +54,7 @@ pub const AVAILABILITIES: [(&str, &str); 6] = [
 pub enum PresenceSub {
     Status,
     Location,
+    Accounts,
 }
 
 /// The menu while open.
@@ -249,25 +250,51 @@ pub fn view(s: &Teams, m: &PresenceMenu) -> El {
     let note = model.people.my_note.clone().unwrap_or_default();
     let location = model.people.my_location.clone();
     let picture = model.media.picture(&crate::media::Pic::Avatar(me.id.clone()));
+    let accounts = &model.accounts;
+    let active_acct = accounts.active();
+    let org_line = active_acct.and_then(|a| {
+        let org = a.org.trim();
+        let email = a.email.trim();
+        match (!org.is_empty(), !email.is_empty()) {
+            (true, true) => Some(format!("{} · {}", t.shown(org), t.shown(email))),
+            (true, false) => Some(t.shown(org).into_owned()),
+            (false, true) => Some(t.shown(email).into_owned()),
+            (false, false) => None,
+        }
+    });
+    let face = rune::el()
+        .size(42.0, 42.0)
+        .shrink_by(0.0)
+        .child(crate::avatar::person(&me.name, &me.id, picture.as_ref(), 42.0))
+        .child(
+            rune::el()
+                .size(12.0, 12.0)
+                .radius(6.0)
+                .fill(crate::people::color(availability, &t))
+                .border(2.0, t.raised)
+                .pin(None, None, Some(-1.0), Some(-1.0)),
+        );
     let header = row()
-        .gap(10.0)
+        .gap(12.0)
         .items_center()
-        .px(10.0)
-        .py(8.0)
-        .child(crate::avatar::person(&me.name, &me.id, picture.as_ref(), 36.0))
+        .px(12.0)
+        .py(10.0)
+        .child(face)
         .child(
             col()
                 .min_w(0.0)
                 .shrink()
+                .gap(2.0)
                 .child(t.name(&me.name).font(k.ty.ui_medium).color(k.c.text_base).truncate())
-                .child(text(if note.is_empty() { "No status message".to_owned() } else { note.clone() }).font(k.ty.text_xsmall).color(k.c.text_muted).max_lines(4)),
+                .children(org_line.map(|line| text(line).font(k.ty.text_xsmall).color(k.c.text_muted).truncate()))
+                .child(text(if note.is_empty() { "No status message".to_owned() } else { note.clone() }).font(k.ty.text_xsmall).color(k.c.text_faint).max_lines(4)),
         );
-    let mut panel = chrome::menu(&t).w(260.0).child(header).child(chrome::menu_separator(&t));
+    let mut panel = chrome::menu(&t).w(292.0).padding(6.0).gap(2.0).child(header).child(chrome::menu_separator(&t));
     let rows = Rows::of(m);
     let status = rows.row(&t, "presence-status")
         .label(crate::people::label(availability))
+        .child(rune::el().size(16.0, 16.0).center().child(crate::people::dot(availability, 10.0, &t)))
         .child(label(&t, crate::people::label(availability)).grow(1.0))
-        .child(crate::people::dot(availability, 8.0, &t))
         .child(caret(&t));
     panel = panel.child(sub_row(&t, m, PresenceSub::Status, status));
     if m.editing {
@@ -282,11 +309,15 @@ pub fn view(s: &Teams, m: &PresenceMenu) -> El {
             .build(k)
             .key("presence-note-field");
         let hint = text("Enter saves · Esc cancels").font(k.ty.small).color(k.c.text_faint);
-        panel = panel.child(col().px(10.0).py(4.0).gap(4.0).child(field).child(hint));
+        panel = panel.child(col().px(12.0).py(6.0).gap(4.0).child(field).child(hint));
     } else {
         let words = if note.is_empty() { "Set status message" } else { "Edit status message" };
         let prefill = note.clone();
-        panel = panel.child(plain(chrome::menu_item(&t, "presence-note", None, words)).on_press(move |s: &mut Teams| {
+        let note_row = rows.row(&t, "presence-note")
+            .label(words)
+            .child(icon(&crate::icons::PENCIL, 16.0).color(k.c.icon_muted))
+            .child(label(&t, words).grow(1.0));
+        panel = panel.child(plain(note_row).on_press(move |s: &mut Teams| {
             s.ui.menus.status_note = rune::TextEdit::new(&prefill);
             s.ui.menus.status_note.focused = true;
             if let Some(m) = s.presence_menu_mut() {
@@ -296,23 +327,60 @@ pub fn view(s: &Teams, m: &PresenceMenu) -> El {
             }
         }));
         if !note.is_empty() {
-            panel = panel.child(plain(chrome::menu_item(&t, "presence-note-clear", None, "Clear status message")).on_press(|s: &mut Teams| s.clear_status_message()));
+            let clear_row = rows.row(&t, "presence-note-clear")
+                .label("Clear status message")
+                .child(icon(&crate::icons::X, 16.0).color(k.c.icon_muted))
+                .child(label(&t, "Clear status message").grow(1.0));
+            panel = panel.child(plain(clear_row).on_press(|s: &mut Teams| s.clear_status_message()));
         }
     }
     let place = rows.row(&t, "presence-location")
         .label("Work location")
+        .child(icon(&crate::icons::MAP_PIN, 16.0).color(k.c.icon_muted))
         .child(label(&t, "Work location").grow(1.0))
-        .child(text(location.clone().unwrap_or_else(|| "Not set".to_owned())).font(k.ty.ui_compact).color(k.c.text_muted))
+        .child(text(location.clone().unwrap_or_else(|| "Not set".to_owned())).font(k.ty.ui).color(k.c.text_muted))
         .child(caret(&t));
     panel = panel.child(sub_row(&t, m, PresenceSub::Location, place)).child(chrome::menu_separator(&t));
+
+    // Always offer Switch accounts so users can add a second account directly from the profile menu.
+    let other_unread = accounts.other_unread();
+    let mut switch_label = "Switch accounts".to_owned();
+    if other_unread > 0 {
+        switch_label.push_str(&format!(", {other_unread} unread"));
+    }
+    let switch = rows.row(&t, "presence-accounts")
+        .label(switch_label)
+        .child(icon(&crate::icons::USERS, 16.0).color(k.c.icon_muted))
+        .child(label(&t, "Switch accounts").grow(1.0))
+        .children((other_unread > 0).then(|| crate::accounts::manage::unread_pill(&t, other_unread)))
+        .child(caret(&t));
+    panel = panel.child(sub_row(&t, m, PresenceSub::Accounts, switch)).child(chrome::menu_separator(&t));
+
     // A row to be careful with in the danger ink, as a kit danger item.
-    let sign_out = rows.row(&t, "presence-sign-out").label("Sign out").child(text("Sign out").font(k.ty.ui_compact).color(k.c.danger.fg));
-    panel = panel.child(plain(sign_out).on_press(|s: &mut Teams, tx: &mut Tx| s.sign_out(tx)));
+    let active_id = active_acct.map(|a| a.id.clone());
+    let sign_out_label = match active_acct.filter(|_| accounts.has_multiple()) {
+        Some(a) => format!("Sign out of {}", t.shown(&a.org)),
+        None => "Sign out".to_owned(),
+    };
+    let sign_out = rows.row(&t, "presence-sign-out")
+        .label(sign_out_label.clone())
+        .child(text(sign_out_label).font(k.ty.ui).color(k.c.danger.fg));
+    panel = panel.child(plain(sign_out).on_press(move |s: &mut Teams, tx: &mut Tx| {
+        if let Some(id) = &active_id && s.m.read().accounts.has_multiple() {
+            s.sign_out_account(id, tx);
+        } else {
+            s.sign_out(tx);
+        }
+    }));
 
     let sub = m.sub.map(|which| {
         let (row, panel) = match which {
             PresenceSub::Status => ("presence-status", status_submenu(&t, rows, availability)),
             PresenceSub::Location => ("presence-location", location_submenu(&t, rows, location.as_deref())),
+            PresenceSub::Accounts => (
+                "presence-accounts",
+                crate::accounts::manage::accounts_submenu(&t, &model, |t, key| rows.row(t, key)),
+            ),
         };
         super::submenu("presence-submenu", row, panel, m.reach, Teams::close_presence_submenu, Teams::dismiss_top_layer)
     });
@@ -320,9 +388,9 @@ pub fn view(s: &Teams, m: &PresenceMenu) -> El {
     super::popover("presence-menu", at, panel, sub, Teams::dismiss_top_layer)
 }
 
-/// A menu row's label, in the kit's compact type.
+/// A menu row's label, at full UI size.
 fn label(t: &Look, words: &str) -> El {
-    text(words.to_owned()).font(t.kit.ty.ui_compact).color(t.kit.c.text_base).truncate().shrink()
+    text(words.to_owned()).font(t.kit.ty.ui).color(t.kit.c.text_base).truncate().shrink()
 }
 
 /// The kit's mark for a row a submenu hangs off.
@@ -350,20 +418,18 @@ impl Rows {
         if m.editing { Rows::Typing } else { Rows::Highlight }
     }
 
-    /// A row keyed `key` with nothing in it yet.
+    /// A roomy row keyed `key` (38 pt tall, comfortable padding and gap).
     fn row(self, t: &Look, key: impl rune::memo::IntoMemoKey) -> El {
-        match self {
+        let base = match self {
             Rows::Highlight => chrome::menu_row(t, key),
             Rows::Typing => chrome::bar_menu_row(t, key),
-        }
+        };
+        base.h(38.0).px(12.0).gap(10.0).radius(6.0)
     }
 
-    /// A row with its words.
+    /// A roomy row with its words at full UI size.
     fn item(self, t: &Look, key: impl rune::memo::IntoMemoKey, words: &str) -> El {
-        match self {
-            Rows::Highlight => chrome::menu_item(t, key, None, words),
-            Rows::Typing => chrome::bar_menu_item(t, key, None, words),
-        }
+        self.row(t, key).label(words).child(label(t, words).grow(1.0))
     }
 
     /// `row` held lit while its submenu is out: the wash as its fill, and
@@ -421,9 +487,9 @@ fn sub_row(t: &Look, m: &PresenceMenu, which: PresenceSub, row: El) -> El {
 
 /// The statuses, the current one ticked; Duration and Reset status.
 fn status_submenu(t: &Look, rows: Rows, availability: Option<&str>) -> El {
-    let mut sub = chrome::menu(t).w(220.0);
+    let mut sub = chrome::menu(t).w(240.0).padding(6.0).gap(2.0);
     for (key, words) in AVAILABILITIES {
-        let row = chrome::menu_choice(t, rows.item(t, format!("presence-choice-{key}"), words).child(crate::people::dot(Some(key), 8.0, t)), availability == Some(key));
+        let row = chrome::menu_choice(t, rows.item(t, format!("presence-choice-{key}"), words).child(crate::people::dot(Some(key), 9.0, t)), availability == Some(key));
         sub = sub.child(row.on_press(move |s: &mut Teams| s.set_my_availability(key, PresenceDuration::UntilReset)));
     }
     // "Duration" opens the dialog on the current status.
@@ -440,7 +506,7 @@ const LOCATIONS: [(u8, &str); 2] = [(1, "Office"), (2, "Remote")];
 
 /// The office or remote, the current one ticked; and clearing it.
 fn location_submenu(t: &Look, rows: Rows, location: Option<&str>) -> El {
-    let mut sub = chrome::menu(t).w(180.0);
+    let mut sub = chrome::menu(t).w(210.0).padding(6.0).gap(2.0);
     for (code, words) in LOCATIONS {
         let row = chrome::menu_choice(t, rows.item(t, format!("presence-location-{code}"), words), location == Some(words));
         sub = sub.child(row.on_press(move |s: &mut Teams| s.set_my_work_location(code)));

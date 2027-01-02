@@ -109,6 +109,7 @@ fn with_edit() -> Runtime<Teams> {
         feed.drafts.clear();
         feed.edits.push(teams_model::suggested::SuggestedEdit {
             id: "clarify".into(),
+            account: None,
             conversation: DESIGN_REVIEW.into(),
             message: "1793184720027".into(),
             thread: None,

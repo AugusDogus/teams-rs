@@ -13,7 +13,7 @@ use tao::{
 };
 use wry::{NewWindowResponse, WebContext, WebViewBuilder, WebViewBuilderExtWindows};
 
-use super::{cookies::Renewal, tokens::bootstrap_from_cookies, Session};
+use super::{cookies::Renewal, tokens::bootstrap_from_cookies_at, Session, SessionLocation};
 
 enum Verification {
     Ready(Session, Renewal),
@@ -21,10 +21,16 @@ enum Verification {
 }
 
 pub fn interactive_login() -> Result<Session> {
+    interactive_login_to(&Session::default_location()?)
+}
+
+pub fn interactive_login_to(location: &SessionLocation) -> Result<Session> {
     if !crate::store::persists() {
         bail!("sign-in requires the live copy");
     }
-    let profile = Session::login_browser_dir().context("could not locate the sign-in browser profile")?;
+    let profile = location.browser.clone();
+    let target_cookies = location.cookies.clone();
+    let _ = std::fs::remove_dir_all(&profile);
     std::fs::create_dir_all(&profile).context("creating the private WebView2 profile")?;
     let runtime = tokio::runtime::Runtime::new().context("starting sign-in verification")?;
     let mut events = EventLoopBuilder::<Verification>::with_user_event().build();
@@ -75,8 +81,9 @@ pub fn interactive_login() -> Result<Session> {
                 let Some(jar) = jar else { return };
                 *flow = ControlFlow::Wait;
                 let proxy = proxy.clone();
+                let target_cookies = target_cookies.clone();
                 runtime.spawn(async move {
-                    let verification = match bootstrap_from_cookies(Some(jar)).await {
+                    let verification = match bootstrap_from_cookies_at(target_cookies, Some(jar)).await {
                         Ok((session, renewal)) => Verification::Ready(session, renewal),
                         Err(_) => Verification::Retry,
                     };

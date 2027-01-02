@@ -301,7 +301,7 @@ mod tests {
 
     fn client(mode: Mode) -> crate::api::TeamsClient {
         crate::store::test_dirs();
-        let session = crate::auth::Session { refresh_token: "rt".into(), tenant_id: "fx-tenant".into(), user_id: "fx-me".into(), display_name: None };
+        let session = crate::auth::Session { refresh_token: "rt".into(), tenant_id: "fx-tenant".into(), user_id: "fx-me".into(), display_name: None, email: None, org_name: None };
         let tokens = std::sync::Arc::new(crate::auth::TokenManager::ephemeral(session));
         crate::api::TeamsClient::with_mode(tokens, mode)
     }

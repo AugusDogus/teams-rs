@@ -3659,7 +3659,7 @@ mod session_tests {
     #[tokio::test(start_paused = true)]
     async fn a_calling_handshake_nobody_answers_is_given_up() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a port");
-        let session = crate::auth::Session { refresh_token: "rt".into(), tenant_id: "fx-tenant".into(), user_id: "fx-me".into(), display_name: None };
+        let session = crate::auth::Session { refresh_token: "rt".into(), tenant_id: "fx-tenant".into(), user_id: "fx-me".into(), display_name: None, email: None, org_name: None };
         let tokens = Arc::new(TokenManager::fixed(session, "fx-token"));
         let identity = TrouterIdentity { epid: "e".into(), cor_id: "c".into(), con_num: "1_0".into() };
         let resume = CallingResume { reconnect_url: format!("ws://{}", listener.local_addr().expect("its address")), ccid: "c".into(), connectparams: None, surl: "s".into() };

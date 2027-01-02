@@ -6,6 +6,18 @@ fn x11_asked(value: Option<&std::ffi::OsStr>) -> bool {
     value.is_some_and(|v| v == "1")
 }
 
+/// `--add-account <staging-dir>` runs an isolated sign-in window for adding
+/// another account while the main Teams window stays open.
+fn add_account_arg() -> Option<std::path::PathBuf> {
+    let mut args = std::env::args_os().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--add-account" {
+            return args.next().map(std::path::PathBuf::from);
+        }
+    }
+    None
+}
+
 fn inspect_fixture(args: &rune::tooling::Args) -> bool {
     args.headless() && args.scene.as_deref().is_some_and(|scene| !scene.is_empty())
 }
@@ -70,6 +82,13 @@ fn main() {
     }
     if let Err(error) = teams_rune::mode::prepare_profile() {
         startup_error(error);
+    }
+    if let Some(dir) = add_account_arg() {
+        if let Err(error) = teams_rune::accounts::live::run_add_account_cli(&dir) {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
     }
     #[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
     if teams_rune::updates::early() {

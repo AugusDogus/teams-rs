@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -7,10 +8,11 @@ use base64::Engine as _;
 use serde::Deserialize;
 use tokio::sync::Mutex;
 
-use crate::auth::Session;
+use crate::auth::{Session, SessionLocation};
 use crate::consts;
 use crate::expiry::Expiry;
 
+use super::accounts::domain_org_name;
 use super::cookies::{self, Renewal};
 
 #[derive(Debug, Deserialize)]
@@ -72,6 +74,8 @@ pub struct TokenManager {
     /// The sign-in service's origin (a loopback one in tests).
     authority: String,
     rotation: Rotation,
+    /// Per-account credential location, when not using the primary root paths.
+    location: Option<SessionLocation>,
     /// A token handed out for every resource, the token endpoint never
     /// asked ([`TokenManager::fixed`]).
     fixed: Option<String>,
@@ -84,7 +88,12 @@ impl TokenManager {
     }
 
     pub fn new(session: Session) -> Self {
-        Self::with_rotation(session, Rotation::Persisted)
+        Self::with_rotation(session, Rotation::Persisted, None)
+    }
+
+    /// A persisted manager bound to one account's session and cookie paths.
+    pub fn for_account(session: Session, location: SessionLocation) -> Self {
+        Self::with_rotation(session, Rotation::Persisted, Some(location))
     }
 
     /// A manager that keeps each rotated refresh token in memory and never
@@ -93,17 +102,23 @@ impl TokenManager {
     /// signed in with and must not write its own over it. The session it
     /// started from stays valid for the app that saved it.
     pub fn ephemeral(session: Session) -> Self {
-        Self::with_rotation(session, Rotation::InMemory)
+        Self::with_rotation(session, Rotation::InMemory, None)
+    }
+
+    /// An ephemeral manager bound to one account's cookie jar for read-only
+    /// silent re-auth without writing back to disk.
+    pub fn ephemeral_for_account(session: Session, location: SessionLocation) -> Self {
+        Self::with_rotation(session, Rotation::InMemory, Some(location))
     }
 
     /// A manager that hands out `token` for every resource and never asks
     /// the token endpoint, so nothing is minted or rotated: for a client
     /// whose requests all go to a stub on this machine (tests).
     pub fn fixed(session: Session, token: impl Into<String>) -> Self {
-        Self { fixed: Some(token.into()), ..Self::with_rotation(session, Rotation::InMemory) }
+        Self { fixed: Some(token.into()), ..Self::with_rotation(session, Rotation::InMemory, None) }
     }
 
-    fn with_rotation(session: Session, rotation: Rotation) -> Self {
+    fn with_rotation(session: Session, rotation: Rotation, location: Option<SessionLocation>) -> Self {
         Self {
             http: reqwest::Client::new(),
             inner: Mutex::new(Inner {
@@ -114,6 +129,7 @@ impl TokenManager {
             renewing: Mutex::new(()),
             authority: "https://login.microsoftonline.com".to_owned(),
             rotation,
+            location,
             fixed: None,
         }
     }
@@ -207,7 +223,11 @@ impl TokenManager {
             inner.session.refresh_token = new_rt;
             match self.rotation {
                 Rotation::Persisted => {
-                    if let Err(e) = inner.session.save() {
+                    let saved = match &self.location {
+                        Some(loc) => inner.session.save_to(&loc.session),
+                        None => inner.session.save(),
+                    };
+                    if let Err(e) = saved {
                         log::warn!("failed to persist rotated refresh token: {e:#}");
                     }
                 }
@@ -250,7 +270,13 @@ impl TokenManager {
     /// Silent SSO renewal: mint a fresh token set from the persisted login
     /// cookies (mirrors the web SPA's hidden-iframe refresh).
     async fn silent_reauth(&self, session: &Session, scope: &str) -> Result<TokenResponse> {
-        let (redeemed, renewal) = cookie_authorize(&self.http, &session.tenant_id, scope, None).await?;
+        let cookie_path = self
+            .location
+            .as_ref()
+            .map(|l| l.cookies.clone())
+            .or_else(Session::cookie_path)
+            .context("no persisted login cookie path")?;
+        let (redeemed, renewal) = cookie_authorize(&self.http, &session.tenant_id, scope, cookie_path, None).await?;
         check_renewal_identity(session, redeemed.id_token.as_deref())?;
         if self.persists_rotation() {
             renewal.persist();
@@ -280,19 +306,28 @@ fn check_renewal_identity(session: &Session, id_token: Option<&str>) -> Result<(
 /// user's object id, tenant, and name out of the returned `id_token`. This is
 /// what login uses: capture cookies, mint a session, then close the login window.
 pub async fn bootstrap_session() -> Result<Session> {
-    let (session, renewal) = bootstrap_from_cookies(None).await?;
+    let path = Session::cookie_path().context("no persisted login cookie path")?;
+    bootstrap_session_at(&path).await
+}
+
+/// Same as [`bootstrap_session`], reading and updating `cookie_path`.
+pub async fn bootstrap_session_at(cookie_path: &Path) -> Result<Session> {
+    let (session, renewal) = bootstrap_from_cookies_at(cookie_path.to_path_buf(), None).await?;
     renewal.persist();
     Ok(session)
 }
 
 /// Keep an interactive attempt's exact snapshot separate until the
 /// browser accepts the result. A cancelled attempt drops the renewal.
-pub(super) async fn bootstrap_from_cookies(candidate: Option<String>) -> Result<(Session, Renewal)> {
+pub(super) async fn bootstrap_from_cookies_at(
+    cookie_path: PathBuf,
+    candidate: Option<String>,
+) -> Result<(Session, Renewal)> {
     let http = reqwest::Client::new();
     // `common` matches the web client's authorize; the id_token then carries the
     // real tenant (tid) and object id (oid).
     let scope = format!("{} openid profile offline_access", consts::RES_MT);
-    let (resp, renewal) = cookie_authorize(&http, "common", &scope, candidate)
+    let (resp, renewal) = cookie_authorize(&http, "common", &scope, cookie_path, candidate)
         .await
         .context("bootstrapping session from login cookies")?;
     let refresh_token = resp
@@ -317,11 +352,18 @@ pub(super) async fn bootstrap_from_cookies(candidate: Option<String>) -> Result<
         .get("name")
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
+    let email = ["preferred_username", "upn", "email"]
+        .into_iter()
+        .find_map(|k| claims.get(k).and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()))
+        .map(|s| s.to_string());
+    let org_name = email.as_deref().and_then(domain_org_name);
     Ok((Session {
         refresh_token,
         tenant_id,
         user_id,
         display_name,
+        email,
+        org_name,
     }, renewal))
 }
 
@@ -332,9 +374,9 @@ async fn cookie_authorize(
     http: &reqwest::Client,
     tenant: &str,
     scope: &str,
+    path: PathBuf,
     candidate: Option<String>,
 ) -> Result<(TokenResponse, Renewal)> {
-    let path = Session::cookie_path().context("no persisted login cookie path")?;
     let authorize = reqwest::Url::parse(&format!("https://login.microsoftonline.com/{tenant}/oauth2/v2.0/authorize"))?;
     let cookies = cookies::request_header(&path, &authorize, candidate.as_deref())?;
     if cookies.is_empty() {
@@ -440,7 +482,7 @@ mod tests {
     use super::*;
 
     fn session() -> Session {
-        Session { refresh_token: "rt".into(), tenant_id: "t".into(), user_id: "u".into(), display_name: None }
+        Session { refresh_token: "rt".into(), tenant_id: "t".into(), user_id: "u".into(), display_name: None, email: None, org_name: None }
     }
 
     #[test]

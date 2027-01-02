@@ -855,7 +855,7 @@ mod reconnect_tests {
 
     /// A manager that needs no network: these tests' sockets are all here.
     fn tokens() -> Arc<TokenManager> {
-        let session = crate::auth::Session { refresh_token: "rt".into(), tenant_id: "fx-tenant".into(), user_id: "fx-me".into(), display_name: None };
+        let session = crate::auth::Session { refresh_token: "rt".into(), tenant_id: "fx-tenant".into(), user_id: "fx-me".into(), display_name: None, email: None, org_name: None };
         Arc::new(TokenManager::fixed(session, "fx-token"))
     }
 

@@ -106,7 +106,7 @@ fn a_guarded_live_copy_only_notifies_for_the_test_chats() {
     let record = Record::default();
     let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
     let session = teams_core::auth::Session {
-        refresh_token: "fixture".into(), tenant_id: "fixture".into(), user_id: "fx-me".into(), display_name: None,
+        refresh_token: "fixture".into(), tenant_id: "fixture".into(), user_id: "fx-me".into(), display_name: None, email: None, org_name: None,
     };
     let tokens = std::sync::Arc::new(teams_core::auth::TokenManager::fixed(session, "fixture"));
     let allowlist = format!("{NOTES},{DESIGN_REVIEW}");

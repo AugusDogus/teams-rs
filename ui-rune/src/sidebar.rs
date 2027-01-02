@@ -208,19 +208,49 @@ pub(crate) fn footer(s: &Teams, t: &Look, width: f32) -> El {
     let picture = model.media.picture(&crate::media::Pic::Avatar(me.id.clone()));
     let availability = model.people.mine.as_deref();
     let status = crate::people::label(availability);
+    let multi = model.accounts.has_multiple();
+    let other_unread = model.accounts.other_unread();
+    let active_org = multi.then(|| model.accounts.active().map(|a| t.shown(&a.org))).flatten();
+    let other_badge = (other_unread > 0).then(|| {
+        let count = if other_unread > 99 { "99+".to_owned() } else { other_unread.to_string() };
+        let fill = t.accent.alpha(1.0);
+        let badge = rune_kit::Badge::new(count)
+            .colors(fill, crate::chrome::ink_on(&t.kit, fill), None)
+            .build(&t.kit)
+            .key("me-other-unread")
+            .a11y_hidden()
+            .h(15.0)
+            .radius(7.5)
+            .border(1.5, t.raised);
+        let badge = if other_unread < 10 { badge.w(15.0).px(0.0) } else { badge.px(3.5) };
+        badge.pin(None, Some(-4.0), Some(-4.0), None)
+    });
     let face = el().key("me-face").size(PROFILE_FACE, PROFILE_FACE)
         .child(avatar::person(&me.name, &me.id, picture.as_ref(), PROFILE_FACE))
+        .children(other_badge)
         .child(if availability == Some("OutOfOffice") {
             crate::people::badge(availability, 11.0, t.raised, t)
         } else {
             el().size(11.0, 11.0).radius(5.5).fill(crate::people::color(availability, t)).border(2.0, t.raised)
         }.key("me-presence").pin(None, None, Some(0.0), Some(-2.0)));
     let name = t.name(&me.name);
-    let availability = (status != "Unknown").then(|| text(status).font(look::AGE).color(t.tertiary).truncate());
-    let profile = Button::new(format!("{}, {status}", t.shown(&me.name)))
+    let subtitle = match (active_org.as_deref(), status != "Unknown") {
+        (Some(org), _) => Some(org.to_owned()),
+        (None, true) => Some(status.to_owned()),
+        (None, false) => None,
+    };
+    let availability = subtitle.map(|line| text(line).font(look::AGE).color(t.tertiary).truncate());
+    let mut a11y_label = format!("{}, {status}", t.shown(&me.name));
+    if let Some(org) = &active_org {
+        a11y_label.push_str(&format!(", {org}"));
+    }
+    if other_unread > 0 {
+        a11y_label.push_str(&format!(", {other_unread} unread in other accounts"));
+    }
+    let profile = Button::new(a11y_label)
         .variant(ButtonVariant::Ghost)
         .expanded(s.ui.layers.presence_menu.is_some())
-        .help("Your status")
+        .help(if multi { "Status and accounts" } else { "Your status" })
         .leading(face.shrink_by(0.0))
         .label_with(move |font, ink| col().grow(1.0).min_w(0.0).child(name.font(font).color(ink).truncate()).children(availability))
         .on_press(|s: &mut Teams| s.open_presence_menu())

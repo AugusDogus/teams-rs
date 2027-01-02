@@ -175,7 +175,7 @@ fn the_window_answers_from_its_sidebar_as_the_gpui_app_does() {
     // Muted here, for good: the agent is told it is muted.
     s.m.write().prefs.mutes.insert(DESIGN_REVIEW.to_owned(), None);
     let (reply, mut chats) = oneshot::channel();
-    s.answer_mcp(AppQuery::ListChats { reply });
+    s.answer_mcp(AppQuery::ListChats { account: None, reply });
     let chats = chats.try_recv().expect("answered at once");
     let order: Vec<&str> = chats.iter().map(|c| c.id.as_str()).collect();
     let model = s.m.read();
@@ -186,12 +186,12 @@ fn the_window_answers_from_its_sidebar_as_the_gpui_app_does() {
     assert!(chats.iter().any(|c| c.kind == "meeting"));
 
     let (reply, mut teams) = oneshot::channel();
-    s.answer_mcp(AppQuery::ListTeams { reply });
+    s.answer_mcp(AppQuery::ListTeams { account: None, reply });
     let teams = teams.try_recv().expect("answered at once");
     assert_eq!(teams.len(), s.m.read().sidebar.teams.len());
     assert!(teams.iter().flat_map(|t| &t.channels).all(|c| c.kind == "channel"));
     let (reply, mut group) = oneshot::channel();
-    s.answer_mcp(AppQuery::ChannelGroup { channel_id: NOTES.to_owned(), reply });
+    s.answer_mcp(AppQuery::ChannelGroup { account: None, channel_id: NOTES.to_owned(), reply });
     assert_eq!(group.try_recv(), Ok(None), "the notes chat is no channel");
 }
 
@@ -358,7 +358,7 @@ fn a_test_copys_server_signs_an_agent_in_through_the_card_and_answers_list_chats
     let tokio = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("a runtime");
     // A client that is never asked anything here: list_chats is the
     // window's to answer.
-    let session = Session { refresh_token: "fixture".into(), tenant_id: "fixture".into(), user_id: "fx-me".into(), display_name: None };
+    let session = Session { refresh_token: "fixture".into(), tenant_id: "fixture".into(), user_id: "fx-me".into(), display_name: None, email: None, org_name: None };
     let client = Arc::new(TeamsClient::new_observer(Arc::new(TokenManager::ephemeral(session))));
     let (queries, mut asked) = tokio::sync::mpsc::unbounded_channel::<AppQuery>();
     let (approvals, mut waiting) = tokio::sync::mpsc::unbounded_channel::<ApprovalRequest>();

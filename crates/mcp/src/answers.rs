@@ -21,12 +21,15 @@ pub struct Sidebar<'a> {
 /// (the agent hung up) is dropped.
 pub fn answer(query: AppQuery, sidebar: &Sidebar<'_>) {
     match query {
-        AppQuery::ListChats { reply } => {
+        AppQuery::ListAccounts { reply } => {
+            let _ = reply.send(Vec::new());
+        }
+        AppQuery::ListChats { reply, .. } => {
             // The folders' chats first, then the rest, as the sidebar has them.
             let chats = sidebar.folders.iter().flat_map(|f| f.chats.iter()).chain(sidebar.recent.iter()).map(|c| chat_info(c, sidebar.locally_muted)).collect();
             let _ = reply.send(chats);
         }
-        AppQuery::ListTeams { reply } => {
+        AppQuery::ListTeams { reply, .. } => {
             let teams = sidebar
                 .teams
                 .iter()
@@ -34,7 +37,7 @@ pub fn answer(query: AppQuery, sidebar: &Sidebar<'_>) {
                 .collect();
             let _ = reply.send(teams);
         }
-        AppQuery::ChannelGroup { channel_id, reply } => {
+        AppQuery::ChannelGroup { channel_id, reply, .. } => {
             let group = sidebar.teams.iter().flat_map(|t| t.channels.iter()).find(|c| c.id == channel_id).and_then(|c| c.group_id.clone());
             let _ = reply.send(group);
         }
@@ -98,21 +101,21 @@ mod tests {
         let sidebar = Sidebar { folders: &folders, recent: &recent, teams: &teams, locally_muted: &muted };
 
         let (reply, mut rx) = oneshot::channel();
-        answer(AppQuery::ListChats { reply }, &sidebar);
+        answer(AppQuery::ListChats { account: None, reply }, &sidebar);
         let chats = rx.try_recv().expect("answered");
         let shown: Vec<_> = chats.iter().map(|c| (c.title.as_str(), c.kind, c.unread, c.muted)).collect();
         assert_eq!(shown, [("Alpha", "chat", true, false), ("Standup", "meeting", false, false), ("Bea", "chat", false, true)]);
 
         let (reply, mut rx) = oneshot::channel();
-        answer(AppQuery::ListTeams { reply }, &sidebar);
+        answer(AppQuery::ListTeams { account: None, reply }, &sidebar);
         let teams = rx.try_recv().expect("answered");
         assert_eq!((teams[0].name.as_str(), teams[0].channels[0].kind), ("Fixtures", "channel"));
 
         let (reply, mut rx) = oneshot::channel();
-        answer(AppQuery::ChannelGroup { channel_id: "19:fx-chan@thread.tacv2".into(), reply }, &sidebar);
+        answer(AppQuery::ChannelGroup { account: None, channel_id: "19:fx-chan@thread.tacv2".into(), reply }, &sidebar);
         assert_eq!(rx.try_recv().expect("answered").as_deref(), Some("fx-group"));
         let (reply, mut rx) = oneshot::channel();
-        answer(AppQuery::ChannelGroup { channel_id: "19:nowhere".into(), reply }, &sidebar);
+        answer(AppQuery::ChannelGroup { account: None, channel_id: "19:nowhere".into(), reply }, &sidebar);
         assert_eq!(rx.try_recv().expect("answered"), None);
     }
 }

@@ -9,6 +9,7 @@
 //! set; `teams --snap out.png --scene chat` renders a scene headless
 //! (`--list-scenes` names them).
 
+pub mod accounts;
 pub mod activity;
 pub mod autoscroll;
 mod avatar;
@@ -113,15 +114,12 @@ pub mod zoom;
 mod web;
 
 #[cfg(not(target_arch = "wasm32"))]
-use std::sync::Arc;
-#[cfg(not(target_arch = "wasm32"))]
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 
 #[cfg(not(target_arch = "wasm32"))]
-use teams_core::api::TeamsClient;
-#[cfg(not(target_arch = "wasm32"))]
-use teams_core::auth::{Session, TokenManager};
+use teams_core::auth::Session;
 
+pub use accounts::{AccountSummary, Accounts, ManageAccountsDialog};
 pub use activity::Asked;
 pub use calendar::{CalendarsMenu, EventMenu, EventModal, Press, Wall};
 pub use composer::{Composer, Note, PickerItem, Sending, Staged};
@@ -427,15 +425,13 @@ pub fn run(mode: Mode) -> Result<(), String> {
             result
         }
         Mode::Observer { session, live_refused } => {
-            let (me, tenant) = (me_of(&session), session.tenant_id.clone());
-            // Its tokens kept in memory: session.json is never written.
-            let client = TeamsClient::new_observer(Arc::new(TokenManager::ephemeral(session)));
-            log::info!("observer: writes are refused by the client ({:?}), tokens kept in memory", client.mode());
-            run_online(app, cache, wake, (me, tenant), client, Role::Observer { live_refused: live_refused.map(|why| why.to_string()) }, None)
+            let startup = accounts::live::StartupAccounts::resolve(session);
+            let role = Role::Observer { live_refused: live_refused.map(|why| why.to_string()) };
+            log::info!("observer: writes are refused by the client (Observer), tokens kept in memory");
+            run_online(app, cache, wake, startup, teams_core::api::Mode::Observer, role, None)
         }
         Mode::Live { session, lock, canary } => {
-            let (me, tenant) = (me_of(&session), session.tenant_id.clone());
-            // A rotated refresh token is saved to session.json.
+            let startup = accounts::live::StartupAccounts::resolve(session);
             let app = if canary.is_none() { desktop::native_app(app) } else { app };
             #[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
             let updater = if canary.is_none() {
@@ -448,10 +444,9 @@ pub fn run(mode: Mode) -> Result<(), String> {
                 None
             };
             let policy = canary.map_or(teams_core::api::Mode::Live, teams_core::api::Mode::Canary);
-            let client = TeamsClient::with_mode(Arc::new(TokenManager::new(session)), policy);
-            log::info!("live: write policy {:?}, rotated tokens saved", client.mode());
+            log::info!("live: write policy {policy:?}, rotated tokens saved");
             let signed_out = Arc::new(AtomicBool::new(false));
-            let result = run_online(app, cache, wake, (me, tenant), client, Role::Live, Some(signed_out.clone()));
+            let result = run_online(app, cache, wake, startup, policy, Role::Live, Some(signed_out.clone()));
             #[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
             if let Some(updater) = updater {
                 updater.finish(result.is_ok() && !signed_out.load(Ordering::SeqCst));
@@ -470,10 +465,7 @@ fn me_of(session: &Session) -> Me {
     Me { id: session.user_id.clone(), name: session.display_name.clone().unwrap_or_default() }
 }
 
-/// The live copy's window has closed: its live lock is let go
-/// (`release`), and then, when it signed out (`signed_out`), it starts
-/// again (`relaunch`), the new copy finding the lock free and no session,
-/// so signing in.
+/// Release the live lock after the window closes, then relaunch if signed out.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn after_window(signed_out: &AtomicBool, release: impl FnOnce(), relaunch: impl FnOnce()) {
     release();
@@ -482,8 +474,7 @@ pub fn after_window(signed_out: &AtomicBool, release: impl FnOnce(), relaunch: i
     }
 }
 
-/// The arguments a relaunch passes on: all but the Teams link this copy was
-/// opened by, which it has already followed.
+/// Relaunch arguments excluding any Teams link already handled at startup.
 #[cfg(not(target_arch = "wasm32"))]
 fn without_links(args: impl IntoIterator<Item = std::ffi::OsString>) -> Vec<std::ffi::OsString> {
     args.into_iter().filter(|arg| arg.to_str().and_then(teams_model::link::TeamsLink::parse).is_none()).collect()
@@ -499,16 +490,14 @@ fn relaunch_for_sign_in() {
     }
 }
 
-/// The window online as `role`, signed in as `me` in its tenant: the cache
-/// on its first frame, then the service through `client`, from the first
-/// frame drawn on. The live copy's sign-out sets `signed_out`.
+/// Run the online window for `startup` under `role` and `policy`.
 #[cfg(not(target_arch = "wasm32"))]
 fn run_online(
     app: rune::App<Teams>,
-    cache: Cache,
+    root_cache: Cache,
     wake: rune::Waker,
-    (me, tenant): (Me, String),
-    client: TeamsClient,
+    startup: accounts::live::StartupAccounts,
+    policy: teams_core::api::Mode,
     role: Role,
     signed_out: Option<Arc<AtomicBool>>,
 ) -> Result<(), String> {
@@ -517,11 +506,17 @@ fn run_online(
         .build()
         .map_err(|e| format!("couldn't start the network's runtime: {e}; nothing was changed"))?;
     let handle = app.handle();
+    let (me, tenant) = (me_of(&startup.active_session), startup.active_session.tenant_id.clone());
+    let live = role == Role::Live && teams_core::store::persists();
+    let cache = root_cache
+        .for_account(&startup.active_meta.id, startup.active_meta.is_primary, live)
+        .unwrap_or_else(|_| root_cache.clone());
+    let client = accounts::live::build_client(startup.active_session, startup.active_location, &role, policy.clone());
     let resume = (role == Role::Live && matches!(client.mode(), teams_core::api::Mode::Live)
         && teams_core::store::persists() && matches!(cache, Cache::Disk(_)))
         .then(|| resume::Resume::load(&cache, &tenant, &me.id));
     let app = if let Some(r) = &resume { r.window(app) } else { app };
-    let mut online = Online::new(handle.clone(), rt.handle().clone(), Arc::new(client), role);
+    let mut online = Online::new(handle.clone(), rt.handle().clone(), client, role);
     let storage = if online.role == Role::Live {
         let (writer, thread) = services::Writer::start().map_err(|e| format!("Couldn't start the storage thread ({e}). Restart Teams to try again."))?;
         online.writer = Some(writer.clone());
@@ -529,6 +524,7 @@ fn run_online(
     } else {
         None
     };
+    let (active_meta, others) = (startup.active_meta, startup.others);
     let result = app
         .init(move || {
             let explicit = open_at_start();
@@ -541,11 +537,11 @@ fn run_online(
                 r.attach(&mut s, restore);
             }
             s.m.write().tenant = tenant;
+            s.attach_startup_accounts(root_cache, active_meta, others, policy);
             s.apply_start(hooks);
             if let Some(flag) = signed_out {
                 s.svc.sign_out.relaunch = flag;
             }
-            // The live copy joins calls through teams-call; an observer never.
             #[cfg(feature = "calls")]
             call::live::install(&mut s);
             s

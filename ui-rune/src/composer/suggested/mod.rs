@@ -79,7 +79,7 @@ pub struct Suggested {
 
 #[derive(Clone)]
 enum Change {
-    Updated(SuggestedDraft),
+    Updated(Box<SuggestedDraft>),
     Withdrawn { reply_to: Option<String> },
 }
 
@@ -301,6 +301,16 @@ impl Teams {
                 });
                 drop(model);
                 if let Some(feed) = feed {
+                    let parked_ids = self.svc.accounts.slot_ids();
+                    if !parked_ids.is_empty() {
+                        for id in parked_ids {
+                            let copy = feed.clone();
+                            self.with_account_slot(&id, tx, |s, _| {
+                                s.receive_draft_feed(copy);
+                                false
+                            });
+                        }
+                    }
                     self.receive_draft_feed(feed);
                 }
                 self.refresh_draft_recipients(now);
@@ -311,6 +321,30 @@ impl Teams {
     }
 
     pub fn receive_draft_feed(&mut self, mut feed: Feed) {
+        // Filter account-scoped items to the mounted account; untagged items
+        // apply to the primary account (or sole account when single-account).
+        {
+            let mounted_id = self
+                .svc
+                .accounts
+                .in_background_for
+                .clone()
+                .unwrap_or_else(|| self.svc.accounts.active_id.clone());
+            let model = self.m.read();
+            let multi = model.accounts.has_multiple();
+            let acct = model.accounts.by_id(&mounted_id).or_else(|| model.accounts.active());
+            let is_primary = acct.map(|a| a.is_primary).unwrap_or(true);
+            let tenant = model.tenant.clone();
+            let org = acct.map(|a| a.org.clone()).unwrap_or_default();
+            let email = acct.map(|a| a.email.clone()).unwrap_or_default();
+            let keep = |selector: Option<&str>| match selector {
+                Some(sel) => teams_model::suggested::matches_account(Some(sel), &mounted_id, &tenant, &org, &email),
+                None => !multi || is_primary,
+            };
+            feed.drafts.retain(|d| keep(d.account.as_deref()));
+            feed.edits.retain(|e| keep(e.account.as_deref()));
+            feed.reactions.retain(|r| keep(r.account.as_deref()));
+        }
         {
             let model = self.m.read();
             model.compose.suggested.restore_targets(&model.me.id, &mut feed);
@@ -377,7 +411,7 @@ impl Teams {
             _ => None,
         };
         let Some(replacement) = replacement else {
-            let change = draft.cloned().map_or(Change::Withdrawn { reply_to }, Change::Updated);
+            let change = draft.cloned().map_or(Change::Withdrawn { reply_to }, |d| Change::Updated(Box::new(d)));
             self.m.write().compose.suggested.changes.insert(conversation.to_owned(), change);
             return;
         };
@@ -757,7 +791,7 @@ impl Teams {
         };
         match way {
             Way::Ask => {
-                self.m.write().compose.suggested.changes.insert(conversation, Change::Updated(draft.clone()));
+                self.m.write().compose.suggested.changes.insert(conversation, Change::Updated(Box::new(draft.clone())));
                 return;
             }
             Way::Afresh => {
@@ -888,6 +922,7 @@ impl Teams {
         let change = self.m.write().compose.suggested.changes.remove(&conversation);
         match (change, replace) {
             (Some(Change::Updated(draft)), true) => {
+                let draft = *draft;
                 self.unstage_suggestion(&conversation, &draft.id);
                 // Accept the new words now. The regular poll fetches any new
                 // attachments, including retries, just as after a restart.

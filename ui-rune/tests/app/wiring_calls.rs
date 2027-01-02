@@ -71,7 +71,7 @@ fn the_mcp_servers_answers_keep_the_real_names_in_streamer_mode() {
     let mut s = testing::notes();
     s.m.write().prefs.streamer_mode = true;
     let (reply, mut chats) = oneshot::channel();
-    s.answer_mcp(AppQuery::ListChats { reply });
+    s.answer_mcp(AppQuery::ListChats { account: None, reply });
     let chats = chats.try_recv().unwrap_or_else(|e| panic!("answered at once: {e}"));
     let model = s.m.read();
     let sidebar: Vec<&str> = model.sidebar.folders.iter().flat_map(|f| &f.chats).chain(&model.sidebar.recent).map(|c| c.title.as_str()).collect();

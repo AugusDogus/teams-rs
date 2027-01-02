@@ -28,6 +28,8 @@ impl Reaction {
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Hash)]
 pub struct SuggestedReaction {
     pub id: String,
+    #[serde(default, alias = "tenant_id")]
+    pub account: Option<String>,
     pub conversation: String,
     #[serde(rename = "message_id")]
     pub message: String,
@@ -54,6 +56,7 @@ impl SuggestedReaction {
         {
             return None;
         }
+        item.account = item.account.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
         item.reason = item.reason.filter(|s| !s.trim().is_empty());
         item.title = item.title.filter(|s| !s.trim().is_empty());
         Some(item)

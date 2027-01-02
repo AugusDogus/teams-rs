@@ -131,6 +131,8 @@ pub enum Action {
     Settings,
     ToggleTheme,
     SetStatus(&'static str),
+    SwitchAccount(String),
+    ManageAccounts,
 }
 
 impl Action {
@@ -493,6 +495,14 @@ impl Teams {
             Action::SetStatus(key) => {
                 self.close_search();
                 self.set_my_availability(key, crate::menus::PresenceDuration::UntilReset);
+            }
+            Action::SwitchAccount(id) => {
+                self.close_search();
+                self.switch_account_tx(&id, tx);
+            }
+            Action::ManageAccounts => {
+                self.close_search();
+                self.open_manage_accounts();
             }
         }
     }

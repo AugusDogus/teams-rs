@@ -24,6 +24,8 @@ async fn main() -> Result<()> {
         tenant_id,
         user_id,
         display_name: Some("probe".into()),
+        email: None,
+        org_name: None,
     };
     let tokens = Arc::new(TokenManager::new(session));
     let client = TeamsClient::new(tokens);

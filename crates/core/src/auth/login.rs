@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use anyhow::{bail, Context as _, Result};
 
 use super::webkit::{Webkit, COOKIES_AS_TEXT, TOPLEVEL};
-use super::{cookies::Renewal, tokens::bootstrap_from_cookies, Session};
+use super::{cookies::Renewal, tokens::bootstrap_from_cookies_at, Session, SessionLocation};
 
 const LOGIN_URL: &CStr = c"https://teams.cloud.microsoft/";
 
@@ -27,6 +27,11 @@ const VERIFY_EVERY: Duration = Duration::from_secs(5);
 /// Show the sign-in window and block until the captured login cookies mint a
 /// session (returned), or the user closes the window first (an error).
 pub fn interactive_login() -> Result<Session> {
+    interactive_login_to(&Session::default_location()?)
+}
+
+/// Show a fresh sign-in window and persist verified login cookies to `location`.
+pub fn interactive_login_to(location: &SessionLocation) -> Result<Session> {
     let scratch = super::cookies::login_scratch()?;
     let cookie_path = scratch.path().join("cookies.txt");
     // WebKitGTK's DMABUF renderer crashes on some (nested/virtualized) Wayland
@@ -48,7 +53,7 @@ pub fn interactive_login() -> Result<Session> {
     // directory of its own, emptied first, so nothing a previous sign-in left
     // (the web app's cached tokens above all) carries over. The default
     // context would otherwise scatter that state through our data directory.
-    let profile = Session::login_browser_dir();
+    let profile = Some(location.browser.clone());
     if let Some(dir) = &profile {
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -58,6 +63,7 @@ pub fn interactive_login() -> Result<Session> {
 
     let mut attempt = Attempt {
         cookie_path,
+        target_cookies: location.cookies.clone(),
         verifying: None,
         last_try: None,
         minted: None,
@@ -158,6 +164,7 @@ type Minted = (Session, Renewal);
 /// A sign-in under way.
 struct Attempt {
     cookie_path: std::path::PathBuf,
+    target_cookies: std::path::PathBuf,
     /// The cookies being tried off the GTK thread.
     verifying: Option<std::sync::mpsc::Receiver<Result<Minted>>>,
     last_try: Option<Instant>,
@@ -193,10 +200,11 @@ impl Attempt {
         let (tx, rx) = std::sync::mpsc::channel();
         self.verifying = Some(rx);
         self.last_try = Some(Instant::now());
+        let target_cookies = self.target_cookies.clone();
         std::thread::spawn(move || {
             let result = tokio::runtime::Runtime::new()
                 .context("tokio runtime for the cookie bootstrap")
-                .and_then(|rt| rt.block_on(bootstrap_from_cookies(Some(jar))));
+                .and_then(|rt| rt.block_on(bootstrap_from_cookies_at(target_cookies, Some(jar))));
             let _ = tx.send(result);
         });
         false

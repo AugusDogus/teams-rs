@@ -19,6 +19,7 @@ pub enum Layer {
     CalendarsMenu,
     NewSectionDialog,
     DurationDialog,
+    ManageAccounts,
     PresenceMenu,
     SidebarMenu,
     MsgMenu,
@@ -41,7 +42,7 @@ pub enum Layer {
 
 impl Layer {
     /// Topmost first.
-    pub const STACK: [Layer; 28] = [
+    pub const STACK: [Layer; 29] = [
         Layer::MattingSetup,
         Layer::DeleteConfirm,
         Layer::AddMemberDialog,
@@ -62,6 +63,7 @@ impl Layer {
         Layer::EventPicker,
         Layer::NewEventForm,
         Layer::DurationDialog,
+        Layer::ManageAccounts,
         Layer::PresenceMenu,
         Layer::SidebarMenu,
         Layer::MsgMenu,

@@ -48,6 +48,8 @@ pub struct Services {
     pub mcp: crate::mcp::Mcp,
     /// How the live copy signs out (`menus::presence`).
     pub sign_out: crate::menus::SignOut,
+    /// Parked multi-account slots and active account tracking (`accounts`).
+    pub accounts: crate::accounts::AccountManager,
 }
 
 /// How the window reaches Teams.
@@ -132,9 +134,22 @@ impl Services {
         let Backend::Online(online) = &self.backend else { return false };
         let fut = request(online.client.clone());
         let app = online.app.clone();
+        let account_id = self
+            .accounts
+            .in_background_for
+            .clone()
+            .unwrap_or_else(|| self.accounts.active_id.clone());
         online.rt.spawn(async move {
             let result = fut.await;
-            app.update_if(move |s, tx| done(s, result, tx));
+            app.update_if(move |s, tx| {
+                if account_id.is_empty() || s.svc.accounts.active_id == account_id {
+                    let changed = done(s, result, tx);
+                    s.sync_mounted_account_summary();
+                    changed
+                } else {
+                    s.with_account_slot(&account_id, tx, move |s, tx| done(s, result, tx))
+                }
+            });
         });
         true
     }
@@ -194,6 +209,7 @@ impl Services {
             desktop: Default::default(),
             mcp: Default::default(),
             sign_out: Default::default(),
+            accounts: Default::default(),
         }
     }
 }

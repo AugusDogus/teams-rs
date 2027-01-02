@@ -18,12 +18,18 @@ pub struct MailMoveArgs {
     pub message_ids: Vec<String>,
     /// Where to: an id from mail_folders, a well-known name (archive, inbox, junkemail, deleteditems...) or a top-level folder's name.
     pub folder: String,
+    /// Optional account id, org name, email, or tenant_id from list_accounts (default: the active account).
+    #[serde(default)]
+    pub account: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct MailDeleteArgs {
     /// The messages, by their ids from mail_list or mail_search (at most 100).
     pub message_ids: Vec<String>,
+    /// Optional account id, org name, email, or tenant_id from list_accounts (default: the active account).
+    #[serde(default)]
+    pub account: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -32,6 +38,9 @@ pub struct MailMarkReadArgs {
     pub message_ids: Vec<String>,
     /// true marks them read (the default), false unread.
     pub read: Option<bool>,
+    /// Optional account id, org name, email, or tenant_id from list_accounts (default: the active account).
+    #[serde(default)]
+    pub account: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -81,14 +90,15 @@ fn message_ids(ids: Vec<String>, outcome: &str) -> Result<Vec<String>, McpError>
 impl TeamsMcp {
     /// Move the messages to the folder named, found first: when it isn't
     /// found, nothing moves.
-    async fn move_to(&self, ids: Vec<String>, folder: &str) -> Result<CallToolResult, McpError> {
+    async fn move_to(&self, account: Option<&str>, ids: Vec<String>, folder: &str) -> Result<CallToolResult, McpError> {
+        let client = self.client_for(account)?;
         let folder = folder.trim();
         if folder.is_empty() {
             return Err(McpError::invalid_params("folder is empty; nothing was moved", None));
         }
-        let folder_id = self.client.mail_folder_id(folder).await.map_err(|e| failed(&format!("finding the folder \"{folder}\" (nothing was moved)"), e))?;
-        let name = self.client.mail_folder_name(&folder_id).await.unwrap_or_else(|_| folder.to_string());
-        let filed = self.client.mail_move(&ids, &folder_id).await;
+        let folder_id = client.mail_folder_id(folder).await.map_err(|e| failed(&format!("finding the folder \"{folder}\" (nothing was moved)"), e))?;
+        let name = client.mail_folder_name(&folder_id).await.unwrap_or_else(|_| folder.to_string());
+        let filed = client.mail_move(&ids, &folder_id).await;
         json_result(&MovedOut { folder: FolderOut { id: folder_id, name }, moved: filed.done, failed: filed.failed })
     }
 }
@@ -98,20 +108,21 @@ impl TeamsMcp {
     #[tool(description = "Move messages to a folder: archive them with folder \"archive\", or file them anywhere (a folder id from mail_folders, a well-known name or a top-level folder's name). A moved message gets a new id, given back beside the old one. Each message that can't be moved is listed with why, and the others still move; when the folder isn't found nothing moves. Nothing is sent.")]
     async fn mail_move(&self, Parameters(args): Parameters<MailMoveArgs>) -> Result<CallToolResult, McpError> {
         let ids = message_ids(args.message_ids, "nothing was moved")?;
-        self.move_to(ids, &args.folder).await
+        self.move_to(args.account.as_deref(), ids, &args.folder).await
     }
 
     #[tool(description = "Delete messages to Deleted Items, as Outlook's Delete does: they can be moved back from there (mail_list with folder deleteditems lists them), and nothing is deleted for good. Returns each one's new id in Deleted Items, and any that couldn't be moved with why.")]
     async fn mail_delete(&self, Parameters(args): Parameters<MailDeleteArgs>) -> Result<CallToolResult, McpError> {
         let ids = message_ids(args.message_ids, "nothing was deleted")?;
-        self.move_to(ids, "deleteditems").await
+        self.move_to(args.account.as_deref(), ids, "deleteditems").await
     }
 
     #[tool(description = "Mark messages read, or unread with read false. Each one that can't be marked is listed with why; the others are still marked.")]
     async fn mail_mark_read(&self, Parameters(args): Parameters<MailMarkReadArgs>) -> Result<CallToolResult, McpError> {
+        let client = self.client_for(args.account.as_deref())?;
         let ids = message_ids(args.message_ids, "nothing was marked")?;
         let read = args.read.unwrap_or(true);
-        let filed = self.client.mail_mark_read(&ids, read).await;
+        let filed = client.mail_mark_read(&ids, read).await;
         json_result(&MarkedOut { read, marked: filed.done, failed: filed.failed })
     }
 }

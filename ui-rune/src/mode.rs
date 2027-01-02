@@ -282,8 +282,21 @@ fn canary_config(asked: Asked, required: bool, allowlist: Option<OsString>) -> R
     }
 }
 
+fn load_saved_session() -> anyhow::Result<Option<Session>> {
+    if let Ok(Some(reg)) = teams_core::auth::AccountRegistry::load() {
+        let mut sessions = reg.load_sessions();
+        if let Some(pos) = sessions.iter().position(|(m, _, _)| m.id == reg.active) {
+            return Ok(Some(sessions.remove(pos).1));
+        }
+        if let Some((_, sess, _)) = sessions.into_iter().next() {
+            return Ok(Some(sess));
+        }
+    }
+    Session::load()
+}
+
 fn observer(live_refused: Option<Refusal>) -> Result<Mode, ModeError> {
-    match Session::load() {
+    match load_saved_session() {
         Ok(Some(session)) => Ok(Mode::Observer { session, live_refused }),
         Ok(None) => Err(ModeError::NoSession),
         Err(e) => Err(ModeError::Session(e)),
@@ -309,7 +322,7 @@ fn live(lock: LiveLock, canary: Option<Canary>) -> Result<Mode, ModeError> {
         session.save().map_err(ModeError::SignIn)?;
         session
     } else {
-        match Session::load() {
+        match load_saved_session() {
             Ok(Some(session)) => session,
             Ok(None) => sign_in(canary.is_none())?,
             Err(e) => return Err(ModeError::Session(e)),

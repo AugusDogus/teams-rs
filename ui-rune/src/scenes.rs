@@ -490,7 +490,7 @@ pub(crate) fn review_edit() -> teams_model::suggested::Feed {
     let mut feed = design_draft();
     feed.drafts.clear();
     feed.edits.push(teams_model::suggested::SuggestedEdit {
-        id: "design-review-clarify".into(), conversation: DESIGN_REVIEW.into(), message: "1793184720027".into(), thread: None,
+        id: "design-review-clarify".into(), account: None, conversation: DESIGN_REVIEW.into(), message: "1793184720027".into(), thread: None,
         text: "I’ll share the mobile layouts on Thursday with the keyboard walkthrough and updated spacing.".into(),
         reason: Some("Clarify what will be ready for review".into()), title: None,
     });
@@ -880,6 +880,8 @@ pub const SCENES: &[crate::testing::Scene] = &[
     ("link-menu", crate::overlay_scenes::link_menu),
     ("members", crate::overlay_scenes::members),
     ("presence-menu", crate::overlay_scenes::presence_menu),
+    ("accounts-menu", crate::overlay_scenes::accounts_menu),
+    ("accounts-manage", crate::overlay_scenes::accounts_manage),
     ("presence-status", crate::overlay_scenes::presence_status),
     ("draft-group", crate::overlay_scenes::draft_group),
     ("header-loading", crate::overlay_scenes::header_loading),

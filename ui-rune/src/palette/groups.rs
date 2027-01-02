@@ -276,7 +276,8 @@ fn actions(s: &Teams) -> Vec<Item> {
         ("pal-act-theme", theme, &icons::APPEARANCE, Action::ToggleTheme),
         ("pal-act-settings", "Open settings", &icons::component::SETTINGS, Action::Settings),
     ];
-    list.into_iter()
+    let mut out: Vec<Item> = list
+        .into_iter()
         .map(|(key, title, glyph, action)| Item {
             key: key.to_owned(),
             leading: Leading::Glyph(glyph),
@@ -287,5 +288,38 @@ fn actions(s: &Teams) -> Vec<Item> {
             trailing: action.shortcut().and_then(|command| s.shortcut_label(command)),
             action,
         })
-        .collect()
+        .collect();
+    let model = s.m.read();
+    let streamer = model.prefs.streamer_mode;
+    for (ix, acct) in model.accounts.entries.iter().enumerate() {
+        if ix == model.accounts.active {
+            continue;
+        }
+        let org = shown(streamer, &acct.org);
+        let subtitle = (!acct.email.is_empty()).then(|| shown(streamer, &acct.email));
+        let trailing = (acct.unread > 0).then(|| format!("{} unread", acct.unread));
+        out.push(Item {
+            key: format!("pal-act-acct-{}", acct.id),
+            leading: Leading::Glyph(&icons::USERS),
+            title: format!("Switch account: {org}"),
+            named: false,
+            title_rest: None,
+            subtitle,
+            trailing,
+            action: Action::SwitchAccount(acct.id.clone()),
+        });
+    }
+    if !model.accounts.entries.is_empty() {
+        out.push(Item {
+            key: "pal-act-manage-accounts".to_owned(),
+            leading: Leading::Glyph(&icons::USER_COG),
+            title: "Manage accounts".to_owned(),
+            named: false,
+            title_rest: None,
+            subtitle: None,
+            trailing: None,
+            action: Action::ManageAccounts,
+        });
+    }
+    out
 }

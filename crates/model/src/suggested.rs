@@ -58,6 +58,8 @@ use serde::Deserialize;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SuggestedDraft {
     pub id: String,
+    /// Optional target account (id, tenant_id, org, or email) for multi-account feeds.
+    pub account: Option<String>,
     /// Address-only requests retain their recipients across feed revisions.
     pub new_chat: Option<NewChat>,
     /// Chat or channel id, or a local row key until recipients resolve.
@@ -70,6 +72,18 @@ pub struct SuggestedDraft {
     pub link: Option<String>,
     /// The files it comes with, which go into the box with its words.
     pub attachments: Vec<DraftFile>,
+}
+
+/// Whether an optional feed `account` / `tenant_id` selector matches this account.
+/// `None` matches every account so single-account feeds stay unchanged.
+pub fn matches_account(selector: Option<&str>, account_id: &str, tenant_id: &str, org: &str, email: &str) -> bool {
+    let Some(q) = selector.map(str::trim).filter(|s| !s.is_empty()) else {
+        return true;
+    };
+    (!account_id.is_empty() && account_id.eq_ignore_ascii_case(q))
+        || (!tenant_id.is_empty() && tenant_id.eq_ignore_ascii_case(q))
+        || (!email.is_empty() && email.eq_ignore_ascii_case(q))
+        || (!org.is_empty() && org.eq_ignore_ascii_case(q))
 }
 
 /// A file a draft comes with: its name, and where the feed gives its
@@ -140,6 +154,8 @@ fn matches_conversation(selected: &str, conversation: &str, thread: Option<&str>
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SuggestedEdit {
     pub id: String,
+    /// Optional target account (id, tenant_id, org, or email) for multi-account feeds.
+    pub account: Option<String>,
     /// The chat or channel the message is in.
     pub conversation: String,
     /// The message to change.
@@ -283,6 +299,10 @@ struct RawEdit {
     #[serde(default)]
     id: Option<String>,
     #[serde(default)]
+    account: Option<String>,
+    #[serde(default)]
+    tenant_id: Option<String>,
+    #[serde(default)]
     conversation: Option<String>,
     #[serde(default)]
     message_id: Option<String>,
@@ -300,6 +320,10 @@ struct RawEdit {
 struct RawDraft {
     #[serde(default)]
     id: Option<String>,
+    #[serde(default)]
+    account: Option<String>,
+    #[serde(default)]
+    tenant_id: Option<String>,
     #[serde(default)]
     conversation: Option<String>,
     #[serde(default)]
@@ -384,7 +408,8 @@ impl Feed {
                 // Only a web link is opened from the app.
                 let link = filled(draft.link).filter(|link| link.starts_with("https://"));
                 let attachments = draft.attachments.into_iter().map(|file| Some(DraftFile { name: filled(file.name)?, url: filled(file.url)?, size: file.size })).collect::<Option<Vec<_>>>()?;
-                Some(SuggestedDraft { id, conversation, new_chat, reply_to, text, title: filled(draft.title), link, attachments })
+                let account = filled(draft.account).or_else(|| filled(draft.tenant_id));
+                Some(SuggestedDraft { id, account, conversation, new_chat, reply_to, text, title: filled(draft.title), link, attachments })
             })
             .collect();
         let edits: Vec<SuggestedEdit> = raw
@@ -394,6 +419,7 @@ impl Feed {
                 let edit: RawEdit = serde_json::from_value(edit).ok()?;
                 Some(SuggestedEdit {
                     id: filled(edit.id)?,
+                    account: filled(edit.account).or_else(|| filled(edit.tenant_id)),
                     conversation: filled(edit.conversation)?,
                     message: filled(edit.message_id)?,
                     thread: filled(edit.thread_id),
@@ -431,7 +457,7 @@ mod tests {
         assert_eq!((feed.source.as_str(), feed.left_out, feed.drafts.len()), ("Larkspur Studio", 0, 3));
         assert_eq!(
             feed.drafts[0],
-            SuggestedDraft { new_chat: None, id: "n1".into(), conversation: "19:abc@thread.v2".into(), reply_to: Some("1796".into()), text: "Here's the list.\n\n- one".into(), title: Some("ProdCal list".into()), link: Some("https://studio.larkspur.example/n/n1".into()), attachments: vec![] }
+            SuggestedDraft { account: None, new_chat: None, id: "n1".into(), conversation: "19:abc@thread.v2".into(), reply_to: Some("1796".into()), text: "Here's the list.\n\n- one".into(), title: Some("ProdCal list".into()), link: Some("https://studio.larkspur.example/n/n1".into()), attachments: vec![] }
         );
         // A Teams link names the chat, and the message answered.
         assert_eq!((feed.drafts[1].conversation.as_str(), feed.drafts[1].reply_to.as_deref()), ("19:def@thread.v2", Some("1797")));
@@ -481,7 +507,7 @@ mod tests {
 
     #[test]
     fn a_changed_draft_takes_the_place_of_its_old_words_unless_they_were_edited() {
-        let draft = SuggestedDraft { new_chat: None, id: "d".into(), conversation: "19:c@thread.v2".into(), reply_to: None, text: " Deployment complete - 6032 is live.\n".into(), title: None, link: None, attachments: vec![] };
+        let draft = SuggestedDraft { account: None, new_chat: None, id: "d".into(), conversation: "19:c@thread.v2".into(), reply_to: None, text: " Deployment complete - 6032 is live.\n".into(), title: None, link: None, attachments: vec![] };
         let placed = "Deployment complete! 6032 is live.";
         assert_eq!(draft.swapped_into(placed, placed).as_deref(), Some("Deployment complete - 6032 is live."));
         // What else the box holds stays where it is.
@@ -560,5 +586,29 @@ mod tests {
         .unwrap();
         assert_eq!((feed.drafts.len(), feed.drafts[0].id.as_str(), feed.edits.len(), feed.left_out), (1, "a", 0, 3));
         assert_eq!(feed.unreadable, ["b"], "there, though not to be read");
+    }
+
+    #[test]
+    fn account_and_tenant_selectors_filter_multi_account_feeds() {
+        let feed = Feed::parse(
+            r#"{"version":1,"drafts":[
+                {"id":"d1","account":"Alder Works","conversation":"19:a@thread.v2","text":"Hi Alder"},
+                {"id":"d2","tenant_id":"tid-larkspur","conversation":"19:b@thread.v2","text":"Hi Larkspur"},
+                {"id":"d3","conversation":"19:c@thread.v2","text":"Untagged"}
+            ],"edits":[
+                {"id":"e1","account":"theo@alderworks.example","conversation":"19:a@thread.v2","message_id":"100","text":"Updated"}
+            ],"reactions":[
+                {"id":"r1","tenant_id":"tid-alder","conversation":"19:a@thread.v2","message_id":"100","reaction":"like"}
+            ]}"#,
+        )
+        .unwrap();
+        assert_eq!(feed.drafts[0].account.as_deref(), Some("Alder Works"));
+        assert_eq!(feed.drafts[1].account.as_deref(), Some("tid-larkspur"));
+        assert_eq!(feed.drafts[2].account, None);
+        assert_eq!(feed.edits[0].account.as_deref(), Some("theo@alderworks.example"));
+        assert_eq!(feed.reactions[0].account.as_deref(), Some("tid-alder"));
+        assert!(matches_account(feed.drafts[0].account.as_deref(), "alder", "tid-alder", "Alder Works", "theo@alderworks.example"));
+        assert!(!matches_account(feed.drafts[0].account.as_deref(), "larkspur", "tid-larkspur", "Larkspur", "theo@larkspur.example"));
+        assert!(matches_account(feed.drafts[2].account.as_deref(), "larkspur", "tid-larkspur", "Larkspur", "theo@larkspur.example"));
     }
 }

@@ -78,6 +78,8 @@ pub struct Model {
     pub call: crate::call::CallModel,
     /// The app's windows: the main one and the meeting's, their focus.
     pub windows: crate::windows::Windows,
+    /// All signed-in accounts (shared across slots, never swapped).
+    pub accounts: crate::accounts::Accounts,
 }
 
 /// The signed-in user, from the session the GPUI app saved.
@@ -326,6 +328,7 @@ impl Teams {
                 previews: Default::default(),
                 call: Default::default(),
                 windows: Default::default(),
+                accounts: Default::default(),
             }),
             ui,
             svc: Services {
@@ -336,6 +339,7 @@ impl Teams {
                 desktop: Default::default(),
                 mcp: Default::default(),
                 sign_out: Default::default(),
+                accounts: Default::default(),
             },
         };
         s.refresh_sidebar();
@@ -495,8 +499,13 @@ impl Teams {
 
     /// The panes showing conversation `id`, the thread pane counting when
     /// its chain is one of `id`'s posts (a reply's push names the
-    /// channel), as the GPUI app's `panes_showing`.
+    /// channel), as the GPUI app's `panes_showing`. While a parked account's
+    /// slot is temporarily mounted in the background, none of its chats are
+    /// visible on screen.
     pub fn panes_showing(&self, id: &str) -> Vec<Pane> {
+        if self.in_background_account() {
+            return Vec::new();
+        }
         let chain = format!("{id};messageid=");
         Pane::ALL.into_iter().filter(|p| self.open_id(*p).is_some_and(|open| open == id || open.starts_with(&chain))).collect()
     }
@@ -672,7 +681,7 @@ impl Sidebar {
     /// The cached sidebar, the chat it had selected with its title, and
     /// where `/updates` stood; empty when nothing is cached. Mirrors the
     /// GPUI app's `hydrate_from_cache`.
-    fn from_cache(cache: &Cache) -> (Sidebar, Option<(String, String)>, Option<teams_model::SidebarSync>) {
+    pub(crate) fn from_cache(cache: &Cache) -> (Sidebar, Option<(String, String)>, Option<teams_model::SidebarSync>) {
         let snap = cache.load::<teams_model::SidebarSnapshot>("sidebar.json").unwrap_or_default();
         let mut recent = snap.recent;
         let mut folders = snap.folders;

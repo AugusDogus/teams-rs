@@ -407,6 +407,8 @@ impl TeamsClient {
             tenant_id: "fx-tenant".into(),
             user_id: "fx-me".into(),
             display_name: Some("Theo Hartley".into()),
+            email: None,
+            org_name: None,
         };
         Ok(Self {
             http,

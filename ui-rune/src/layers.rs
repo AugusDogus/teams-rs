@@ -35,6 +35,8 @@ pub struct Layers {
     pub link_menu: Option<crate::menus::LinkMenu>,
     /// My presence's menu from the footer (`presence_menu`).
     pub presence_menu: Option<crate::menus::PresenceMenu>,
+    /// Manage signed-in accounts modal (`manage_accounts`).
+    pub manage_accounts: Option<crate::accounts::ManageAccountsDialog>,
     /// How long a presence lasts (`duration_dialog`).
     pub duration_dialog: Option<crate::menus::DurationDraft>,
     /// An open group's members (`members_menu`).
@@ -135,6 +137,7 @@ impl Layers {
             Layer::SidebarMenu => self.sidebar_menu.is_some(),
             Layer::LinkMenu => self.link_menu.is_some(),
             Layer::PresenceMenu => self.presence_menu.is_some(),
+            Layer::ManageAccounts => self.manage_accounts.is_some(),
             Layer::DurationDialog => self.duration_dialog.is_some(),
             Layer::MembersMenu => self.members_menu.is_some(),
             Layer::ProfileCard => self.profile_card.is_some(),
@@ -181,6 +184,7 @@ impl Layers {
             Layer::SidebarMenu => self.sidebar_menu = None,
             Layer::LinkMenu => self.link_menu = None,
             Layer::PresenceMenu => self.presence_menu = None,
+            Layer::ManageAccounts => self.manage_accounts = None,
             Layer::DurationDialog => self.duration_dialog = None,
             Layer::MembersMenu => self.members_menu = None,
             Layer::ProfileCard => self.profile_card = None,
@@ -227,6 +231,7 @@ fn is_modal(layer: Layer) -> bool {
         | Layer::SidebarMenu
         | Layer::LinkMenu
         | Layer::PresenceMenu
+        | Layer::ManageAccounts
         | Layer::DurationDialog
         | Layer::MembersMenu
         | Layer::OrgModal
@@ -342,6 +347,7 @@ fn draw(s: &Teams, layer: Layer, size: [f32; 2], cx: &rune::Cx<Teams>) -> Option
         Layer::SidebarMenu => s.ui.layers.sidebar_menu.as_ref().map(|m| crate::menus::sidebar::view(s, m)),
         Layer::LinkMenu => s.ui.layers.link_menu.as_ref().map(crate::menus::message::link_view),
         Layer::PresenceMenu => s.ui.layers.presence_menu.as_ref().map(|m| crate::menus::presence::view(s, m)),
+        Layer::ManageAccounts => s.ui.layers.manage_accounts.as_ref().map(|d| crate::accounts::manage::view(s, d)),
         Layer::DurationDialog => s.ui.layers.duration_dialog.as_ref().map(crate::menus::presence::duration_view),
         Layer::MembersMenu => s.ui.layers.members_menu.as_ref().map(|m| crate::menus::members::view(s, m)),
         Layer::ProfileCard => s.ui.layers.profile_card.as_ref().map(|p| crate::profile::view(s, p)),

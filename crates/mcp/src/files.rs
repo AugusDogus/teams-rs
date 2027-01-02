@@ -22,12 +22,18 @@ pub struct ChannelFilesArgs {
     pub channel_id: String,
     /// A folder's id from an earlier channel_files listing, to list what it holds; left out, the channel's own folder.
     pub folder_id: Option<String>,
+    /// Optional account id, org name, email, or tenant_id from list_accounts (default: the active account).
+    #[serde(default)]
+    pub account: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct FileArgs {
     /// The file's SharePoint or OneDrive link: one a message holds (in read_messages' text or files) or a url from channel_files.
     pub url: String,
+    /// Optional account id, org name, email, or tenant_id from list_accounts (default: the active account).
+    #[serde(default)]
+    pub account: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -125,10 +131,10 @@ pub(super) fn file_content(name: &str, bytes: Vec<u8>) -> Result<Option<ContentB
 }
 
 impl TeamsMcp {
-    async fn channel_group(&self, channel_id: &str) -> Result<String, McpError> {
+    async fn channel_group(&self, account: Option<String>, channel_id: &str) -> Result<String, McpError> {
         let (reply, rx) = oneshot::channel();
         self.app
-            .send(AppQuery::ChannelGroup { channel_id: channel_id.to_string(), reply })
+            .send(AppQuery::ChannelGroup { account, channel_id: channel_id.to_string(), reply })
             .map_err(|_| McpError::internal_error("the app is closing", None))?;
         let group = rx.await.map_err(|_| McpError::internal_error("the app did not answer", None))?;
         group.ok_or_else(|| McpError::invalid_params(format!("{channel_id} is not a channel of a team list_teams lists"), None))
@@ -139,11 +145,13 @@ impl TeamsMcp {
 impl TeamsMcp {
     #[tool(description = "What a channel's Files tab holds: its folders and files, folders first, each with its id, size or item count, when it was changed, and the url read_file and file_link take. folder_id lists a folder from an earlier listing. A team's shared files are mostly in its General channel's folder.")]
     async fn channel_files(&self, Parameters(args): Parameters<ChannelFilesArgs>) -> Result<CallToolResult, McpError> {
+        let account = self.resolve_account_id(args.account.as_deref())?;
+        let client = self.client_for(args.account.as_deref())?;
         let channel_id = args.channel_id.trim();
-        let group = self.channel_group(channel_id).await?;
-        let (drive, root) = self.client.channel_files_folder(&group, channel_id).await.map_err(|e| failed("finding the channel's files folder", e))?;
+        let group = self.channel_group(account, channel_id).await?;
+        let (drive, root) = client.channel_files_folder(&group, channel_id).await.map_err(|e| failed("finding the channel's files folder", e))?;
         let folder = args.folder_id.map(|f| f.trim().to_string()).filter(|f| !f.is_empty()).unwrap_or(root);
-        let entries = self.client.drive_children(&drive, &folder).await.map_err(|e| failed("listing the folder", e))?;
+        let entries = client.drive_children(&drive, &folder).await.map_err(|e| failed("listing the folder", e))?;
         let entries = entries
             .into_iter()
             .map(|e| EntryOut {
@@ -161,8 +169,9 @@ impl TeamsMcp {
 
     #[tool(description = "A file in SharePoint or OneDrive, by its link: a spreadsheet (xlsx, xls, ods) comes as each sheet's cells, rows numbered as Excel numbers them; a picture as an image; a text file as its text. Anything else (a PDF, a Word document), or a file over 25 MB, is named with its size, for file_link. Nothing is changed.")]
     async fn read_file(&self, Parameters(args): Parameters<FileArgs>) -> Result<CallToolResult, McpError> {
+        let client = self.client_for(args.account.as_deref())?;
         let url = link(&args.url)?;
-        let (info, bytes) = self.client.share_file(url, READ_CAP).await.map_err(|e| failed("fetching the file", e))?;
+        let (info, bytes) = client.share_file(url, READ_CAP).await.map_err(|e| failed("fetching the file", e))?;
         let content = match bytes {
             Some(bytes) => file_content(&info.name, bytes)?,
             None => None,
@@ -176,8 +185,9 @@ impl TeamsMcp {
 
     #[tool(description = "A download link for a file in SharePoint or OneDrive, by its link: the file's name, size, and a download_url that fetches it (curl -o, say) with no sign-in, for about an hour. The link is a credential while it lasts: fetch it here, don't pass it on. Nothing is changed in SharePoint.")]
     async fn file_link(&self, Parameters(args): Parameters<FileArgs>) -> Result<CallToolResult, McpError> {
+        let client = self.client_for(args.account.as_deref())?;
         let url = link(&args.url)?;
-        let (_, _, info) = self.client.share_link_item(url).await.map_err(|e| failed("finding the file", e))?;
+        let (_, _, info) = client.share_link_item(url).await.map_err(|e| failed("finding the file", e))?;
         json_result(&LinkOut { name: info.name, size: info.size, download_url: info.download_url })
     }
 }

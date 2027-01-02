@@ -238,7 +238,7 @@ impl Teams {
     /// Subscribe whoever [`Teams::presence_wanted`] names and isn't yet, in
     /// one request, `purge` dropping what was subscribed before; while one
     /// is on its way, those wait for the next 60 s one.
-    pub(super) fn subscribe_presence(&mut self, purge: bool) {
+    pub(crate) fn subscribe_presence(&mut self, purge: bool) {
         let Backend::Online(online) = &self.svc.backend else { return };
         let Some(endpoint) = online.push_endpoint.clone() else { return };
         if !matches!(self.m.read().people.subscription, Subscription::Live { asking: false, .. }) {
