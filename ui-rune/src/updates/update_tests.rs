@@ -211,3 +211,14 @@ fn update_channel_defaults_from_version_and_switches_in_about() {
     assert_eq!(rt.state.m.read().prefs.update_channel, Some(UpdateChannel::Nightly));
     assert!(matches!(requests.try_recv(), Ok(Event::SwitchChannel(UpdateChannel::Nightly))));
 }
+
+#[test]
+fn nightly_keeps_beta_build_channel_and_version_banner() {
+    let beta = config(PathBuf::from("/tmp/teams-updates"), UpdateChannel::Beta);
+    let nightly = config(PathBuf::from("/tmp/teams-updates"), UpdateChannel::Nightly);
+    assert_eq!(beta.build_channel, BuildChannel::Beta);
+    assert_eq!(beta.feed_channel, "beta");
+    assert_eq!(nightly.build_channel, BuildChannel::Beta);
+    assert_eq!(nightly.feed_channel, "nightly");
+    assert_eq!(version_banner(), format!("teams {VERSION} (beta)"));
+}

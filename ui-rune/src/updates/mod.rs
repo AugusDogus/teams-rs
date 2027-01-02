@@ -7,7 +7,7 @@ use std::thread;
 
 use rune_update::config::UpdaterConfig;
 use rune_update::engine::UpdateEngine;
-use rune_update::feed::{StaticJsonFeed, VersionPolicy};
+use rune_update::feed::{ChannelSwitch, Feed, StaticJsonFeed, VersionPolicy};
 use rune_update::machine::View;
 use rune_update::model::BuildChannel;
 use rune_update::service::{Answer, QuitDecision, UpdaterService};
@@ -44,16 +44,13 @@ fn updates_dir() -> Option<PathBuf> {
     data_dir().map(|dir| dir.join("updates"))
 }
 
-fn build_channel(channel: UpdateChannel) -> BuildChannel {
-    match channel {
-        UpdateChannel::Beta => BuildChannel::Beta,
-        UpdateChannel::Nightly => BuildChannel::Dev,
-    }
-}
+// Both Production and Nightly belong to the same Linux install family so
+// Rune's install receipt check and --version probe allow in-place swaps.
+const INSTALL_CHANNEL: BuildChannel = BuildChannel::Beta;
 
 fn config(dir: PathBuf, channel: UpdateChannel) -> UpdaterConfig {
     let mut cfg = UpdaterConfig::new("Teams", VERSION)
-        .with_channels(build_channel(channel), channel.feed_name())
+        .with_channels(INSTALL_CHANNEL, channel.feed_name())
         .with_updates_dir(dir);
     cfg.app_slug = APP.into();
     cfg.bundle_id = BUNDLE_ID.into();
@@ -64,12 +61,15 @@ fn config(dir: PathBuf, channel: UpdateChannel) -> UpdaterConfig {
     cfg
 }
 
+fn version_banner() -> String {
+    format!("{APP} {VERSION} ({})", INSTALL_CHANNEL.as_str())
+}
+
 /// Handle Rune's version probe and supervisor before single-instance
 /// routing, the live lock, logging, or a login window can intercept them.
 pub fn early() -> bool {
-    let running = UpdateChannel::from_version(VERSION).feed_name();
     match std::env::args_os().nth(1).as_deref().and_then(|v| v.to_str()) {
-        Some("--version") => println!("{APP} {VERSION} ({running})"),
+        Some("--version") => println!("{}", version_banner()),
         Some("--apply-update") if teams_core::store::profile_config().is_none() => native::early(),
         Some("--apply-update") => eprintln!("Updates are disabled for isolated profiles."),
         _ => return false,
@@ -246,6 +246,15 @@ pub(crate) fn switch_channel(s: &mut crate::Teams, channel: UpdateChannel, tx: &
     }
 }
 
+fn feed_for(channel: UpdateChannel) -> Arc<dyn Feed> {
+    let mut feed = StaticJsonFeed::new(channel.manifest_url())
+        .with_expected_identity(FEED_APP, "desktop", channel.feed_name());
+    if channel != UpdateChannel::from_version(VERSION) {
+        feed = feed.with_version_policy(VersionPolicy::Different);
+    }
+    Arc::new(feed)
+}
+
 fn build_service(
     dir: &Path,
     exe: &Path,
@@ -254,13 +263,8 @@ fn build_service(
     wake: &mpsc::Sender<Event>,
 ) -> (Arc<UpdateEngine>, UpdaterService) {
     let cfg = config(dir.to_path_buf(), channel);
-    let store = Arc::new(FileUpdateStore::new(dir.join(channel.store_file())));
-    let mut feed = StaticJsonFeed::new(channel.manifest_url())
-        .with_expected_identity(FEED_APP, "desktop", channel.feed_name());
-    if channel != UpdateChannel::from_version(VERSION) {
-        feed = feed.with_version_policy(VersionPolicy::Different);
-    }
-    let engine = Arc::new(UpdateEngine::new(cfg.clone(), Arc::new(feed), Arc::new(UreqTransport::new()), store.clone()));
+    let store = Arc::new(FileUpdateStore::new(dir.join("state.json")));
+    let engine = Arc::new(UpdateEngine::new(cfg.clone(), feed_for(channel), Arc::new(UreqTransport::new()), store.clone()));
     let platform_engine = engine.clone();
     let exe = exe.to_path_buf();
     let host = app.clone();
@@ -297,10 +301,11 @@ impl Updates {
         let requests = sender.clone();
         let thread = thread::Builder::new().name("teams-updates".into()).spawn(move || {
             let mut active_channel = initial_channel;
-            let (mut engine, mut service) = build_service(&dir, &exe, active_channel, &app, &wake);
+            let (engine, mut service) = build_service(&dir, &exe, active_channel, &app, &wake);
             let initial = Status::new(&service.snapshot().state, &requests, &engine, active_channel);
             app.update(move |s, _| s.ui.settings.updater = Some(initial));
             let mut installing = None;
+            let mut disabled_logged = false;
             while let Ok(event) = receiver.recv() {
                 let changed = service.poll();
                 match event {
@@ -318,9 +323,14 @@ impl Updates {
                         if next != active_channel {
                             active_channel = next;
                             installing = None;
-                            drop(service);
-                            (engine, service) = build_service(&dir, &exe, active_channel, &app, &wake);
-                            let ticket = service.check();
+                            let switch = ChannelSwitch {
+                                allow_downgrade: next != UpdateChannel::from_version(VERSION),
+                            };
+                            let ticket = service.set_feed_channel_with(
+                                next.feed_name(),
+                                switch,
+                                Some(feed_for(next)),
+                            );
                             service.forget(ticket);
                         }
                     }
@@ -353,9 +363,9 @@ impl Updates {
                     match &service.snapshot().state {
                         View::Error(e) => log::warn!("update failed: {e}"),
                         View::Ready(version) => log::info!("update {version} ready for quit"),
-                        View::Disabled => {
+                        View::Disabled if !disabled_logged => {
+                            disabled_logged = true;
                             log::info!("updates unavailable for this installation");
-                            return;
                         }
                         _ => {}
                     }

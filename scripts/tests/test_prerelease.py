@@ -205,4 +205,4 @@ class Prerelease(unittest.TestCase):
                                VERSION, 7, "linux-x64-appimage", channel="beta")
         with unpack(out / f"Teams-{VERSION}-linux-x64.tar.zst") as linux:
             receipt = json.load(linux.extractfile("teams/install.json"))
-            self.assertEqual(receipt["channel"], "nightly")
+            self.assertEqual(receipt["channel"], "beta")

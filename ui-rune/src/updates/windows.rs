@@ -109,6 +109,23 @@ impl Platform for Portable {
     fn staged_digest(&self) -> Option<String> { self.0.staged_digest() }
     fn is_install_intact(&self) -> bool { self.0.is_install_intact() }
     fn stage_allows_external_fallback(&self) -> bool { false }
+    fn cancel_in_flight(&self) { self.0.cancel_in_flight(); }
+    fn resolve_feed_channel(
+        &self,
+        channel: &str,
+        switch: rune_update::feed::ChannelSwitch,
+        feed: Option<&Arc<dyn rune_update::feed::Feed>>,
+    ) -> Option<Result<Arc<dyn rune_update::feed::Feed>, String>> {
+        self.0.resolve_feed_channel(channel, switch, feed)
+    }
+    fn set_feed_channel(
+        &self,
+        channel: &str,
+        switch: rune_update::feed::ChannelSwitch,
+        feed: Option<Arc<dyn rune_update::feed::Feed>>,
+    ) -> Result<(), String> {
+        self.0.set_feed_channel(channel, switch, feed)
+    }
 }
 
 fn valid_handoff(args: &WindowsApplyArgs, updates: &Path, exe: &Path) -> bool {

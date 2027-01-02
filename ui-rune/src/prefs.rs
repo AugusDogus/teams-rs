@@ -235,13 +235,6 @@ impl UpdateChannel {
             Self::Nightly => "https://teams.rs/updates/teams-nightly.json",
         }
     }
-
-    pub const fn store_file(self) -> &'static str {
-        match self {
-            Self::Beta => "state.json",
-            Self::Nightly => "state-nightly.json",
-        }
-    }
 }
 
 /// An audio device chosen in the settings: its backend id, and its name

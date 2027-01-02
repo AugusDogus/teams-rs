@@ -100,7 +100,9 @@ def assets(args, version: str, scratch: Path, out: Path, *, channel: str = "beta
     # Rune extracts directly into the new install root and carries the existing receipt forward.
     paths["linux-x64-zst"] = out / f"{prefix}-linux-x64-update.tar.zst"
     archive(linux, paths["linux-x64-zst"], include_root=False)
-    receipt = dict(schema=1, channel=channel, installed_at=0, xdg_registered=False)
+    # Both Production and Nightly share the beta Linux install family so
+    # Rune's receipt check and --version probe allow in-place channel switches.
+    receipt = dict(schema=1, channel="beta", installed_at=0, xdg_registered=False)
     (linux / "install.json").write_text(json.dumps(receipt) + "\n")
     paths["linux-x64-tar"] = out / f"{prefix}-linux-x64.tar.zst"
     archive(linux, paths["linux-x64-tar"])

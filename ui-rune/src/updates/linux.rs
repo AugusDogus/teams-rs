@@ -2,14 +2,23 @@ use std::path::Path;
 use std::sync::Arc;
 
 use rune_update::apply::{build_linux_apply_argv, parse_linux_apply_argv};
+use rune_update::config::UpdaterConfig;
 use rune_update::engine::UpdateEngine;
 use rune_update::hooks::DefaultHooks;
 use rune_update::linux::{self, InstallKind, Linux, LinuxUpdateConfig, appimage, receipt};
 use rune_update::linux::receipt::StagedKind;
 use rune_update::platform::Platform;
 
+// Production and Nightly share one Linux install tree; accept receipts written
+// by earlier Nightly tarballs alongside standard beta receipts.
+fn linux_config(updater: &UpdaterConfig) -> LinuxUpdateConfig {
+    LinuxUpdateConfig::from_updater(updater)
+        .with_legacy_channel_alias("nightly", "beta")
+        .with_legacy_channel_alias("dev", "beta")
+}
+
 pub(super) fn platform(exe: &Path, engine: Arc<UpdateEngine>) -> Option<Arc<dyn Platform>> {
-    let cfg = LinuxUpdateConfig::from_updater(engine.config());
+    let cfg = linux_config(engine.config());
     let backend = Linux::with_engine(exe, cfg, engine, Arc::new(DefaultHooks))?;
     match backend.install_kind() {
         InstallKind::AppImageInPlace { path, .. } if running_image(exe, path) => Some(Arc::new(backend)),
@@ -58,7 +67,7 @@ pub(super) fn early() {
     let (Some(mut args), Some(updates), Ok(exe)) = (parse_linux_apply_argv(&args), super::updates_dir(), std::env::current_exe()) else {
         std::process::exit(2);
     };
-    let cfg = LinuxUpdateConfig::from_updater(&super::config(
+    let cfg = linux_config(&super::config(
         updates.clone(),
         crate::prefs::UpdateChannel::from_version(super::VERSION),
     ));
@@ -119,6 +128,49 @@ mod tests {
             fs::write(root.join(extra), []).unwrap();
             assert!(!owned(&root));
             fs::remove_file(root.join(extra)).unwrap();
+        }
+    }
+
+    #[test]
+    fn unpacked_install_stays_updatable_across_production_and_nightly_channels() {
+        use crate::prefs::UpdateChannel;
+        use rune_update::store::FileUpdateStore;
+        use rune_update::transport::UreqTransport;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("teams");
+        let updates = tmp.path().join("updates");
+        fs::create_dir_all(root.join("bin")).unwrap();
+        fs::create_dir_all(&updates).unwrap();
+        let exe = root.join("bin/teams");
+        fs::write(&exe, b"bin").unwrap();
+        fs::write(root.join("bin/libwebgpu_dawn.so"), b"lib").unwrap();
+        fs::write(root.join("LICENSE"), b"lic").unwrap();
+
+        for receipt_channel in ["beta", "nightly"] {
+            fs::write(
+                root.join("install.json"),
+                format!(r#"{{"schema":1,"channel":"{receipt_channel}","installed_at":0,"xdg_registered":false}}"#),
+            )
+            .unwrap();
+            for selected in UpdateChannel::ALL {
+                let cfg = super::super::config(updates.clone(), selected);
+                let lcfg = linux_config(&cfg);
+                assert_eq!(lcfg.effective_build_channel(), "beta");
+                assert!(lcfg.receipt_matches_channel(receipt_channel));
+                assert!(!lcfg.receipt_matches_channel("stable"));
+                let store = Arc::new(FileUpdateStore::new(updates.join("state.json")));
+                let engine = Arc::new(UpdateEngine::new(
+                    cfg,
+                    super::super::feed_for(selected),
+                    Arc::new(UreqTransport::new()),
+                    store,
+                ));
+                assert!(
+                    platform(&exe, engine).is_some(),
+                    "expected updatable platform for receipt={receipt_channel}, selected={selected:?}"
+                );
+            }
         }
     }
 }
