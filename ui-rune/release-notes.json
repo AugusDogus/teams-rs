@@ -1,4 +1,10 @@
 {
+  "0.1.70-nightly.8": [
+    "Added multi-account switching in the profile menu and Manage accounts modal, keeping all signed-in accounts live for instant switching and notifications.",
+    "Added org-labeled desktop notifications, combined unread dock badges, live Add account sign-in, and multi-account MCP and draft feed targeting.",
+    "Updated Rune (24 commits): faster ASCII/emoji shaping and SVG masks, live cutout circles, DragImage::el, and PopupHost shared-window and tooling support.",
+    "Fixes Windows popup tracking, CPU-painter native popups, clipped turned layers, Bengali shaping, web wrapped accessible names, and tooling flag checks."
+  ],
   "0.1.70-nightly.7": [
     "Updated Rune (19 commits) and Anomaly UI: geometric 256 KiB Vulkan slabs, GPU-wait Linux video sync, faster SVG masks, and PopupHost helpers.",
     "Fixes Vulkan fallback adapter, Wayland overlay focus and modifier locks, shared popup focus/blur, web zoom font sizing, and Indic/GSUB shaping."

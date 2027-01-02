@@ -4,7 +4,7 @@ cargo-features = ["profile-rustflags"]
 
 [package]
 name = "teams-rune"
-version = "0.1.70-nightly.7"
+version = "0.1.70-nightly.8"
 edition = "2024"
 license = "GPL-3.0-only"
 description = "Native Microsoft Teams desktop client built with Rune"
@@ -17,13 +17,13 @@ autotests = false
 zip = { version = "2", default-features = false, features = ["deflate"] }
 anomaly-rune-ui = { path = "target/anomaly-rune-ui/crates/anomaly-rune-ui" }
 # Keep the app's snapshot and scene flags available in release builds.
-rune = { git = "https://github.com/anomalyco/rune", rev = "857334e0c18d221bdcca9affd4f5537a2368f729", features = ["native-file-dialog", "tooling"] }
-rune-update = { git = "https://github.com/anomalyco/rune", rev = "857334e0c18d221bdcca9affd4f5537a2368f729", optional = true }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "857334e0c18d221bdcca9affd4f5537a2368f729", default-features = false, features = ["syntax", "menu", "shell-layout", "extra-widgets"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "f111ae1375790a5b081d0d34b11dd52a234d3785", features = ["native-file-dialog", "tooling"] }
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "f111ae1375790a5b081d0d34b11dd52a234d3785", optional = true }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "f111ae1375790a5b081d0d34b11dd52a234d3785", default-features = false, features = ["syntax", "menu", "shell-layout", "extra-widgets"] }
 # OpenCode's design language as a Kit (the default theme, and the type,
 # radii, glyphs and motion every other theme keeps), with its Inter and
 # IBM Plex Mono; at rune's rev, as hokum and deadbolt pin it.
-rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "857334e0c18d221bdcca9affd4f5537a2368f729" }
+rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "f111ae1375790a5b081d0d34b11dd52a234d3785" }
 directories = "5"
 tempfile = "3"
 teams-core = { path = "../crates/core" }
@@ -62,7 +62,7 @@ uuid = { version = "1", features = ["v4"] }
 teams-call = { path = "../crates/call", optional = true }
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
-rune-notify = { git = "https://github.com/anomalyco/rune", rev = "857334e0c18d221bdcca9affd4f5537a2368f729" }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "f111ae1375790a5b081d0d34b11dd52a234d3785" }
 fontique = "0.12"
 
 [target.'cfg(windows)'.dependencies]

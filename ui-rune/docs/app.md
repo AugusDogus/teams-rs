@@ -711,6 +711,19 @@ non-activating bus. X11 reports presentation without a scanout timestamp.
 
 ## Rune bumps
 
+### f111ae1, 2027-01-01
+
+[Rune dev](https://github.com/anomalyco/rune/compare/857334e...f111ae1)
+advanced 24 commits to `f111ae1375790a5b081d0d34b11dd52a234d3785`.
+Anomaly UI stays at `ca52c87ac67aa18938b793e7a7f8959540d228ff` and
+`scripts/prepare-anomaly.sh` aligns its library and showcase with desktop
+and web. Highlights include faster ASCII/emoji segmented shaping, faster
+two-edge SVG masks, `El::live_cutout_circle`, `DragImage::el` and
+`Tx::set_drag_image`, shared-window and headless tooling `PopupHost`
+support, plus fixes for Win32 popup repositioning, CPU-painter native
+popups, clipped turned children in cached layers, Bengali shaping, and web
+accessible names on mid-word wrapped controls.
+
 ### 857334e, 2027-01-01
 
 [Rune dev](https://github.com/anomalyco/rune/compare/442b3b8...857334e)
